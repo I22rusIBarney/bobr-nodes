@@ -249,12 +249,14 @@ function setBackup() {
       fn: async () => { const r = await api('backup/key', 'POST'); UI.bkKey = r.key; D.bk = r; render(); } }), 's danger'))));
 }
 
-/* ручная смена IP: нода куплена не через бота — новый адрес указывают сами */
-function manualIp(n, d) {
-  const v = { ip: '' }, err = h('div', { class: 'err', role: 'alert' });
+/* ручная смена IP: нода куплена не через бота — новый адрес указывают сами (preset — адрес, на который уже ведёт домен) */
+function manualIp(n, d, preset) {
+  const v = { ip: preset || '' }, err = h('div', { class: 'err', role: 'alert' });
   modal({ title: `Новый IP для ${n.name}`, icon: ['globe', 'run'], body: h('div', { class: 'form' },
-    h('div', null, 'Укажите адрес, который выдал хостер. Бот обновит DNS-запись и адрес в панели и проверит вход по SSH.'),
-    fld('Новый IP', h('input', { class: 'inp mono', inputmode: 'decimal', placeholder: '203.0.113.10', oninput: e => { v.ip = e.target.value.trim(); } }), d && d.ip ? `Сейчас ${d.ip}` : null), err),
+    h('div', null, 'Укажите адрес, который выдал хостер. Бот направит на него домен (если домен в Cloudflare бота; если вы уже поправили его сами — оставит как есть), '
+      + 'проверит вход по SSH на новом адресе и обновит адрес ноды и хосты в панели. Доступ SSH — прежний: пароль или ключ не меняются.'),
+    fld('Новый IP', h('input', { class: 'inp mono', inputmode: 'decimal', placeholder: '203.0.113.10', value: v.ip, oninput: e => { v.ip = e.target.value.trim(); } }),
+      (d && d.ip ? `Бот сейчас заходит на ${d.ip}` : '') + (preset ? `. Домен ноды уже ведёт на ${preset}` : '')), err),
     actions: [{ l: 'Отмена' }, { l: 'Сменить', cls: 'primary', fn: async (c, b) => {
       b.classList.add('busy'); err.textContent = '';
       try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/ip`, 'POST', { mode: 'manual', ip: v.ip }); c(); jobToast(`${n.name}: смена IP началась`, r.id); refreshSoon(); }

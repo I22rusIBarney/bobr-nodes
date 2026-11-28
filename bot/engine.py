@@ -2102,12 +2102,19 @@ def reip(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: Cal
     stage('dns')
     changed = []
     if domains:
-        cf = Cloudflare(prof['cf_token'])
+        cf = Cloudflare(prof['cf_token']) if prof.get('cf_token') else None
+        public = resolve_many(domains)  # домен не в Cloudflare бота: его поправили сами — смотрим публичный DNS
         for d in domains:
             try:
+                if cf is None:
+                    raise StepError('нет токена Cloudflare')
                 recs = [r for r in cf.records(d) if r['type'] == 'A']
             except StepError as e:
-                log(f'{d}: пропускаю — {e}')
+                if new in public.get(d, set()):
+                    log(f'{d}: в Cloudflare бота не нашёл ({e}), но домен уже ведёт на {new}')
+                    changed.append(d)
+                else:
+                    log(f'{d}: пропускаю — {e}; поправьте запись домена на {new} сами')
                 continue
             if recs and all(r['content'] == new for r in recs):
                 log(f'{d}: уже {new}')

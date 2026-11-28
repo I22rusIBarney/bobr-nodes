@@ -20,6 +20,7 @@ function diagFix(n, f, det) {
   return {
     fix: () => n.mon ? fixNode(n).then(after) : toast('Мониторинг группы выключен', 'Включите проверку из России в «Проверке и починке» группы — шаги починки берутся оттуда', 'info'),
     cdn: () => cdnXhttp(n, det && det.d, after),
+    new_ip: () => { manualIp(n, det && det.d, f.ip); after(); },
     sync_ip: () => confirmAct({ title: 'Поправить DNS?', icon: ['globe', 'run'], ok: 'Поправить', text: 'Бот направит домен ноды на её сервер. Бесплатно. Если IP сервера уже сменили в Bobr Cloud — обновит и DNS, и панель задачей.',
       fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/fix-dns`, 'POST', {}); r.id ? jobToast(r.message, r.id) : toast('Готово', r.message); after(); } }),
     upgrade: () => confirmAct({ title: 'Переустановить контейнер ноды?', icon: ['refresh', 'run'], ok: 'Переустановить',

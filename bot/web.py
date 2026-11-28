@@ -2193,11 +2193,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         mode = b.get('mode')
         if mode not in ('bcloud', 'sync', 'manual'):
             raise ApiError('Неизвестный способ')
-        nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
+        try:  # список нод — прямо из панели, не из кэша
+            nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
         n = next((x for x in nodes if x['uuid'] == uuid), None)
-        if not n and stale:  # нода могла появиться недавно — кэш старый, смотрим в панели
-            (nodes, profiles, all_hosts), stale = await cached(p, 'nodes', 'profiles', 'hosts', stale_ok=False)
-            n = next((x for x in nodes if x['uuid'] == uuid), None)
         if not n:
             raise ApiError('Ноды нет в панели', 404)
         bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
@@ -2211,6 +2211,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 raise ApiError('Новый IP: адрес IPv4, например 203.0.113.10')
             if new == old:
                 raise ApiError('Это текущий IP ноды')
+            from .diagnose import _public
+            if not _public(new):
+                raise ApiError('Новый IP: нужен публичный адрес сервера')
+            whose = svc.foreign_server(store, p['id'], new) if svc.tenant_group(store, p, admins) else ''
+            if whose:  # ключ бота лежит на этом сервере — заходить туда из группы пользователя нельзя
+                raise ApiError(f'{new} — {whose}, а не сервер этой ноды. Проверьте адрес у хостера')
         elif not bd.get('server_id'):
             raise ApiError('Нода куплена не через бота — укажите новый IP вручную')
         ssh = node_ssh(p['id'], uuid, n['address'])
@@ -2284,11 +2290,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Убрать дополнения: нода и её хосты — обратно в исходный профиль (Psiphon/WARP на ноде остаются, но не нужны)."""
         p = profile_or_404(request.match_info['pid'], request)
         uuid = request.match_info['uuid']
-        nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
+        try:  # список нод — прямо из панели, не из кэша
+            nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
         n = next((x for x in nodes if x['uuid'] == uuid), None)
-        if not n and stale:  # нода могла появиться недавно — кэш старый, смотрим в панели
-            (nodes, profiles, all_hosts), stale = await cached(p, 'nodes', 'profiles', 'hosts', stale_ok=False)
-            n = next((x for x in nodes if x['uuid'] == uuid), None)
         if not n:
             raise ApiError('Ноды нет в панели', 404)
         bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}

@@ -89,6 +89,19 @@ def bot_key_ips(store: Store, pid: int) -> set[str]:
     return out
 
 
+def foreign_server(store: Store, pid: int, ip: str) -> str:
+    """Чей это сервер, если бот знает его не в этой группе: нода другой группы, вход моста или чекер. '' — не знает.
+    На такие серверы бот кладёт свой ключ, поэтому «новым IP» ноды пользователя они быть не могут."""
+    for p in store.profiles():
+        if p['id'] != pid and ip in {d.get('ip') for d in bot_jobs_by_ip(store, p['id']).values()}:
+            return 'нода другой группы'
+    if any(x.get('ip') == ip and x.get('pid') != pid for x in store.relays()):
+        return 'вход моста другой группы'
+    if any(c.get('ip') == ip for c in store.checkers()):
+        return 'чекер бота'
+    return ''
+
+
 def guard_bot_key(store: Store, prof: dict | None, acc: dict, target: str, admins) -> dict:
     """Ключ бота лежит на всех нодах, которые бот ставил, — во всех группах. В группе пользователя ключ бота
     работает только с серверами, которые бот сам купил или поставил в этой группе; иначе — пароль или ничего."""
