@@ -192,16 +192,16 @@ function upPicker(F, hosts) {
     const sub = [m.address ? `${m.protocol || ''} ${m.address}:${m.port}`.trim() : 'без сервера', m.sni ? 'SNI ' + m.sni : ''].filter(Boolean).join(' · ');
     if (it.linked) {
       const x = hosts.find(o => o.uuid === it.linked);
-      return h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, it.remark), h('div', { class: 's' }, sub)),
+      return h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:6px' }, h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, it.remark), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, sub)),
         h('span', { class: 'st ok' }, 'обновляется' + (x ? ' → ' + x.remark : '')));
     }
-    if (it.stub) return h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't faint' }, it.remark), h('div', { class: 's' }, sub)),
+    if (it.stub) return h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:6px' }, h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('div', { class: 't faint', style: 'white-space:normal' }, it.remark), h('div', { class: 's' }, sub)),
       h('span', { class: 'st warn', title: 'Продавец отдал заглушку вместо сервера: подписка истекла или устройство не принято' }, 'заглушка'));
     return h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:8px' },
-      h('label', { class: 'grow', style: 'display:flex;gap:10px;align-items:center;min-width:200px;cursor:pointer' },
+      h('label', { class: 'grow', style: 'display:flex;gap:10px;align-items:center;min-width:0;flex:1 1 220px;cursor:pointer' },
         h('input', { type: 'checkbox', class: 'cb', checked: on, onchange: e => { if (e.target.checked) F.picks[it.key] = it.suggest || ''; else delete F.picks[it.key]; render(); } }),
-        h('div', { style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, it.remark), h('div', { class: 's', style: 'white-space:normal' }, sub))),
-      on ? h('select', { class: 'sel', style: 'max-width:280px;flex:1 1 200px', 'aria-label': 'Куда ' + it.remark, onchange: e => { F.picks[it.key] = e.target.value; render(); } },
+        h('div', { style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, it.remark), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, sub))),
+      on ? h('select', { class: 'sel', style: 'flex:1 1 180px;max-width:100%', 'aria-label': 'Куда ' + it.remark, onchange: e => { F.picks[it.key] = e.target.value; render(); } },
         h('option', { value: '', selected: !F.picks[it.key] }, 'Новый хост'),
         tplHosts.map(o => h('option', { value: o.uuid, selected: F.picks[it.key] === o.uuid }, `В хост «${o.remark}»`))) : null,
       it.suggest && !on ? h('span', { class: 'st', title: 'Тот же сервер или название уже есть в панели' }, 'уже в панели') : null);
@@ -234,6 +234,11 @@ function upForm(U, M) {
     } catch (x) { F.err = x.message; }
     b.classList.remove('busy'); render();
   };
+  if (F.id && !F.prev && !F.loading && !F.err) {
+    F.loading = true;
+    api(`upstreams/${F.id}/items`).then(r => { F.prev = r; F.picks = {}; (F.want || []).forEach(k => { const it = r.items.find(i => i.key === k && !i.stub && !i.linked); if (it) F.picks[k] = it.suggest || ''; }); })
+      .catch(x => { F.err = x.message; }).finally(() => { F.loading = false; if (U.form === F) render(true); });
+  }
   const picks = Object.entries(F.picks).map(([key, host]) => ({ key, host }));
   const needIb = picks.some(p => !p.host);
   const submit = async e => {
@@ -241,7 +246,8 @@ function upForm(U, M) {
     try {
       const [profile, inbound] = (F.inbound || '|').split('|');
       const r = F.id ? await api(`upstreams/${F.id}/link`, 'POST', { picks })
-        : await api('upstreams', 'POST', { pid: U.pid, ...upConn(F), name: F.name, every: F.every, squads: [...F.squads], prefix: F.prefix, inbound: { profile, inbound }, picks });
+        : await api('upstreams', 'POST', { pid: U.pid, ...upConn(F), name: F.name, every: F.every, squads: [...F.squads], prefix: F.prefix, inbound: { profile, inbound }, picks,
+          ignored: F.prev.items.filter(i => !i.stub && !i.linked && F.picks[i.key] === undefined).map(i => i.key) });
       U.result = r; haptic(r.ok ? 'ok' : 'bad');
       if (r.upstream) { U.form = null; U.listPid = null; }
       else F.err = (r.errors || []).join('\n') || r.error || 'Не получилось';
@@ -249,10 +255,12 @@ function upForm(U, M) {
     b.classList.remove('busy'); render();
   };
   const ibOpts = (M && M.profiles || []).flatMap(p => p.inbounds.map(i => ({ v: p.uuid + '|' + i.uuid, l: `${p.name} · ${i.tag}${i.port ? ':' + i.port : ''}` })));
-  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' },
+  return h('div', { class: 'sheet form', 'data-upform': F.id || 'new', style: 'padding:16px;margin-bottom:16px;min-width:0;overflow:hidden' + (F.id ? ';margin:12px 0 0;box-shadow:inset 0 0 0 1.5px var(--air-blue)' : '') },
     h('h3', { style: 'margin:0' }, F.id ? 'Добавить серверы из подписки' : 'Новая подписка продавца'),
     F.id ? null : upConnFields(F),
-    btn(F.prev ? 'Обновить список серверов' : 'Показать серверы', preview, 's' + (F.prev ? '' : ' primary'), 'refresh', { disabled: !F.id && (!F.url || !F.hwid) }),
+    F.id && F.loading ? [h('div', { class: 'hint' }, 'Читаю подписку…'), sk(120)] : null,
+    F.id && !F.prev && !F.loading ? btn('Отмена', () => { U.form = null; render(); }, 's ghost') : null,
+    F.id && !F.prev ? null : btn(F.prev ? 'Обновить список серверов' : 'Показать серверы', preview, 's' + (F.prev ? '' : ' primary'), 'refresh', { disabled: !F.id && (!F.url || !F.hwid) }),
     F.err ? h('div', { class: 'err', style: 'white-space:pre-line' }, F.err) : null,
     F.prev ? [
       h('div', { class: 'hint' }, [pl(F.prev.items.length, 'сервер', 'сервера', 'серверов'), F.prev.kind === 'links' ? 'продавец отдал ссылки — конфиги собраны из них' : 'Xray JSON', upInfo(F.prev.info)].filter(Boolean).join(' · ')),
@@ -297,25 +305,33 @@ function upCard(U, x, hosts) {
         try { await api(`upstreams/${x.id}` + (drop ? '?drop=1' : ''), 'DELETE'); c(); U.listPid = null; render(); toast('Подписка отключена', ''); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
-  return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px' },
-    h('div', { style: 'display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap' },
-      h('div', { class: 'grow', style: 'min-width:200px' }, h('b', null, x.name || x.url), h('div', { class: 's faint mono', style: 'font-size:12px' }, x.url + ' · HWID ' + x.hwid),
+  const open = want => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), want }; U.result = null; render();
+    setTimeout(() => { const el = document.querySelector(`[data-upform="${x.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); };
+  const NEW = L.new || [], here = U.form && U.form.id === x.id;
+  return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px;min-width:0;overflow-wrap:anywhere' },
+    h('div', { style: 'display:flex;gap:10px;align-items:flex-start' },
+      h('div', { class: 'grow', style: 'min-width:0;flex:1' }, h('b', null, x.name || x.url), h('div', { class: 's faint mono', style: 'font-size:12px;word-break:break-all' }, x.url + ' · HWID ' + x.hwid),
         h('div', { class: 's', style: 'margin-top:4px' }, [x.paused ? 'на паузе' : 'каждые ' + upEvery(x.every), x.last_ok ? 'прочитана ' + ago(x.last_ok * 1000) : 'ещё не читалась', upInfo(x.info)].filter(Boolean).join(' · '))),
       h('span', { class: 'st ' + (x.error ? 'bad' : x.paused ? 'warn' : 'ok') }, x.error ? 'ошибка' : x.paused ? 'пауза' : pl(x.links.length, 'хост', 'хоста', 'хостов'))),
     x.error ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не читается'), x.error, ' Хосты не тронуты.')) : null,
-    (L.new || []).length ? h('div', { class: 'notice info', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('plus')), h('div', { class: 'grow' }, h('b', null, 'Новые серверы у продавца'), L.new.join(', ')),
-      btn('Не напоминать', act(`upstreams/${x.id}`, 'PATCH', { ignored: [...(x.ignored || []), ...(L.new_keys || [])] }), 's ghost',
-        null, { title: 'Не показывать эти серверы как новые; добавить их можно в «Добавить серверы»' })) : null,
-    (L.missing || []).length ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('info')), h('div', null, h('b', null, 'Пропали у продавца'), L.missing.join(', ') + '. Хосты оставлены как есть.')) : null,
+    NEW.length && !here ? h('div', { class: 'notice info', style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('plus')),
+      h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, 'Новые серверы у продавца: ' + NEW.length),
+        NEW.slice(0, 5).join(', ') + (NEW.length > 5 ? ` и ещё ${NEW.length - 5}` : '')),
+      h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' },
+        btn('Выбрать и добавить', () => open(L.new_keys || []), 's primary', 'plus'),
+        btn('Не напоминать', act(`upstreams/${x.id}`, 'PATCH', { ignored: [...(x.ignored || []), ...(L.new_keys || [])] }), 's ghost',
+          null, { title: 'Не показывать эти серверы как новые; добавить их можно в «Добавить серверы»' }))) : null,
+    (L.missing || []).length ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('info')), h('div', { style: 'min-width:0' }, h('b', null, 'Пропали у продавца'), L.missing.slice(0, 8).join(', ') + (L.missing.length > 8 ? ` и ещё ${L.missing.length - 8}` : '') + '. Хосты оставлены как есть.')) : null,
     x.links.length ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'muted' }, 'Какие хосты обновляются'),
       h('div', { class: 'list', style: 'margin-top:8px' }, x.links.map(l => h('div', { class: 'li' },
         h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, l.remark), h('div', { class: 's' }, (H(l.host) ? 'хост «' + H(l.host) + '»' : 'хост') + (l.created ? ' · создан ботом' : ''))),
         btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' }))))) : null,
     h('div', { class: 'chips', style: 'margin-top:12px' },
       btn('Обновить сейчас', act(`upstreams/${x.id}/refresh`, 'POST', {}), 's primary', 'refresh'),
-      btn('Добавить серверы', () => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set() }; render(); }, 's', 'plus'),
+      here ? null : btn('Добавить серверы', () => open([]), 's', 'plus'),
       btn(x.paused ? 'Продолжить' : 'Пауза', act(`upstreams/${x.id}`, 'PATCH', { paused: !x.paused }), 's'),
-      btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')));
+      btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')),
+    here ? upForm(U, U.meta) : null);
 }
 function setUpstreams() {
   const gs = groups();
@@ -329,7 +345,7 @@ function setUpstreams() {
       name: '', every: 60, squads: new Set(), prefix: '', inbound: '', picks: {}, prev: null };
     U.result = null; render();
   };
-  return h('div', { style: 'max-width:820px' },
+  return h('div', { style: 'max-width:820px;min-width:0;overflow-wrap:anywhere' },
     h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Серверы продавца — хостами в вашей панели, без ручной загрузки JSON. Бот читает подписку как приложение Happ с вашим HWID — продавец видит вас как своего клиента и считает ваш трафик. По расписанию бот перечитывает подписку: продавец сменил сервер после бана — у хоста новый адрес и конфиг, клиенты получат их при следующем обновлении своей подписки.'),
     gs.length > 1 ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(U.pid === p.id),
       onclick: () => { if (U.pid !== p.id) UI.up = { pid: p.id, form: null, result: null }; render(); } }, p.name)))) : null,
@@ -339,7 +355,7 @@ function setUpstreams() {
           : [r.error, ...(r.errors || [])].filter(Boolean).join(' '),
         (r.log || []).length ? h('div', { class: 'log', style: 'margin-top:8px' }, r.log.join('\n')) : null),
       btn('', () => { U.result = null; render(); }, 's ghost', 'x', { 'aria-label': 'Скрыть' })) : null,
-    U.form ? upForm(U, M) : btn('Подключить подписку продавца', startForm, 'primary', 'plus'),
+    U.form && !U.form.id ? upForm(U, M) : U.form ? null : btn('Подключить подписку продавца', startForm, 'primary', 'plus'),
     h('div', { style: 'margin-top:16px' },
       !L ? sk(120) : L.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, L.error))
         : !L.upstreams.length ? (U.form ? null : h('p', { class: 'faint' }, 'Подписок продавцов в этой группе пока нет.'))

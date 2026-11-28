@@ -2648,6 +2648,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         keys = {ln['key'] for ln in new}
         cur['links'] = [ln for ln in cur.get('links') or [] if ln['key'] not in keys] + new
         cur['ignored'] = [k for k in cur.get('ignored') or [] if k not in keys]
+        last = cur.get('last') or {}
+        if last.get('new_keys'):                  # добавленные больше не «новые у продавца»
+            pairs = [(n, k) for n, k in zip(last.get('new') or [], last['new_keys']) if k not in keys]
+            last['new'], last['new_keys'] = [n for n, _ in pairs], [k for _, k in pairs]
         store.save_upstream(cur)
         PC.drop(p['id'])
         return {'ok': not errors, 'added': len(new), 'errors': errors, 'log': lines, 'upstream': ups_view(cur)}
