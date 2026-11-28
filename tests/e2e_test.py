@@ -118,7 +118,7 @@ class FakeAstra:
             return {'id': sid, 'status': 'deleted'}
         return {'id': sid, 'status': 'active', 'ip': s.made[sid].get('ip') or f'198.51.100.{sid - 500}', 'root_password': s.made[sid]['password']}
 
-    async def action(s, sid, a, body=None):
+    async def action(s, sid, a, body=None, **kw):  # kw: key (повтор без двойного списания) и прочее, что добавит bcloud
         if a == 'change-ip':
             s.made[sid]['ip'] = f'203.0.113.{sid - 500}'
         if a == 'rename':
