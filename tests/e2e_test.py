@@ -1227,8 +1227,9 @@ async def main():
     ok(world.nodes[-1]['countryCode'] == 'NL', 'ещё одна нода в панели')
 
     # ── перезапуск бота посреди задачи: продолжение
+    # без ключа покупки: так покупали до bcloud с API 2 — итог покупки неизвестен (ключ прошлой задачи вернул бы её сервер)
     jid = store.add_job('b', pid, 1, {**j['data'], 'domain': 'nl8.example.com', 'name': 'nl8', 'server_id': None,
-                                      'ip': None, 'password': 'Aa1aaaaaaaaaaaaaaaaa'})
+                                      'ip': None, 'password': 'Aa1aaaaaaaaaaaaaaaaa', 'buy_ref': None, 'node_uuid': None})
     store.update_job(jid, status='buying')  # «упали» во время покупки
     runner2 = Runner(store, bot, TMP / 'logs', deploy=functools.partial(engine.deploy, check_tries=1, check_every=0),
                     update_node=functools.partial(engine.update_node, check_tries=1, check_every=0),
