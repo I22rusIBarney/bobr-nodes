@@ -2211,12 +2211,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 raise ApiError('Новый IP: адрес IPv4, например 203.0.113.10')
             if new == old:
                 raise ApiError('Это текущий IP ноды')
-            from .diagnose import _public
-            if not _public(new):
-                raise ApiError('Новый IP: нужен публичный адрес сервера')
-            whose = svc.foreign_server(store, p['id'], new) if svc.tenant_group(store, p, admins) else ''
-            if whose:  # ключ бота лежит на этом сервере — заходить туда из группы пользователя нельзя
-                raise ApiError(f'{new} — {whose}, а не сервер этой ноды. Проверьте адрес у хостера')
+            if svc.tenant_group(store, p, admins):  # адрес задаёт пользователь: во внутреннюю сеть и на чужие серверы бота — нет
+                from .diagnose import _public
+                if not _public(new):
+                    raise ApiError('Новый IP: нужен публичный адрес сервера')
+                whose = svc.foreign_server(store, p['id'], new)
+                if whose:  # ключ бота лежит на этом сервере — заходить туда из группы пользователя нельзя
+                    raise ApiError(f'{new} — {whose}, а не сервер этой ноды. Проверьте адрес у хостера')
         elif not bd.get('server_id'):
             raise ApiError('Нода куплена не через бота — укажите новый IP вручную')
         ssh = node_ssh(p['id'], uuid, n['address'])
