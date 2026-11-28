@@ -118,7 +118,7 @@ class FakeAstra:
             return {'id': sid, 'status': 'deleted'}
         return {'id': sid, 'status': 'active', 'ip': s.made[sid].get('ip') or f'198.51.100.{sid - 500}', 'root_password': s.made[sid]['password']}
 
-    async def action(s, sid, a, body=None):
+    async def action(s, sid, a, body=None, **kw):  # kw: key (повтор без двойного списания) и прочее, что добавит bcloud
         if a == 'change-ip':
             s.made[sid]['ip'] = f'203.0.113.{sid - 500}'
         if a == 'rename':
@@ -1227,8 +1227,9 @@ async def main():
     ok(world.nodes[-1]['countryCode'] == 'NL', 'ещё одна нода в панели')
 
     # ── перезапуск бота посреди задачи: продолжение
+    # без ключа покупки: так покупали до bcloud с API 2 — итог покупки неизвестен (ключ прошлой задачи вернул бы её сервер)
     jid = store.add_job('b', pid, 1, {**j['data'], 'domain': 'nl8.example.com', 'name': 'nl8', 'server_id': None,
-                                      'ip': None, 'password': 'Aa1aaaaaaaaaaaaaaaaa'})
+                                      'ip': None, 'password': 'Aa1aaaaaaaaaaaaaaaaa', 'buy_ref': None, 'node_uuid': None})
     store.update_job(jid, status='buying')  # «упали» во время покупки
     runner2 = Runner(store, bot, TMP / 'logs', deploy=functools.partial(engine.deploy, check_tries=1, check_every=0),
                     update_node=functools.partial(engine.update_node, check_tries=1, check_every=0),

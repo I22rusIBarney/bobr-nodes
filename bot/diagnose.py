@@ -119,7 +119,8 @@ async def collect(n: dict, bd: dict, mon: dict | None, checkers: list[dict], por
 
 def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
     """Диагноз по фактам: code, title, text, severity (ok|warn|bad) и исправления по порядку.
-    fixes: [{id, label, paid, why}] — id понимает интерфейс: fix (бесплатные шаги починки), sync_ip (взять IP из Bobr Cloud
+    fixes: [{id, label, paid, why}] — id понимает интерфейс: fix (бесплатные шаги починки), cdn (запасной XHTTP через
+    Cloudflare CDN — сразу, без остальных шагов), sync_ip (взять IP из Bobr Cloud
     и поправить DNS), upgrade (переустановить контейнер ноды), reip (сменить IP — платно), replace (новая нода — платно), hoster."""
     now = now or time.time()
     ru = f.get('russia') or {}
@@ -173,6 +174,9 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
                 'text': 'Нода отвечает и из-за рубежа, и из России' + (' (данные чекеров устарели — запустите проверку)' if stale else '') + '.',
                 'fixes': []}
     free = [{'id': 'fix', 'label': 'Починить бесплатно', 'paid': False, 'why': 'свой порт и Final Mask, запасной XHTTP через CDN — по шагам из настроек группы'}]
+    if f.get('domain') and f.get('xhttp') not in ('cdn', 'both'):  # вход через Cloudflare переживает и бан IP ноды
+        free.append({'id': 'cdn', 'label': 'XHTTP через CDN', 'paid': False,
+                     'why': 'второй вход через адреса Cloudflare: клиенты подключаются к Cloudflare, а не к IP ноды, — переживает и бан IP'})
     if ru_bad_regions and len(ru_bad_regions) < len([k for k in ru if k]):
         names = ', '.join(REGION_NAMES.get(k, k) for k in ru_bad_regions)
         return {'code': 'ru_partial', 'severity': 'warn', 'title': 'Частичная блокировка из России',

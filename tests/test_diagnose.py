@@ -35,8 +35,10 @@ def test_dns_points_elsewhere_free_fix():
 
 def test_full_russia_block_free_fixes_first():
     r = v(russia={'c': ['bad'], 'nw': ['bad']})
-    assert r['code'] == 'ru_block' and [x['id'] for x in r['fixes']] == ['fix', 'reip', 'replace']
-    assert [x['paid'] for x in r['fixes']] == [False, True, True]
+    assert r['code'] == 'ru_block' and [x['id'] for x in r['fixes']] == ['fix', 'cdn', 'reip', 'replace']
+    assert [x['paid'] for x in r['fixes']] == [False, False, True, True]
+    r = v(russia={'c': ['bad'], 'nw': ['bad']}, xhttp='both')   # вход через Cloudflare CDN уже есть — не предлагаем
+    assert [x['id'] for x in r['fixes']] == ['fix', 'reip', 'replace']
 
 
 def test_partial_block_names_regions():

@@ -210,7 +210,8 @@ async def own_servers(store: Store, prof: dict) -> list[dict]:
         d = j['data']
         if d.get('kind') in SERVICE_KINDS or d.get('removed') or j['status'] == 'failed':  # с ошибкой — сервер свободен
             continue
-        info = {'job': j['id'], 'pid': j['profile_id'], 'domain': d.get('domain') or '', 'ip': d.get('ip') or ''}
+        info = {'job': j['id'], 'pid': j['profile_id'], 'domain': d.get('domain') or '', 'ip': d.get('ip') or '',
+                'node_uuid': d.get('node_uuid') or ''}
         t = wiped.get(int(d['server_id'])) if d.get('server_id') else wiped_ip.get(d.get('ip') or '')
         if t and j['created_at'] < t:
             for k in ([('id', int(d['server_id']))] if d.get('server_id') else []) + ([('ip', d['ip'])] if d.get('ip') else []):
@@ -254,6 +255,11 @@ def reinstalled_ts(srv: dict) -> float:
         return 0.0
 
 
+def bridge_entries(store: Store, pid: int) -> set[str]:
+    """Ноды входов мостов группы в панели: при уборке «по адресу» их не трогаем — только когда убирают сам мост."""
+    return {(x.get('made') or {}).get('node') for x in store.relays() if x.get('pid') == pid} - {None, ''}
+
+
 async def drop_stale(store: Store, stale: dict, log) -> None:
     """Нода, которой нет после переустановки системы: убрать её из панели и DNS и пометить задачу удалённой.
     На сервер не заходим — там уже чистая система."""
@@ -261,7 +267,8 @@ async def drop_stale(store: Store, stale: dict, log) -> None:
     if prof:
         pconf = {**prof, 'cf_token': cf_token_of(store, prof)}
         try:
-            await asyncio.to_thread(engine.remove_node, pconf, stale.get('ip') or '', stale.get('domain') or '', log)
+            await asyncio.to_thread(engine.remove_node, pconf, stale.get('ip') or '', stale.get('domain') or '', log,
+                                    stale.get('node_uuid') or '', bridge_entries(store, prof['id']))
         except engine.StepError as e:
             log(f'панель: {e} — уберите старую ноду из панели вручную')
     store.patch_job_data(int(stale['job']), removed=True, removed_at=int(time.time()), os_reinstalled=True)

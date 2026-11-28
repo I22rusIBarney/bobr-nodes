@@ -1060,7 +1060,8 @@ class Autopilot:
             from .runner import cf_token_of
             try:
                 res = await asyncio.to_thread(engine.remove_node, {**prof, 'cf_token': cf_token_of(self.store, prof)},
-                                              d.get('ip', ''), d.get('domain', ''), log_line)
+                                              d.get('ip', ''), d.get('domain', ''), log_line,
+                                              d.get('node_uuid') or '', svc.bridge_entries(self.store, prof['id']))
             except engine.StepError as e:  # панель недоступна — ноду уберёт сверка с Bobr Cloud
                 log_line(f'панель: {e}')
         self.store.patch_job_data(d['_job'], removed=True, removed_at=int(time.time()))

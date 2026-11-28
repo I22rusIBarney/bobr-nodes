@@ -18,7 +18,8 @@ const DIAG_TONE = { ok: 'ok', warn: 'warn', bad: '' };
 function diagFix(n, f, det) {
   const after = () => recheckLater(n);
   return {
-    fix: () => n.mon && n.mon.tok ? fixNode(n).then(after) : toast('Мониторинг группы выключен', 'Включите проверку из России в «Проверке и починке» группы — шаги починки берутся оттуда', 'info'),
+    fix: () => n.mon ? fixNode(n).then(after) : toast('Мониторинг группы выключен', 'Включите проверку из России в «Проверке и починке» группы — шаги починки берутся оттуда', 'info'),
+    cdn: () => cdnXhttp(n, det && det.d, after),
     sync_ip: () => confirmAct({ title: 'Поправить DNS?', icon: ['globe', 'run'], ok: 'Поправить', text: 'Бот направит домен ноды на её сервер. Бесплатно. Если IP сервера уже сменили в Bobr Cloud — обновит и DNS, и панель задачей.',
       fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/fix-dns`, 'POST', {}); r.id ? jobToast(r.message, r.id) : toast('Готово', r.message); after(); } }),
     upgrade: () => confirmAct({ title: 'Переустановить контейнер ноды?', icon: ['refresh', 'run'], ok: 'Переустановить',
@@ -26,7 +27,7 @@ function diagFix(n, f, det) {
       fn: async () => { const r = await api(`profiles/${n.pid}/nodes/upgrade`, 'POST', { uuids: [n.uuid], tag: n.version || n.target || 'latest' });
         if (!(r.ids || []).length) throw new Error((r.skipped || []).map(s => s.why).join('; ') || 'не запустилось'); jobToast('Переустанавливаю ноду', r.ids[0]); after(); } }),
     reip: () => { const d = det && det.d; if (d && d.bcloud && d.bcloud.server_id) changeIp(n, d); else manualIp(n, d); after(); },
-    replace: () => n.mon && n.mon.tok ? replaceNode(n, false) : toast('Мониторинг группы выключен', 'Новую ноду вместо этой предлагает мониторинг — включите его для группы', 'info'),
+    replace: () => n.mon ? replaceNode(n, false) : toast('Мониторинг группы выключен', 'Новую ноду вместо этой предлагает мониторинг — включите его для группы', 'info'),
     hoster: () => modal({ title: 'Проверить сервер у хостера', icon: ['server', 'warn'], body: h('div', { class: 'form' },
       h('div', null, 'Сервер не отвечает даже из-за рубежа — это не блокировка. Что сделать:'),
       h('ol', { style: 'margin:0;padding-left:20px;line-height:1.6' },

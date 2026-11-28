@@ -994,6 +994,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(f'Панель: {e}') from None
         return J({'uuid': n['uuid'], 'name': n['name'], 'address': n['address'], 'connected': bool(n.get('isConnected')),
                   'profile': pr.get('name', ''), 'features': sorted(engine.features_of(pr.get('config'))),
+                  'xhttp_mode': engine.xhttp_mode_now(pr, hosts, dom),
                   'inbound_port': next((i.get('port') for i in pr.get('inbounds', [])
                                         if i['uuid'] in engine.active_inbounds(n)), None),
                   'country': n.get('countryCode') or '', 'online': n.get('usersOnline'),
@@ -1065,12 +1066,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import diagnose as dg
         p = profile_or_404(request.match_info['pid'], request)
         uuid = request.match_info['uuid']
-        (nodes, hosts), _ = await cached(p, 'nodes', 'hosts', stale_ok=False)
+        (nodes, hosts, profiles), _ = await cached(p, 'nodes', 'hosts', 'profiles', stale_ok=False)
         n = next((x for x in nodes if x['uuid'] == uuid), None)
         if not n:
             raise ApiError('Ноды нет в панели', 404)
         bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
         names = {n['address'], bd.get('domain'), bd.get('ip')} - {None, ''}
+        pr = next((x for x in (profiles or {}).get('configProfiles', [])
+                   if x['uuid'] == (n.get('configProfile') or {}).get('activeConfigProfileUuid')), None)
         port = next((h.get('port') for h in hosts if h.get('address') in names and not h.get('isHidden') and h.get('port')), None)
         mon_st = next((st for st in store.mon_all(f'{p["id"]}:').values() if st.get('uuid') == uuid and st.get('kind', 'node') == 'node'), None)
         ssh = runner.ssh_of(p['id'], uuid) or {}
@@ -1086,6 +1089,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 return None
         facts = await dg.collect(n, bd, mon_st, cks, port, int(ssh.get('port') or 22), bc_status() if bd.get('server_id') else None,
                                 public_only=svc.tenant_group(store, p, admins))  # адреса нод в группе пользователя задаёт он — во внутреннюю сеть не стучимся
+        facts['xhttp'] = engine.xhttp_mode_now(pr, hosts, facts.get('domain') or '')  # есть ли уже вход через Cloudflare CDN
         every = int(monitor.every) if monitor is not None else 300
         return J({'facts': facts, 'verdict': dg.verdict(facts, every=every), 'at': int(time.time()), 'bot_bought': bool(bd.get('server_id'))})
 
@@ -1150,11 +1154,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('По ноде идёт задача — дождитесь её окончания')
         if any(x['pid'] == p['id'] and x['node_uuid'] == uuid for x in store.relays()):
             raise ApiError('У ноды есть входы через Россию — сначала уберите их, чтобы бот снял проброс с российского сервера')
+        entry_of = next((x for x in store.relays() if x.get('pid') == p['id'] and (x.get('made') or {}).get('node') == uuid), None)
+        if entry_of:
+            raise ApiError(f'Это нода входа моста к «{entry_of.get("node_name") or "ноде"}» — уберите мост на странице той ноды, '
+                           'тогда бот снимет и вход, и его хосты')
         lines: list[str] = []
 
         def run():
             _pl, n, _hosts, ip, dom = node_ctx(p, uuid)
-            return n, engine.remove_node(p, ip or n['address'], dom, lines.append)
+            return n, engine.remove_node(p, ip or n['address'], dom, lines.append, uuid)
         try:
             n, removed = await asyncio.to_thread(run)
         except engine.StepError as e:
@@ -1419,7 +1427,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if nprof:
             pconf = {**nprof, 'cf_token': cf_token_of(store, nprof)}
             try:
-                await asyncio.to_thread(engine.remove_node, pconf, x['ip'], nd.get('domain') or '', log)
+                await asyncio.to_thread(engine.remove_node, pconf, x['ip'], nd.get('domain') or '', log,
+                                        nd.get('node_uuid') or '', svc.bridge_entries(store, nprof['id']))
             except engine.StepError as e:
                 log(f'панель: {e} — уберите ноду из панели вручную')
             PC.drop(nprof['id'])
@@ -1809,7 +1818,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
             def td():
                 with engine.PANEL_LOCK:
-                    xb.teardown_panel(panel_of(p), x['made'], in_use, log)
+                    xb.teardown_panel(panel_of(p), x['made'], in_use, log, xb.entry_names(x))
             await asyncio.to_thread(td)
             PC.drop(p['id'])
         if x.get('ip') and x.get('mode') == 'egames':
@@ -1992,7 +2001,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         lines: list[str] = []
         if x.get('mode') in xb.ROUTED and x.get('made') and p:  # прежний мост с роутингом — убрать из панели
             try:
-                await asyncio.to_thread(xb.teardown_panel, panel_of(p), x['made'], True, lines.append)
+                await asyncio.to_thread(xb.teardown_panel, panel_of(p), x['made'], True, lines.append, xb.entry_names(x))
             except engine.StepError as e:
                 raise ApiError(f'Панель: {e}') from None
             x.pop('made', None)
@@ -2100,7 +2109,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     lines.append(f'сервер: {e} — убираю только из бота и панели')
                     if p and x.get('made'):
                         try:
-                            await asyncio.to_thread(xb.teardown_panel, panel_of(p), x['made'], False, lines.append)
+                            await asyncio.to_thread(xb.teardown_panel, panel_of(p), x['made'], False, lines.append, xb.entry_names(x))
                         except engine.StepError as e2:
                             lines.append(f'панель: {e2}')
                 if drop_server:
@@ -2331,11 +2340,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         p = profile_or_404(request.match_info['pid'], request)
         uuid, b = request.match_info['uuid'], await body(request)
         parsed = parse_apply(p, b)
-        nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
+        try:  # список нод — прямо из панели, не из кэша: применяем к ноде, какая она сейчас
+            nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
         n = next((x for x in nodes if x['uuid'] == uuid), None)
-        if not n and stale:  # нода могла появиться недавно — кэш старый, смотрим в панели
-            (nodes, profiles, all_hosts), stale = await cached(p, 'nodes', 'profiles', 'hosts', stale_ok=False)
-            n = next((x for x in nodes if x['uuid'] == uuid), None)
         if not n:
             raise ApiError('Ноды нет в панели', 404)
         try:
@@ -3199,26 +3208,37 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.save_profile({**p, 'mon_quiet': cfg['mon_quiet'], 'mon_mute': cfg['mon_mute']})
         return J({'quiet': cfg['mon_quiet'], 'mute': cfg['mon_mute']})
 
+    def mon_target(src) -> tuple[str, int | None, str]:
+        """Токен кнопки и, со страницы ноды, группа и UUID ноды — по ним бот находит именно эту ноду."""
+        tok = str(src.get('tok') or '')[:32]
+        uuid = str(src.get('uuid') or '')[:64]
+        try:
+            pid = int(src.get('pid')) if src.get('pid') not in (None, '') else None
+        except (TypeError, ValueError):
+            pid = None
+        return tok, pid, uuid if pid is not None else ''
+
     @r.post('/api/monitor/action')
     async def monitor_action(request):
         b = await body(request)
         what = b.get('action')
         if what not in ('fix', 'replace', 'ignore', 'confirm'):
             raise ApiError('Неизвестное действие')
-        found = mon().find(str(b.get('tok') or ''))
+        tok, pid, uuid = mon_target(b)
+        found = mon().resolve(tok, pid, uuid)
         if found and not can(request, found[0]):
             raise ApiError('Нода не найдена', 404)
         # новая нода: домен, тариф и сквады выбирает администратор — без них покупки нет
         choice = {'zone': str(b.get('zone') or '')[:100], 'idx': b.get('idx'), 'squads': b.get('squads'), 'loc': str(b.get('loc') or '')[:40]} if what in ('replace', 'confirm') else None
         try:
-            return J({'ok': True, 'message': await mon().action(str(b.get('tok') or ''), what, choice)})
+            return J({'ok': True, 'message': await mon().action(tok, what, choice, pid, uuid)})
         except ValueError as e:
             raise ApiError(str(e)) from None
 
     @r.get('/api/monitor/replace-plan')
     async def monitor_replace_plan(request):
         """Окно «Сразу новая нода»: домен, тариф и цена — перед покупкой."""
-        found = mon().find(str(request.query.get('tok') or ''))
+        found = mon().resolve(*mon_target(request.query))
         if not found or not can(request, found[0]):
             raise ApiError('Нода уже в порядке или удалена', 404)
         return J(await mon().replace_plan(found[0], found[2]))

@@ -490,11 +490,19 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
     mask = x.get('final_mask')
     if eg and mask is None:  # вход eGames — с Final Mask (фрагментация ClientHello), если явно не выключили
         mask = engine.final_mask(None)
+    made_before = x.get('made') or {}
+    mine_before = own_entry(panel, made_before, entry_names(x))  # нода входа, которую мост создал раньше
     node = {'host': {'final_mask': mask} if mask else {},
             'ip': x['ip'], 'domain': x['domain'] if vision or eg else (x.get('address') or x['ip']), 'name': (x.get('remark') or name)[:30],
-            'country': x.get('country') or '', 'remark': x.get('remark') or name}
-    panel.attach(node, prof, [inbound], squads, int(x.get('node_port') or 2222), log, tls=vision)
-    entry = next((n for n in panel.call('GET', '/api/nodes') if n['address'] == node['domain']), None)
+            'country': x.get('country') or '', 'remark': x.get('remark') or name,
+            # своя нода входа — та, что мост создал раньше (или прошлая попытка, упавшая после создания ноды: тот же адрес
+            # и имя входа моста); чужую ноду с тем же адресом мост не занимает
+            'own_uuids': []}
+    names = entry_names(x)
+    node['own_uuids'] = ([mine_before['uuid']] if mine_before else []) + [
+        n['uuid'] for n in panel.call('GET', '/api/nodes') if n.get('address') == node['domain'] and n.get('name') in names]
+    entry_uuid = panel.attach(node, prof, [inbound], squads, int(x.get('node_port') or 2222), log, tls=vision, adopt=False)
+    created = bool(node.get('panel_created')) or entry_uuid in node['own_uuids']
     hosts_now = [h['uuid'] for h in panel.call('GET', '/api/hosts')
                  if (h.get('inbound') or {}).get('configProfileInboundUuid') == inbound['uuid']]
     sni_now = x['domain'] if vision else ''
@@ -504,24 +512,52 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
         for hu in hosts_now:  # SNI хоста — как у REALITY (панель подставила бы адрес-IP); Final Mask — и на прежнем хосте
             panel.call('PATCH', '/api/hosts', {'uuid': hu, 'sni': sni_now, 'fingerprint': 'chrome',
                                                **({'finalMask': mask} if mask else {})})
-    return {'profile': prof['uuid'], 'inbound': inbound['uuid'], 'node': entry['uuid'] if entry else '',
+    return {'profile': prof['uuid'], 'inbound': inbound['uuid'], 'node': entry_uuid or '', 'node_created': created,
+            'node_name': node['name'],
             'hosts': hosts_now, 'squads': squads, 'user': user_key(user), 'user_id': user.get('id'), 'ip': x['ip'], 'ss': ss, 'username': bridge_username(pnode['uuid']),
             'reality': {'private': priv, 'sid': sid}, 'sni': sni_now}
 
 
-def teardown_panel(panel: engine.Panel, made: dict, user_in_use: bool, log) -> None:
+def entry_names(x: dict) -> set[str]:
+    """Имена, под которыми мост создаёт ноду входа: по ним видно свою ноду у мостов, записанных до node_created."""
+    vision, eg = x.get('mode') == 'vision', x.get('mode') == 'egames'
+    name = profile_name(x.get('ip') or '', vision, eg)
+    return {(x.get('remark') or name)[:30], name[:30]} - {''}
+
+
+def own_entry(panel: engine.Panel, made: dict, names=()) -> dict | None:
+    """Нода входа, если её создал сам мост. Чужую ноду с тем же адресом (её мост раньше мог занять) не возвращаем."""
+    if not made.get('node'):
+        return None
+    n = next((v for v in panel.call('GET', '/api/nodes') if v['uuid'] == made['node']), None)
+    if not n:
+        return None
+    if made.get('node_created') is True or (made.get('node_created') is None and n.get('name') in set(names)):
+        return n
+    return None
+
+
+def teardown_panel(panel: engine.Panel, made: dict, user_in_use: bool, log, names=()) -> None:
     """Убрать из панели всё, что создал мост: хосты, ноду входа, inbound из сквадов, профиль; служебного пользователя —
-    если им не пользуются другие мосты к тому же выходу."""
+    если им не пользуются другие мосты к тому же выходу. Ноду, которую мост не создавал (была в панели раньше), не удаляем.
+    names — имена ноды входа (entry_names) для мостов, записанных до того, как бот стал помечать свои ноды."""
     have = {h['uuid'] for h in panel.call('GET', '/api/hosts')}
     for hu in made.get('hosts') or []:
         if hu in have:
             panel.call('DELETE', f'/api/hosts/{hu}')
     if made.get('node'):
-        try:
-            panel.call('DELETE', f'/api/nodes/{made["node"]}')
-            log('панель: нода входа удалена')
-        except engine.StepError as e:
-            log(f'панель: ноду входа удалить не удалось: {e}')
+        mine = own_entry(panel, made, names)
+        if mine:
+            try:
+                panel.call('DELETE', f'/api/nodes/{made["node"]}')
+                log('панель: нода входа удалена')
+            except engine.StepError as e:
+                log(f'панель: ноду входа удалить не удалось: {e}')
+        else:
+            other = next((v for v in panel.call('GET', '/api/nodes') if v['uuid'] == made['node']), None)
+            if other:
+                log(f'панель: нода «{other.get("name", "")}» оставлена — её создал не мост. '
+                    'Если она пользовалась профилем моста, назначьте ей прежний профиль в панели')
     for sq in panel.call('GET', '/api/internal-squads')['internalSquads']:
         ids = [i['uuid'] for i in sq.get('inbounds', [])]
         if made.get('inbound') in ids:

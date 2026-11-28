@@ -518,6 +518,18 @@ def xhttp_of(config) -> dict | None:
     return None
 
 
+def xhttp_mode_now(profile: dict | None, hosts: list[dict], domain: str) -> str:
+    """Как сейчас опубликован запасной XHTTP ноды: both | direct | cdn | off (inbound есть, хостов нет) | '' (нет XHTTP).
+    Хосты ищутся на XHTTP-inbound профиля по адресу ноды: профиль бывает общим у нескольких нод."""
+    x = xhttp_of((profile or {}).get('config'))
+    xin = next((i for i in (profile or {}).get('inbounds', []) if x and i.get('tag') == x['tag']), None)
+    if not x or not xin or not domain:
+        return ''
+    addrs = {h.get('address') for h in hosts if str(((h.get('inbound') or {}).get('configProfileInboundUuid')) or '') == xin['uuid']}
+    direct, cdn = domain in addrs, CDN_PREFIX + domain in addrs
+    return 'both' if direct and cdn else 'cdn' if cdn else 'direct' if direct else 'off'
+
+
 def add_xhttp(config: dict, port: int = XHTTP_PORT) -> dict:
     """Копия профиля с запасным VLESS XHTTP+TLS на port: сертификат и sniffing — как у основного inbound,
     путь — случайный (сохраняется, если XHTTP уже был: клиенты не теряют подписку)."""
@@ -1176,9 +1188,11 @@ class Panel:
         return body
 
     def attach(self, node: dict, prof: dict, inbounds: list[dict], squads: list[str], node_port: int, log,
-               tls: bool = True, also: list[dict] = ()):
+               tls: bool = True, also: list[dict] = (), adopt: bool = True) -> str:
         """Нода с профилем и inbound'ами, хосты (обычные/скрытые с тегами/балансировщик), сквады.
-        also — ещё inbound'ы ноды без обычных хостов (запасной XHTTP: его хосты ставит xhttp_publish)."""
+        also — ещё inbound'ы ноды без обычных хостов (запасной XHTTP: его хосты ставит xhttp_publish).
+        adopt=False — чужую ноду с тем же адресом не занимать (мост): своей считается только node['own_uuids'].
+        Возвращает UUID ноды в панели и кладёт его в node['panel_uuid'] (node['panel_created'] — создана ли сейчас)."""
         cp = {'activeConfigProfileUuid': prof['uuid'], 'activeInbounds': [i['uuid'] for i in [*inbounds, *also]]}
         # сквады — до ноды: пользователей нода получает из сквадов при запуске с профилем;
         # inbound, добавленный в сквад позже, до перезапуска ноды остаётся без пользователей
@@ -1191,12 +1205,20 @@ class Panel:
                 log(f'панель: inbound добавлен в сквад «{cur.get("name", sq)}»')
 
         nodes = self.call('GET', '/api/nodes')
-        existing = next((n for n in nodes if n['address'] in (node['ip'], node['domain'])), None)
+        own = set(node.get('own_uuids') or ())
+        # своя нода (уже записана ботом) → по домену → по IP: нода с IP-адресом может быть чужой нодой на том же сервере
+        existing = (next((n for n in nodes if n['uuid'] in own), None)
+                    or next((n for n in nodes if node.get('domain') and n['address'] == node['domain']), None)
+                    or next((n for n in nodes if node.get('ip') and n['address'] == node['ip']), None))
+        if existing and not adopt and existing['uuid'] not in own:
+            raise StepError(f'в панели уже есть нода «{existing["name"]}» с адресом {existing["address"]} — '
+                            'бот не займёт её под мост. Уберите её из панели или выберите другой сервер')
         if existing:
             self.call('PATCH', '/api/nodes', {'uuid': existing['uuid'], 'configProfile': cp})
             log(f'панель: нода «{existing["name"]}» уже была, профиль назначен')
             if not existing.get('activePluginUuid'):
                 plugins.adopt(self, existing['uuid'], nodes, log)
+            node['panel_uuid'], node['panel_created'] = existing['uuid'], False
         else:
             cc = (node.get('country') or '').upper()
             # адрес ноды — домен: при смене IP (бан адреса) достаточно поменять A-запись
@@ -1206,6 +1228,11 @@ class Panel:
             log(f'панель: нода «{node["name"]}» создана')
             if isinstance(created, dict) and created.get('uuid'):  # блокировка торрентов и фильтры — как у остальных нод
                 plugins.adopt(self, created['uuid'], nodes, log)
+                node['panel_uuid'], node['panel_created'] = created['uuid'], True
+            else:  # панель не вернула UUID — найдём новую ноду по адресу, под которым её только что создали
+                fresh = next((n for n in self.call('GET', '/api/nodes') if n['address'] == body['address']
+                              and n['uuid'] not in {x['uuid'] for x in nodes}), None)
+                node['panel_uuid'], node['panel_created'] = (fresh or {}).get('uuid', ''), True
 
         opts = node.get('host') or {}
         balancer = opts.get('mode') == 'balancer'
@@ -1242,6 +1269,7 @@ class Panel:
                 self.place_hosts(mine, node['place'], log)
             except StepError as e:  # порядок — не повод ронять готовую ноду
                 log(f'панель: не удалось переставить хосты: {e}')
+        return node.get('panel_uuid', '')
 
 
 
@@ -1615,7 +1643,7 @@ def open_udp_port(r: 'Remote', port: int, log) -> int:
 def open_xhttp_port(r: 'Remote', port: int, log) -> int:
     """Порт запасного XHTTP на ноде: свободен (или его уже слушает Xray) и открыт в ufw, если тот включён."""
     rc, out = r.run(f'L=$(ss -ltnpH "sport = :{port}" 2>/dev/null); '
-                    f'if [ -n "$L" ] && ! echo "$L" | grep -q xray; then echo XH_BUSY; exit 0; fi; '
+                    f'if [ -n "$L" ] && ! echo "$L" | grep -qE "xray|rw-core"; then echo XH_BUSY; exit 0; fi; '
                     f'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow {port}/tcp >/dev/null && echo XH_UFW; fi; '
                     'echo XH_OK')
     if 'XH_BUSY' in out:
@@ -2125,21 +2153,53 @@ def reip(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: Cal
 
 # ─────────────────────────────── Сервер удалён в bcloud ──
 
-def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None]) -> dict:
+def nodes_to_remove(all_nodes: list[dict], ip: str, domain: str, uuid: str = '', keep=()) -> list[dict]:
+    """Какие ноды панели убирать. uuid известен — только эта нода. Иначе — по домену, а если по домену
+    ничего нет — по IP, но не обе сразу: на том же IP бывает чужая нода, добавленная руками.
+    keep — ноды, которые по адресу не трогаем никогда (входы мостов и т. п.)."""
+    if uuid:
+        return [n for n in all_nodes if n['uuid'] == uuid]
+    keep = set(keep or ())
+    cand = [n for n in all_nodes if n['uuid'] not in keep]
+    by_dom = [n for n in cand if domain and n['address'] == domain]
+    if by_dom:
+        return by_dom
+    by_ip = [n for n in cand if ip and n['address'] == ip]
+    return by_ip if len(by_ip) == 1 else []  # несколько нод на одном IP — какая из них наша, по адресу не понять
+
+
+def hosts_to_remove(all_hosts: list[dict], gone: list[dict], all_nodes: list[dict], ip: str, domain: str) -> list[dict]:
+    """Хосты удаляемых нод: привязанные к ним в панели или с их адресом (домен, cdn-домен, IP). Без поиска по DNS
+    и без хостов, которые относятся к оставшимся нодам (привязаны к ним или стоят на их адресе)."""
+    gone_ids = {n['uuid'] for n in gone}
+    stay = [n for n in all_nodes if n['uuid'] not in gone_ids]
+    stay_ids, stay_addr = {n['uuid'] for n in stay}, {n['address'] for n in stay}
+    # IP — только если нода сама записана по IP (или ноды уже нет и домена нет): хост на голом IP может быть
+    # хостом чужой ноды, которая зарегистрирована в панели по своему домену на тот же сервер
+    own = {n['address'] for n in gone} | ({domain} if domain else set()) | ({ip} if ip and not gone and not domain else set())
+    own -= {''}
+    own |= {CDN_PREFIX + a for a in own if not is_ip(a)}
+    own -= stay_addr
+    out = []
+    for h in all_hosts:
+        bound = set(h.get('nodes') or [])
+        if bound & gone_ids or (h.get('address') in own and not bound & stay_ids):
+            out.append(h)
+    return out
+
+
+def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uuid: str = '', keep=()) -> dict:
     """Сервер удалён (в Bobr Cloud или истёк): нода и её хосты — из панели, A-запись домена — из Cloudflare.
-    Профиль, шаблоны и общие хосты-балансировщики остаются: ими пользуются другие ноды."""
+    Профиль, шаблоны и общие хосты-балансировщики остаются: ими пользуются другие ноды.
+    uuid — нода в панели, если бот её знает (так убирается ровно она); keep — UUID нод, которые не трогать."""
     panel = Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
-    names = {ip, domain} - {''}
     removed = {'nodes': 0, 'hosts': 0, 'dns': 0}
     with PANEL_LOCK:
-        nodes = [n for n in panel.call('GET', '/api/nodes') if n['address'] in names]
-        hosts = {}
-        for n in nodes:
-            for h in panel.node_hosts(n, {domain} - {''}, {ip} - {''}):
-                hosts[h['uuid']] = h
-        for h in panel.call('GET', '/api/hosts'):
-            if h.get('address') in names:
-                hosts[h['uuid']] = h
+        all_nodes = panel.call('GET', '/api/nodes')
+        nodes = nodes_to_remove(all_nodes, ip, domain, uuid, keep)
+        if not uuid and not nodes and ip and sum(1 for n in all_nodes if n['address'] == ip) > 1:
+            log(f'панель: на {ip} несколько нод — какую убрать, по адресу не понять; ничего не трогаю')
+        hosts = {h['uuid']: h for h in hosts_to_remove(panel.call('GET', '/api/hosts'), nodes, all_nodes, ip, domain)}
         btpl = panel.balancer_templates()
         for h in hosts.values():
             if h.get('xrayJsonTemplateUuid') in btpl:  # хост-балансировщик страны общий — оставляем

@@ -85,7 +85,7 @@ class ExitPanel:
             return {}
         raise AssertionError((method, path))
 
-    def attach(self, node, prof, inbounds, squads, node_port, log, tls=True, also=()):
+    def attach(self, node, prof, inbounds, squads, node_port, log, tls=True, also=(), adopt=True):
         self.attached = (node, prof['uuid'], [i['uuid'] for i in inbounds], squads, tls)
         self.hosts.append({'uuid': 'h-eg', 'address': node['domain'],
                            'inbound': {'configProfileUuid': prof['uuid'], 'configProfileInboundUuid': inbounds[0]['uuid']}})

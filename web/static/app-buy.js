@@ -54,11 +54,12 @@ function buyConfirm({ title, intro, plan, onBuy, note }) {
 
 /* замена ноды при починке: «Сразу новая нода» или подтверждение шага, на котором бот остановился */
 async function replaceNode(n, confirmStep) {
-  let P; try { P = await api('monitor/replace-plan?tok=' + encodeURIComponent(n.mon.tok)); } catch (x) { return toast('Не получилось', x.message, 'bad'); }
+  const ref = monRef(n);
+  let P; try { P = await api(`monitor/replace-plan?tok=${encodeURIComponent(ref.tok)}&pid=${ref.pid}&uuid=${encodeURIComponent(ref.uuid)}`); } catch (x) { return toast('Не получилось', x.message, 'bad'); }
   const OLD = { panel: 'Когда новая нода заработает, старую бот уберёт из панели.', delete: 'Когда новая нода заработает, старую бот уберёт из панели и удалит её сервер.', keep: 'Старая нода останется как есть.' };
   buyConfirm({ title: `Новая нода вместо ${n.name}`, plan: P, note: OLD[P.old] || '',
     intro: confirmStep ? 'Бесплатные шаги починки не помогли. Бот готов купить новую ноду — проверьте выбор.' : 'Бот купит новую ноду и поставит её.',
-    onBuy: async ch => { const r = await api('monitor/action', 'POST', { tok: n.mon.tok, action: confirmStep ? 'confirm' : 'replace', ...ch }); toast('Покупаю новую ноду', r.message); refreshSoon(); } });
+    onBuy: async ch => { const r = await api('monitor/action', 'POST', { ...ref, action: confirmStep ? 'confirm' : 'replace', ...ch }); toast('Покупаю новую ноду', r.message); refreshSoon(); } });
 }
 /* платная смена IP, на которой починка остановилась */
 async function confirmReip(n) {
@@ -66,7 +67,7 @@ async function confirmReip(n) {
   try { const d = await api(`profiles/${n.pid}/nodes/${n.uuid}`); price = d.bcloud && d.bcloud.price_kop; } catch (x) { /* цена — не главное */ }
   confirmAct({ title: `Сменить IP у ${n.name}?`, icon: ['globe', 'warn'], ok: price != null ? `Сменить за ${rubK(price)}` : 'Сменить IP',
     text: 'Бесплатные шаги починки не помогли. Bobr Cloud выдаст серверу новый адрес, бот обновит DNS и панель и проверит ноду из России.' + (price != null ? ` Спишется ${rubK(price)}.` : ''),
-    fn: async () => { const r = await api('monitor/action', 'POST', { tok: n.mon.tok, action: 'confirm' }); toast('Меняю IP', r.message); refreshSoon(); } });
+    fn: async () => { const r = await api('monitor/action', 'POST', { ...monRef(n), action: 'confirm' }); toast(`${n.name} · ${n.group}`, r.message); refreshSoon(); } });
 }
 /* докупка при нагрузке */
 async function scaleNode(a) {

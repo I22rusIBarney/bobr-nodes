@@ -601,7 +601,16 @@ class Monitor:
         await self.notify.emit(type_, text, prof, markup, to=self.recipients(prof), tg=not muted)
 
     def head(self, prof: dict, st: dict) -> str:
-        return f'<b>{html.escape(st.get("name") or st["addr"])}</b> · {html.escape(prof["name"])}'
+        """Подпись ноды в сообщениях: имя, адрес и группа — у нод разных групп имена часто совпадают (de1, de1…)."""
+        name, addr = st.get('name') or st['addr'], st.get('addr') or ''
+        where = f' <code>{html.escape(addr)}</code>' if addr and addr != name else ''
+        return f'<b>{html.escape(name)}</b>{where} · {html.escape(prof["name"])}'
+
+    @staticmethod
+    def who(prof: dict, st: dict) -> str:
+        """То же простым текстом — для ответов на кнопки."""
+        name, addr = st.get('name') or st.get('addr') or '', st.get('addr') or ''
+        return f'{name}' + (f' ({addr})' if addr and addr != name else '') + f' в группе «{prof["name"]}»'
 
     async def alert(self, prof: dict, st: dict, cfg: dict) -> None:
         if cfg['mon_mode'] == 'watch':
@@ -852,6 +861,8 @@ class Monitor:
 
     # ───────── починка ─────────
     def find(self, tok: str) -> tuple[dict, str, dict] | None:
+        if not tok:
+            return None
         for key, st in self.store.mon_all().items():
             if st.get('tok') == tok:
                 prof = self.store.profile(int(key.split(':', 1)[0]))
@@ -859,15 +870,41 @@ class Monitor:
                     return prof, key, st
         return None
 
-    async def action(self, tok: str, what: str, choice: dict | None = None) -> str:
-        """Кнопка из сообщения или админки: fix — чинить по шагам, replace — сразу новая нода, ignore — не трогать.
-        choice — для replace из панели: домен для имени (zone) и тариф (idx; None — как у старой ноды)."""
+    def find_node(self, pid, uuid: str) -> tuple[dict, str, dict] | None:
+        """Состояние ноды по группе и UUID в панели — однозначно, в отличие от имени или адреса."""
+        try:
+            prof = self.store.profile(int(pid))
+        except (TypeError, ValueError):
+            return None
+        if not prof or not uuid:
+            return None
+        for key, st in self.store.mon_all(f'{prof["id"]}:').items():
+            if st.get('uuid') == uuid and st.get('kind', 'node') == 'node':
+                return prof, key, st
+        return None
+
+    def resolve(self, tok: str, pid=None, uuid: str = '') -> tuple[dict, str, dict] | None:
+        """Какую ноду имеют в виду. Со страницы ноды приходят группа и UUID: им верим больше, чем токену — токен мог
+        устареть (страница из кэша) или относиться к ноде с тем же именем в другой группе."""
         found = self.find(tok)
+        if pid is not None and uuid:
+            if found and (found[0]['id'] != int(pid) or found[2].get('uuid') != uuid):
+                found = None
+            found = found or self.find_node(pid, uuid)
+        return found
+
+    async def action(self, tok: str, what: str, choice: dict | None = None, pid=None, uuid: str = '') -> str:
+        """Кнопка из сообщения или админки: fix — чинить по шагам, replace — сразу новая нода, ignore — не трогать.
+        choice — для replace из панели: домен для имени (zone) и тариф (idx; None — как у старой ноды).
+        pid и uuid — со страницы ноды: какая именно нода (см. resolve)."""
+        found = self.resolve(tok, pid, uuid)
         if not found:
-            return 'Нода уже в порядке или удалена'
+            return 'Мониторинг этой ноды пока не видит (она удалена или ещё не проверялась)' if uuid \
+                else 'Нода уже в порядке или удалена'
         prof, key, st = found
         if st.get('status') not in ('down', 'gave_up', 'ignored', 'repairing', 'confirm'):
-            return 'Нода уже в порядке'
+            seen = f' (проходит у {st.get("data", 0) - st.get("fail", 0)} из {st["data"]} чекеров)' if st.get('data') else ''
+            return f'{self.who(prof, st)}: по проверке из России сейчас доступна{seen} — чинить нечего'
         if what == 'ignore':
             st['status'] = 'ignored'
             self.store.set_mon(key, st)
@@ -1043,7 +1080,7 @@ class Monitor:
         if not srv or srv.get('status') != 'active':
             raise ValueError('сервера ноды нет в Bobr Cloud у покупателя группы — переустановить не на что')
         pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
-        await asyncio.to_thread(engine.remove_node, pconf, srv['ip'], dom, lambda t: None)
+        await asyncio.to_thread(engine.remove_node, pconf, srv['ip'], dom, lambda t: None, st.get('uuid') or '')
         if bd.get('_job'):
             self.store.patch_job_data(int(bd['_job']), removed=True, removed_at=int(time.time()))
         engine.forget_host(self.runner.known_hosts(), srv['ip'])
@@ -1220,7 +1257,7 @@ class Monitor:
         if cfg['mon_old'] in ('panel', 'delete'):
             pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
             try:
-                await asyncio.to_thread(engine.remove_node, pconf, ip, dom, lambda t: None)
+                await asyncio.to_thread(engine.remove_node, pconf, ip, dom, lambda t: None, st.get('uuid') or '')
                 what = 'старая нода убрана из панели'
             except engine.StepError as e:
                 what = f'старую ноду убрать из панели не удалось: {e}'

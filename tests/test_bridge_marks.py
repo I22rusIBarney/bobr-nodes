@@ -71,7 +71,7 @@ def test_reinstalled_server_is_free_and_old_node_dropped(tmp_path, monkeypatch):
     assert out[20]['ready'] and not out[20]['used'] and out[20]['stale']['job'] == jid
     assert out[21]['used'] and not out[21]['ready'] and out[21]['stale'] is None
     removed = []
-    monkeypatch.setattr(svc.engine, 'remove_node', lambda prof, ip, dom, log: removed.append((ip, dom)))
+    monkeypatch.setattr(svc.engine, 'remove_node', lambda prof, ip, dom, log, uuid='', keep=(): removed.append((ip, dom)))
     asyncio.run(svc.drop_stale(store, out[20]['stale'], lambda t: None))
     assert removed == [('192.0.2.7', 'old.example')]
     assert store.job(jid)['data']['removed'] and store.job(jid)['data']['os_reinstalled']
