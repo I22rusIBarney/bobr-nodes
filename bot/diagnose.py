@@ -87,7 +87,8 @@ async def collect(n: dict, bd: dict, mon: dict | None, checkers: list[dict], por
     addr = n.get('address') or ''
     dom = bd.get('domain') or ('' if engine.is_ip(addr) else addr)
     ip = bd.get('ip') or (addr if engine.is_ip(addr) else '')
-    facts: dict = {'panel': bool(n.get('isConnected', n.get('connected'))), 'domain': dom, 'ip': ip, 'port': port or 443}
+    facts: dict = {'panel': bool(n.get('isConnected', n.get('connected'))), 'domain': dom, 'ip': ip, 'port': port or 443,
+                   'own': not bd.get('server_id')}  # сервер не из Bobr Cloud: новый IP бот узнаёт только от вас
     dns = await asyncio.to_thread(resolve_all, dom) if dom else []
     facts['dns'] = dns
     target = ip or (dns[0] if dns else addr)
@@ -119,7 +120,8 @@ async def collect(n: dict, bd: dict, mon: dict | None, checkers: list[dict], por
 
 def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
     """Диагноз по фактам: code, title, text, severity (ok|warn|bad) и исправления по порядку.
-    fixes: [{id, label, paid, why}] — id понимает интерфейс: fix (бесплатные шаги починки), cdn (запасной XHTTP через
+    fixes: [{id, label, paid, why}] — id понимает интерфейс: new_ip (сервер переехал на ip из исправления — указать
+    новый IP), fix (бесплатные шаги починки), cdn (запасной XHTTP через
     Cloudflare CDN — сразу, без остальных шагов), sync_ip (взять IP из Bobr Cloud
     и поправить DNS), upgrade (переустановить контейнер ноды), reip (сменить IP — платно), replace (новая нода — платно), hoster."""
     now = now or time.time()
@@ -140,6 +142,15 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
     proxied = bool(f.get('dns')) and all(cloudflare(x) for x in f['dns'])
     if f.get('dns') is not None and f.get('domain') and f.get('ip') and f['ip'] not in f['dns'] and not proxied:
         where = ', '.join(f['dns']) or 'никуда (записи нет)'
+        if f.get('own') and len(f['dns']) == 1:
+            # свой сервер у другого хостера: чаще всего IP сменили там и поправили домен — бот ходит по SSH на старый адрес
+            return {'code': 'ip_moved', 'severity': 'bad', 'title': 'IP сервера сменился?',
+                    'text': f'{f["domain"]} ведёт на {f["dns"][0]}, а бот знает сервер ноды как {f["ip"]} и заходит по SSH туда. '
+                            f'Если IP сменили у хостера — укажите новый: бот перенесёт на него SSH, адрес ноды и хосты в панели.',
+                    'fixes': [{'id': 'new_ip', 'label': f'Новый IP {f["dns"][0]}', 'ip': f['dns'][0], 'paid': False,
+                               'why': 'бот проверит вход по SSH на новом адресе и обновит панель'},
+                              {'id': 'sync_ip', 'label': f'Вернуть домен на {f["ip"]}', 'paid': False,
+                               'why': 'если IP не меняли, а запись домена поправили по ошибке'}]}
         return {'code': 'dns', 'severity': 'bad', 'title': 'Домен указывает не на сервер ноды',
                 'text': f'{f["domain"]} ведёт на {where}, а сервер ноды — {f["ip"]}. Клиенты подключаются не туда.',
                 'fixes': [{'id': 'sync_ip', 'label': 'Поправить DNS', 'paid': False, 'why': 'бот возьмёт адрес сервера из Bobr Cloud и обновит A-запись и панель'}]}
