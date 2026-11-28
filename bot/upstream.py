@@ -1,0 +1,632 @@
+"""Подписка продавца → хосты панели группы.
+
+Бот сам забирает подписку продавца, как приложение Happ на вашем устройстве: тот же User-Agent и ваш HWID —
+продавец видит вас как своего клиента (устройство и трафик). Серверы из подписки — Xray JSON-конфиги: каждый выбранный
+становится Xray JSON-шаблоном хоста в вашей панели (новый хост или уже существующий). По расписанию бот перечитывает
+подписку и обновляет шаблоны и адреса привязанных хостов — продавец сменил сервер после бана, у ваших клиентов
+новый адрес приходит при следующем обновлении их подписки.
+
+Если продавец отдаёт ссылки (vless://, trojan://…), а не Xray JSON, бот сначала пробует JSON-вариант той же подписки,
+затем собирает конфиг из ссылки сам. Зашифрованные для Happ ссылки (happ://crypt…) прочитать нельзя."""
+from __future__ import annotations
+
+import base64
+import ipaddress
+import json
+import re
+import socket
+import time
+import urllib.parse
+
+from .engine import StepError
+
+UA_DEFAULT = 'Happ/6.4.0'
+EVERY_DEFAULT, EVERY_MIN, EVERY_MAX = 60, 10, 1440  # минут между обновлениями
+MAX_BODY = 4 * 1024 * 1024
+MAX_ITEMS = 200
+KEEP = ('remnawave',)  # служебные настройки панели в шаблоне — переносим из старого
+PROXY = ('vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'wireguard', 'socks', 'http')
+HWID_RE = re.compile(r'[A-Za-z0-9._:-]{4,128}')
+
+
+# ─────────────────────────────── запрос подписки ──
+
+def clean_hwid(v) -> str:
+    v = str(v or '').strip()
+    if not HWID_RE.fullmatch(v):
+        raise ValueError('HWID: 4–128 символов — латиница, цифры, точка, двоеточие, дефис или подчёркивание')
+    return v
+
+
+def clean_url(v) -> str:
+    v = str(v or '').strip()
+    u = urllib.parse.urlsplit(v)
+    if u.scheme not in ('http', 'https') or not u.hostname or any(c in v for c in ' \n\t"\'\\'):
+        raise ValueError('Нужна ссылка подписки вида https://sub.example.com/AbC123')
+    return v
+
+
+def mask_url(v: str) -> str:
+    """Ссылка подписки — это доступ к ней: в интерфейсе показываем хост и конец пути."""
+    u = urllib.parse.urlsplit(v or '')
+    tail = (u.path or '').rstrip('/').rsplit('/', 1)[-1]
+    return f'{u.scheme}://{u.hostname}/…{tail[-4:]}' if u.hostname else ''
+
+
+def headers(src: dict) -> dict:
+    """Заголовки, как у Happ: User-Agent и HWID устройства (+ ОС и модель, если заданы). По ним панель продавца
+    узнаёт вас как своё устройство и считает трафик и лимит устройств."""
+    h = {'User-Agent': src.get('ua') or UA_DEFAULT, 'Accept': '*/*', 'x-hwid': src['hwid']}
+    for k, hk in (('os', 'x-device-os'), ('os_ver', 'x-ver-os'), ('model', 'x-device-model')):
+        if src.get(k):
+            h[hk] = str(src[k])[:64]
+    return h
+
+
+def _public_host(host: str) -> bool:
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(host, None)}
+    except (OSError, UnicodeError):
+        return False
+    return bool(addrs) and all(ipaddress.ip_address(a.split('%')[0]).is_global for a in addrs)
+
+
+def _get(url: str, hdrs: dict, public_only: bool) -> tuple[int, bytes, dict]:
+    import httpx
+    if public_only and not _public_host(urllib.parse.urlsplit(url).hostname or ''):
+        raise StepError('адрес подписки — не публичный сервер')
+    try:
+        with httpx.Client(follow_redirects=True, max_redirects=3, timeout=25) as c:
+            with c.stream('GET', url, headers=hdrs) as r:
+                if public_only and r.url.host and not _public_host(r.url.host):
+                    raise StepError('подписка перенаправила на не публичный адрес')
+                body = b''
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BODY:
+                        raise StepError('подписка больше 4 МБ — это не похоже на подписку')
+                return r.status_code, body, {k.lower(): v for k, v in r.headers.items()}
+    except httpx.HTTPError as e:
+        raise StepError(f'подписка недоступна: {e}') from None
+
+
+def userinfo(h: dict) -> dict:
+    """subscription-userinfo: upload, download, total (байты), expire (unix) + название и интервал продавца."""
+    out = {}
+    for part in (h.get('subscription-userinfo') or '').split(';'):
+        k, _, v = part.strip().partition('=')
+        if k in ('upload', 'download', 'total', 'expire') and v.strip().isdigit():
+            out[k] = int(v.strip())
+    title = h.get('profile-title') or ''
+    if title.startswith('base64:'):
+        try:
+            title = base64.b64decode(title[7:] + '==').decode('utf-8', 'replace')
+        except ValueError:
+            title = ''
+    if title:
+        out['title'] = title[:80]
+    iv = (h.get('profile-update-interval') or '').strip()
+    if iv.isdigit():
+        out['interval_h'] = int(iv)
+    return out
+
+
+def _b64(s: str) -> str:
+    s = s.strip().replace('-', '+').replace('_', '/')
+    return base64.b64decode(s + '=' * (-len(s) % 4)).decode('utf-8', 'replace')
+
+
+def parse_body(raw: bytes) -> tuple[str, list]:
+    """('json', [конфиг…]) или ('links', [ссылка…]). StepError — пусто, зашифровано или не подписка."""
+    text = raw.decode('utf-8-sig', 'replace').strip()
+    if not text:
+        raise StepError('подписка пустая')
+    if text[0] in '[{':
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise StepError('подписка похожа на JSON, но не читается') from None
+        cfgs = data if isinstance(data, list) else [data]
+        cfgs = [c for c in cfgs if isinstance(c, dict) and isinstance(c.get('outbounds'), list)]
+        if not cfgs:
+            raise StepError('в JSON подписки нет Xray-конфигов (outbounds)')
+        return 'json', cfgs
+    lines = text.splitlines()
+    if not any('://' in x for x in lines):
+        try:
+            lines = _b64(text).splitlines()
+        except ValueError:
+            raise StepError('подписка не в Xray JSON и не в виде ссылок') from None
+    links = [x.strip() for x in lines if '://' in x]
+    if any(x.startswith('happ://') for x in links):
+        raise StepError('продавец шифрует подписку для Happ (happ://crypt…) — её может прочитать только само приложение. '
+                        'Попросите у продавца ссылку без шифрования')
+    if not links:
+        raise StepError('в подписке нет серверов')
+    return 'links', links
+
+
+def fetch(src: dict, public_only: bool = False) -> dict:
+    """Подписка как у Happ: {'configs', 'info', 'kind'}. Ссылки вместо JSON — пробуем JSON-вариант подписки
+    (Remnawave отдаёт его по …/v2ray-json и …/json), иначе собираем конфиги из ссылок."""
+    hdrs = headers(src)
+    code, body, h = _get(src['url'], hdrs, public_only)
+    if code in (401, 403, 404):
+        raise StepError(f'продавец не отдал подписку (код {code}) — ссылка неверна, подписка отключена или превышен лимит устройств')
+    if code >= 400:
+        raise StepError(f'сервер подписки ответил кодом {code}')
+    kind, items = parse_body(body)
+    info = userinfo(h)
+    if kind == 'links' and '?' not in src['url']:
+        for suffix in ('/v2ray-json', '/json'):
+            try:
+                c2, b2, h2 = _get(src['url'].rstrip('/') + suffix, hdrs, public_only)
+                if c2 == 200:
+                    k2, it2 = parse_body(b2)
+                    if k2 == 'json':
+                        return {'kind': 'json', 'configs': it2, 'info': info or userinfo(h2)}
+            except StepError:
+                continue
+    if kind == 'json':
+        return {'kind': 'json', 'configs': items, 'info': info}
+    cfgs, skipped = [], []
+    for link in items[:MAX_ITEMS]:
+        try:
+            cfgs.append(link_config(link))
+        except (ValueError, KeyError, IndexError) as e:
+            skipped.append(f'{link.split("://", 1)[0]}: {e}')
+    if not cfgs:
+        raise StepError('ни одну ссылку из подписки не удалось превратить в Xray-конфиг' + (f' ({skipped[0]})' if skipped else ''))
+    return {'kind': 'links', 'configs': cfgs, 'info': info, 'skipped': skipped}
+
+
+# ─────────────────────────────── ссылка → Xray JSON ──
+
+def _stream(q: dict, default_security: str = 'none') -> dict:
+    g = lambda k, d='': (q.get(k) or [d])[0]  # noqa: E731
+    net = {'tcp': 'raw', 'raw': 'raw', 'splithttp': 'xhttp'}.get(g('type', 'tcp'), g('type', 'tcp'))
+    sec = g('security', default_security) or 'none'
+    st: dict = {'network': net, 'security': sec}
+    if sec == 'tls':
+        tls = {'serverName': g('sni') or g('peer'), 'fingerprint': g('fp') or 'chrome'}
+        if g('alpn'):
+            tls['alpn'] = urllib.parse.unquote(g('alpn')).split(',')
+        if g('allowInsecure') in ('1', 'true'):
+            tls['allowInsecure'] = True
+        st['tlsSettings'] = {k: v for k, v in tls.items() if v}
+    elif sec == 'reality':
+        st['realitySettings'] = {k: v for k, v in {'serverName': g('sni'), 'fingerprint': g('fp') or 'chrome', 'publicKey': g('pbk'),
+                                                   'shortId': g('sid'), 'spiderX': g('spx')}.items() if v}
+        if not st['realitySettings'].get('publicKey'):
+            raise ValueError('REALITY без publicKey')
+    path, host = urllib.parse.unquote(g('path')), g('host')
+    if net == 'ws':
+        st['wsSettings'] = {k: v for k, v in {'path': path or '/', 'host': host}.items() if v}
+    elif net == 'grpc':
+        st['grpcSettings'] = {'serviceName': urllib.parse.unquote(g('serviceName')), 'multiMode': g('mode') == 'multi'}
+    elif net == 'xhttp':
+        xs = {k: v for k, v in {'path': path or '/', 'host': host, 'mode': g('mode') or 'auto'}.items() if v}
+        if g('extra'):
+            try:
+                xs['extra'] = json.loads(urllib.parse.unquote(g('extra')))
+            except ValueError:
+                pass
+        st['xhttpSettings'] = xs
+    elif net == 'httpupgrade':
+        st['httpupgradeSettings'] = {k: v for k, v in {'path': path or '/', 'host': host}.items() if v}
+    elif net not in ('raw',):
+        raise ValueError(f'транспорт {net} не поддерживается')
+    return st
+
+
+def _wrap(outbound: dict, remark: str) -> dict:
+    """Конфиг клиента вокруг одного outbound — как простой Xray JSON у Happ."""
+    return {
+        'remarks': remark,
+        'log': {'loglevel': 'warning'},
+        'inbounds': [{'tag': 'socks', 'port': 10808, 'listen': '127.0.0.1', 'protocol': 'socks', 'settings': {'udp': True},
+                      'sniffing': {'enabled': True, 'destOverride': ['http', 'tls', 'quic'], 'routeOnly': True}},
+                     {'tag': 'http', 'port': 10809, 'listen': '127.0.0.1', 'protocol': 'http'}],
+        'outbounds': [{**outbound, 'tag': 'proxy'}, {'tag': 'direct', 'protocol': 'freedom'}, {'tag': 'block', 'protocol': 'blackhole'}],
+        'routing': {'domainStrategy': 'IPIfNonMatch', 'rules': [{'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'direct'}]},
+    }
+
+
+def link_config(link: str) -> dict:
+    """vless:// trojan:// ss:// vmess:// → Xray JSON-конфиг. ValueError — формат не поддерживается."""
+    scheme = link.split('://', 1)[0].lower()
+    if scheme == 'vmess':
+        v = json.loads(_b64(link[8:].split('#', 1)[0]))
+        q = {'type': [v.get('net') or 'tcp'], 'security': [v.get('tls') or 'none'], 'sni': [v.get('sni') or ''],
+             'fp': [v.get('fp') or ''], 'alpn': [v.get('alpn') or ''], 'path': [v.get('path') or ''], 'host': [v.get('host') or ''],
+             'serviceName': [v.get('path') or '']}
+        ob = {'protocol': 'vmess', 'settings': {'vnext': [{'address': v['add'], 'port': int(v['port']),
+                                                           'users': [{'id': v['id'], 'alterId': int(v.get('aid') or 0),
+                                                                      'security': v.get('scy') or 'auto'}]}]},
+              'streamSettings': _stream(q)}
+        return _wrap(ob, v.get('ps') or v['add'])
+    u = urllib.parse.urlsplit(link)
+    remark = urllib.parse.unquote(u.fragment) or u.hostname or ''
+    q = urllib.parse.parse_qs(u.query)
+    if scheme == 'vless':
+        user = {'id': urllib.parse.unquote(u.username or ''), 'encryption': (q.get('encryption') or ['none'])[0]}
+        if (q.get('flow') or [''])[0]:
+            user['flow'] = q['flow'][0]
+        ob = {'protocol': 'vless', 'settings': {'vnext': [{'address': u.hostname, 'port': u.port, 'users': [user]}]},
+              'streamSettings': _stream(q)}
+    elif scheme == 'trojan':
+        ob = {'protocol': 'trojan', 'settings': {'servers': [{'address': u.hostname, 'port': u.port,
+                                                              'password': urllib.parse.unquote(u.username or '')}]},
+              'streamSettings': _stream(q, 'tls')}
+    elif scheme == 'ss':
+        if '@' not in u.netloc:  # ss://base64(method:pass@host:port)#имя
+            full = _b64(urllib.parse.unquote(link[5:].split('#', 1)[0].split('?', 1)[0]))
+            cred, _, hp = full.rpartition('@')
+            u = urllib.parse.urlsplit('ss://x@' + hp)
+        elif u.password is not None or ':' in urllib.parse.unquote(u.username or ''):  # ss://method:pass@host:port
+            cred = urllib.parse.unquote(u.username or '') + (':' + urllib.parse.unquote(u.password) if u.password else '')
+        else:  # ss://base64(method:pass)@host:port
+            cred = _b64(urllib.parse.unquote(u.username or ''))
+        method, _, password = cred.partition(':')
+        ob = {'protocol': 'shadowsocks', 'settings': {'servers': [{'address': u.hostname, 'port': u.port, 'method': method,
+                                                                   'password': password}]},
+              'streamSettings': {'network': 'raw', 'security': 'none'}}
+    else:
+        raise ValueError(f'{scheme}:// не поддерживается (Xray JSON, vless, vmess, trojan, ss)')
+    if not u.hostname or not u.port:
+        raise ValueError('нет адреса или порта')
+    return _wrap(ob, remark)
+
+
+# ─────────────────────────────── серверы подписки ──
+
+def main_of(cfg) -> dict | None:
+    """Главный сервер конфига: первый прокси-outbound — {tag, protocol, address, port, sni}."""
+    for o in (cfg or {}).get('outbounds') or []:
+        if not isinstance(o, dict) or o.get('protocol') not in PROXY:
+            continue
+        stt = o.get('settings') or {}
+        srv = ((stt.get('vnext') or stt.get('servers') or [{}]) or [{}])[0] or {}
+        rs = o.get('streamSettings') or {}
+        sni = (rs.get('realitySettings') or {}).get('serverName') or (rs.get('tlsSettings') or {}).get('serverName') or ''
+        return {'tag': o.get('tag') or '', 'protocol': o.get('protocol'), 'address': srv.get('address') or '',
+                'port': srv.get('port'), 'sni': sni}
+    return None
+
+
+def norm(s) -> str:
+    return ' '.join(str(s or '').split()).casefold()
+
+
+def placeholder(m: dict | None) -> bool:
+    """Заглушка вместо сервера (подписка истекла, лимит устройств): адреса нет или он локальный."""
+    a = (m or {}).get('address') or ''
+    if not a or a in ('localhost',) or not (m or {}).get('port'):
+        return True
+    try:
+        ip = ipaddress.ip_address(a)
+        return ip.is_loopback or ip.is_unspecified or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def items_of(configs: list[dict]) -> list[dict]:
+    """Серверы подписки: {key, remark, main, config, stub}. Ключ — название сервера у продавца (оно обычно не меняется,
+    когда меняется адрес); одинаковые названия различаем номером."""
+    out, seen = [], {}
+    for i, c in enumerate(configs[:MAX_ITEMS]):
+        m = main_of(c)
+        remark = str(c.get('remarks') or c.get('remark') or (m or {}).get('address') or f'сервер {i + 1}')[:100]
+        k = norm(remark)
+        seen[k] = seen.get(k, 0) + 1
+        key = k if seen[k] == 1 else f'{k} #{seen[k]}'
+        out.append({'key': key, 'remark': remark, 'main': m, 'config': c, 'stub': placeholder(m)})
+    return out
+
+
+def view(it: dict) -> dict:
+    m = it.get('main') or {}
+    r = (it['config'].get('routing') or {})
+    return {'key': it['key'], 'remark': it['remark'], 'stub': it['stub'],
+            'main': {k: m.get(k) for k in ('protocol', 'address', 'port', 'sni')} if m else None,
+            'outbounds': len(it['config'].get('outbounds') or []), 'rules': len(r.get('rules') or [])}
+
+
+# ─────────────────────────────── панель ──
+
+def tpl_name(sid: int, remark: str, taken: set[str]) -> str:
+    """Имя шаблона в панели: латиница и цифры (панель строга к именам), уникальное."""
+    slug = re.sub(r'[^A-Za-z0-9]+', '-', remark).strip('-')[:28]
+    base = f'Up{sid}' + (f'-{slug}' if slug else '')
+    name, n = base, 1
+    while name in taken:
+        n += 1
+        name = f'{base}-{n}'
+    taken.add(name)
+    return name
+
+
+def template_json(cfg: dict, old: dict | None) -> dict:
+    old = old if isinstance(old, dict) else {}
+    return {**cfg, **{k: old[k] for k in KEEP if k in old and k not in cfg}}
+
+
+def suggest(items: list[dict], hosts: list[dict], tpls: dict[str, dict]) -> dict[str, str]:
+    """Какие серверы подписки уже есть в панели: хост с Xray JSON-шаблоном, у которого тот же главный сервер
+    (адрес и порт) или то же название. Только однозначные совпадения."""
+    cand = []
+    for h in hosts:
+        t = tpls.get(h.get('xrayJsonTemplateUuid') or '')
+        if t and t.get('templateType') == 'XRAY_JSON':
+            cand.append((h, main_of(t.get('templateJson')) or {}))
+    out, used = {}, set()
+    for it in items:
+        m = it.get('main') or {}
+        for same in (lambda h, c: m.get('address') and c.get('address') == m.get('address') and c.get('port') == m.get('port'),
+                     lambda h, c: norm(h.get('remark')) == it['key']):
+            hit = [h['uuid'] for h, c in cand if same(h, c) and h['uuid'] not in used]
+            if len(hit) == 1:
+                out[it['key']] = hit[0]
+                used.add(hit[0])
+                break
+            if len(hit) > 1:
+                break
+    return out
+
+
+def ensure_squads(panel, inbound_uuid: str, squads: list[str], log) -> None:
+    for sq in squads:
+        cur = panel.call('GET', f'/api/internal-squads/{sq}')
+        ids = [i['uuid'] for i in cur.get('inbounds', [])]
+        if inbound_uuid not in ids:
+            panel.call('PATCH', '/api/internal-squads', {'uuid': sq, 'inbounds': ids + [inbound_uuid]})
+            log(f'панель: inbound хостов продавца добавлен в сквад «{cur.get("name", sq)}»')
+
+
+def link_items(panel, src: dict, picks: list[dict], items: list[dict], log) -> tuple[list[dict], list[str]]:
+    """Выбранные серверы → хосты. picks: [{key, host: uuid существующего хоста | ''}]; '' — новый хост
+    на inbound источника. Возвращает новые записи src['links'] ([{key, remark, host, tpl, created}]) и ошибки по серверам:
+    ошибка одного сервера не теряет уже созданные хосты остальных."""
+    out, errors = [], []
+    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+    tpls = {t['uuid']: t for t in panel.templates()}  # панель отдаёт шаблоны по одному — читаем один раз на все серверы
+    ctx = {'hosts': hosts, 'tpls': tpls, 'taken': {t['name'] for t in tpls.values()}, 'used_tpl': {}}
+    for h in hosts.values():
+        if h.get('xrayJsonTemplateUuid'):
+            ctx['used_tpl'].setdefault(h['xrayJsonTemplateUuid'], []).append(h['uuid'])
+    for pk in picks:
+        try:
+            out += _link(panel, src, [pk], items, log, ctx)
+        except StepError as e:
+            errors.append(str(e))
+            log(f'⚠️ {e}')
+    return out, errors
+
+
+def _link(panel, src: dict, picks: list[dict], items: list[dict], log, ctx: dict) -> list[dict]:
+    by_key = {it['key']: it for it in items}
+    hosts, tpls, taken, used_tpl = ctx['hosts'], ctx['tpls'], ctx['taken'], ctx['used_tpl']
+    out = []
+    for pk in picks:
+        it = by_key.get(pk.get('key'))
+        if not it:
+            raise StepError(f'«{pk.get("key")}» больше нет в подписке — обновите список')
+        if it['stub']:
+            raise StepError(f'«{it["remark"]}» — заглушка без сервера (подписка истекла или устройство не принято)')
+        m = it['main'] or {}
+        hu = pk.get('host') or ''
+        if hu:
+            h = hosts.get(hu)
+            if not h:
+                raise StepError(f'«{it["remark"]}»: выбранного хоста больше нет в панели')
+            tu = h.get('xrayJsonTemplateUuid') or ''
+            t = tpls.get(tu)
+            if t and t.get('templateType') == 'XRAY_JSON' and len(used_tpl.get(tu, [])) == 1:
+                panel.call('PATCH', '/api/subscription-templates', {'uuid': tu, 'templateJson': template_json(it['config'], t.get('templateJson'))})
+                log(f'«{h.get("remark", "")}» ← {it["remark"]}: шаблон «{t["name"]}» обновлён')
+            else:  # у хоста нет своего шаблона (или он общий) — заводим хосту свой
+                name = tpl_name(src['id'], it['remark'], taken)
+                t = panel.call('POST', '/api/subscription-templates', {'name': name, 'templateType': 'XRAY_JSON'})
+                panel.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': template_json(it['config'], None)})
+                panel.call('PATCH', '/api/hosts', {'uuid': hu, 'xrayJsonTemplateUuid': t['uuid']})
+                tu = t['uuid']
+                log(f'«{h.get("remark", "")}» ← {it["remark"]}: свой шаблон «{name}»')
+            if m.get('address') and (h.get('address'), h.get('port')) != (m['address'], m.get('port')):
+                panel.call('PATCH', '/api/hosts', {'uuid': hu, 'address': m['address'], 'port': int(m.get('port') or 443)})
+            out.append({'key': it['key'], 'remark': it['remark'], 'host': hu, 'tpl': tu, 'created': False})
+            continue
+        ib = src.get('inbound') or {}
+        if not ib.get('profile') or not ib.get('inbound'):
+            raise StepError('для новых хостов выберите inbound')
+        name = tpl_name(src['id'], it['remark'], taken)
+        t = panel.call('POST', '/api/subscription-templates', {'name': name, 'templateType': 'XRAY_JSON'})
+        panel.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': template_json(it['config'], None)})
+        body = {'inbound': {'configProfileUuid': ib['profile'], 'configProfileInboundUuid': ib['inbound']},
+                'remark': (src.get('prefix') or '') + it['remark'], 'address': m.get('address'), 'port': int(m.get('port') or 443),
+                'xrayJsonTemplateUuid': t['uuid']}
+        body['remark'] = body['remark'][:100]
+        created = panel.call('POST', '/api/hosts', body)
+        log(f'панель: хост «{body["remark"]}» создан (шаблон «{name}»)')
+        out.append({'key': it['key'], 'remark': it['remark'], 'host': created['uuid'], 'tpl': t['uuid'], 'created': True})
+    return out
+
+
+def sync(panel, src: dict, items: list[dict], log) -> dict:
+    """Перенести свежую подписку в привязанные хосты: содержимое шаблона и адрес хоста. Пропавший у продавца сервер
+    хост не трогает — о нём только сообщаем. Сервер переименовали, но адрес тот же — узнаём по адресу."""
+    by_key = {it['key']: it for it in items}
+    linked = {ln['key'] for ln in src.get('links') or []}
+    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+    tpls = {t['uuid']: t for t in panel.templates()}
+    res = {'updated': [], 'same': 0, 'missing': [], 'stub': [], 'gone': [], 'renamed': []}
+    links = []
+    for ln in src.get('links') or []:
+        h, t = hosts.get(ln['host']), tpls.get(ln['tpl'])
+        if not h or not t:
+            res['gone'].append(ln['remark'])
+            log(f'«{ln["remark"]}»: хоста или шаблона больше нет в панели — больше не обновляю')
+            continue
+        it = by_key.get(ln['key'])
+        if not it:  # переименовали: тот же адрес и порт у сервера, который ещё ни к чему не привязан
+            m0 = main_of(t.get('templateJson')) or {}
+            same = [x for x in items if x['key'] not in linked and (x['main'] or {}).get('address') == m0.get('address')
+                    and (x['main'] or {}).get('port') == m0.get('port') and m0.get('address')]
+            if len(same) == 1:
+                it = same[0]
+                res['renamed'].append(f'{ln["remark"]} → {it["remark"]}')
+                ln = {**ln, 'key': it['key'], 'remark': it['remark']}
+                linked.add(it['key'])
+        if not it:
+            res['missing'].append(ln['remark'])
+            links.append(ln)
+            continue
+        if it['stub']:  # продавец отдал заглушку — рабочий конфиг не затираем
+            res['stub'].append(it['remark'])
+            links.append(ln)
+            continue
+        new = template_json(it['config'], t.get('templateJson'))
+        changed = False
+        if new != t.get('templateJson'):
+            panel.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': new})
+            changed = True
+        m = it['main'] or {}
+        if m.get('address') and (h.get('address'), h.get('port')) != (m['address'], m.get('port')):
+            panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'address': m['address'], 'port': int(m.get('port') or 443)})
+            log(f'«{h.get("remark", "")}»: адрес {h.get("address")}:{h.get("port")} → {m["address"]}:{m.get("port")}')
+            changed = True
+        if changed:
+            res['updated'].append(h.get('remark') or it['remark'])
+            log(f'«{h.get("remark", "")}» ← {it["remark"]}: обновлён')
+        else:
+            res['same'] += 1
+        links.append(ln)
+    res['links'] = links
+    fresh = [it for it in items if it['key'] not in linked and it['key'] not in set(src.get('ignored') or []) and not it['stub']]
+    res['new'], res['new_keys'] = [it['remark'] for it in fresh], [it['key'] for it in fresh]
+    return res
+
+
+def unlink(panel, src: dict, log, drop: bool) -> int:
+    """Источник удалён: drop — убрать хосты и шаблоны, которые бот создал для него (привязанные к вашим хостам — оставить)."""
+    if not drop:
+        return 0
+    n = 0
+    hosts = {h['uuid'] for h in panel.call('GET', '/api/hosts')}
+    for ln in src.get('links') or []:
+        if not ln.get('created'):
+            continue
+        if ln['host'] in hosts:
+            panel.call('DELETE', f'/api/hosts/{ln["host"]}')
+            n += 1
+        try:
+            panel.call('DELETE', f'/api/subscription-templates/{ln["tpl"]}')
+        except StepError as e:
+            log(f'шаблон «{ln["remark"]}»: {e}')
+        log(f'«{ln["remark"]}»: хост и шаблон убраны')
+    return n
+
+
+def clean_every(v) -> int:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        raise ValueError('Как часто обновлять: число минут') from None
+    if not EVERY_MIN <= n <= EVERY_MAX:
+        raise ValueError(f'Как часто обновлять: от {EVERY_MIN} минут до {EVERY_MAX // 60} часов')
+    return n
+
+
+def due(src: dict, now: float | None = None) -> bool:
+    if src.get('paused'):
+        return False
+    return (now or time.time()) - float(src.get('last_try') or 0) >= int(src.get('every') or EVERY_DEFAULT) * 60
+
+
+# ─────────────────────────────── обновление по расписанию ──
+
+class Upstreams:
+    """Фоновое обновление подписок продавцов: раз в минуту смотрим, чья пора, и переносим свежую подписку в хосты."""
+
+    def __init__(self, store, notify, admins=()):
+        import asyncio
+        self.store, self.notify, self.admins = store, notify, set(admins)
+        self.locks: dict[int, asyncio.Lock] = {}
+
+    async def run(self) -> None:
+        import asyncio
+        import logging
+        await asyncio.sleep(30)
+        while True:
+            for src in self.store.upstreams():
+                if due(src):
+                    try:
+                        await self.refresh(src['id'])
+                    except Exception:  # noqa: BLE001 — одна подписка не останавливает остальные
+                        logging.getLogger(__name__).exception('upstream %s', src['id'])
+            await asyncio.sleep(60)
+
+    def panel(self, prof: dict):
+        from . import engine
+        return engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+
+    def public_only(self, prof: dict) -> bool:
+        from . import services as svc
+        return svc.tenant_group(self.store, prof, self.admins)
+
+    async def refresh(self, sid: int, by_user: bool = False) -> dict:
+        """Забрать подписку и обновить привязанные хосты. Итог: {ok, error | updated, same, missing, new, …, log}."""
+        import asyncio
+        import html
+        from . import engine
+        from .pcache import CACHE
+        lock = self.locks.setdefault(int(sid), asyncio.Lock())
+        async with lock:
+            src = self.store.upstream(sid)
+            prof = self.store.profile(int(src['pid'])) if src else None
+            if not src or not prof:
+                return {'ok': False, 'error': 'подписки или группы больше нет', 'log': []}
+            now = time.time()
+            src['last_try'] = now
+            self.store.save_upstream(src)
+            lines: list[str] = []
+            head = f'🧾 Подписка <b>{html.escape(src.get("name") or mask_url(src["url"]))}</b> · {html.escape(prof["name"])}'
+            try:
+                data = await asyncio.to_thread(fetch, src, self.public_only(prof))
+                items = items_of(data['configs'])
+                if items and all(it['stub'] for it in items):
+                    raise StepError('продавец отдал только заглушки без серверов — подписка истекла или устройство (HWID) не принято')
+
+                def run():
+                    with engine.PANEL_LOCK:
+                        return sync(self.panel(prof), src, items, lines.append)
+                res = await asyncio.to_thread(run)
+            except StepError as e:
+                err = str(e)
+                said = src.get('error')
+                src.update(error=err, log=lines[-30:])
+                self.store.save_upstream(src)
+                if said != err and not by_user:
+                    await self.notify.emit('upstream.problem', f'{head}\n⚠️ {html.escape(err)}\nХосты не тронуты — у клиентов прежние серверы.', prof)
+                return {'ok': False, 'error': err, 'log': lines}
+            was_err = bool(src.get('error'))
+            src.update(links=res['links'], error='', last_ok=now, info=data['info'], count=len(items),
+                       kind=data['kind'], skipped=data.get('skipped') or [], log=lines[-30:],
+                       last={k: res[k] for k in ('updated', 'same', 'missing', 'stub', 'gone', 'renamed', 'new', 'new_keys')})
+            msgs = []
+            if was_err and not by_user:
+                msgs.append('✅ подписка снова читается')
+            if res['updated'] and not by_user:
+                await self.notify.emit('upstream.update', f'{head}\n🔄 обновлены хосты: {html.escape(", ".join(res["updated"]))}', prof)
+            for key, text in (('missing', '❔ у продавца пропали серверы (хосты оставлены как есть): '),
+                              ('new', '🆕 у продавца новые серверы — добавить их можно на странице подписки: '),
+                              ('gone', '🗑 хосты убраны из панели — больше не обновляю: ')):
+                cur = sorted(res[key])
+                if cur and cur != sorted(src.get('said_' + key) or []):
+                    msgs.append(text + ', '.join(cur))
+                src['said_' + key] = cur
+            self.store.save_upstream(src)
+            if msgs and not by_user:
+                await self.notify.emit('upstream.problem', head + '\n' + '\n'.join(html.escape(m) for m in msgs), prof)
+            if res['updated'] or res['gone']:
+                CACHE.drop(prof['id'])
+            return {'ok': True, **{k: res[k] for k in ('updated', 'same', 'missing', 'stub', 'gone', 'renamed', 'new')}, 'log': lines}

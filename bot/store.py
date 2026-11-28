@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS scripts (id INTEGER PRIMARY KEY AUTOINCREMENT, data T
 CREATE TABLE IF NOT EXISTS checkers (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS mon (key TEXT PRIMARY KEY, data TEXT NOT NULL);  -- состояние нод в мониторинге
 CREATE TABLE IF NOT EXISTS relays (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);  -- входы через Россию (проброс)
+CREATE TABLE IF NOT EXISTS upstreams (id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);  -- подписки продавцов → хосты
 CREATE TABLE IF NOT EXISTS users (tg_id INTEGER PRIMARY KEY, data TEXT NOT NULL);  -- приглашённые пользователи
 CREATE TABLE IF NOT EXISTS invites (id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT UNIQUE NOT NULL, data TEXT NOT NULL);
 -- лента уведомлений (колокольчик): кому — список tg id в виде ",1,2,"
@@ -171,6 +172,27 @@ class Store:
 
     def delete_relay(self, rid: int) -> None:
         self._q('DELETE FROM relays WHERE id=?', (int(rid),))
+
+    # ── подписки продавцов: сервера из чужой подписки → хосты панели группы, с обновлением по расписанию ──
+    def upstreams(self, pid: int | None = None) -> list[dict]:
+        out = [{**json.loads(r['data']), 'id': r['id']} for r in self._q('SELECT * FROM upstreams ORDER BY id')]
+        return out if pid is None else [x for x in out if x.get('pid') == pid]
+
+    def upstream(self, sid: int) -> dict | None:
+        rows = self._q('SELECT * FROM upstreams WHERE id=?', (int(sid),))
+        return {**json.loads(rows[0]['data']), 'id': rows[0]['id']} if rows else None
+
+    def save_upstream(self, data: dict) -> int:
+        body = json.dumps({k: v for k, v in data.items() if k != 'id'}, ensure_ascii=False)
+        if data.get('id'):
+            self._q('INSERT INTO upstreams(id, data) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
+                    (data['id'], body))
+            return data['id']
+        with self.lock:
+            return self.db.execute('INSERT INTO upstreams(data) VALUES(?)', (body,)).lastrowid
+
+    def delete_upstream(self, sid: int) -> None:
+        self._q('DELETE FROM upstreams WHERE id=?', (int(sid),))
 
     # ── приглашённые пользователи и приглашения ──
     def users(self) -> list[dict]:
