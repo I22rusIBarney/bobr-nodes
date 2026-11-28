@@ -38,6 +38,8 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'panel.release_group': ('panels', 'Вышла новая версия панели вашей группы', TG, False, False),
     'panel.restart':    ('panels', 'Панель перезапустилась', BELL, False, False),
     'panel.version':    ('panels', 'Панель обновилась', TG, False, False),
+    'upstream.update':  ('panels', 'Подписка продавца: хосты обновлены', BELL, False, False),
+    'upstream.problem': ('panels', 'Подписка продавца: ошибка, новые или пропавшие серверы', TG, False, False),
     'task.autoupdate':  ('tasks', 'Итог автообновления нод', TG, False, False),
     'task.removed':     ('tasks', 'Сервер удалён в Bobr Cloud', TG, False, False),
     'money.rent':       ('money', 'Скоро конец аренды', TG, True, False),

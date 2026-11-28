@@ -152,7 +152,7 @@ def client_ip(request) -> str:
 def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], public_url: str = '',
               bot_username: str = '', security=None, data_dir: str | Path = 'data', monitor=None,
               access: Access | None = None, autopilot=None, hostload=None, mover=None, feedback=None,
-              billing=None, backups=None) -> web.Application:
+              billing=None, backups=None, upstreams=None) -> web.Application:
     media = Path(data_dir) / 'media'
     access = access or Access(store, admins)
     NT = notify.Notifier(store, None, access, admins)  # веб: только лента и настройки, без отправки
@@ -723,6 +723,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if any(j['profile_id'] == p['id'] for j in store.active_jobs()):
             raise ApiError('У группы есть задачи в работе — дождитесь их')
         store.delete_profile(p['id'])
+        for x in store.upstreams(p['id']):  # подписки продавцов этой группы — без группы обновлять нечего
+            store.delete_upstream(x['id'])
         for key in store.mon_all(f'{p["id"]}:'):
             store.set_mon(key, None)
         if p.get('mon_sub') and monitor is not None:  # подписку группы — убрать с чекеров
@@ -2525,6 +2527,222 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.set(tpl_backup_key(p['id']), '')
         PC.drop(p['id'])
         return J({'ok': True, 'restored': n, 'log': lines})
+
+    # ── подписки продавцов: серверы из чужой подписки (как Happ, с вашим HWID) → хосты панели, обновление по расписанию ──
+    from . import upstream as ups
+
+    def ups_run():
+        if upstreams is None:
+            raise ApiError('Подписки продавцов выключены', 404)
+        return upstreams
+
+    def ups_view(x: dict) -> dict:
+        keep = ('name', 'hwid', 'ua', 'os', 'os_ver', 'model', 'every', 'paused', 'squads', 'inbound', 'prefix', 'last_try',
+                'last_ok', 'error', 'info', 'count', 'last', 'kind', 'skipped', 'ignored', 'log')
+        return {'id': x['id'], 'pid': x['pid'], 'url': ups.mask_url(x['url']), **{k: x.get(k) for k in keep},
+                'links': [{k: ln.get(k) for k in ('key', 'remark', 'host', 'created')} for ln in x.get('links') or []]}
+
+    def ups_or_404(sid, request) -> tuple[dict, dict]:
+        try:
+            x = store.upstream(int(sid))
+        except (TypeError, ValueError):
+            x = None
+        if not x:
+            raise ApiError('Подписки нет', 404)
+        return x, profile_or_404(x['pid'], request)
+
+    def ups_conn(b: dict, base: dict | None = None) -> dict:
+        """Ссылка и как представляться продавцу (Happ: User-Agent, HWID, ОС, модель) — из запроса, проверенные."""
+        base = dict(base or {})
+        try:
+            if b.get('url') or 'url' not in base:
+                base['url'] = ups.clean_url(b.get('url'))
+            if b.get('hwid') is not None or 'hwid' not in base:
+                base['hwid'] = ups.clean_hwid(b.get('hwid'))
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        for k, n in (('ua', 60), ('os', 30), ('os_ver', 30), ('model', 60)):
+            if k in b:
+                v = re.sub(r'[\x00-\x1f]', '', str(b.get(k) or '')).strip()[:n]
+                base[k] = v
+        base['ua'] = base.get('ua') or ups.UA_DEFAULT
+        return base
+
+    async def ups_fetch(conn: dict, p: dict) -> tuple[dict, list[dict]]:
+        try:
+            data = await asyncio.to_thread(ups.fetch, conn, svc.tenant_group(store, p, admins))
+        except engine.StepError as e:
+            raise ApiError(f'Подписка: {e}') from None
+        return data, ups.items_of(data['configs'])
+
+    async def ups_preview(conn: dict, p: dict, src: dict | None = None) -> dict:
+        data, items = await ups_fetch(conn, p)
+        try:
+            def panel_side():
+                pl = panel_of(p)
+                return pl.call('GET', '/api/hosts'), {t['uuid']: t for t in pl.templates()}
+            hosts, tpls = await asyncio.to_thread(panel_side)
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+        sug = ups.suggest(items, hosts, tpls)
+        linked = {ln['key']: ln['host'] for ln in (src or {}).get('links') or []}
+        # inbound для новых хостов: как у ваших хостов с Xray JSON-шаблоном (чаще всего встречающийся)
+        cnt: dict = {}
+        for h in hosts:
+            if h.get('xrayJsonTemplateUuid') and h.get('inbound'):
+                k = (h['inbound'].get('configProfileUuid'), h['inbound'].get('configProfileInboundUuid'))
+                cnt[k] = cnt.get(k, 0) + 1
+        best = max(cnt, key=cnt.get) if cnt else None
+        return {'items': [{**ups.view(it), 'suggest': sug.get(it['key']), 'linked': linked.get(it['key'])} for it in items],
+                'info': data['info'], 'kind': data['kind'], 'skipped': data.get('skipped') or [],
+                'inbound': {'profile': best[0], 'inbound': best[1]} if best else None}
+
+    @r.get('/api/profiles/{pid}/upstreams')
+    async def ups_list(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        return J({'upstreams': [ups_view(x) for x in store.upstreams(p['id'])], 'ua': ups.UA_DEFAULT,
+                  'every': ups.EVERY_DEFAULT, 'every_min': ups.EVERY_MIN})
+
+    @r.post('/api/upstreams/preview')
+    async def ups_preview_new(request):
+        """Новая подписка: что в ней, какие серверы уже есть в панели, какой inbound взять для новых хостов."""
+        b = await body(request)
+        p = profile_or_404(b.get('pid', 0), request)
+        return J(await ups_preview(ups_conn(b), p))
+
+    @r.get('/api/upstreams/{sid}/items')
+    async def ups_items(request):
+        """Серверы уже подключённой подписки — добавить ещё или посмотреть, что изменилось."""
+        x, p = ups_or_404(request.match_info['sid'], request)
+        return J(await ups_preview(x, p, x))
+
+    def ups_picks(b: dict) -> list[dict]:
+        picks = [{'key': str(pk.get('key') or '')[:200], 'host': str(pk.get('host') or '')[:64]}
+                 for pk in (b.get('picks') or []) if isinstance(pk, dict) and pk.get('key')]
+        if len({pk['key'] for pk in picks}) != len(picks):
+            raise ApiError('Один сервер выбран дважды')
+        hosts = [pk['host'] for pk in picks if pk['host']]
+        if len(set(hosts)) != len(hosts):
+            raise ApiError('Один хост выбран для двух серверов — у каждого сервера свой хост')
+        return picks
+
+    async def ups_attach(x: dict, p: dict, picks: list[dict]) -> dict:
+        _data, items = await ups_fetch(x, p)
+        lines: list[str] = []
+        taken = {ln['host'] for ln in x.get('links') or []}
+        if any(pk['host'] in taken for pk in picks if pk['host']):
+            raise ApiError('Этот хост уже обновляется из подписки')
+
+        def run():
+            with engine.PANEL_LOCK:
+                pl = panel_of(p)
+                ib = (x.get('inbound') or {}).get('inbound')
+                if ib and x.get('squads') and any(not pk['host'] for pk in picks):
+                    ups.ensure_squads(pl, ib, x['squads'], lines.append)
+                return ups.link_items(pl, x, picks, items, lines.append)
+        try:
+            new, errors = await asyncio.to_thread(run)
+        except engine.StepError as e:
+            return {'ok': False, 'error': str(e), 'log': lines}
+        cur = store.upstream(x['id']) or x
+        keys = {ln['key'] for ln in new}
+        cur['links'] = [ln for ln in cur.get('links') or [] if ln['key'] not in keys] + new
+        cur['ignored'] = [k for k in cur.get('ignored') or [] if k not in keys]
+        store.save_upstream(cur)
+        PC.drop(p['id'])
+        return {'ok': not errors, 'added': len(new), 'errors': errors, 'log': lines, 'upstream': ups_view(cur)}
+
+    @r.post('/api/upstreams')
+    async def ups_create(request):
+        """Подключить подписку: что брать (picks), куда (inbound и сквады для новых хостов), как часто обновлять."""
+        b = await body(request)
+        p = profile_or_404(b.get('pid', 0), request)
+        conn = ups_conn(b)
+        picks = ups_picks(b)
+        if not picks:
+            raise ApiError('Выберите хотя бы один сервер')
+        try:
+            every = ups.clean_every(b.get('every') or ups.EVERY_DEFAULT)
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        ib = b.get('inbound') or {}
+        inbound = {'profile': str(ib.get('profile') or '')[:64], 'inbound': str(ib.get('inbound') or '')[:64]}
+        if any(not pk['host'] for pk in picks) and not (inbound['profile'] and inbound['inbound']):
+            raise ApiError('Для новых хостов выберите inbound')
+        squads = [str(s)[:64] for s in (b.get('squads') or []) if s][:20]
+        if len(store.upstreams(p['id'])) >= 20:
+            raise ApiError('В группе уже 20 подписок продавцов')
+        x = {**conn, 'pid': p['id'], 'name': str(b.get('name') or '')[:60].strip(), 'every': every, 'inbound': inbound,
+             'squads': squads, 'prefix': str(b.get('prefix') or '')[:20], 'links': [], 'created_by': uid_of(request),
+             'created_at': int(time.time()), 'last_try': time.time(),
+             'ignored': [str(k)[:200] for k in (b.get('ignored') or [])][:500]}
+        x['id'] = store.save_upstream(x)
+        res = await ups_attach(x, p, picks)
+        if not (store.upstream(x['id']) or {}).get('links'):  # ни один хост не появился — подписку не оставляем
+            store.delete_upstream(x['id'])
+            res['upstream'] = None
+        else:
+            await ups_run().refresh(x['id'], by_user=True)  # первая сверка: итог, трафик и «последнее обновление»
+            res['upstream'] = ups_view(store.upstream(x['id']))
+        return J(res)
+
+    @r.post('/api/upstreams/{sid}/link')
+    async def ups_link(request):
+        """Добавить к подписке ещё серверы (или привязать их к существующим хостам)."""
+        x, p = ups_or_404(request.match_info['sid'], request)
+        picks = ups_picks(await body(request))
+        if not picks:
+            raise ApiError('Выберите хотя бы один сервер')
+        return J(await ups_attach(x, p, picks))
+
+    @r.patch('/api/upstreams/{sid}')
+    async def ups_edit(request):
+        """Настройки: название, частота, пауза, представление продавцу, что не предлагать, какие серверы отвязать."""
+        x, p = ups_or_404(request.match_info['sid'], request)
+        b = await body(request)
+        if any(k in b for k in ('url', 'hwid', 'ua', 'os', 'os_ver', 'model')):
+            x.update(ups_conn(b, x))
+        if 'every' in b:
+            try:
+                x['every'] = ups.clean_every(b['every'])
+            except ValueError as e:
+                raise ApiError(str(e)) from None
+        if 'name' in b:
+            x['name'] = str(b.get('name') or '')[:60].strip()
+        if 'paused' in b:
+            x['paused'] = bool(b['paused'])
+        if 'ignored' in b:
+            x['ignored'] = [str(k)[:200] for k in (b.get('ignored') or [])][:500]
+        if b.get('unlink'):  # перестать обновлять хост из подписки; сам хост остаётся в панели
+            drop = set(b['unlink'])
+            x['links'] = [ln for ln in x.get('links') or [] if ln['key'] not in drop]
+        store.save_upstream(x)
+        return J({'ok': True, 'upstream': ups_view(x)})
+
+    @r.post('/api/upstreams/{sid}/refresh')
+    async def ups_refresh(request):
+        x, _p = ups_or_404(request.match_info['sid'], request)
+        res = await ups_run().refresh(x['id'], by_user=True)
+        return J({**res, 'upstream': ups_view(store.upstream(x['id']) or x)})
+
+    @r.delete('/api/upstreams/{sid}')
+    async def ups_delete(request):
+        """Отключить подписку. drop=1 — убрать и хосты с шаблонами, которые бот создал для неё (ваши хосты остаются)."""
+        x, p = ups_or_404(request.match_info['sid'], request)
+        drop = request.query.get('drop') == '1'
+        lines: list[str] = []
+        n = 0
+        if drop:
+            def run():
+                with engine.PANEL_LOCK:
+                    return ups.unlink(panel_of(p), x, lines.append, True)
+            try:
+                n = await asyncio.to_thread(run)
+            except engine.StepError as e:
+                raise ApiError(f'Панель: {e}') from None
+            PC.drop(p['id'])
+        store.delete_upstream(x['id'])
+        return J({'ok': True, 'removed': n, 'log': lines})
 
     # ── развёртывание ──
     @r.get('/api/catalog')

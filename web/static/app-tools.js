@@ -167,6 +167,185 @@ function setRouting() {
       r.log.length ? h('div', { class: 'log' }, r.log.join('\n')) : null) : null);
 }
 
+/* ═════════ Подписки продавцов ═════════ */
+// бот читает подписку продавца как Happ (ваш HWID — продавец видит вас как своё устройство) и держит в актуальном
+// состоянии хосты панели: продавец сменил сервер — у ваших хостов новый адрес и конфиг при следующем обновлении
+const UP_EVERY = [10, 15, 30, 60, 120, 360, 720, 1440];
+const upEvery = m => m < 60 ? `${m} мин` : m % 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : m === 1440 ? 'раз в сутки' : `${m / 60} ч`;
+const upGb = b => b >= 1024 ** 4 ? (b / 1024 ** 4).toFixed(2) + ' ТБ' : (b / 1024 ** 3).toFixed(b >= 10 * 1024 ** 3 ? 0 : 1) + ' ГБ';
+function upInfo(i) {
+  if (!i) return '';
+  const used = (i.upload || 0) + (i.download || 0);
+  return [used || i.total ? `трафик ${upGb(used)}${i.total ? ' из ' + upGb(i.total) : ''}` : '', i.expire ? 'до ' + dt(i.expire) : ''].filter(Boolean).join(' · ');
+}
+function upLoad(U) {
+  if (U.listPid === U.pid) return;
+  U.listPid = U.pid; U.list = null;
+  api(`profiles/${U.pid}/upstreams`).then(r => { if (U.listPid === U.pid) { U.list = r; render(true); } })
+    .catch(e => { if (U.listPid === U.pid) { U.list = { error: e.message }; render(true); } });
+}
+/* выбор серверов: новый хост, привязать к существующему или не брать; заглушки и уже привязанные — без выбора */
+function upPicker(F, hosts) {
+  const tplHosts = hosts.filter(x => x.template);
+  return h('div', { class: 'list', style: 'margin-bottom:16px' }, F.prev.items.map(it => {
+    const m = it.main || {}, on = F.picks[it.key] !== undefined;
+    const sub = [m.address ? `${m.protocol || ''} ${m.address}:${m.port}`.trim() : 'без сервера', m.sni ? 'SNI ' + m.sni : ''].filter(Boolean).join(' · ');
+    if (it.linked) {
+      const x = hosts.find(o => o.uuid === it.linked);
+      return h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, it.remark), h('div', { class: 's' }, sub)),
+        h('span', { class: 'st ok' }, 'обновляется' + (x ? ' → ' + x.remark : '')));
+    }
+    if (it.stub) return h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't faint' }, it.remark), h('div', { class: 's' }, sub)),
+      h('span', { class: 'st warn', title: 'Продавец отдал заглушку вместо сервера: подписка истекла или устройство не принято' }, 'заглушка'));
+    return h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:8px' },
+      h('label', { class: 'grow', style: 'display:flex;gap:10px;align-items:center;min-width:200px;cursor:pointer' },
+        h('input', { type: 'checkbox', class: 'cb', checked: on, onchange: e => { if (e.target.checked) F.picks[it.key] = it.suggest || ''; else delete F.picks[it.key]; render(); } }),
+        h('div', { style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, it.remark), h('div', { class: 's', style: 'white-space:normal' }, sub))),
+      on ? h('select', { class: 'sel', style: 'max-width:280px;flex:1 1 200px', 'aria-label': 'Куда ' + it.remark, onchange: e => { F.picks[it.key] = e.target.value; render(); } },
+        h('option', { value: '', selected: !F.picks[it.key] }, 'Новый хост'),
+        tplHosts.map(o => h('option', { value: o.uuid, selected: F.picks[it.key] === o.uuid }, `В хост «${o.remark}»`))) : null,
+      it.suggest && !on ? h('span', { class: 'st', title: 'Тот же сервер или название уже есть в панели' }, 'уже в панели') : null);
+  }));
+}
+function upConnFields(F) {
+  return [
+    fld('Ссылка подписки', h('input', { class: 'inp mono', 'data-k': 'upurl', placeholder: 'https://sub.seller.com/AbC123', value: F.url, autocomplete: 'off', spellcheck: 'false',
+      oninput: e => { F.url = e.target.value.trim(); } }), F.id ? 'Пусто — оставить прежнюю. Ссылка — это доступ к подписке: бот хранит её у себя и никому не показывает целиком.' : 'Ссылка — это доступ к подписке: бот хранит её у себя и никому не показывает целиком.'),
+    fld('HWID устройства', h('input', { class: 'inp mono', 'data-k': 'uphwid', placeholder: 'как в Happ: Настройки → HWID', value: F.hwid, autocomplete: 'off', spellcheck: 'false',
+      oninput: e => { F.hwid = e.target.value.trim(); } }), 'По HWID продавец видит вас как своё устройство и считает трафик. Возьмите его в Happ, которым пользуетесь.'),
+    h('details', { class: 'more-opts', style: 'margin-bottom:12px' }, h('summary', null, 'Как представляться продавцу', h('span', { class: 'faint', style: 'font-weight:400' }, ` — ${F.ua || 'Happ/6.4.0'}`)),
+      h('div', { class: 'form', style: 'margin-top:10px' },
+        fld('User-Agent', h('input', { class: 'inp mono', value: F.ua, placeholder: 'Happ/6.4.0', oninput: e => { F.ua = e.target.value.trim(); } }), 'Как у приложения Happ — от этого зависит, в каком виде продавец отдаёт подписку.'),
+        fld('ОС', h('input', { class: 'inp', value: F.os, placeholder: 'iOS, Android, Windows — можно пусто', oninput: e => { F.os = e.target.value.trim(); } })),
+        fld('Версия ОС', h('input', { class: 'inp', value: F.os_ver, placeholder: 'можно пусто', oninput: e => { F.os_ver = e.target.value.trim(); } })),
+        fld('Модель устройства', h('input', { class: 'inp', value: F.model, placeholder: 'можно пусто', oninput: e => { F.model = e.target.value.trim(); } }), 'Так устройство будет подписано в панели продавца.'))),
+  ];
+}
+const upConn = F => ({ url: F.url, hwid: F.hwid, ua: F.ua, os: F.os, os_ver: F.os_ver, model: F.model });
+function upForm(U, M) {
+  const F = U.form, hosts = M && !M.error ? M.hosts : [];
+  const remember = () => { try { localStorage.setItem('bn_up_conn', JSON.stringify({ hwid: F.hwid, ua: F.ua, os: F.os, os_ver: F.os_ver, model: F.model })); } catch (e) { /* без памяти */ } };
+  const preview = async e => {
+    const b = e.currentTarget; b.classList.add('busy'); F.err = '';
+    try {
+      F.prev = F.id ? await api(`upstreams/${F.id}/items`) : await api('upstreams/preview', 'POST', { pid: U.pid, ...upConn(F) });
+      F.picks = {};
+      if (!F.id) { remember(); F.name = F.name || (F.prev.info && F.prev.info.title) || ''; if (F.prev.inbound && !F.inbound) F.inbound = F.prev.inbound.profile + '|' + F.prev.inbound.inbound; }
+    } catch (x) { F.err = x.message; }
+    b.classList.remove('busy'); render();
+  };
+  const picks = Object.entries(F.picks).map(([key, host]) => ({ key, host }));
+  const needIb = picks.some(p => !p.host);
+  const submit = async e => {
+    const b = e.currentTarget; b.classList.add('busy'); F.err = '';
+    try {
+      const [profile, inbound] = (F.inbound || '|').split('|');
+      const r = F.id ? await api(`upstreams/${F.id}/link`, 'POST', { picks })
+        : await api('upstreams', 'POST', { pid: U.pid, ...upConn(F), name: F.name, every: F.every, squads: [...F.squads], prefix: F.prefix, inbound: { profile, inbound }, picks });
+      U.result = r; haptic(r.ok ? 'ok' : 'bad');
+      if (r.upstream) { U.form = null; U.listPid = null; }
+      else F.err = (r.errors || []).join('\n') || r.error || 'Не получилось';
+    } catch (x) { F.err = x.message; }
+    b.classList.remove('busy'); render();
+  };
+  const ibOpts = (M && M.profiles || []).flatMap(p => p.inbounds.map(i => ({ v: p.uuid + '|' + i.uuid, l: `${p.name} · ${i.tag}${i.port ? ':' + i.port : ''}` })));
+  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' },
+    h('h3', { style: 'margin:0' }, F.id ? 'Добавить серверы из подписки' : 'Новая подписка продавца'),
+    F.id ? null : upConnFields(F),
+    btn(F.prev ? 'Обновить список серверов' : 'Показать серверы', preview, 's' + (F.prev ? '' : ' primary'), 'refresh', { disabled: !F.id && (!F.url || !F.hwid) }),
+    F.err ? h('div', { class: 'err', style: 'white-space:pre-line' }, F.err) : null,
+    F.prev ? [
+      h('div', { class: 'hint' }, [pl(F.prev.items.length, 'сервер', 'сервера', 'серверов'), F.prev.kind === 'links' ? 'продавец отдал ссылки — конфиги собраны из них' : 'Xray JSON', upInfo(F.prev.info)].filter(Boolean).join(' · ')),
+      (F.prev.skipped || []).length ? h('div', { class: 'hint' }, 'Не поддерживаются: ' + F.prev.skipped.slice(0, 5).join('; ')) : null,
+      upPicker(F, hosts),
+      F.id ? null : [
+        needIb ? fld('Inbound для новых хостов', h('select', { class: 'sel', 'aria-label': 'Inbound', onchange: e => { F.inbound = e.target.value; render(); } },
+          h('option', { value: '', selected: !F.inbound }, '— выберите —'), ibOpts.map(o => h('option', { value: o.v, selected: F.inbound === o.v }, o.l))),
+          'Хосты с Xray JSON-шаблоном работают на любом inbound; по умолчанию — тот, что у ваших хостов продавца. Пользователи видят хост, если inbound есть в их скваде.') : null,
+        needIb && M && M.squads ? fld('Сквады', h('div', { class: 'chips' }, M.squads.map(s => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(F.squads.has(s.uuid)),
+          onclick: () => { F.squads.has(s.uuid) ? F.squads.delete(s.uuid) : F.squads.add(s.uuid); render(); } }, s.name))), 'Inbound добавится в эти сквады. Пусто — сквады не трогать.') : null,
+        needIb ? fld('Начало названия хостов', h('input', { class: 'inp', value: F.prefix, placeholder: 'например 🛒 — можно пусто', oninput: e => { F.prefix = e.target.value; } })) : null,
+        fld('Название подписки', h('input', { class: 'inp', value: F.name, placeholder: 'например Продавец Иван', oninput: e => { F.name = e.target.value; } })),
+        fld('Как часто обновлять', h('select', { class: 'sel', style: 'max-width:220px', onchange: e => { F.every = +e.target.value; } }, UP_EVERY.map(m => h('option', { value: m, selected: F.every === m }, upEvery(m)))),
+          'Продавец меняет серверы после банов — чем чаще, тем быстрее у ваших клиентов новый адрес.')],
+      h('div', { class: 'chips' }, btn(picks.length ? `${F.id ? 'Добавить' : 'Подключить'}: ${pl(picks.length, 'сервер', 'сервера', 'серверов')}` : 'Выберите серверы', submit, 'primary', null,
+        { disabled: !picks.length || (!F.id && needIb && !F.inbound) }), btn('Отмена', () => { U.form = null; render(); }, 's ghost'))] : null);
+}
+function upCard(U, x, hosts) {
+  const H = u => (hosts.find(o => o.uuid === u) || {}).remark;
+  const L = x.last || {};
+  const act = (path, method, body, done) => async e => { const b = e.currentTarget; b.classList.add('busy');
+    try { const r = await api(path, method, body); U.result = r; if (done) done(r); U.listPid = null; } catch (er) { toast('Не получилось', er.message, 'bad'); }
+    b.classList.remove('busy'); render(); };
+  const settings = () => {
+    const S = { every: x.every, hwid: x.hwid, ua: x.ua || '', os: x.os || '', os_ver: x.os_ver || '', model: x.model || '', url: '', name: x.name || '', id: x.id };
+    modal({ title: 'Настройки подписки', icon: ['sliders', 'run'], body: h('div', { class: 'form' },
+      fld('Название', h('input', { class: 'inp', value: S.name, oninput: e => { S.name = e.target.value; } })),
+      fld('Как часто обновлять', h('select', { class: 'sel', onchange: e => { S.every = +e.target.value; } }, UP_EVERY.map(m => h('option', { value: m, selected: S.every === m }, upEvery(m))))),
+      upConnFields(S)),
+      actions: [{ l: 'Отмена' }, { l: 'Сохранить', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
+        try { const body = { name: S.name, every: S.every, hwid: S.hwid, ua: S.ua, os: S.os, os_ver: S.os_ver, model: S.model, ...(S.url ? { url: S.url } : {}) };
+          await api(`upstreams/${x.id}`, 'PATCH', body); c(); U.listPid = null; render(); toast('Сохранено', ''); }
+        catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
+  };
+  const remove = () => {
+    let drop = false;
+    modal({ title: 'Отключить подписку?', icon: ['trash', 'bad'], body: h('div', { class: 'form' },
+      h('div', null, 'Бот перестанет обновлять хосты из этой подписки.'),
+      x.links.some(l => l.created) ? switchRow('Убрать и созданные хосты', `Хосты и шаблоны, которые бот создал для подписки (${x.links.filter(l => l.created).length}). Ваши хосты, к которым привязаны серверы, останутся.`, false, v => { drop = v; }) : null),
+      actions: [{ l: 'Отмена' }, { l: 'Отключить', cls: 'danger solid', fn: async (c, b) => { b.classList.add('busy');
+        try { await api(`upstreams/${x.id}` + (drop ? '?drop=1' : ''), 'DELETE'); c(); U.listPid = null; render(); toast('Подписка отключена', ''); }
+        catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
+  };
+  return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px' },
+    h('div', { style: 'display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap' },
+      h('div', { class: 'grow', style: 'min-width:200px' }, h('b', null, x.name || x.url), h('div', { class: 's faint mono', style: 'font-size:12px' }, x.url + ' · HWID ' + x.hwid),
+        h('div', { class: 's', style: 'margin-top:4px' }, [x.paused ? 'на паузе' : 'каждые ' + upEvery(x.every), x.last_ok ? 'прочитана ' + ago(x.last_ok * 1000) : 'ещё не читалась', upInfo(x.info)].filter(Boolean).join(' · '))),
+      h('span', { class: 'st ' + (x.error ? 'bad' : x.paused ? 'warn' : 'ok') }, x.error ? 'ошибка' : x.paused ? 'пауза' : pl(x.links.length, 'хост', 'хоста', 'хостов'))),
+    x.error ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не читается'), x.error, ' Хосты не тронуты.')) : null,
+    (L.new || []).length ? h('div', { class: 'notice info', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('plus')), h('div', { class: 'grow' }, h('b', null, 'Новые серверы у продавца'), L.new.join(', ')),
+      btn('Не напоминать', act(`upstreams/${x.id}`, 'PATCH', { ignored: [...(x.ignored || []), ...(L.new_keys || [])] }), 's ghost',
+        null, { title: 'Не показывать эти серверы как новые; добавить их можно в «Добавить серверы»' })) : null,
+    (L.missing || []).length ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('info')), h('div', null, h('b', null, 'Пропали у продавца'), L.missing.join(', ') + '. Хосты оставлены как есть.')) : null,
+    x.links.length ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'muted' }, 'Какие хосты обновляются'),
+      h('div', { class: 'list', style: 'margin-top:8px' }, x.links.map(l => h('div', { class: 'li' },
+        h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, l.remark), h('div', { class: 's' }, (H(l.host) ? 'хост «' + H(l.host) + '»' : 'хост') + (l.created ? ' · создан ботом' : ''))),
+        btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' }))))) : null,
+    h('div', { class: 'chips', style: 'margin-top:12px' },
+      btn('Обновить сейчас', act(`upstreams/${x.id}/refresh`, 'POST', {}), 's primary', 'refresh'),
+      btn('Добавить серверы', () => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set() }; render(); }, 's', 'plus'),
+      btn(x.paused ? 'Продолжить' : 'Пауза', act(`upstreams/${x.id}`, 'PATCH', { paused: !x.paused }), 's'),
+      btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')));
+}
+function setUpstreams() {
+  const gs = groups();
+  if (!gs.length) return empty('route', 'Групп нет', 'Подписка продавца добавляет хосты в панель одной из ваших групп.');
+  const U = UI.up || (UI.up = { pid: gs[0].id, form: null, result: null });
+  upLoad(U); txMeta(U, U.pid, 'meta');
+  const M = U.meta, hosts = M && !M.error ? M.hosts : [], L = U.list, r = U.result;
+  const startForm = () => {
+    let saved = {}; try { saved = JSON.parse(localStorage.getItem('bn_up_conn') || '{}') || {}; } catch (e) { /* пусто */ }
+    U.form = { url: '', hwid: saved.hwid || '', ua: saved.ua || 'Happ/6.4.0', os: saved.os || '', os_ver: saved.os_ver || '', model: saved.model || '',
+      name: '', every: 60, squads: new Set(), prefix: '', inbound: '', picks: {}, prev: null };
+    U.result = null; render();
+  };
+  return h('div', { style: 'max-width:820px' },
+    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Серверы продавца — хостами в вашей панели, без ручной загрузки JSON. Бот читает подписку как приложение Happ с вашим HWID — продавец видит вас как своего клиента и считает ваш трафик. По расписанию бот перечитывает подписку: продавец сменил сервер после бана — у хоста новый адрес и конфиг, клиенты получат их при следующем обновлении своей подписки.'),
+    gs.length > 1 ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(U.pid === p.id),
+      onclick: () => { if (U.pid !== p.id) UI.up = { pid: p.id, form: null, result: null }; render(); } }, p.name)))) : null,
+    r ? h('div', { class: 'notice' + (r.ok ? ' ok' : ''), style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic(r.ok ? 'check' : 'alert')),
+      h('div', { class: 'grow' }, h('b', null, r.ok ? 'Готово' : 'Не всё получилось'),
+        r.ok ? [r.added ? `Хостов добавлено: ${r.added}. ` : '', r.updated ? `Обновлено: ${r.updated.length ? r.updated.join(', ') : 'ничего'}. ` : ''].join('') || 'Изменений нет.'
+          : [r.error, ...(r.errors || [])].filter(Boolean).join(' '),
+        (r.log || []).length ? h('div', { class: 'log', style: 'margin-top:8px' }, r.log.join('\n')) : null),
+      btn('', () => { U.result = null; render(); }, 's ghost', 'x', { 'aria-label': 'Скрыть' })) : null,
+    U.form ? upForm(U, M) : btn('Подключить подписку продавца', startForm, 'primary', 'plus'),
+    h('div', { style: 'margin-top:16px' },
+      !L ? sk(120) : L.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, L.error))
+        : !L.upstreams.length ? (U.form ? null : h('p', { class: 'faint' }, 'Подписок продавцов в этой группе пока нет.'))
+        : L.upstreams.map(x => upCard(U, x, hosts))));
+}
+
 /* ═════════ Переезд бота ═════════ */
 function setMigrate() {
   const M = loader('mig', 'migrate');

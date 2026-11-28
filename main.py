@@ -116,11 +116,14 @@ async def main():
     sync_task = asyncio.create_task(runner.sync_loop())  # серверы, удалённые в bcloud, — убрать из панели
     mon_task = asyncio.create_task(monitor.run())
     pilot_task = asyncio.create_task(autopilot.run())
+    from bot.upstream import Upstreams
+    upstreams = Upstreams(store, autopilot.notify, admins)
+    ups_task = asyncio.create_task(upstreams.run())  # подписки продавцов → хосты панели по расписанию
     host_task = asyncio.create_task(hostload.run())  # автообновление, нагрузка, аренда, утренняя сводка  # доступность нод из России: чекеры, сообщения, починка
     mover = migrate.Migration(store, runner, data_dir)
     app = build_web(store, runner, token, admins, public_url, me.username, security=watch, data_dir=data_dir, monitor=monitor,
                     access=access, autopilot=autopilot, hostload=hostload, mover=mover, feedback=feedback,
-                    billing=billing, backups=backups)
+                    billing=billing, backups=backups, upstreams=upstreams)
     web_runner = web.AppRunner(app, access_log=None)
     await web_runner.setup()
     await web.TCPSite(web_runner, os.environ.get('WEB_HOST', '0.0.0.0'), int(os.environ.get('WEB_PORT', '8080'))).start()
@@ -141,7 +144,7 @@ async def main():
         await autopilot.notify.emit('system.update', back)
 
     async def stop_for_move():  # переезд: перестать принимать сообщения и проверять ноды, пока копируется база
-        for t in (watch_task, sync_task, mon_task, pilot_task, host_task):
+        for t in (watch_task, sync_task, mon_task, pilot_task, host_task, ups_task):
             t.cancel()
         await dp.stop_polling()
     migrate.HOOKS.update(stop=stop_for_move, exit=os._exit)
@@ -157,6 +160,7 @@ async def main():
         mon_task.cancel()
         pilot_task.cancel()
         host_task.cancel()
+        ups_task.cancel()
 
 
 if __name__ == '__main__':

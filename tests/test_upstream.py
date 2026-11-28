@@ -1,0 +1,204 @@
+"""Подписка продавца → хосты панели: чтение подписки как у Happ, ссылки → Xray JSON, привязка и обновление хостов."""
+import asyncio
+import base64
+import json
+
+import pytest
+
+from bot import upstream as U
+from bot.engine import StepError
+from bot.store import Store
+
+
+def cfg(remark, addr, port=443, tag='proxy'):
+    return {'remarks': remark, 'outbounds': [{'tag': tag, 'protocol': 'vless', 'settings': {'vnext': [{'address': addr, 'port': port,
+            'users': [{'id': 'u'}]}]}}, {'tag': 'direct', 'protocol': 'freedom'}], 'routing': {'rules': []}}
+
+
+def test_headers_like_happ():
+    h = U.headers({'hwid': '8sjgig2dlzgo058i', 'ua': 'Happ/6.4.0', 'os': 'iOS', 'model': ''})
+    assert h['User-Agent'] == 'Happ/6.4.0' and h['x-hwid'] == '8sjgig2dlzgo058i' and h['x-device-os'] == 'iOS'
+    assert 'x-device-model' not in h
+    assert U.headers({'hwid': 'abcd'})['User-Agent'] == U.UA_DEFAULT
+    with pytest.raises(ValueError):
+        U.clean_hwid('плохой hwid')
+    with pytest.raises(ValueError):
+        U.clean_url('ftp://x')
+    assert U.mask_url('https://sub.seller.com/api/sub/AbCdEf123') == 'https://sub.seller.com/…f123'
+
+
+def test_parse_json_links_and_crypt():
+    kind, cfgs = U.parse_body(json.dumps([cfg('DE 1', '1.2.3.4'), {'nope': 1}]).encode())
+    assert kind == 'json' and len(cfgs) == 1
+    links = 'vless://id@1.2.3.4:443?security=reality&pbk=K&sni=a.com#DE\ntrojan://pw@5.6.7.8:443?sni=b.com#NL'
+    assert U.parse_body(base64.b64encode(links.encode()))[0] == 'links'
+    assert U.parse_body(links.encode())[1][1].startswith('trojan://')
+    with pytest.raises(StepError, match='шифрует'):
+        U.parse_body(b'happ://crypt4/abcdef')
+    with pytest.raises(StepError):
+        U.parse_body(b'')
+
+
+def test_userinfo():
+    t = 'base64:' + base64.b64encode('Продавец'.encode()).decode()
+    i = U.userinfo({'subscription-userinfo': 'upload=10; download=20; total=100; expire=1700000000', 'profile-title': t,
+                    'profile-update-interval': '12'})
+    assert i == {'upload': 10, 'download': 20, 'total': 100, 'expire': 1700000000, 'title': 'Продавец', 'interval_h': 12}
+
+
+def test_links_to_xray():
+    c = U.link_config('vless://uuid-1@1.2.3.4:443?type=tcp&security=reality&pbk=PUB&sid=ab&sni=www.a.com&fp=chrome&flow=xtls-rprx-vision#DE%201')
+    ob = c['outbounds'][0]
+    assert c['remarks'] == 'DE 1' and ob['protocol'] == 'vless' and ob['tag'] == 'proxy'
+    assert ob['settings']['vnext'][0] == {'address': '1.2.3.4', 'port': 443, 'users': [{'id': 'uuid-1', 'encryption': 'none', 'flow': 'xtls-rprx-vision'}]}
+    assert ob['streamSettings']['realitySettings'] == {'serverName': 'www.a.com', 'fingerprint': 'chrome', 'publicKey': 'PUB', 'shortId': 'ab'}
+    t = U.link_config('trojan://pw@5.6.7.8:8443?type=ws&path=%2Fws&host=b.com&sni=b.com#NL')['outbounds'][0]
+    assert t['streamSettings']['security'] == 'tls' and t['streamSettings']['wsSettings'] == {'path': '/ws', 'host': 'b.com'}
+    ss1 = U.link_config('ss://' + base64.b64encode(b'aes-256-gcm:secret').decode() + '@9.9.9.9:8388#SS')['outbounds'][0]
+    ss2 = U.link_config('ss://' + base64.b64encode(b'aes-256-gcm:secret@9.9.9.9:8388').decode() + '#SS')['outbounds'][0]
+    assert ss1['settings'] == ss2['settings'] == {'servers': [{'address': '9.9.9.9', 'port': 8388, 'method': 'aes-256-gcm', 'password': 'secret'}]}
+    vm = base64.b64encode(json.dumps({'add': '7.7.7.7', 'port': '443', 'id': 'v', 'net': 'ws', 'path': '/v', 'tls': 'tls', 'ps': 'VM'}).encode()).decode()
+    v = U.link_config('vmess://' + vm)
+    assert v['remarks'] == 'VM' and v['outbounds'][0]['settings']['vnext'][0]['address'] == '7.7.7.7'
+    with pytest.raises(ValueError):
+        U.link_config('hysteria2://x@1.1.1.1:443#H')
+    with pytest.raises(ValueError):
+        U.link_config('vless://id@1.2.3.4:443?security=reality#no-key')
+
+
+def test_items_keys_and_stubs():
+    its = U.items_of([cfg('DE 1', '1.2.3.4'), cfg('DE  1', '1.2.3.5'), cfg('Истекла', '0.0.0.0'), cfg('Лимит', '127.0.0.1', 1)])
+    assert [i['key'] for i in its] == ['de 1', 'de 1 #2', 'истекла', 'лимит']
+    assert [i['stub'] for i in its] == [False, False, True, True]
+
+
+class Panel:
+    """Хосты и Xray JSON-шаблоны панели."""
+
+    def __init__(self, hosts=(), tpls=()):
+        self.hosts = {h['uuid']: dict(h) for h in hosts}
+        self.tpls = {t['uuid']: dict(t) for t in tpls}
+        self.calls, self.n = [], 0
+
+    def templates(self):
+        return [dict(t) for t in self.tpls.values()]
+
+    def call(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if (method, path) == ('GET', '/api/hosts'):
+            return [dict(h) for h in self.hosts.values()]
+        if (method, path) == ('POST', '/api/subscription-templates'):
+            self.n += 1
+            t = {'uuid': f't{self.n}', 'templateType': body['templateType'], 'name': body['name'], 'templateJson': None}
+            self.tpls[t['uuid']] = t
+            return t
+        if (method, path) == ('PATCH', '/api/subscription-templates'):
+            self.tpls[body['uuid']]['templateJson'] = body['templateJson']
+            return self.tpls[body['uuid']]
+        if (method, path) == ('POST', '/api/hosts'):
+            self.n += 1
+            h = {'uuid': f'h{self.n}', **body}
+            self.hosts[h['uuid']] = h
+            return h
+        if (method, path) == ('PATCH', '/api/hosts'):
+            self.hosts[body['uuid']].update(body)
+            return self.hosts[body['uuid']]
+        if method == 'DELETE':
+            uid = path.rsplit('/', 1)[1]
+            self.hosts.pop(uid, None)
+            self.tpls.pop(uid, None)
+            return {}
+        raise AssertionError((method, path))
+
+
+SRC = {'id': 7, 'inbound': {'profile': 'p1', 'inbound': 'i1'}, 'prefix': ''}
+
+
+def test_link_new_and_existing_hosts():
+    mine = {'uuid': 'hm', 'remark': 'NL old', 'address': '5.5.5.5', 'port': 443, 'xrayJsonTemplateUuid': 'tm'}
+    pl = Panel([mine], [{'uuid': 'tm', 'name': 'NL', 'templateType': 'XRAY_JSON', 'templateJson': {**cfg('NL', '5.5.5.5'), 'remnawave': {'k': 1}}}])
+    items = U.items_of([cfg('DE 1', '1.2.3.4'), cfg('NL', '5.5.5.5'), cfg('Истекла', '0.0.0.0')])
+    assert U.suggest(items, list(pl.hosts.values()), pl.tpls) == {'nl': 'hm'}      # тот же сервер — уже есть в панели
+    log = []
+    links, errors = U.link_items(pl, SRC, [{'key': 'de 1', 'host': ''}, {'key': 'nl', 'host': 'hm'}, {'key': 'истекла', 'host': ''}], items, log.append)
+    assert len(links) == 2 and len(errors) == 1 and 'заглушка' in errors[0]
+    new = next(h for h in pl.hosts.values() if h['uuid'] != 'hm')
+    assert new['address'] == '1.2.3.4' and new['inbound'] == {'configProfileUuid': 'p1', 'configProfileInboundUuid': 'i1'}
+    assert pl.tpls[new['xrayJsonTemplateUuid']]['name'] == 'Up7-DE-1'
+    assert pl.tpls['tm']['templateJson']['remnawave'] == {'k': 1}                    # служебное панели сохраняется
+    assert [ln['created'] for ln in links] == [True, False]
+
+
+def test_sync_updates_moves_and_reports():
+    pl = Panel()
+    items = U.items_of([cfg('DE 1', '1.2.3.4'), cfg('NL', '5.5.5.5'), cfg('FI', '6.6.6.6')])
+    links, _ = U.link_items(pl, SRC, [{'key': 'de 1', 'host': ''}, {'key': 'nl', 'host': ''}, {'key': 'fi', 'host': ''}], items, lambda t: None)
+    src = {**SRC, 'links': links, 'ignored': []}
+    # продавец сменил сервер DE 1 (бан), переименовал NL, FI убрал, добавил PL; один хост вы удалили сами
+    de_host = links[0]['host']
+    pl.hosts.pop(links[2]['host'])
+    fresh = U.items_of([cfg('DE 1', '9.9.9.9', 8443), cfg('Netherlands', '5.5.5.5'), cfg('PL', '4.4.4.4')])
+    res = U.sync(pl, src, fresh, lambda t: None)
+    assert pl.hosts[de_host]['address'] == '9.9.9.9' and pl.hosts[de_host]['port'] == 8443
+    assert U.main_of(pl.tpls[links[0]['tpl']]['templateJson'])['address'] == '9.9.9.9'
+    # NL: тот же сервер под новым названием — узнан по адресу, в шаблон ушло новое название
+    assert res['updated'] == ['DE 1', 'NL'] and res['renamed'] == ['NL → Netherlands'] and res['gone'] == ['FI'] and res['new'] == ['PL']
+    assert {ln['key'] for ln in res['links']} == {'de 1', 'netherlands'}
+    # повтор без изменений — ничего не меняем; заглушка вместо сервера рабочий конфиг не затирает
+    again = U.sync(pl, {**src, 'links': res['links']}, fresh, lambda t: None)
+    assert again['updated'] == [] and again['same'] == 2
+    stub = U.items_of([cfg('DE 1', '0.0.0.0'), cfg('Netherlands', '5.5.5.5')])
+    r3 = U.sync(pl, {**src, 'links': res['links']}, stub, lambda t: None)
+    assert r3['stub'] == ['DE 1'] and pl.hosts[de_host]['address'] == '9.9.9.9'
+
+
+def test_unlink_removes_only_created():
+    pl = Panel([{'uuid': 'hm', 'remark': 'mine', 'xrayJsonTemplateUuid': 'tm'}], [{'uuid': 'tm', 'name': 'm', 'templateType': 'XRAY_JSON', 'templateJson': {}}])
+    src = {'links': [{'key': 'a', 'remark': 'A', 'host': 'hm', 'tpl': 'tm', 'created': False},
+                     {'key': 'b', 'remark': 'B', 'host': 'h9', 'tpl': 't9', 'created': True}]}
+    pl.hosts['h9'] = {'uuid': 'h9'}
+    pl.tpls['t9'] = {'uuid': 't9', 'name': 'x', 'templateType': 'XRAY_JSON'}
+    assert U.unlink(pl, src, lambda t: None, True) == 1 and 'hm' in pl.hosts and 'h9' not in pl.hosts and 't9' not in pl.tpls
+
+
+class Notify:
+    def __init__(self):
+        self.sent = []
+
+    async def emit(self, type_, text, prof=None, markup=None, **kw):
+        self.sent.append((type_, text))
+
+
+def test_refresh_notifies_once(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'g', 'panel_url': 'https://p', 'panel_token': 't'})
+    pl = Panel()
+    items = U.items_of([cfg('DE 1', '1.2.3.4')])
+    links, _ = U.link_items(pl, SRC, [{'key': 'de 1', 'host': ''}], items, lambda t: None)
+    sid = store.save_upstream({'pid': pid, 'url': 'https://s.example/x', 'hwid': 'abcd', 'every': 60, 'links': links})
+    n = Notify()
+    ups = U.Upstreams(store, n)
+    monkeypatch.setattr(ups, 'panel', lambda prof: pl)
+    monkeypatch.setattr(ups, 'public_only', lambda prof: False)
+    answer = {'v': [cfg('DE 1', '2.2.2.2'), cfg('PL', '4.4.4.4')]}
+
+    def fetch(src, public_only=False):
+        if isinstance(answer['v'], Exception):
+            raise answer['v']
+        return {'kind': 'json', 'configs': answer['v'], 'info': {'download': 5}}
+    monkeypatch.setattr(U, 'fetch', fetch)
+    r = asyncio.run(ups.refresh(sid))
+    assert r['ok'] and r['updated'] == ['DE 1'] and r['new'] == ['PL']
+    assert [t for t, _ in n.sent] == ['upstream.update', 'upstream.problem'] and 'PL' in n.sent[1][1]
+    n.sent.clear()
+    asyncio.run(ups.refresh(sid))
+    assert n.sent == []                                                      # о том же втором разе не пишем
+    answer['v'] = StepError('продавец не отдал подписку (код 403)')
+    r = asyncio.run(ups.refresh(sid))
+    assert not r['ok'] and len(n.sent) == 1 and '403' in n.sent[0][1]
+    asyncio.run(ups.refresh(sid))
+    assert len(n.sent) == 1                                                  # та же ошибка — один раз
+    answer['v'] = [cfg('DE 1', '0.0.0.0')]
+    r = asyncio.run(ups.refresh(sid))
+    assert not r['ok'] and 'заглушки' in r['error'] and pl.hosts[links[0]['host']]['address'] == '2.2.2.2'
+    assert U.due(store.upstream(sid)) is False and U.due({**store.upstream(sid), 'last_try': 0}) is True
