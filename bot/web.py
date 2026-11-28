@@ -2530,6 +2530,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     # ── подписки продавцов: серверы из чужой подписки (как Happ, с вашим HWID) → хосты панели, обновление по расписанию ──
     from . import upstream as ups
+    from .names_en import to_en
 
     def ups_run():
         if upstreams is None:
@@ -2617,7 +2618,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J(await ups_preview(x, p, x))
 
     def ups_picks(b: dict) -> list[dict]:
-        picks = [{'key': str(pk.get('key') or '')[:200], 'host': str(pk.get('host') or '')[:64]}
+        picks = [{'key': str(pk.get('key') or '')[:200], 'host': str(pk.get('host') or '')[:64],
+                  'name': str(pk.get('name') or '').strip()[:100]}
                  for pk in (b.get('picks') or []) if isinstance(pk, dict) and pk.get('key')]
         if len({pk['key'] for pk in picks}) != len(picks):
             raise ApiError('Один сервер выбран дважды')
@@ -2722,6 +2724,43 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             x['links'] = [ln for ln in x.get('links') or [] if ln['key'] not in drop]
         store.save_upstream(x)
         return J({'ok': True, 'upstream': ups_view(x)})
+
+    @r.get('/api/upstreams/{sid}/names-en')
+    async def ups_names_en(request):
+        """Что получится, если назвать хосты подписки по-английски (ничего не меняет)."""
+        return await ups_rename_do(request, {'en': True, 'dry': True})
+
+    @r.post('/api/upstreams/{sid}/rename')
+    async def ups_rename(request):
+        """Переименовать хосты подписки: names [{host, name}] или en — все хосты подписки по-английски."""
+        b = await body(request)
+        return await ups_rename_do(request, {**b, 'dry': False})
+
+    async def ups_rename_do(request, b: dict):
+        x, p = ups_or_404(request.match_info['sid'], request)
+        mine = {ln['host'] for ln in x.get('links') or []}
+        lines: list[str] = []
+
+        def run():
+            with engine.PANEL_LOCK:
+                pl = panel_of(p)
+                if b.get('en'):
+                    hosts = [h for h in pl.call('GET', '/api/hosts') if h['uuid'] in mine]
+                    names = [{'host': h['uuid'], 'old': h.get('remark') or '', 'name': to_en(h.get('remark') or '')} for h in hosts]
+                    names = [n for n in names if n['name'] and n['name'] != n['old']]
+                else:
+                    names = [{'host': str(n.get('host') or '')[:64], 'name': str(n.get('name') or '')[:100]}
+                             for n in (b.get('names') or []) if isinstance(n, dict)]
+                if b.get('dry'):
+                    return names, []
+                return names, ups.rename_hosts(pl, x, names, lines.append)
+        try:
+            names, done = await asyncio.to_thread(run)
+        except engine.StepError as e:
+            raise ApiError(str(e)) from None
+        if not b.get('dry'):
+            PC.drop(p['id'])
+        return J({'ok': True, 'names': names, 'renamed': done, 'log': lines})
 
     @r.post('/api/upstreams/{sid}/refresh')
     async def ups_refresh(request):

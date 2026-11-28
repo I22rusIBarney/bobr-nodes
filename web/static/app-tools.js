@@ -185,9 +185,16 @@ function upLoad(U) {
     .catch(e => { if (U.listPid === U.pid) { U.list = { error: e.message }; render(true); } });
 }
 /* выбор серверов: новый хост, привязать к существующему или не брать; заглушки и уже привязанные — без выбора */
+// название хоста: своё, если ввели; для нового хоста — как у продавца или по-английски (+ начало названия)
+const upName = (F, it) => F.names[it.key] !== undefined ? F.names[it.key] : F.picks[it.key] ? '' : (F.prefix || '') + (F.en ? it.en || it.remark : it.remark);
+const upEnSaved = () => { try { return localStorage.getItem('bn_up_en') === '1'; } catch (e) { return false; } };
 function upPicker(F, hosts) {
   const tplHosts = hosts.filter(x => x.template);
-  return h('div', { class: 'list', style: 'margin-bottom:16px' }, F.prev.items.map(it => {
+  const anyNew = F.prev.items.some(it => !it.stub && !it.linked && it.en && it.en !== it.remark);
+  return [anyNew ? h('div', { class: 'chips', style: 'margin:0;padding:0' },
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!F.en), onclick: () => { F.en = false; F.names = {}; try { localStorage.setItem('bn_up_en', '0'); } catch (e) { /* без памяти */ } render(); } }, 'Названия как у продавца'),
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!!F.en), onclick: () => { F.en = true; F.names = {}; try { localStorage.setItem('bn_up_en', '1'); } catch (e) { /* без памяти */ } render(); } }, 'По-английски')) : null,
+    h('div', { class: 'list', style: 'margin-bottom:16px' }, F.prev.items.map(it => {
     const m = it.main || {}, on = F.picks[it.key] !== undefined;
     const sub = [m.address ? `${m.protocol || ''} ${m.address}:${m.port}`.trim() : 'без сервера', m.sni ? 'SNI ' + m.sni : ''].filter(Boolean).join(' · ');
     if (it.linked) {
@@ -199,13 +206,16 @@ function upPicker(F, hosts) {
       h('span', { class: 'st warn', title: 'Продавец отдал заглушку вместо сервера: подписка истекла или устройство не принято' }, 'заглушка'));
     return h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:8px' },
       h('label', { class: 'grow', style: 'display:flex;gap:10px;align-items:center;min-width:0;flex:1 1 220px;cursor:pointer' },
-        h('input', { type: 'checkbox', class: 'cb', checked: on, onchange: e => { if (e.target.checked) F.picks[it.key] = it.suggest || ''; else delete F.picks[it.key]; render(); } }),
+        h('input', { type: 'checkbox', class: 'cb', checked: on, onchange: e => { if (e.target.checked) F.picks[it.key] = it.suggest || ''; else delete F.picks[it.key]; delete F.names[it.key]; render(); } }),
         h('div', { style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, it.remark), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, sub))),
-      on ? h('select', { class: 'sel', style: 'flex:1 1 180px;max-width:100%', 'aria-label': 'Куда ' + it.remark, onchange: e => { F.picks[it.key] = e.target.value; render(); } },
+      on ? h('select', { class: 'sel', style: 'flex:1 1 180px;max-width:100%', 'aria-label': 'Куда ' + it.remark, onchange: e => { F.picks[it.key] = e.target.value; delete F.names[it.key]; render(); } },
         h('option', { value: '', selected: !F.picks[it.key] }, 'Новый хост'),
         tplHosts.map(o => h('option', { value: o.uuid, selected: F.picks[it.key] === o.uuid }, `В хост «${o.remark}»`))) : null,
+      on ? h('input', { class: 'inp', style: 'flex:1 1 100%;min-width:0', value: upName(F, it), 'aria-label': 'Название хоста для ' + it.remark,
+        placeholder: F.picks[it.key] ? `название оставить: «${(hosts.find(o => o.uuid === F.picks[it.key]) || {}).remark || ''}»` : 'название хоста',
+        oninput: e => { F.names[it.key] = e.target.value; } }) : null,
       it.suggest && !on ? h('span', { class: 'st', title: 'Тот же сервер или название уже есть в панели' }, 'уже в панели') : null);
-  }));
+  }))];
 }
 function upConnFields(F) {
   return [
@@ -239,7 +249,11 @@ function upForm(U, M) {
     api(`upstreams/${F.id}/items`).then(r => { F.prev = r; F.picks = {}; (F.want || []).forEach(k => { const it = r.items.find(i => i.key === k && !i.stub && !i.linked); if (it) F.picks[k] = it.suggest || ''; }); })
       .catch(x => { F.err = x.message; }).finally(() => { F.loading = false; if (U.form === F) render(true); });
   }
-  const picks = Object.entries(F.picks).map(([key, host]) => ({ key, host }));
+  F.names = F.names || {}; if (F.en === undefined) F.en = upEnSaved();
+  const picks = Object.entries(F.picks).map(([key, host]) => {
+    const it = F.prev && F.prev.items.find(i => i.key === key);
+    return { key, host, name: it ? upName(F, it).trim() : '' };
+  });
   const needIb = picks.some(p => !p.host);
   const submit = async e => {
     const b = e.currentTarget; b.classList.add('busy'); F.err = '';
@@ -272,7 +286,8 @@ function upForm(U, M) {
           'Хосты с Xray JSON-шаблоном работают на любом inbound; по умолчанию — тот, что у ваших хостов продавца. Пользователи видят хост, если inbound есть в их скваде.') : null,
         needIb && M && M.squads ? fld('Сквады', h('div', { class: 'chips' }, M.squads.map(s => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(F.squads.has(s.uuid)),
           onclick: () => { F.squads.has(s.uuid) ? F.squads.delete(s.uuid) : F.squads.add(s.uuid); render(); } }, s.name))), 'Inbound добавится в эти сквады. Пусто — сквады не трогать.') : null,
-        needIb ? fld('Начало названия хостов', h('input', { class: 'inp', value: F.prefix, placeholder: 'например 🛒 — можно пусто', oninput: e => { F.prefix = e.target.value; } })) : null,
+        needIb ? fld('Начало названия хостов', h('input', { class: 'inp', value: F.prefix, placeholder: 'например 🛒 — можно пусто', oninput: e => { F.prefix = e.target.value; }, onchange: () => render() }),
+          'Добавится к названиям новых хостов, которые вы не меняли.') : null,
         fld('Название подписки', h('input', { class: 'inp', value: F.name, placeholder: 'например Продавец Иван', oninput: e => { F.name = e.target.value; } })),
         fld('Как часто обновлять', h('select', { class: 'sel', style: 'max-width:220px', onchange: e => { F.every = +e.target.value; } }, UP_EVERY.map(m => h('option', { value: m, selected: F.every === m }, upEvery(m)))),
           'Продавец меняет серверы после банов — чем чаще, тем быстрее у ваших клиентов новый адрес.')],
@@ -294,6 +309,27 @@ function upCard(U, x, hosts) {
       actions: [{ l: 'Отмена' }, { l: 'Сохранить', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
         try { const body = { name: S.name, every: S.every, hwid: S.hwid, ua: S.ua, os: S.os, os_ver: S.os_ver, model: S.model, ...(S.url ? { url: S.url } : {}) };
           await api(`upstreams/${x.id}`, 'PATCH', body); c(); U.listPid = null; render(); toast('Сохранено', ''); }
+        catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
+  };
+  const rename = l => {
+    let name = H(l.host) || l.remark;
+    modal({ title: 'Название хоста', icon: ['edit', 'run'], body: h('div', { class: 'form' },
+      fld('Название', h('input', { class: 'inp', value: name, oninput: e => { name = e.target.value; } }), 'У продавца: ' + l.remark)),
+      actions: [{ l: 'Отмена' }, { l: 'Сохранить', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
+        try { await api(`upstreams/${x.id}/rename`, 'POST', { names: [{ host: l.host, name: name.trim() }] }); c(); U.listPid = null; U.metaPid = null; render(); toast('Переименовано', ''); }
+        catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
+  };
+  const namesEn = async e => {
+    const b0 = e.currentTarget; b0.classList.add('busy');
+    let r; try { r = await api(`upstreams/${x.id}/names-en`); } catch (er) { toast('Не получилось', er.message, 'bad'); b0.classList.remove('busy'); return; }
+    b0.classList.remove('busy');
+    if (!r.names.length) { toast('Уже по-английски', 'Переводить нечего'); return; }
+    modal({ title: 'Назвать хосты по-английски?', icon: ['globe', 'run'], body: h('div', { class: 'form' },
+      h('div', { class: 'list' }, r.names.map(n => h('div', { class: 'li', style: 'flex-wrap:wrap' }, h('div', { class: 'grow', style: 'min-width:0' },
+        h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, n.old), h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, '→ ' + n.name))))),
+      h('div', { class: 'hint' }, 'Страны и города — по словарю, остальное — транслитом. Любой хост потом можно переименовать вручную.')),
+      actions: [{ l: 'Отмена' }, { l: 'Переименовать', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
+        try { const q = await api(`upstreams/${x.id}/rename`, 'POST', { en: true }); c(); U.listPid = null; U.metaPid = null; render(); toast('Переименовано', pl(q.renamed.length, 'хост', 'хоста', 'хостов')); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
   const remove = () => {
@@ -322,10 +358,15 @@ function upCard(U, x, hosts) {
         btn('Не напоминать', act(`upstreams/${x.id}`, 'PATCH', { ignored: [...(x.ignored || []), ...(L.new_keys || [])] }), 's ghost',
           null, { title: 'Не показывать эти серверы как новые; добавить их можно в «Добавить серверы»' }))) : null,
     (L.missing || []).length ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('info')), h('div', { style: 'min-width:0' }, h('b', null, 'Пропали у продавца'), L.missing.slice(0, 8).join(', ') + (L.missing.length > 8 ? ` и ещё ${L.missing.length - 8}` : '') + '. Хосты оставлены как есть.')) : null,
-    x.links.length ? h('details', { style: 'margin-top:10px' }, h('summary', { class: 'muted' }, 'Какие хосты обновляются'),
-      h('div', { class: 'list', style: 'margin-top:8px' }, x.links.map(l => h('div', { class: 'li' },
-        h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, l.remark), h('div', { class: 's' }, (H(l.host) ? 'хост «' + H(l.host) + '»' : 'хост') + (l.created ? ' · создан ботом' : ''))),
-        btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' }))))) : null,
+    x.links.length ? h('details', { style: 'margin-top:10px', open: U.openLinks === x.id || null, ontoggle: e => { U.openLinks = e.target.open ? x.id : null; } },
+      h('summary', { class: 'muted' }, 'Какие хосты обновляются'),
+      h('div', { class: 'hint', style: 'margin-top:6px' }, 'Названия хостов бот при обновлениях не трогает — переименуйте как удобно.'),
+      h('div', { class: 'list', style: 'margin-top:8px' }, x.links.map(l => h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:6px' },
+        h('div', { class: 'grow', style: 'min-width:0;flex:1 1 180px' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, H(l.host) || l.remark),
+          h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, 'у продавца: ' + l.remark + (l.created ? ' · создан ботом' : ''))),
+        btn('', () => rename(l), 's ghost', 'edit', { 'aria-label': 'Переименовать', title: 'Переименовать хост' }),
+        btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' })))),
+      h('div', { class: 'chips', style: 'margin:8px 0 0;padding:0' }, btn('Назвать по-английски', namesEn, 's', 'globe'))) : null,
     h('div', { class: 'chips', style: 'margin-top:12px' },
       btn('Обновить сейчас', act(`upstreams/${x.id}/refresh`, 'POST', {}), 's primary', 'refresh'),
       here ? null : btn('Добавить серверы', () => open([]), 's', 'plus'),
