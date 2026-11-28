@@ -276,8 +276,11 @@ select.sel { height: 38px; padding: 0 30px 0 11px; border: 1px solid var(--rule)
 .modal.wide { width: min(880px, 100%); }
 
 /* ── Формы ── */
-.form { display: grid; gap: 14px; }
-.fld { display: grid; gap: 6px; }
+.form { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.fld { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.form > *, .fld > * { min-width: 0; }
+select.sel { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.fld .hint, .notice > div { overflow-wrap: anywhere; min-width: 0; }
 .fld > label { font-weight: 600; font-size: 13.5px; color: var(--ink); }
 .fld .hint { color: var(--ink-2); font-size: 13px; }
 .fld .err { color: var(--air-red); font-size: 13px; font-weight: 500; }
