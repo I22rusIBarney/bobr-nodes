@@ -19,6 +19,7 @@ import time
 import urllib.parse
 
 from .engine import StepError
+from .names_en import to_en
 
 UA_DEFAULT = 'Happ/6.4.0'
 EVERY_DEFAULT, EVERY_MIN, EVERY_MAX = 60, 10, 1440  # минут между обновлениями
@@ -327,7 +328,7 @@ def items_of(configs: list[dict]) -> list[dict]:
 def view(it: dict) -> dict:
     m = it.get('main') or {}
     r = (it['config'].get('routing') or {})
-    return {'key': it['key'], 'remark': it['remark'], 'stub': it['stub'],
+    return {'key': it['key'], 'remark': it['remark'], 'en': to_en(it['remark']), 'stub': it['stub'],
             'main': {k: m.get(k) for k in ('protocol', 'address', 'port', 'sni')} if m else None,
             'outbounds': len(it['config'].get('outbounds') or []), 'rules': len(r.get('rules') or [])}
 
@@ -336,7 +337,7 @@ def view(it: dict) -> dict:
 
 def tpl_name(sid: int, remark: str, taken: set[str]) -> str:
     """Имя шаблона в панели: латиница и цифры (панель строга к именам), уникальное."""
-    slug = re.sub(r'[^A-Za-z0-9]+', '-', remark).strip('-')[:28]
+    slug = re.sub(r'[^A-Za-z0-9]+', '-', to_en(remark)).strip('-')[:28]   # «Германия» → Up7-Germany, не просто Up7
     base = f'Up{sid}' + (f'-{slug}' if slug else '')
     name, n = base, 1
     while name in taken:
@@ -431,8 +432,14 @@ def _link(panel, src: dict, picks: list[dict], items: list[dict], log, ctx: dict
                 panel.call('PATCH', '/api/hosts', {'uuid': hu, 'xrayJsonTemplateUuid': t['uuid']})
                 tu = t['uuid']
                 log(f'«{h.get("remark", "")}» ← {it["remark"]}: свой шаблон «{name}»')
+            patch = {}
             if m.get('address') and (h.get('address'), h.get('port')) != (m['address'], m.get('port')):
-                panel.call('PATCH', '/api/hosts', {'uuid': hu, 'address': m['address'], 'port': int(m.get('port') or 443)})
+                patch.update(address=m['address'], port=int(m.get('port') or 443))
+            if pk.get('name') and pk['name'] != h.get('remark'):
+                patch['remark'] = pk['name'][:100]
+                log(f'«{h.get("remark", "")}» переименован в «{patch["remark"]}»')
+            if patch:
+                panel.call('PATCH', '/api/hosts', {'uuid': hu, **patch})
             out.append({'key': it['key'], 'remark': it['remark'], 'host': hu, 'tpl': tu, 'created': False})
             continue
         ib = src.get('inbound') or {}
@@ -442,13 +449,34 @@ def _link(panel, src: dict, picks: list[dict], items: list[dict], log, ctx: dict
         t = panel.call('POST', '/api/subscription-templates', {'name': name, 'templateType': 'XRAY_JSON'})
         panel.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': template_json(it['config'], None)})
         body = {'inbound': {'configProfileUuid': ib['profile'], 'configProfileInboundUuid': ib['inbound']},
-                'remark': (src.get('prefix') or '') + it['remark'], 'address': m.get('address'), 'port': int(m.get('port') or 443),
+                'remark': pk.get('name') or (src.get('prefix') or '') + it['remark'], 'address': m.get('address'), 'port': int(m.get('port') or 443),
                 'xrayJsonTemplateUuid': t['uuid']}
         body['remark'] = body['remark'][:100]
         created = panel.call('POST', '/api/hosts', body)
         log(f'панель: хост «{body["remark"]}» создан (шаблон «{name}»)')
         out.append({'key': it['key'], 'remark': it['remark'], 'host': created['uuid'], 'tpl': t['uuid'], 'created': True})
     return out
+
+
+def rename_hosts(panel, src: dict, names: list[dict], log) -> list[str]:
+    """Переименовать хосты подписки в панели: [{host, name}]. Только хосты, которые обновляются из этой подписки;
+    при обновлениях бот названия не трогает — какое дали, такое и останется."""
+    mine = {ln['host'] for ln in src.get('links') or []}
+    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+    done = []
+    for x in names:
+        hu, name = x.get('host'), (x.get('name') or '').strip()[:100]
+        if hu not in mine:
+            raise StepError('этот хост не из подписки')
+        h = hosts.get(hu)
+        if not h:
+            raise StepError('хоста больше нет в панели')
+        if not name or name == h.get('remark'):
+            continue
+        panel.call('PATCH', '/api/hosts', {'uuid': hu, 'remark': name})
+        log(f'«{h.get("remark", "")}» → «{name}»')
+        done.append(name)
+    return done
 
 
 def sync(panel, src: dict, items: list[dict], log) -> dict:

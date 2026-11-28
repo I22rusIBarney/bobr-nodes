@@ -202,3 +202,34 @@ def test_refresh_notifies_once(tmp_path, monkeypatch):
     r = asyncio.run(ups.refresh(sid))
     assert not r['ok'] and 'заглушки' in r['error'] and pl.hosts[links[0]['host']]['address'] == '2.2.2.2'
     assert U.due(store.upstream(sid)) is False and U.due({**store.upstream(sid), 'last_try': 0}) is True
+
+
+def test_names_en():
+    from bot.names_en import to_en
+    assert to_en('🇩🇪 Германия 2') == '🇩🇪 Germany 2'
+    assert to_en('🇺🇸 США | Нью-Йорк') == '🇺🇸 USA | New York'
+    assert to_en('⬇️ Обходы белых списков ⬇️') == '⬇️ Whitelist bypass ⬇️'
+    assert to_en('🇳🇱 Netherlands') == '🇳🇱 Netherlands'                       # уже по-английски — как есть
+    assert to_en('Новоалтайск') == 'Novoaltaysk'                              # не из словаря — транслитом
+    assert U.tpl_name(7, '🇫🇮 Финляндия', set()) == 'Up7-Finland'
+
+
+def test_link_with_own_names_and_rename():
+    mine = {'uuid': 'hm', 'remark': 'NL old', 'address': '5.5.5.5', 'port': 443, 'xrayJsonTemplateUuid': 'tm'}
+    pl = Panel([mine], [{'uuid': 'tm', 'name': 'NL', 'templateType': 'XRAY_JSON', 'templateJson': cfg('NL', '5.5.5.5')}])
+    items = U.items_of([cfg('🇩🇪 Германия', '1.2.3.4'), cfg('NL', '5.5.5.5')])
+    assert U.view(items[0])['en'] == '🇩🇪 Germany'
+    links, errors = U.link_items(pl, {**SRC, 'prefix': '🛒 '}, [{'key': items[0]['key'], 'host': '', 'name': '🇩🇪 Germany'},
+                                                              {'key': 'nl', 'host': 'hm', 'name': ''}], items, lambda t: None)
+    assert not errors
+    new = pl.hosts[links[0]['host']]
+    assert new['remark'] == '🇩🇪 Germany'                                      # своё название — без начала названия
+    assert pl.hosts['hm']['remark'] == 'NL old'                                # пустое — свой хост не переименован
+    src = {**SRC, 'links': links}
+    assert U.rename_hosts(pl, src, [{'host': 'hm', 'name': 'Netherlands'}], lambda t: None) == ['Netherlands']
+    assert pl.hosts['hm']['remark'] == 'Netherlands'
+    with pytest.raises(U.StepError):
+        U.rename_hosts(pl, {**SRC, 'links': []}, [{'host': 'hm', 'name': 'X'}], lambda t: None)   # чужой хост не трогаем
+    # обновление из подписки название не возвращает
+    U.sync(pl, src, items, lambda t: None)
+    assert pl.hosts['hm']['remark'] == 'Netherlands' and new['remark'] == '🇩🇪 Germany'
