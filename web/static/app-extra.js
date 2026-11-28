@@ -3,17 +3,40 @@
 
 /* ═════════ Настройки ноды ═════════ */
 const EXTRAS = [['psiphon', 'Psiphon', 'Запасной выход, когда сайты блокируют IP хостера'], ['warp', 'WARP', 'Выход через Cloudflare для сервисов, которые не любят IP дата-центров'],
-  ['xhttp', 'Запасной XHTTP', 'Второй способ подключения напрямую, если основной режут'],
+  ['xhttp', 'Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут'],
   ['hy2', 'Hysteria2', 'Второй протокол на UDP 443, быстрый на плохих каналах. Делит IP с основным входом: если его распознают и забанят IP, отвалится и VLESS']];
+/* запасной XHTTP: напрямую на домен ноды, через Cloudflare CDN или оба */
+const XH_MODES = [{ v: 'direct', l: 'Напрямую' }, { v: 'cdn', l: 'Через CDN' }, { v: 'both', l: 'Оба' }];
+const XH_LABEL = { direct: 'напрямую', cdn: 'через CDN', both: 'напрямую и через CDN', off: 'без хостов' };
+function xhNote(mode) {
+  const direct = '«… XHTTP» — напрямую на домен ноды, порт 2083', cdn = '«… CDN» — через Cloudflare';
+  const why = ' Через CDN клиенты подключаются к адресам Cloudflare, а не к IP ноды, — такой вход переживает и бан IP. Нужен токен Cloudflare; '
+    + 'для порта 443 через CDN ему нужны права «Origin Rules: Edit» и «Config Rules: Edit», иначе клиенты пойдут через CDN на 2083.';
+  return mode === 'cdn' ? 'Появится хост ' + cdn + '.' + why
+    : mode === 'both' ? 'Появятся два хоста: ' + direct + ', и ' + cdn + '.' + why
+    : 'Появится хост ' + direct + '. Записей и правил в Cloudflare бот не создаёт.';
+}
+/* вход через Cloudflare CDN одной кнопкой (из диагностики): к прямому XHTTP — добавить CDN, иначе — только CDN */
+function cdnXhttp(n, d, after) {
+  const mode = d && d.xhttp_mode === 'direct' ? 'both' : 'cdn';
+  confirmAct({ title: `XHTTP через CDN для ${n.name}?`, icon: ['route', 'run'], ok: 'Добавить',
+    text: (d && d.features && d.features.includes('xhttp') ? '' : 'Бот поставит на ноду запасной XHTTP и ') + xhNote(mode)
+      + ' Бот зайдёт на сервер по SSH и перезапустит ноду — клиенты переподключатся за несколько секунд; новый хост появится в подписке.',
+    fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/apply`, 'POST', { xhttp: { enabled: true, mode } });
+      jobToast(`${n.name}: XHTTP через CDN`, r.id); if (after) after(); refreshSoon(); } });
+}
 function nodeSettings(n, det) {
   const d = det.d;
   if (!d) return det.err ? empty('alert', 'Не загрузилось', det.err) : h('div', { class: 'sk', style: 'height:280px' });
-  const st = UI.ns && UI.ns.id === n.id ? UI.ns : (UI.ns = { id: n.id, add: {}, port: '', mask: null, ssh: { user: d.ssh.user, port: String(d.ssh.port), key: d.ssh.key, password: '', key_text: '', sudo_password: '' } });
+  const st = UI.ns && UI.ns.id === n.id ? UI.ns : (UI.ns = { id: n.id, add: {}, port: '', mask: null, xhMode: 'direct', xhChange: null, ssh: { user: d.ssh.user, port: String(d.ssh.port), key: d.ssh.key, password: '', key_text: '', sudo_password: '' } });
   const has = new Set(d.features || []), adds = Object.keys(st.add).filter(k => st.add[k]);
-  const changes = adds.length + (st.stealth ? 1 : (st.port ? 1 : 0) + (st.mask != null ? 1 : 0));
+  const xhNow = d.xhttp_mode || '', xhChanged = has.has('xhttp') && !!st.xhChange && st.xhChange !== xhNow;
+  const changes = adds.length + (xhChanged ? 1 : 0) + (st.stealth ? 1 : (st.port ? 1 : 0) + (st.mask != null ? 1 : 0));
   const apply = () => confirmAct({ title: `Применить к ${n.name}?`, icon: ['sliders', 'run'], ok: 'Применить',
     text: h('div', null, h('ul', { style: 'margin:0 0 10px;padding-left:18px;color:var(--ink)' },
-      adds.map(k => h('li', null, 'Добавить ' + EXTRAS.find(x => x[0] === k)[1])), st.stealth ? h('li', null, 'Уникальные настройки: случайные порт, отпечаток и маска') : null,
+      adds.map(k => h('li', null, 'Добавить ' + EXTRAS.find(x => x[0] === k)[1] + (k === 'xhttp' ? ` (${XH_LABEL[st.xhMode]})` : ''))),
+      xhChanged ? h('li', null, `Запасной XHTTP: ${XH_LABEL[st.xhChange]} вместо «${XH_LABEL[xhNow] || 'как сейчас'}»`) : null,
+      st.stealth ? h('li', null, 'Уникальные настройки: случайные порт, отпечаток и маска') : null,
       !st.stealth && st.port ? h('li', null, `Порт для клиентов: ${st.port}`) : null,
       !st.stealth && st.mask != null ? h('li', null, 'Final Mask: ' + (st.mask ? 'включить' : 'выключить')) : null),
       'Бот зайдёт на сервер по SSH и перезапустит ноду — клиенты переподключатся за несколько секунд.'),
@@ -21,15 +44,23 @@ function nodeSettings(n, det) {
       const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/apply`, 'POST', { stealth: !!st.stealth || undefined,
         port: st.stealth ? undefined : st.port || undefined, final_mask: st.stealth || st.mask == null ? undefined : st.mask,
         psiphon: st.add.psiphon ? { enabled: true, region: '', domains: '' } : undefined, warp: st.add.warp ? { enabled: true, domains: '' } : undefined,
-        xhttp: st.add.xhttp ? { enabled: true, mode: 'direct' } : undefined, hy2: st.add.hy2 ? { enabled: true } : undefined });
+        xhttp: st.add.xhttp ? { enabled: true, mode: st.xhMode } : xhChanged ? { enabled: true, mode: st.xhChange } : undefined,
+        hy2: st.add.hy2 ? { enabled: true } : undefined });
       UI.ns = null; jobToast(`${n.name}: настройки применяются`, r.id); refreshSoon();
     } });
   const hasFM = (d.hosts || []).some(x => x.final_mask);
   return [
     h('div', { class: 'section-h' }, h('h2', null, 'Дополнения')),
-    h('div', { class: 'list', style: 'margin-bottom:20px' }, EXTRAS.map(([k, t, s]) => has.has(k)
-      ? h('div', { class: 'switch' }, h('span', { class: 'grow' }, h('b', null, t), h('span', null, s)), h('span', { class: 'st ok' }, 'стоит'))
+    h('div', { class: 'list', style: 'margin-bottom:' + (st.add.xhttp || has.has('xhttp') ? '12px' : '20px') }, EXTRAS.map(([k, t, s]) => has.has(k)
+      ? h('div', { class: 'switch' }, h('span', { class: 'grow' }, h('b', null, t), h('span', null, k === 'xhttp' && XH_LABEL[xhNow] ? 'Сейчас: ' + XH_LABEL[xhNow] : s)), h('span', { class: 'st ok' }, 'стоит'))
       : switchRow(t, s, !!st.add[k], v => { st.add[k] = v; render(); }))),
+    st.add.xhttp || has.has('xhttp') ? (() => {
+      const cur = has.has('xhttp') ? (st.xhChange || xhNow || 'direct') : st.xhMode;
+      return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:20px' },
+        fld(has.has('xhttp') ? 'Режим запасного XHTTP' : 'Как подключаться к запасному XHTTP',
+          seg(XH_MODES, cur, v => { if (has.has('xhttp')) st.xhChange = v; else st.xhMode = v; render(); }, 'Режим XHTTP'),
+          (has.has('xhttp') && !xhChanged ? 'Выберите другой режим, чтобы сменить. ' : '') + xhNote(cur)));
+    })() : null,
     h('div', { class: 'section-h' }, h('h2', null, 'Подключение')),
     h('div', { class: 'list', style: 'margin-bottom:12px' }, switchRow('Уникальные настройки', 'Случайные порт (половина нод остаётся на 443), TLS-отпечаток и фрагментация — чтобы ноды не были похожи друг на друга. 443 продолжит работать для старых подписок',
       !!st.stealth, v => { st.stealth = v; render(); })),

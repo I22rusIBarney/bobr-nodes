@@ -62,12 +62,16 @@ class FakePanel:
             return {}
         raise AssertionError((method, path))
 
-    def attach(self, node, prof, inbounds, squads, node_port, log, tls=True, also=()):
+    def attach(self, node, prof, inbounds, squads, node_port, log, tls=True, also=(), adopt=True):
         assert squads == ['sq1'] and node_port == 2222
+        assert adopt is False  # мост не занимает чужую ноду с тем же адресом
         self.tls, self.attached_node = tls, node
-        self.nodes.append({'uuid': 'node-entry', 'address': node['domain'], 'name': node['name']})
+        if not any(n['uuid'] == 'node-entry' for n in self.nodes):
+            self.nodes.append({'uuid': 'node-entry', 'address': node['domain'], 'name': node['name']})
+        node['panel_uuid'], node['panel_created'] = 'node-entry', 'node-entry' not in (node.get('own_uuids') or [])
         self.hosts.append({'uuid': 'host-entry', 'address': node['domain'], 'port': inbounds[0]['port'],
                            'inbound': {'configProfileUuid': prof['uuid'], 'configProfileInboundUuid': inbounds[0]['uuid']}})
+        return 'node-entry'
 
 
 EXIT_NODE = {'uuid': 'exit-node-uuid-1234', 'address': 'swe.example.com', 'name': 'Sweden'}

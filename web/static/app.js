@@ -102,7 +102,8 @@ function allNodes() {
       const host = n.domain || n.address;
       out.push({ ...n, id: p.id + '~' + n.uuid, pid: p.id, group: p.name, target: (L.versions || {}).target || '',
         mon: mg ? (mg.nodes || []).find(x => x.uuid === n.uuid && (x.kind || 'node') === 'node') || null : null,
-        rent: rent.find(s => s.domain === host || s.domain === n.address || s.name === n.name) || null });
+        // сервер ноды — по домену или адресу; по имени — только сервер без домена: имена нод в группах совпадают
+        rent: rent.find(s => s.domain === host || s.domain === n.address) || rent.find(s => !s.domain && s.name === n.name) || null });
     }
   }
   return (memo = out);
@@ -269,14 +270,16 @@ function nodesErrors() {
 
 /* ── действия ── */
 const jobToast = (title, id) => toast(title, 'Ход — в задаче', 'ok', id ? { l: 'Открыть', fn: () => go('task/' + id) } : null);
+/* какая нода: группа и UUID однозначны (имена в разных группах совпадают, а токен кнопки мог устареть) */
+const monRef = n => ({ tok: (n.mon && n.mon.tok) || '', pid: n.pid, uuid: n.uuid });
 function fixNode(n) {
-  return api('monitor/action', 'POST', { tok: n.mon.tok, action: 'fix' }).then(r => { toast(`${n.name}: починка запущена`, r.message); refreshSoon(); })
+  return api('monitor/action', 'POST', { ...monRef(n), action: 'fix' }).then(r => { toast(`${n.name} · ${n.group}`, r.message); refreshSoon(); })
     .catch(e => toast('Не получилось', e.message, 'bad'));
 }
 function ignoreNode(n) {
   confirmAct({ title: `Не чинить ${n.name}?`, icon: ['shieldX', 'warn'], ok: 'Не чинить',
     text: 'Бот перестанет напоминать и чинить эту ноду, пока она снова не начнёт проходить из России.',
-    fn: async () => { const r = await api('monitor/action', 'POST', { tok: n.mon.tok, action: 'ignore' }); toast('Готово', r.message); refreshSoon(); } });
+    fn: async () => { const r = await api('monitor/action', 'POST', { ...monRef(n), action: 'ignore' }); toast(`${n.name} · ${n.group}`, r.message); refreshSoon(); } });
 }
 function updateNodes(list) {
   list = list.filter(outdated);

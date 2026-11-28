@@ -230,7 +230,9 @@ class Runner:
             lines: list[str] = []
             pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
             try:
-                res = await asyncio.to_thread(engine.remove_node, pconf, d.get('ip', ''), d.get('domain', ''), lines.append)
+                from .services import bridge_entries
+                res = await asyncio.to_thread(engine.remove_node, pconf, d.get('ip', ''), d.get('domain', ''), lines.append,
+                                              d.get('node_uuid') or '', bridge_entries(self.store, prof['id']))
             except engine.StepError as e:
                 log.warning('remove node job %s: %s', j['id'], e)
                 continue  # панель недоступна — попробуем в следующий раз
@@ -628,7 +630,8 @@ class Runner:
                         'remark': d.get('remark', ''), **login,
                         'host': d.get('host'), 'squads': d.get('squads'), 'place': d.get('place'),
                         'psiphon': d.get('psiphon'), 'warp': d.get('warp'), 'xhttp': d.get('xhttp'), 'hy2': d.get('hy2'),
-                        'traffic_control': prof.get('traffic_control', True), 'known_hosts': self.known_hosts()}
+                        'traffic_control': prof.get('traffic_control', True), 'known_hosts': self.known_hosts(),
+                        'own_uuids': [d['node_uuid']] if d.get('node_uuid') else []}
                 pconf = {**prof, 'cf_token': cf_token_of(self.store, prof),
                          'ssh_pubkey': self.pubkeys(prof)}
                 fn = self.deploy
@@ -653,6 +656,8 @@ class Runner:
                 with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
                     lf.write(f'\n\n===== {time.strftime("%Y-%m-%d %H:%M:%S")} запуск задачи #{jid}: {d["domain"]} {d["ip"]}\n')
                     await asyncio.to_thread(fn, node, pconf, lf, on_log, on_stage)
+            if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)
+                self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
             await self._set(jid, status='done', error='')
             if self.after_deploy is not None:  # проверка из России — фоном, задача уже готова
                 try:

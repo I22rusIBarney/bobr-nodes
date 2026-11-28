@@ -38,7 +38,7 @@ def test_node_server_info_for_conversion(tmp_path, monkeypatch):
             return [{'id': 21, 'ip': '203.0.113.31', 'status': 'active', 'os': 'debian12'}]
     monkeypatch.setattr(svc, 'bcloud_from', lambda store, tg: BC())
     x = asyncio.run(svc.own_servers(store, store.profile(pid)))[0]
-    assert x['used'] and not x['relay'] and x['node'] == {'job': j, 'pid': pid, 'domain': 'ch1.example.com', 'ip': '203.0.113.31'}
+    assert x['used'] and not x['relay'] and x['node'] == {'job': j, 'pid': pid, 'domain': 'ch1.example.com', 'ip': '203.0.113.31', 'node_uuid': ''}
 
 
 def test_convert_cmd_stops_node_but_keeps_files():
