@@ -391,6 +391,11 @@ class Runner:
                 await asyncio.to_thread(self.reip, node, pconf, lf, on_log, on_stage)
         if d.get('deploy_job'):  # задача покупки помнит IP сервера — для SSH и поиска ноды дальше
             self.store.patch_job_data(int(d['deploy_job']), ip=d['new_ip'])
+        then = self.store.job(int(d['then_job'])) if d.get('then_job') else None
+        if then and then['status'] == 'failed':  # задача упала на входе по старому IP — повторяем её на новом
+            self.store.patch_job_data(then['id'], ip=d['new_ip'])
+            self.store.update_job(then['id'], status='queued', error='')
+            self.start(then['id'])
 
     async def _ip_blocked(self, jid: int, ip: str, prof: dict) -> dict | None:
         """Проверка нового IP из России: результат, если IP заблокирован; None — открыт, проверять нечем или выключено."""
