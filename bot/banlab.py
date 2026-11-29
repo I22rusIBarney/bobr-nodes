@@ -152,16 +152,34 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 "confidence": "high|medium|low"}], "actions": ["…"], "need_data": ["чего не хватает для уверенного вывода"]}"""
 
 
-def ai_input(stats: dict, recent: list[dict], question: str = '') -> str:
+def ai_data(stats: dict, recent: list[dict]) -> dict:
     """Сжатые данные для нейросети: таблицы без лишних полей и до 40 последних блокировок."""
     keep = ('label', 'nodes', 'months', 'blocks', 'rate', 'life_days', 'hours')
     tables = {k: [{f: r.get(f) for f in keep} for r in v[:15]] for k, v in stats.items() if isinstance(v, list) and k != 'clusters'}
-    data = {'days': stats.get('days'), 'total_blocks': stats.get('total'), 'tables': tables,
+    return {'days': stats.get('days'), 'total_blocks': stats.get('total'), 'tables': tables,
             'clusters': stats.get('clusters', [])[:15], 'neighbors': stats.get('neighbors', {}),
             'recent': [{k: b.get(k) for k in ('start', 'name', 'holder', 'asn', 'net24', 'location', 'config', 'port', 'fp',
                                              'stealth', 'users', 'born', 'cause', 'neigh', 'hy2', 'end', 'fix')} for b in recent[-40:]]}
+
+
+def ai_input(stats: dict, recent: list[dict], question: str = '') -> str:
     q = question.strip()[:1000] or 'Что приводит к блокировкам нод и что сделать в первую очередь?'
-    return q + '\n\n<<<DATA\n' + json.dumps(data, ensure_ascii=False, default=str) + '\nDATA>>>'
+    return q + '\n\n<<<DATA\n' + json.dumps(ai_data(stats, recent), ensure_ascii=False, default=str) + '\nDATA>>>'
+
+
+def export(store, ps: list[dict], days: int) -> dict:
+    """Всё для разбора вручную: полная история блокировок (все поля), сводные таблицы, ровно те данные и инструкция,
+    что уходят нейросети, и её последний ответ. Время — unix-секунды; сеть нод — из кэша."""
+    from . import selfupdate as su
+    res, blocks, missing = collect(store, ps, days)
+    try:
+        ai_last = json.loads(store.get('banlab_ai') or 'null')
+    except ValueError:
+        ai_last = None
+    return {'format': 'bobr-nodes/blocks-export', 'version': 1, 'bot_version': su.current(),
+            'generated_at': int(time.time()), 'days': days, 'groups': [{'id': p['id'], 'name': p.get('name') or ''} for p in ps],
+            'stats': res, 'blocks': blocks, 'nodes_without_network_info': missing,
+            'ai': {'system_prompt': AI_SYSTEM, 'input': ai_data(res, blocks), 'last_answer': ai_last}}
 
 
 def ai_clean(raw: dict) -> dict:

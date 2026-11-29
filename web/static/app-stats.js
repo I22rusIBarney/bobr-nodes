@@ -151,8 +151,15 @@ function aiCard(B) {
         : h('div', { class: 'muted' }, 'Нейросеть посмотрит частоту блокировок по хостерам, подсетям, настройкам и нагрузке, пачки банов и проверки соседей — и скажет, что сильнее всего связано с блокировками. Раз в неделю бот делает такой разбор сам и присылает итог.'),
       isAdmin() ? (B.ai_ready ? [h('textarea', { class: 'inp', rows: 2, placeholder: 'Свой вопрос (необязательно): например, стоит ли уходить от этого хостера?', value: UI.aiQ || '',
           oninput: e => { UI.aiQ = e.target.value; } }),
-        h('div', { class: 'chips' }, btn(r ? 'Разобрать заново' : 'Разобрать', ask, 's primary', 'refresh'))]
-        : h('div', { class: 'muted' }, 'Нужен ключ Gemini: «Настройки» → «Подключения».')) : null));
+        h('div', { class: 'chips' }, btn(r ? 'Разобрать заново' : 'Разобрать', ask, 's primary', 'refresh'), exportBtn(B))]
+        : [h('div', { class: 'muted' }, 'Нужен ключ Gemini: «Настройки» → «Подключения».'), h('div', { class: 'chips' }, exportBtn(B))]) : null));
+}
+/* выгрузка для разбора вручную: история блокировок, разрезы и что видела нейросеть — файлом в личку */
+function exportBtn(B) {
+  return btn('Выгрузить JSON', e => busyBtn(e, async () => {
+    try { const x = await api('stats/export', 'POST', { days: B.days }); toast('Файл в чате с ботом', `${x.file} · ${Math.ceil(x.bytes / 1024)} КБ`); }
+    catch (x) { toast('Не выгрузилось', x.message, 'bad'); }
+  }), 's', 'box');
 }
 /* страница ноды: сеть, хостер и проверка соседей по /24 */
 function nodeNet(n, d) {
