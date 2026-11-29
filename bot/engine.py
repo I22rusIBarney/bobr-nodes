@@ -1837,7 +1837,7 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
             from . import decoy
             try:
                 decoy.install(r, node['domain'], log, masq=True, ip=node['ip'])
-            except StepError as e:
+            except Exception as e:  # noqa: BLE001 — приманка не должна ронять установку ноды
                 log(f'⚠️ страница-приманка: {e} — оставлена прежняя')
 
     host = node.get('host') or {}
