@@ -1,0 +1,96 @@
+"""Вебхук Torrent Blocker: срабатывания из панели → POST в VPN-бот в формате xray-torrent-blocker."""
+import asyncio
+import json
+
+import pytest
+
+from bot import tbhook as T
+from bot.engine import StepError
+from bot.store import Store
+
+
+def rec(i, user='tg_1001', ip='203.0.113.5', node='DE-1', dur=3600, email='42'):
+    return {'id': i, 'user': {'username': user}, 'node': {'name': node},
+            'report': {'actionReport': {'ip': ip, 'blockDuration': dur, 'processedAt': '2026-11-29T04:05:06.000Z'},
+                       'xrayReport': {'email': email}}, 'createdAt': '2026-11-29T04:05:07.000Z'}
+
+
+def test_payload_like_xray_torrent_blocker():
+    assert T.payload(rec(1)) == {'username': 'tg_1001', 'ip': '203.0.113.5', 'server': 'DE-1', 'action': 'block',
+                                 'duration': 60, 'timestamp': '2026-11-29T04:05:06Z'}
+    assert T.payload(rec(1), 'email')['username'] == '42'
+    assert T.payload(rec(1, dur=30))['duration'] == 1
+
+
+def test_fresh_and_clean():
+    recs = [rec(5), rec(3), rec(4)]
+    assert T.fresh(recs, None) == []                                   # только включили — старое не шлём
+    assert [r['id'] for r in T.fresh(recs, 3)] == [4, 5]
+    assert T.top_id(recs) == 5
+    with pytest.raises(ValueError):
+        T.clean_url('ftp://x')
+    assert T.clean_header('Authorization: Bearer abc') == ('Authorization', 'Bearer abc')
+    assert T.clean_header('') is None
+    with pytest.raises(ValueError):
+        T.clean_header('нет двоеточия')
+    assert T.mask('https://adminapp.example.com/api/webhook/torrent/SECRETabcd') == 'https://adminapp.example.com/…abcd'
+
+
+class Notify:
+    def __init__(self):
+        self.sent = []
+
+    async def emit(self, type_, text, prof=None, **kw):
+        from bot.notify import TYPES
+        assert type_ in TYPES
+        self.sent.append((type_, text))
+        return [1]
+
+
+def test_tick_sends_new_reports_once_and_retries(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Моя', 'panel_url': 'https://p', 'panel_token': 't'})
+    store.set(T.key(pid), json.dumps({'url': 'https://bot.example.com/hook/s3cret', 'header': ['Authorization', 'Bearer x']}))
+    panel_recs = [rec(1), rec(2)]
+    monkeypatch.setattr(T, 'reports', lambda pl: list(panel_recs))
+    out, fail = [], {'on': False}
+
+    def send(cfg, body, public_only):
+        if fail['on']:
+            raise StepError('бот ответил 502')
+        out.append(body)
+    monkeypatch.setattr(T, 'send', send)
+    n = Notify()
+    hooks = T.TorrentHooks(store, n)
+    asyncio.run(hooks.tick(pid))                                       # первый раз — запомнили, с чего начинать
+    assert out == [] and T.load(store, pid)['cursor'] == 2
+    panel_recs += [rec(3, user='tg_2002'), rec(4, user='tg_3003')]
+    asyncio.run(hooks.tick(pid))
+    assert [b['username'] for b in out] == ['tg_2002', 'tg_3003']
+    asyncio.run(hooks.tick(pid))
+    assert len(out) == 2                                               # повторно не шлём
+    panel_recs.append(rec(5))
+    fail['on'] = True
+    asyncio.run(hooks.tick(pid))
+    asyncio.run(hooks.tick(pid))
+    assert [t for t, _ in n.sent] == ['torrent.hook']                  # об ошибке — один раз
+    assert T.view(T.load(store, pid))['last_err'] == 'бот ответил 502'
+    fail['on'] = False
+    asyncio.run(hooks.tick(pid))
+    assert [b['ip'] for b in out][-1] == '203.0.113.5' and len(out) == 3   # недошедшее отправлено позже
+    v = T.view(T.load(store, pid))
+    assert v['sent'] == 3 and not v['last_err'] and 's3cret' not in v['url'] and len(n.sent) == 2
+
+
+def test_tick_keeps_settings_changed_meanwhile(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Моя', 'panel_url': 'https://p', 'panel_token': 't'})
+    store.set(T.key(pid), json.dumps({'url': 'https://a.example.com/h', 'cursor': 1}))
+
+    def reports(pl):
+        store.set(T.key(pid), '')                                     # пока читали панель, вебхук убрали
+        return [rec(2)]
+    monkeypatch.setattr(T, 'reports', reports)
+    monkeypatch.setattr(T, 'send', lambda *a: None)
+    asyncio.run(T.TorrentHooks(store, Notify()).tick(pid))
+    assert T.load(store, pid) == {}

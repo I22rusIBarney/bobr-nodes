@@ -214,6 +214,7 @@ function groupPlugins(g) {
       T.on ? sheet(fld('Срок бана', seg(PDUR.some(x => x.v === T.duration) ? PDUR : [...PDUR, { v: T.duration, l: Math.round(T.duration / 60) + ' мин' }], T.duration, x => save({ torrent: { duration: x } }), 'Срок бана')),
         fld('Не банить эти IP (по одному в строке)', area(F.ignore, 3, x => { F.ignore = x; })),
         h('div', { class: 'chips' }, btn('Сохранить исключения', () => save({ torrent: { ignore_ips: F.ignore } }, 'Сохранено'), 's'), btn('Срабатывания', () => torrentStats(g), 's', 'activity'))) : null,
+      T.on ? tbHook(g) : null,
       h('div', { style: 'margin-bottom:12px' })),
     section('Фильтр входящих',
       h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Ingress Filter', I.count ? `в списке ${I.count} подсетей — сканеры не получают ответа от ноды` : 'список пуст — включите пресет', I.on, v => save({ ingress: { on: v } }, v ? 'Включено' : 'Выключено')),
@@ -229,6 +230,42 @@ function groupPlugins(g) {
           : preset('egress', x.id, v)))),
       sheet(fld('Свои адреса и подсети (IPv4 / IPv6)', area(F.egIps, 2, x => { F.egIps = x; })), fld('Свои порты', area(F.egPorts, 1, x => { F.egPorts = x; })),
         h('div', { class: 'chips' }, btn('Сохранить свои списки', () => save({ egress: { manual_ips: F.egIps, manual_ports: F.egPorts } }, 'Сохранено'), 's')))));
+}
+/* вебхук срабатываний в VPN-бот: формат xray-torrent-blocker, бот шлёт его сам по отчётам панели */
+function tbHook(g) {
+  const key = 'tb' + g.id, st = GD[key];
+  const load = () => { GD[key] = { loading: true }; api(`profiles/${g.id}/torrent-hook`).then(r => { GD[key] = { w: r }; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); };
+  if (!st) load();
+  if (!st || st.loading) return h('div', { class: 'sk', style: 'height:120px;margin-bottom:10px' });
+  if (st.err) return h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Вебхук не загрузился'), st.err));
+  const W = st.w, F = st.f || (st.f = { url: '', header: W.header || '', open: !W.set });
+  const save = async (patch, msg, e) => { const b = e && e.currentTarget; if (b) b.classList.add('busy');
+    let ok = false;
+    try { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', patch), f: { ...F, open: false, url: '' } }; ok = true; toast(msg); } catch (x) { toast('Не получилось', x.message, 'bad'); }
+    if (b) b.classList.remove('busy'); render(); return ok; };
+  const test = async e => { const b = e.currentTarget; b.classList.add('busy');
+    try { const r = await api(`profiles/${g.id}/torrent-hook/test`, 'POST', {}); r.ok ? toast('Доходит', r.note) : toast('Не доходит', r.error, 'bad'); } catch (x) { toast('Не получилось', x.message, 'bad'); }
+    b.classList.remove('busy'); };
+  const state = !W.set ? null : W.paused ? h('span', { class: 'st warn' }, 'пауза') : W.last_err ? h('span', { class: 'st bad' }, 'не доходит') : h('span', { class: 'st ok' }, 'работает');
+  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:10px;min-width:0' },
+    h('div', { style: 'display:flex;gap:10px;align-items:flex-start' }, h('div', { style: 'flex:1;min-width:0' }, h('b', null, 'Вебхук в ваш VPN-бот'),
+      h('div', { class: 'hint', style: 'margin-top:4px' }, 'Бот сообщит клиенту о блокировке сам. Срабатывания уходят в формате xray-torrent-blocker: username, ip, server, action, duration, timestamp — примерно через полминуты.')), state),
+    W.set ? h('div', { class: 's muted', style: 'overflow-wrap:anywhere' }, [W.url, W.sent ? 'отправлено ' + W.sent : 'пока ничего не отправлено', W.last_ok ? 'последнее ' + ago(W.last_ok * 1000) : ''].filter(Boolean).join(' · ')) : null,
+    W.last_err ? h('div', { class: 'err' }, W.last_err + '. Бот повторяет отправку сам.') : null,
+    F.open ? [
+      fld('Webhook URL', h('input', { class: 'inp mono', 'data-k': 'tbhurl', value: F.url, placeholder: W.set ? 'пусто — оставить прежний' : 'https://bot.example.com/api/webhook/…', autocomplete: 'off', spellcheck: 'false',
+        oninput: e => { F.url = e.target.value.trim(); } }), 'Скопируйте из настроек Torrent Blocker в админке вашего бота. Адрес — это доступ: бот хранит его у себя и целиком не показывает.'),
+      fld('Заголовок авторизации', h('input', { class: 'inp mono', value: F.header, placeholder: 'можно пусто, например Authorization: Bearer токен', autocomplete: 'off', spellcheck: 'false',
+        oninput: e => { F.header = e.target.value; } }), 'Нужен, только если ваш бот просит заголовок; обычно секрет уже в адресе.'),
+      fld('Что передавать как username', seg([{ v: 'username', l: 'Имя в панели' }, { v: 'email', l: 'Email из Xray' }], W.who, v => { W.who = v; render(); }, 'username'),
+        'Как ваш бот находит клиента. Обычно — имя пользователя в панели Remnawave.'),
+      h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить', e => save({ ...(F.url ? { url: F.url } : {}), header: F.header, who: W.who }, 'Вебхук сохранён', e), 'primary', null, { disabled: !W.set && !F.url }),
+        W.set ? btn('Отмена', () => { F.open = false; render(); }, 's ghost') : null)]
+      : h('div', { class: 'chips', style: 'margin:0;padding:0' },
+        btn('Проверить', test, 's', 'zap'), btn('Изменить', () => { F.open = true; render(); }, 's', 'sliders'),
+        btn(W.paused ? 'Включить' : 'Пауза', e => save({ paused: !W.paused }, W.paused ? 'Вебхук включён' : 'Вебхук на паузе', e), 's'),
+        btn('Убрать', () => confirmAct({ title: 'Убрать вебхук?', icon: ['trash', 'warn'], ok: 'Убрать', text: 'Бот перестанет отправлять срабатывания Torrent Blocker в ваш VPN-бот.',
+          fn: async () => { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', { off: true }) }; render(); toast('Вебхук убран'); } }), 's danger')));
 }
 async function torrentStats(g) {
   let S; try { S = await api(`profiles/${g.id}/plugins/stats`); } catch (x) { return toast('Не загрузилось', x.message, 'bad'); }

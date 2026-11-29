@@ -1,0 +1,206 @@
+"""Вебхук срабатываний Torrent Blocker в ваш VPN-бот.
+
+Torrent Blocker плагина нод Remnawave пишет срабатывания в панель. Боты, которые умеют предупреждать клиентов,
+обычно ждут вебхук отдельного xray-torrent-blocker (kutovoys): POST с JSON
+{"username","ip","server","action","duration","timestamp"}. Бот раз в полминуты читает новые срабатывания
+из панели и отправляет каждое на адрес вашего бота в этом формате — в панели и на нодах ничего настраивать не нужно.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import urllib.parse
+from datetime import datetime, timezone
+
+from .engine import StepError
+
+EVERY = 30          # секунд между проверками панели
+PAGE = 50           # срабатываний за один запрос
+WHO = ('username', 'email')   # что передать как username: имя пользователя в панели или email из Xray
+log = logging.getLogger(__name__)
+
+
+def key(pid: int) -> str:
+    return f'tbhook:{pid}'
+
+
+def load(store, pid: int) -> dict:
+    try:
+        return json.loads(store.get(key(pid)) or '{}') or {}
+    except ValueError:
+        return {}
+
+
+def clean_url(v: str) -> str:
+    v = (v or '').strip()
+    u = urllib.parse.urlsplit(v)
+    if u.scheme not in ('http', 'https') or not u.hostname or len(v) > 1000:
+        raise ValueError('Адрес вебхука — ссылка вида https://bot.example.com/api/webhook/…')
+    return v
+
+
+def clean_header(v: str) -> tuple[str, str] | None:
+    """«Authorization: Bearer xxx» → (имя, значение); пусто — без заголовка."""
+    v = (v or '').strip()
+    if not v:
+        return None
+    name, sep, val = v.partition(':')
+    name, val = name.strip(), val.strip()
+    if not sep or not name or not val or not all(c.isalnum() or c in '-_' for c in name) or len(v) > 500:
+        raise ValueError('Заголовок — в виде «Authorization: Bearer токен»')
+    return name, val
+
+
+def mask(url: str) -> str:
+    """В адресе вебхука обычно секрет: показываем хост и последние символы."""
+    u = urllib.parse.urlsplit(url or '')
+    return f'{u.scheme}://{u.hostname}/…{url[-4:]}' if u.hostname else ''
+
+
+def view(cfg: dict) -> dict:
+    return {'on': bool(cfg.get('url')) and not cfg.get('paused'), 'set': bool(cfg.get('url')), 'url': mask(cfg.get('url', '')),
+            'header': (cfg.get('header') or [''])[0], 'who': cfg.get('who') or 'username', 'paused': bool(cfg.get('paused')),
+            'sent': cfg.get('sent', 0), 'last_ok': cfg.get('last_ok'), 'last_err': cfg.get('last_err', ''),
+            'err_at': cfg.get('err_at')}
+
+
+def _rfc3339(v) -> str:
+    if isinstance(v, str) and v:
+        try:
+            return datetime.fromisoformat(v.replace('Z', '+00:00')).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def payload(rec: dict, who: str = 'username') -> dict:
+    """Срабатывание из панели → вебхук как у xray-torrent-blocker. duration — в минутах, как там."""
+    rep = rec.get('report') or {}
+    act, xr = rep.get('actionReport') or {}, rep.get('xrayReport') or {}
+    name = (rec.get('user') or {}).get('username') or ''
+    if who == 'email' and xr.get('email'):
+        name = xr['email']
+    return {'username': str(name), 'ip': str(act.get('ip') or ''), 'server': str((rec.get('node') or {}).get('name') or ''),
+            'action': 'block', 'duration': max(1, round(int(act.get('blockDuration') or 0) / 60)),
+            'timestamp': _rfc3339(act.get('processedAt') or rec.get('createdAt'))}
+
+
+def fresh(records: list[dict], cursor: int | None) -> list[dict]:
+    """Новые срабатывания по возрастанию id. Курсора ещё нет (только что включили) — старые не шлём."""
+    recs = sorted((r for r in records if isinstance(r, dict) and isinstance(r.get('id'), int)), key=lambda r: r['id'])
+    if cursor is None:
+        return []
+    return [r for r in recs if r['id'] > cursor]
+
+
+def top_id(records: list[dict]) -> int:
+    return max((r['id'] for r in records if isinstance(r, dict) and isinstance(r.get('id'), int)), default=0)
+
+
+def send(cfg: dict, body: dict, public_only: bool) -> None:
+    import httpx
+
+    from .upstream import _public_host
+    url = cfg['url']
+    if public_only and not _public_host(urllib.parse.urlsplit(url).hostname or ''):
+        raise StepError('адрес вебхука — не публичный сервер')
+    hdrs = {'Content-Type': 'application/json'}
+    if cfg.get('header'):
+        hdrs[cfg['header'][0]] = cfg['header'][1]
+    try:
+        r = httpx.post(url, content=json.dumps(body, ensure_ascii=False).encode(), headers=hdrs, timeout=15, follow_redirects=False)
+    except httpx.HTTPError as e:
+        raise StepError(f'бот не отвечает: {e}') from None
+    if not 200 <= r.status_code < 300:
+        raise StepError(f'бот ответил {r.status_code}' + (' — проверьте адрес и секрет' if r.status_code in (401, 403, 404) else ''))
+
+
+def reports(panel) -> list[dict]:
+    r = panel.call('GET', f'/api/node-plugins/torrent-blocker?start=0&size={PAGE}') or {}
+    return r.get('records') or []
+
+
+class TorrentHooks:
+    """Раз в полминуты: по каждой группе с вебхуком — новые срабатывания из панели → POST в бот пользователя."""
+
+    def __init__(self, store, notify, admins=()):
+        self.store, self.notify, self.admins = store, notify, set(admins)
+        self.locks: dict[int, asyncio.Lock] = {}
+
+    def panel(self, prof: dict):
+        from . import engine
+        return engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+
+    def public_only(self, prof: dict) -> bool:
+        from . import services as svc
+        return svc.tenant_group(self.store, prof, self.admins)
+
+    async def run(self) -> None:
+        await asyncio.sleep(20)
+        while True:
+            for prof in self.store.profiles():
+                cfg = load(self.store, prof['id'])
+                if cfg.get('url') and not cfg.get('paused'):
+                    try:
+                        await self.tick(prof['id'])
+                    except Exception:  # noqa: BLE001 — одна группа не останавливает остальные
+                        log.exception('torrent hook %s', prof['id'])
+            await asyncio.sleep(EVERY)
+
+    async def tick(self, pid: int) -> dict:
+        lock = self.locks.setdefault(pid, asyncio.Lock())
+        async with lock:
+            prof = self.store.profile(pid)
+            cfg = load(self.store, pid)
+            if not prof or not cfg.get('url'):
+                return {'sent': 0}
+            try:
+                recs = await asyncio.to_thread(reports, self.panel(prof))
+            except StepError as e:
+                return await self._fail(prof, cfg, f'панель: {e}')
+            if cfg.get('cursor') is not None and recs and top_id(recs) < cfg['cursor']:
+                cfg['cursor'] = None          # срабатывания в панели очистили и нумерация пошла заново
+            new = fresh(recs, cfg.get('cursor'))
+            if cfg.get('cursor') is None:
+                cfg['cursor'] = top_id(recs)
+                self._save(pid, cfg)
+                return {'sent': 0}
+            sent, pub = 0, self.public_only(prof)
+            for rec in new:
+                try:
+                    await asyncio.to_thread(send, cfg, payload(rec, cfg.get('who') or 'username'), pub)
+                except StepError as e:
+                    # не прошло — курсор стоит на последнем отправленном, повторим со следующей проверкой
+                    return await self._fail(prof, cfg, str(e), sent)
+                cfg['cursor'], sent = rec['id'], sent + 1
+            if sent or cfg.get('last_err'):
+                cfg.update(sent=cfg.get('sent', 0) + sent, last_ok=time.time() if sent else cfg.get('last_ok'))
+                was_bad = bool(cfg.get('last_err'))
+                cfg['last_err'], cfg['said'] = '', ''
+                self._save(pid, cfg)
+                if was_bad:
+                    await self.notify.emit('torrent.hook', f'✅ Вебхук Torrent Blocker группы «{prof.get("name", "")}» снова доходит до бота.', prof, tg=False)
+            return {'sent': sent}
+
+    async def _fail(self, prof: dict, cfg: dict, err: str, sent: int = 0) -> dict:
+        cfg.update(last_err=err, err_at=time.time(), sent=cfg.get('sent', 0) + sent)
+        say = cfg.get('said') != err
+        cfg['said'] = err
+        self._save(prof['id'], cfg)
+        if say:
+            await self.notify.emit('torrent.hook', f'⚠️ Вебхук Torrent Blocker группы «{prof.get("name", "")}» не доходит до вашего бота: {err}. '
+                                   'Бот повторит отправку сам.', prof)
+        return {'sent': sent, 'error': err}
+
+    def _save(self, pid: int, cfg: dict) -> None:
+        cur = load(self.store, pid)          # пока шла отправка, настройки могли поменять — их не затираем
+        if not cur.get('url') or cur['url'] != cfg.get('url'):
+            return                            # вебхук выключили или сменили адрес — это уже другая настройка
+        for k in ('header', 'who', 'paused'):
+            if k in cur:
+                cfg[k] = cur[k]
+            else:
+                cfg.pop(k, None)
+        self.store.set(key(pid), json.dumps(cfg))

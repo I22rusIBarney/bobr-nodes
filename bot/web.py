@@ -152,7 +152,7 @@ def client_ip(request) -> str:
 def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], public_url: str = '',
               bot_username: str = '', security=None, data_dir: str | Path = 'data', monitor=None,
               access: Access | None = None, autopilot=None, hostload=None, mover=None, feedback=None,
-              billing=None, backups=None, upstreams=None) -> web.Application:
+              billing=None, backups=None, upstreams=None, tbhooks=None) -> web.Application:
     media = Path(data_dir) / 'media'
     access = access or Access(store, admins)
     NT = notify.Notifier(store, None, access, admins)  # веб: только лента и настройки, без отправки
@@ -725,6 +725,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.delete_profile(p['id'])
         for x in store.upstreams(p['id']):  # подписки продавцов этой группы — без группы обновлять нечего
             store.delete_upstream(x['id'])
+        store.set(f'tbhook:{p["id"]}', '')   # вебхук Torrent Blocker группы
         for key in store.mon_all(f'{p["id"]}:'):
             store.set_mon(key, None)
         if p.get('mon_sub') and monitor is not None:  # подписку группы — убрать с чекеров
@@ -3765,6 +3766,68 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except plugins.PluginError as e:
             raise ApiError(str(e)) from None
         return J(plug_view(p, st))
+
+    # ── вебхук Torrent Blocker: срабатывания из панели → в VPN-бот пользователя (формат xray-torrent-blocker) ──
+    from . import tbhook
+
+    @r.get('/api/profiles/{pid}/torrent-hook')
+    async def tbh_get(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        return J(tbhook.view(tbhook.load(store, p['id'])))
+
+    @r.post('/api/profiles/{pid}/torrent-hook')
+    async def tbh_save(request):
+        """url (пусто — оставить прежний), header «Имя: значение» (пусто — без заголовка), who, paused; off — убрать вебхук."""
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        cfg = tbhook.load(store, p['id'])
+        if b.get('off'):
+            store.set(tbhook.key(p['id']), '')
+            return J(tbhook.view({}))
+        try:
+            if (b.get('url') or '').strip():
+                url = tbhook.clean_url(b['url'])
+                if url != cfg.get('url'):          # новый адрес — с чистого листа: старые срабатывания не шлём
+                    cfg = {k: v for k, v in cfg.items() if k in ('header', 'who')}
+                    cfg['url'] = url
+            if 'header' in b:
+                hd = tbhook.clean_header(b.get('header') or '')
+                if hd:
+                    cfg['header'] = list(hd)
+                else:
+                    cfg.pop('header', None)
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        if not cfg.get('url'):
+            raise ApiError('Вставьте адрес вебхука вашего бота')
+        if 'who' in b:
+            if b['who'] not in tbhook.WHO:
+                raise ApiError('Неизвестный вариант')
+            cfg['who'] = b['who']
+        if 'paused' in b:
+            cfg['paused'] = bool(b['paused'])
+        store.set(tbhook.key(p['id']), json.dumps(cfg))
+        if tbhooks is not None and not cfg.get('paused') and cfg.get('cursor') is None:
+            asyncio.create_task(tbhooks.tick(p['id']))   # сразу запомнить, с какого срабатывания начинать
+        return J(tbhook.view(cfg))
+
+    @r.post('/api/profiles/{pid}/torrent-hook/test')
+    async def tbh_test(request):
+        """Проверочный вебхук: несуществующий пользователь bobr-nodes-test — клиентам ваш бот ничего не напишет."""
+        p = profile_or_404(request.match_info['pid'], request)
+        cfg = tbhook.load(store, p['id'])
+        if not cfg.get('url'):
+            raise ApiError('Сначала сохраните адрес вебхука')
+        body_ = {'username': 'bobr-nodes-test', 'ip': '192.0.2.1', 'server': 'test', 'action': 'block', 'duration': 1,
+                 'timestamp': tbhook._rfc3339(None)}
+        try:
+            await asyncio.to_thread(tbhook.send, cfg, body_, svc.tenant_group(store, p, admins))
+        except engine.StepError as e:
+            msg = str(e)
+            if any(f'ответил {c}' in msg for c in (400, 404, 422)) and 'проверьте' not in msg:
+                return J({'ok': True, 'note': f'Бот получил запрос ({msg}) — тестового пользователя у него нет, это нормально.'})
+            return J({'ok': False, 'error': msg})
+        return J({'ok': True, 'note': 'Бот принял запрос.'})
 
     @r.get('/api/profiles/{pid}/plugins/stats')
     async def plug_stats(request):

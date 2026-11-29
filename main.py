@@ -119,11 +119,14 @@ async def main():
     from bot.upstream import Upstreams
     upstreams = Upstreams(store, autopilot.notify, admins)
     ups_task = asyncio.create_task(upstreams.run())  # подписки продавцов → хосты панели по расписанию
+    from bot.tbhook import TorrentHooks
+    tbhooks = TorrentHooks(store, autopilot.notify, admins)
+    tb_task = asyncio.create_task(tbhooks.run())  # срабатывания Torrent Blocker → вебхук бота пользователя
     host_task = asyncio.create_task(hostload.run())  # автообновление, нагрузка, аренда, утренняя сводка  # доступность нод из России: чекеры, сообщения, починка
     mover = migrate.Migration(store, runner, data_dir)
     app = build_web(store, runner, token, admins, public_url, me.username, security=watch, data_dir=data_dir, monitor=monitor,
                     access=access, autopilot=autopilot, hostload=hostload, mover=mover, feedback=feedback,
-                    billing=billing, backups=backups, upstreams=upstreams)
+                    billing=billing, backups=backups, upstreams=upstreams, tbhooks=tbhooks)
     web_runner = web.AppRunner(app, access_log=None)
     await web_runner.setup()
     await web.TCPSite(web_runner, os.environ.get('WEB_HOST', '0.0.0.0'), int(os.environ.get('WEB_PORT', '8080'))).start()
@@ -144,7 +147,7 @@ async def main():
         await autopilot.notify.emit('system.update', back)
 
     async def stop_for_move():  # переезд: перестать принимать сообщения и проверять ноды, пока копируется база
-        for t in (watch_task, sync_task, mon_task, pilot_task, host_task, ups_task):
+        for t in (watch_task, sync_task, mon_task, pilot_task, host_task, ups_task, tb_task):
             t.cancel()
         await dp.stop_polling()
     migrate.HOOKS.update(stop=stop_for_move, exit=os._exit)
@@ -161,6 +164,7 @@ async def main():
         pilot_task.cancel()
         host_task.cancel()
         ups_task.cancel()
+        tb_task.cancel()
 
 
 if __name__ == '__main__':
