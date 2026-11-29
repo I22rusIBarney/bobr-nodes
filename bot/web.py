@@ -1119,8 +1119,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not ssh:
             why = (bc_ssh_seen.get((p['id'], uuid)) or (0, ''))[1]
             raise ApiError('Нужен доступ по SSH к ноде — укажите его ниже на этой странице' + (f' (из Bobr Cloud не взял: {why})' if why else ''))
-        if not dom or not ip:
-            raise ApiError('Не знаю домен или IP ноды')
+        if not dom:
+            raise ApiError('У ноды нет домена — без него нет сертификата и страницы. Поставьте ноду заново с доменом: кнопка «Поставить заново» в этом разделе')
+        if not ip:
+            raise ApiError('Не знаю IP ноды')
         rr = engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
         return n, rr, dom, ip
 
@@ -3012,7 +3014,40 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Уже купленные серверы покупателя группы в Bobr Cloud — для установки нод без новой покупки."""
         p = profile_or_404(request.match_info['pid'], request)
         servers = [{k: v for k, v in x.items() if k != 'root_password'} for x in await svc.own_servers(store, p)]
+        rb = await rebuild_target(p, request.query.get('rebuild') or '') if request.query.get('rebuild') else None
+        for x in servers:  # нода заново на своём же сервере: он занят прежней нодой, но выбрать его можно
+            if rb and rb.get('server_id') == int(x['id']) and x.get('status') == 'active':
+                x.update(ready=True, why='', used=False, rebuild=True)
         return J({'servers': servers, 'buyer': p.get('owner_label') or 'ваш аккаунт'})
+
+    async def rebuild_target(p: dict, uuid: str) -> dict:
+        """Сервер Bobr Cloud, на котором стоит нода, — чтобы поставить её заново (с доменом).
+        {server_id, name, location, ip, os} или {why}."""
+        try:
+            n = await asyncio.to_thread(node_of, p, uuid)
+        except ApiError as e:
+            return {'why': str(e)}
+        await ssh_auto(p, n)
+        bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+        ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else await asyncio.to_thread(resolve, n['address']))
+        ids = await asyncio.to_thread(svc.node_server_ids, store, p['id'], uuid, {n['address'], ip})
+        try:
+            srvs = await svc.own_servers(store, p)
+        except Exception as e:  # noqa: BLE001
+            return {'why': f'Bobr Cloud: {e}'}
+        srv = next((x for i in ids for x in srvs if int(x['id']) == i), None) or next((x for x in srvs if ip and x.get('ip') == ip), None)
+        if not srv:
+            return {'why': 'сервер ноды не нашёлся в Bobr Cloud у покупателя группы — переустановить её может только тот, кто её ставил'}
+        if srv.get('status') != 'active':
+            return {'why': f'сервер в Bobr Cloud сейчас {srv.get("status")}'}
+        return {'server_id': int(srv['id']), 'name': srv.get('name') or '', 'location': srv.get('location'), 'ip': srv.get('ip'),
+                'os': srv.get('os_label') or srv.get('os') or '', 'node': n['name'], 'address': n['address']}
+
+    @r.get('/api/profiles/{pid}/nodes/{uuid}/rebuild')
+    async def node_rebuild_get(request):
+        """Можно ли поставить ноду заново на её же сервере (например, с доменом вместо голого IP)."""
+        p = profile_or_404(request.match_info['pid'], request)
+        return J(await rebuild_target(p, request.match_info['uuid']))
 
     @r.get('/api/profiles/{pid}/zones')
     async def zones(request):
@@ -3132,6 +3167,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         cat = await svc.load_catalog(store, p)
         plan, total, pos = [], 0, 0  # plan: (локация, idx, домены, своя конфигурация, свои серверы)
         own, taken = None, set()
+        rebuild = None
+        if b.get('rebuild'):  # нода заново на своём сервере: прежняя уйдёт с сервера и из панели
+            rb = b['rebuild'] if isinstance(b['rebuild'], dict) else {'uuid': str(b['rebuild'])}
+            t = await rebuild_target(p, str(rb.get('uuid') or ''))
+            if not t.get('server_id'):
+                raise ApiError(t.get('why') or 'Сервер ноды не найден')
+            if len(all_domains) != 1:
+                raise ApiError('Ноду заново ставят с одним доменом')
+            rebuild = {**t, 'uuid': str(rb['uuid']), 'reinstall': bool(rb.get('reinstall'))}
         for it in items:
             n = len(it.get('domains') or [])
             if not n:
@@ -3149,6 +3193,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     x = own.get(sid)
                     if not x or sid in taken:
                         raise ApiError(f'Сервера #{sid} нет в Bobr Cloud у покупателя группы')
+                    if rebuild and rebuild['server_id'] == sid and x.get('status') == 'active':
+                        x = own[sid] = {**x, 'ready': True, 'why': ''}
                     if not x['ready']:
                         raise ApiError(f'Сервер {x["name"] or x["ip"]}: {x["why"]}')
                     if x['location'] != loc:
@@ -3206,9 +3252,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             host.update({'stealth': True} if b.get('stealth') else {'final_mask': mask, 'port': port})
         ids = []
         for (loc, idx, doms, custom, servers), host in zip(plan, hosts):
+            note = {'rebuild': {'uuid': rebuild['uuid'], 'ip': rebuild['ip'] if engine.is_ip(rebuild['address']) else '',
+                                'reinstall': rebuild['reinstall'], 'from': rebuild['node']}} \
+                if rebuild and servers and int(servers[0]['id']) == rebuild['server_id'] else None
             ids += await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], cat, loc, idx, period, doms,
                                          squads, str(b.get('remark') or '')[:100], host,
-                                         'en' if b.get('remark_lang') == 'en' else 'ru', places, extras, custom, servers)
+                                         'en' if b.get('remark_lang') == 'en' else 'ru', places, extras, custom, servers, note=note)
         return J({'ids': ids})
 
     # ── мои скрипты ──
@@ -4719,6 +4768,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             key = f'decoy:{p["id"]}:{n["uuid"]}'
             if store.get(key) in ('have', 'other'):
                 return None
+            if engine.is_ip(n['address']) and not (bot_jobs_by_ip(p['id']).get(n['address']) or {}).get('domain'):
+                return None  # без домена страницу не поставить — такую ноду ставят заново (страница ноды)
             await ssh_auto(p, n)
             rr = await asyncio.to_thread(node_remote, p, n)
             if rr is None:

@@ -19,6 +19,28 @@ function openDeploy(pid) {
     ssh: { ip: '', cc: '', other: '', hoster: '', user: 'root', port: '22', auth: 'password', password: '', key_text: '' } };
   wizLoad(); go('deploy');
 }
+/* нода заново на своём же сервере Bobr Cloud — с доменом, как новая */
+function openRebuild(n) {
+  api(`profiles/${n.pid}/nodes/${n.uuid}/rebuild`).then(t => {
+    if (!t.server_id) return toast('Поставить заново не получится', t.why || '', 'bad');
+    const st = { reinstall: false }, box = h('div', { class: 'form' });
+    const draw = () => box.replaceChildren(
+      h('p', { class: 'muted', style: 'margin:0' }, `Сервер ${t.name || '#' + t.server_id} (${t.ip}, ${t.os}) останется тем же — бот поставит на него ноду с доменом, как новую: `
+        + 'домен, сквады и дополнения выберете в мастере. Прежняя нода уйдёт с сервера и из панели, клиенты переподключатся на новую. Пока ставится — 5–15 минут — эта нода не работает.'),
+      fld('Сервер', seg([{ v: false, l: 'Почистить' }, { v: true, l: 'Переустановить систему' }], st.reinstall, v => { st.reinstall = v; draw(); }, 'Сервер'),
+        st.reinstall ? 'Bobr Cloud сотрёт всё на сервере и поставит чистую систему — дольше на 3–10 минут.'
+          : 'Бот остановит прежнюю ноду и уберёт её файлы. Не выйдет — сам переустановит систему через Bobr Cloud.'));
+    draw();
+    modal({ title: `Поставить ${n.name} заново?`, icon: ['refresh', 'run'], body: box,
+      actions: [{ l: 'Отмена' }, { l: 'Дальше', cls: 'primary', fn: c => {
+        c(); openDeploy(n.pid);
+        const w = UI.wiz;
+        if (!w) return;
+        Object.assign(w, { src: 'own', rebuild: { uuid: n.uuid, sid: t.server_id, reinstall: st.reinstall, from: n.name } });
+        wizLoadOwn(); render();
+      } }] });
+  }).catch(x => toast('Не получилось', x.message, 'bad'));
+}
 function wizLoad() {
   const w = UI.wiz, pid = w.pid;
   Object.assign(w, { cat: null, catErr: '', zones: null, zone: '', own: null, ownErr: '', locs: [], offer: {}, spec: {}, cq: {}, count: {}, sel: new Set(), domains: {} });
@@ -32,7 +54,7 @@ function wizLoadOwn() {
   const w = UI.wiz;
   if (w.own || w.ownLoading) return;
   w.ownLoading = true;
-  api(`profiles/${w.pid}/servers`).then(r => { w.own = r.servers || []; }).catch(e => { w.ownErr = e.message; w.own = []; }).then(() => { w.ownLoading = false; render(true); });
+  api(`profiles/${w.pid}/servers` + (w.rebuild ? '?rebuild=' + encodeURIComponent(w.rebuild.uuid) : '')).then(r => { w.own = r.servers || []; if (w.rebuild) w.sel = new Set([w.rebuild.sid]); }).catch(e => { w.ownErr = e.message; w.own = []; }).then(() => { w.ownLoading = false; render(true); });
 }
 function wizBack() {  // кнопка «Назад» Telegram в мастере: шаг назад, с первого шага — закрыть
   const w = UI.wiz;
@@ -112,12 +134,17 @@ function wizard() {
     : { where: wizWhere, tariff: wizTariff, names: wizNamesStep, review: wizReview }[kind](w, items, cost);
   return h('div', { class: 'wizard', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Добавить ноды' },
     h('div', { class: 'wiz-top' },
-      h('h2', null, w.ids ? 'Установка' : 'Добавить ноды'),
+      h('h2', null, w.ids ? 'Установка' : w.rebuild ? `${w.rebuild.from} заново` : 'Добавить ноды'),
       w.ids ? null : h('div', { class: 'steps', 'aria-label': `Шаг ${w.step + 1} из ${STEPS.length}` }, STEPS.map((s, i) => [i ? h('span', { class: 'sep' }) : null,
         h('span', { class: 'stp' + (i === w.step ? ' on' : i < w.step ? ' done' : '') }, h('i', null, i < w.step ? '✓' : i + 1), h('span', null, s))])),
       h('span', { style: 'flex:1' }),
       h('button', { type: 'button', class: 'icon-btn x-close', onclick: closeWizard, 'aria-label': 'Закрыть' }, ic('x'))),
-    h('div', { class: 'wiz-body', 'data-keep': 'wiz' + w.step }, h('div', { class: 'wiz-in' }, body,
+    h('div', { class: 'wiz-body', 'data-keep': 'wiz' + w.step }, h('div', { class: 'wiz-in' },
+      w.rebuild && !w.ids ? h('div', { class: 'notice', style: 'margin:0 0 14px' }, h('span', { class: 'i' }, ic('refresh')),
+        h('div', null, h('b', null, `Нода ${w.rebuild.from} — заново на своём сервере`),
+          (w.rebuild.reinstall ? 'Bobr Cloud переустановит систему' : 'Бот уберёт прежнюю ноду с сервера (не выйдет — переустановит систему)')
+          + ', прежняя нода уйдёт из панели, новая встанет с доменом.')) : null,
+      body,
       w.err ? h('div', { class: 'notice', role: 'alert', style: 'margin-top:16px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не получилось'), w.err)) : null)),
     w.ids || (!w.cat && w.src !== 'ssh') ? null : h('div', { class: 'wiz-foot' },
       h('div', { class: 'sum' }, cost ? ['Итого ', h('b', null, rubK(cost)), ' · ', pl(total, 'нода', 'ноды', 'нод')] : total ? pl(total, 'нода', 'ноды', 'нод') : h('span', { class: 'faint' }, why)),
@@ -144,7 +171,7 @@ function wizWhere(w) {
         : !w.own.length ? empty('server', 'Серверов нет', 'В Bobr Cloud у покупателя этой группы нет купленных серверов.')
         : h('div', { class: 'list' }, w.own.map(s => h('label', { class: 'switch', style: s.ready ? '' : 'opacity:.55;cursor:default' },
           h('input', { type: 'checkbox', class: 'cb', disabled: !s.ready, checked: w.sel.has(s.id), onchange: e => { e.target.checked ? w.sel.add(s.id) : w.sel.delete(s.id); render(); } }),
-          h('span', { class: 'grow' }, h('b', null, `${s.flag || ''} ${s.name || s.ip}`), h('span', null, `${s.loc_name} · ${s.cpu} vCPU, ${s.ram} ГБ, ${s.disk} ГБ · ${s.ip}` + (s.ready ? (s.stale ? ` · система переустановлена — прежняя нода ${s.stale.domain || s.stale.ip} уйдёт из панели` : '') : ` · ${s.why}`))))))) : null,
+          h('span', { class: 'grow' }, h('b', null, `${s.flag || ''} ${s.name || s.ip}`), h('span', null, `${s.loc_name} · ${s.cpu} vCPU, ${s.ram} ГБ, ${s.disk} ГБ · ${s.ip}` + (s.ready ? (s.rebuild ? ' · прежняя нода уйдёт с сервера и из панели' : '') + (s.stale ? ` · система переустановлена — прежняя нода ${s.stale.domain || s.stale.ip} уйдёт из панели` : '') : ` · ${s.why}`))))))) : null,
     w.src === 'buy' ? h('div', { class: 'block' }, h('h4', null, 'Страны'), !w.cat.locations.length ? h('div', { class: 'muted' }, 'В Bobr Cloud сейчас нет доступных локаций.')
       : h('div', { class: 'chips' }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
         onclick: () => { w.locs = w.locs.includes(l.code) ? w.locs.filter(x => x !== l.code) : [...w.locs, l.code]; render(); } },
@@ -345,7 +372,7 @@ async function wizSubmit(w, items) {
       ...(own ? { servers: (w.own || []).filter(s => w.sel.has(s.id) && s.location === loc).map(s => s.id) } : w.offer[loc] === 'custom' ? { idx: null, spec: { ...w.spec[loc] } } : { idx: w.offer[loc] }) })),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct', enc: !!w.extras.xhEnc } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, stealth: !!w.stealth,
-    ...wizHostsPayload(w, items) };
+    ...wizHostsPayload(w, items), ...(w.rebuild ? { rebuild: { uuid: w.rebuild.uuid, reinstall: !!w.rebuild.reinstall } } : {}) };
   try { const r = await api('deploy', 'POST', payload); w.ids = r.ids; w.err = ''; toast(`Запущено: ${pl(r.ids.length, 'установка', 'установки', 'установок')}`); refreshSoon(); }
   catch (e) { w.err = e.message; }
   render();
