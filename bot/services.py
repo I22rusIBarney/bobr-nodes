@@ -120,7 +120,31 @@ def node_ssh(store: Store, runner: Runner, pid: int, uuid: str, ip: str) -> dict
     d = bot_jobs_by_ip(store, pid).get(ip)
     if d and d.get('ssh'):  # свой сервер: доступ, с которым его ставили
         return d['ssh']
-    return {'user': 'root', 'port': 22, 'password': d.get('password', ''), 'key': ''} if d else {}
+    if d:
+        return {'user': 'root', 'port': 22, 'password': d.get('password', ''), 'key': ''}
+    return guard_bot_key(store, store.profile(pid), ssh_from_history(store, pid, ip), ip, runner.admins)
+
+
+def ssh_from_history(store: Store, pid: int, ip: str) -> dict:
+    """Сервер был мостом или нодой, которую бот потом убрал (переделал в мост и обратно): доступ оттуда.
+    Только этой же группы и только по тому же адресу."""
+    if not ip:
+        return {}
+    for x in reversed(store.relays()):
+        if x.get('pid') == pid and x.get('ip') == ip and x.get('ssh'):
+            return x['ssh']
+    best = None
+    for j in store.done_jobs(pid):
+        d = j['data']
+        if ip not in (d.get('ip'), d.get('domain')):  # и задачи по ноде (обновление, смена IP) — у них тот же доступ
+            continue
+        if d.get('ssh') or d.get('password'):
+            if best is None or j['id'] > best[0]:
+                best = (j['id'], d)
+    if not best:
+        return {}
+    d = best[1]
+    return d['ssh'] if d.get('ssh') else {'user': 'root', 'port': 22, 'password': d['password'], 'key': ''}
 
 
 async def start_upgrade(store: Store, runner: Runner, prof: dict, n: dict, tag: str, chat_id: int, xray: str = '') -> int:

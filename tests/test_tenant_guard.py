@@ -259,3 +259,19 @@ def test_new_bridge_node_image_follows_panel_branch(monkeypatch):
     assert f'image: {img}' in egames.compose_text('s', 2222, img)
     monkeypatch.setattr(upgrade, 'hub_tags', lambda *a, **k: [])  # Docker Hub недоступен — как раньше
     assert upgrade.node_image(None) == 'remnawave/node:latest'
+
+
+def test_ssh_from_bridge_or_removed_node(tmp_path):
+    """Сервер был мостом или нодой, которую бот убрал: доступ берём оттуда — только своей группы и по тому же IP."""
+    store, runner = make(tmp_path)
+    pid = store.save_profile({'name': 'Основная', 'owner': str(ADMIN)})
+    other = store.save_profile({'name': 'Чужая', 'owner': str(ADMIN)})
+    assert svc.node_ssh(store, runner, pid, 'u1', '10.0.0.7') == {}
+    jid = store.add_job('b', pid, ADMIN, {'ip': '10.0.0.7', 'domain': 'cz1.example.com', 'password': 'old'})
+    store.update_job(jid, status='done')
+    store.patch_job_data(jid, removed=True, bridge=True)
+    assert svc.node_ssh(store, runner, pid, 'u1', '10.0.0.7')['password'] == 'old'
+    store.save_relay({'pid': pid, 'ip': '10.0.0.7', 'ssh': {'user': 'root', 'port': 22, 'password': 'relay', 'key': ''}})
+    assert svc.node_ssh(store, runner, pid, 'u1', '10.0.0.7')['password'] == 'relay'
+    assert svc.node_ssh(store, runner, other, 'u1', '10.0.0.7') == {}
+    assert svc.node_ssh(store, runner, pid, 'u1', '10.0.0.8') == {}
