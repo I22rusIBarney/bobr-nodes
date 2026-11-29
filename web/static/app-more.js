@@ -424,7 +424,7 @@ function vGroup(arg) {
   if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, nav];
   const S_ = secs.find(x => x.id === sec);
   const content = { nodes: () => groupNodes(g, ns), hosts: () => groupHosts(g), mon: () => groupMon(g),
-    protect: () => [groupPlugins(g), section('Страж подписок', groupGuard(g))],
+    protect: () => [groupPlugins(g), groupGuard(g)],
     auto: () => [groupAuto(g), section('Аренда серверов', groupRent(g))],
     settings: () => [groupConn(g), section('Уборка', groupCleanup(g))] }[sec]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]

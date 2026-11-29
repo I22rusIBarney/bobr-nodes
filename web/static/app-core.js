@@ -271,3 +271,7 @@ function applyLook(t, schemeOnly) {
 mq.addEventListener('change', applyTheme);
 try { tg && tg.onEvent('themeChanged', applyTheme); } catch (e) { /* старый клиент */ }
 applyTheme();
+
+/* короткое пояснение экрана; подробности — по нажатию, чтобы до первого действия не листать */
+const intro = (short, more) => h('div', { style: 'margin:0 0 14px' }, h('p', { class: 'muted', style: 'margin:0' }, short),
+  more ? h('details', { class: 'more-opts', style: 'margin-top:6px' }, h('summary', null, 'Как это работает'), h('p', { class: 'muted', style: 'margin:8px 0 0' }, more)) : null);

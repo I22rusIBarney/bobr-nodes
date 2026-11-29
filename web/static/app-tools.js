@@ -127,7 +127,8 @@ function setRouting(pid) {
   const q = R.filter.trim().toLowerCase(), shown = hosts.filter(x => !q || [x.remark, x.address, x.profile, x.template].join(' ').toLowerCase().includes(q));
   const r = R.result;
   return h('div', { style: 'max-width:820px' },
-    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Для хостов, у которых меняется только роутинг: прислали новые Xray JSON — отметьте хосты и загрузите файлы или архив. Бот разложит файлы по хостам и заменит содержимое их шаблонов; хост, профиль и адрес остаются как есть.'),
+    intro('Прислали новые Xray JSON — отметьте хосты и загрузите файлы или архив.',
+      'Бот разложит файлы по хостам: сначала по совпадению главного сервера, остальные — по порядку. Заменится только содержимое шаблонов; хост, профиль и адрес остаются как есть. Прежний роутинг можно вернуть одной кнопкой.'),
     gs.length > 1 && !pid ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(R.pid === p.id),
       onclick: () => { if (R.pid !== p.id) { UI.rt = { pid: p.id, files: [], map: {}, manual: {}, sel: new Set(), filter: '', result: null }; } render(); } }, p.name)))) : null,
     R.undo ? h('div', { class: 'notice info', style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic('refresh')),
@@ -390,7 +391,8 @@ function setUpstreams(pid) {
     U.result = null; render();
   };
   return h('div', { style: 'max-width:820px;min-width:0;overflow-wrap:anywhere' },
-    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Серверы продавца — хостами в вашей панели, без ручной загрузки JSON. Бот читает подписку как приложение Happ с вашим HWID — продавец видит вас как своего клиента и считает ваш трафик. По расписанию бот перечитывает подписку: продавец сменил сервер после бана — у хоста новый адрес и конфиг, клиенты получат их при следующем обновлении своей подписки.'),
+    intro('Серверы из подписки продавца — хостами в вашей панели, с автообновлением.',
+      'Бот читает подписку как приложение Happ с вашим HWID — продавец видит вас как своего клиента и считает ваш трафик. По расписанию бот перечитывает подписку: продавец сменил сервер после бана — у хоста новый адрес и конфиг, клиенты получат их при следующем обновлении своей подписки. Названия хостов бот при обновлениях не трогает.'),
     gs.length > 1 && !pid ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(U.pid === p.id),
       onclick: () => { if (U.pid !== p.id) UI.up = { pid: p.id, form: null, result: null }; render(); } }, p.name)))) : null,
     r ? h('div', { class: 'notice' + (r.ok ? ' ok' : ''), style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic(r.ok ? 'check' : 'alert')),
