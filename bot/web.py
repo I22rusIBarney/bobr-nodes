@@ -40,7 +40,7 @@ THEME_MODES = ('auto', 'light', 'dark')  # тема нового интерфе�
 THEME_HEROES = ('auto', 'none', *(f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night')))
 # оформление, как в bcloud: фон и сезонные эффекты (auto — по календарю)
 THEME_BGS = ('none', 'aurora', 'night', 'ocean', 'sunset', 'forest', 'image')
-THEME_EFFECTS = ('auto', 'none', 'snow', 'newyear', 'halloween', 'leaves', 'hearts', 'flowers', 'confetti')
+THEME_EFFECTS = ('auto', 'none', 'snow', 'newyear', 'halloween', 'leaves', 'hearts', 'flowers', 'summer', 'confetti')
 IMG_TYPES = {b'\xff\xd8\xff': ('jpg', 'image/jpeg'), b'\x89PNG\r\n\x1a\n': ('png', 'image/png'), b'RIFF': ('webp', 'image/webp')}
 BG_MAX = 4 * 1024 * 1024
 GLASS_MAX = 80  # прозрачность списков, %: дальше текст на ярком фоне читается плохо

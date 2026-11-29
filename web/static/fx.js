@@ -14,7 +14,7 @@
     forest: { light: 'linear-gradient(180deg, #DDF2E3 0%, #EEF7F0 45%, #F2F2F7 100%)', dark: 'linear-gradient(180deg, #0D2A1B 0%, #08170F 50%, #141619 100%)' },
   };
   const BG_NAMES = { none: 'Без фона', aurora: 'Северное сияние', night: 'Ночь', ocean: 'Океан', sunset: 'Закат', forest: 'Лес', image: 'Своя картинка' };
-  const EFFECT_NAMES = { none: 'Без эффектов', auto: 'По календарю', snow: 'Снег', newyear: 'Новый год', halloween: 'Хэллоуин', leaves: 'Листопад', hearts: 'Сердечки', flowers: 'Весна', confetti: 'Конфетти' };
+  const EFFECT_NAMES = { none: 'Без эффектов', auto: 'По календарю', snow: 'Зима: снег и сияние', newyear: 'Новый год', flowers: 'Весна', summer: 'Лето', leaves: 'Осень', halloween: 'Хэллоуин', hearts: 'Сердечки', confetti: 'Конфетти' };
 
   /* Автовыбор по дате (месяц 1–12, день). */
   function seasonal(d) {
@@ -25,6 +25,7 @@
     if (md >= 305 && md <= 308) return 'flowers';
     if (m === 12 || m === 1 || m === 2) return 'snow';
     if (md >= 915 && md <= 1110) return 'leaves';
+    if (m >= 6 && m <= 8) return 'summer';
     return 'none';
   }
 
@@ -124,7 +125,8 @@
   function bank(n, mk) { return Array.from({ length: n }, (_, i) => mk(i)); }
 
   const TINT = {
-    snow: ['radial-gradient(90% 50% at 50% 0%, rgba(80,140,255,.22), transparent 70%)', 'radial-gradient(90% 50% at 50% 0%, rgba(120,170,255,.18), transparent 70%)'],
+    snow: ['linear-gradient(180deg, rgba(70,120,220,.14), transparent 38%)', 'linear-gradient(180deg, rgba(150,190,255,.16), transparent 38%)'],
+    summer: ['radial-gradient(70% 40% at 85% 0%, rgba(255,190,110,.16), transparent 70%)', 'radial-gradient(70% 40% at 85% 0%, rgba(255,200,120,.2), transparent 70%)'],
     newyear: ['radial-gradient(80% 45% at 50% 0%, rgba(255,190,90,.20), transparent 70%), radial-gradient(70% 40% at 50% 100%, rgba(255,120,60,.12), transparent 70%)', 'radial-gradient(80% 45% at 50% 0%, rgba(255,200,120,.22), transparent 70%)'],
     halloween: ['radial-gradient(90% 45% at 50% 100%, rgba(255,110,0,.30), transparent 70%), radial-gradient(60% 35% at 100% 0%, rgba(140,60,255,.16), transparent 70%)', 'radial-gradient(90% 45% at 50% 100%, rgba(255,140,40,.22), transparent 70%)'],
     leaves: ['radial-gradient(90% 50% at 50% 100%, rgba(255,140,30,.24), transparent 70%)', 'radial-gradient(90% 50% at 50% 100%, rgba(255,170,60,.2), transparent 70%)'],
@@ -140,19 +142,33 @@
     const snowCol = dark ? '#FFFFFF' : '#8FB3DA', snowGlow = dark ? 'rgba(160,200,255,.9)' : 'rgba(90,140,200,.6)';
     const R = {};
     if (kind === 'snow' || kind === 'newyear') {
-      const far = bank(4, i => sprite(26 + i * 6, (g, r) => shapes.flake(g, r, snowCol), { blur: 3 + i * 1.5, color: snowCol }));
-      const near = bank(4, i => sprite(10 + i * 4, (g, r) => shapes.flake(g, r, snowCol), { glow: 6, glowColor: snowGlow }));
-      const dust = bank(3, i => sprite(4 + i * 2, (g, r) => shapes.dot(g, r, snowCol), { glow: 4, glowColor: snowGlow }));
-      R.back = [{ n: 10, sp: far, a: [0.25, 0.5], vy: [0.25, 0.55], spin: 0.006 }, { n: 22, sp: dust, a: [0.3, 0.7], vy: [0.3, 0.8] }];
-      R.front = [{ n: 16, sp: near, a: [0.55, 0.9], vy: [0.5, 1.1], spin: 0.012 }];
+      // глубина: ~80% — почти прозрачная пыль вдали, ~15% — мягкое боке на середине, ~5% — крупные кристаллы со свечением.
+      // Всё — за карточками и текстом; чем ближе, тем крупнее, быстрее и шире покачивание
+      const cold = dark ? 'rgba(214,232,255,.95)' : 'rgba(120,160,214,.9)';
+      const dust = bank(3, i => sprite(1.6 + i * 0.9, (g, r) => shapes.dot(g, r, dark ? '#EAF3FF' : '#86A9D4'), { blur: 0.8 + i * 0.4, color: dark ? '#EAF3FF' : '#86A9D4' }));
+      const soft = bank(3, i => sprite(7 + i * 4, (g, r) => shapes.bokeh(g, r, cold)));
+      const near = bank(3, i => sprite(15 + i * 5, (g, r) => shapes.flake(g, r, snowCol), { glow: 7, glowColor: dark ? 'rgba(140,195,255,.55)' : 'rgba(110,160,220,.4)' }));
+      R.back = [{ n: 64, sp: dust, a: [0.2, 0.6], vy: [0.12, 0.32], sway: 0.22 },
+        { n: 12, sp: soft, a: [0.22, 0.45], vy: [0.28, 0.5], sway: 0.4, breathe: true },
+        { n: 5, sp: near, a: [0.55, 0.85], vy: [0.5, 0.8], spin: 0.005, sway: 0.6 }];
+      R.front = [];
+      R.aurora = 'winter';
       if (kind === 'newyear') {
         const gold = bank(4, i => sprite(30 + i * 14, (g, r) => shapes.bokeh(g, r, i % 2 ? 'rgba(255,196,90,.55)' : 'rgba(255,120,70,.45)')));
         const spark = bank(2, i => sprite(10 + i * 6, (g, r) => shapes.sparkle(g, r, '#FFE7A3'), { glow: 8, glowColor: 'rgba(255,210,120,1)' }));
-        R.back.unshift({ n: 12, sp: gold, a: [0.35, 0.8], vy: [-0.08, 0.12], vx: [-0.12, 0.12], twinkle: true });
-        R.front.push({ n: 6, sp: spark, a: [0.4, 1], vy: [0.05, 0.2], twinkle: true });
+        R.back.unshift({ n: 10, sp: gold, a: [0.3, 0.65], vy: [-0.06, 0.1], vx: [-0.1, 0.1], breathe: true });
+        R.back.push({ n: 5, sp: spark, a: [0.4, 0.9], vy: [0.05, 0.18], twinkle: true });
+        R.aurora = 'warm';
         R.hang = [['#E0352B', 0.12, 110], ['#F5C04A', 0.86, 80], ['#2E7DFF', 0.68, 150]].map(([col, x, len]) => ({ sp: sprite(34, (g, r) => shapes.ornament(g, r, col), { glow: 10, glowColor: 'rgba(255,200,120,.45)' }), x, len }));
         R.hang.push({ sp: sprite(30, (g, r) => shapes.star(g, r), { glow: 14, glowColor: 'rgba(255,200,80,.9)' }), x: 0.34, len: 60 });
       }
+    } else if (kind === 'summer') {
+      const motes = bank(3, i => sprite(2 + i, (g, r) => shapes.dot(g, r, '#FFE9B0'), { glow: 3, glowColor: 'rgba(255,210,120,.8)' }));
+      const warm = bank(3, i => sprite(18 + i * 12, (g, r) => shapes.bokeh(g, r, i % 2 ? 'rgba(255,214,140,.5)' : 'rgba(255,170,110,.4)')));
+      R.back = [{ n: 34, sp: motes, a: [0.2, 0.6], vy: [-0.12, 0.08], vx: [-0.08, 0.08], sway: 0.3, twinkle: true },
+        { n: 8, sp: warm, a: [0.18, 0.4], vy: [-0.05, 0.05], vx: [-0.06, 0.06], sway: 0.2, breathe: true }];
+      R.front = [];
+      R.aurora = 'summer';
     } else if (kind === 'halloween') {
       const pumpkins = bank(3, i => sprite(30 + i * 16, (g, r) => shapes.emoji(g, r, '🎃'), { glow: 18, glowColor: 'rgba(255,120,0,.95)' }));
       const embers = bank(3, i => sprite(4 + i * 2, (g, r) => shapes.dot(g, r, '#FFB347'), { glow: 8, glowColor: 'rgba(255,110,0,1)' }));
@@ -192,7 +208,8 @@
   }
   function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; }
 
-  let level = 1, layers = null, kind = 'none', raf = 0, last = 0, garland = null, tint = null, t0 = 0, R = null;
+  const weak = (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 3;
+  let level = weak ? 0.6 : 1, layers = null, kind = 'none', raf = 0, last = 0, garland = null, tint = null, aurora = null, t0 = 0, R = null;
 
   function makeCanvas(cls) {
     const c = document.createElement('canvas'); c.className = cls; c.setAttribute('aria-hidden', 'true');
@@ -235,12 +252,13 @@
         continue;
       }
       p.sw += 0.018 * dt; p.rot += p.vr * dt; p.fl += p.vfl * dt;
-      p.x += (p.vx + Math.sin(p.sw) * p.swA * (s.rise ? 0.35 : 0.5)) * dt;
+      p.x += (p.vx + Math.sin(p.sw) * p.swA * (s.sway != null ? s.sway : s.rise ? 0.35 : 0.5)) * dt;
       p.y += p.vy * dt;
       const m = p.sp.S;
       if (p.y > h + m || p.y < -m * 1.5 || p.x < -m * 1.5 || p.x > w + m * 1.5) { L.parts[i] = spawn(s, false); continue; }
       let a = p.a;
       if (s.twinkle) a *= 0.6 + 0.4 * Math.sin(t / 700 + p.ph);
+      if (s.breathe) a *= 0.75 + 0.25 * Math.sin(t / 2600 + p.ph);
       g.save(); g.globalAlpha = Math.max(0, Math.min(1, a)); g.translate(p.x, p.y); g.rotate(p.rot);
       let sx = 1, sy = 1;
       if (s.flip) { sx = Math.cos(p.fl); sy = 0.85 + 0.15 * Math.sin(p.fl * 0.7); }
@@ -280,6 +298,7 @@
     if (layers) { layers.back.c.remove(); layers.front.c.remove(); layers = null; }
     if (garland) { garland.remove(); garland = null; }
     if (tint) { tint.remove(); tint = null; }
+    if (aurora) { aurora.remove(); aurora = null; }
     R = null; document.documentElement.classList.remove('fx-on');
   }
 
@@ -312,6 +331,7 @@
       stop(); kind = resolved;
       if (resolved === 'none' || matchMedia('(prefers-reduced-motion: reduce)').matches) return resolved;
       R = recipe(resolved); document.documentElement.classList.add('fx-on');
+      if (R.aurora) { aurora = document.createElement('div'); aurora.className = 'fx-aurora ' + R.aurora; aurora.setAttribute('aria-hidden', 'true'); document.body.append(aurora); }
       if (R.tint) { tint = document.createElement('div'); tint.className = 'fx-tint'; tint.setAttribute('aria-hidden', 'true'); tint.style.background = R.tint; document.body.append(tint); }
       layers = { back: makeCanvas('fx-canvas fx-back'), front: makeCanvas('fx-canvas fx-front') };
       sizeAll();
