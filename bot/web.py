@@ -1069,7 +1069,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if b.get('undo'):
                 _, out = rr.run(decoy.rollback_cmd(), 120)
                 return 'DECOY_BACK' in out, 'Вернул сайт установщика' if 'DECOY_BACK' in out else 'Нечего возвращать: своей страницы на ноде не было'
-            ok = decoy.install(rr, dom, lines.append)
+            donor = str(b.get('donor') or '').strip().lower()
+            if donor:
+                try:
+                    donor = xb.clean_sni(donor)
+                except ValueError as e:
+                    return False, f'Донор: {e}'
+            ok = decoy.install(rr, dom, lines.append, masq=b.get('mode', 'masq') != 'static', donor=donor, ip=ip)
             return ok, (lines[-1] if lines else '')
         try:
             ok, msg = await asyncio.to_thread(run)
@@ -4642,8 +4648,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         if not rr:
                             continue
                         dom = (bots.get(n['address']) or {}).get('domain') or n['address']
+                        nip = (bots.get(n['address']) or {}).get('ip') or rr.n['ip']
                         try:
-                            ok = await asyncio.to_thread(decoy.install, rr, dom, lambda t, nm=n['name']: say(f'{nm}: {t}'))
+                            ok = await asyncio.to_thread(decoy.install, rr, dom, lambda t, nm=n['name']: say(f'{nm}: {t}'), True, '', nip)
                         except engine.StepError as e:
                             ok = False
                             say(f'{n["name"]}: SSH: {e}')

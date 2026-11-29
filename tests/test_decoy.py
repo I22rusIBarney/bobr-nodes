@@ -63,3 +63,36 @@ def test_install_cmd_markers():
     assert f'cp -a {decoy.SITE} {decoy.BACKUP}' in c and 'nginx -t -c /opt/remnanode/nginx.conf' in c
     assert '/api/game/me' in c and 'DECOY_FAIL' in c and 'systemctl restart nuvrion-decoy' in c and 'pkill -QUIT' in c and 'ss -xlH' in c and 'rm -f /opt/remnanode/fallback-sockets/h1.sock' in c
     assert 'DECOY_BACK' in decoy.rollback_cmd()
+
+
+def test_masquerade_config(tmp_path):
+    """Прокси на донора: приманка (без сети) → сокет bobr-masq → донор; не ответил — свой сайт; сокеты h1/h2 — исходные."""
+    p = tmp_path / 'nginx.conf'
+    conf = CONF.replace('http {', 'http {\n    server_tokens off;', 1)
+    conf = conf.replace('    server {\n        location / {', '    server {\n        listen unix:/opt/remnanode/fallback-sockets/h1.sock;\n        location / {', 1)
+    conf = conf.replace('    server {\n        location ^~', '    server {\n        listen unix:/opt/remnanode/fallback-sockets/h2.sock http2;\n        location ^~', 1)
+    p.write_text('user www-data;\nevents { }\n' + conf)
+    subprocess.run([sys.executable, '-I', '-c', decoy.MASQ_NGINX, str(p)], check=True)
+    s = p.read_text()
+    assert s.count('proxy_pass http://unix:/run/bobr-masq/masq.sock;') == 2 and s.count('error_page 502 503 504 = @static;') == 2
+    assert 'game.sock' not in s and 'server_tokens off;' in s and s.count('{') == s.count('}')
+    assert 'listen unix:/opt/remnanode/fallback-sockets/h1.sock;' in s and 'h2.sock http2;' in s
+    m = decoy.masq_conf('shop.example.net')
+    assert 'set $donor "shop.example.net";' in m and 'proxy_ssl_server_name on;' in m and f'listen unix:{decoy.MASQ_SOCK};' in m
+    assert 'X-Forwarded' not in m                                   # донору — без заголовков, выдающих прокси
+    assert 'RestrictAddressFamilies' not in decoy.MASQ_SERVICE      # приманке установщика сеть не открываем — у bobr-masq своя служба
+
+
+def test_install_cmd_modes():
+    files = decoy.site('n1.example.org', 's')
+    m = decoy.install_cmd('n1.example.org', files, 'shop.example.net')
+    assert 'DECOY_DONOR' in m and decoy.MASQ_UNIT + '.service' in m and f'cp -a {decoy.NGINX}.nuvrion {decoy.NGINX}' in m
+    s = decoy.install_cmd('n1.example.org', files)
+    assert 'systemctl disable --now bobr-masq' in s and '/api/game/me' in s       # свой сайт: прокси убран, API закрыт
+    assert 'bobr-masq' in decoy.rollback_cmd()
+
+
+def test_site_text_reads_naturally():
+    for seed in range(30):
+        html = decoy.site('n1.example.org', str(seed))['index.html'].decode()
+        assert 'working on' not in html and ' is a small ' in html or 'Founded in' in html or 'we have been a' in html

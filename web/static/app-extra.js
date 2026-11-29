@@ -140,15 +140,20 @@ function nodeXray(n, d) {
 }
 /* страница, которую видит проверяющий без ключа: своя у каждой ноды вместо общей у установщика Nuvrion */
 function nodeDecoy(n) {
-  const go_ = undo => e => busyBtn(e, async () => {
-    try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/decoy`, 'POST', { undo: !!undo }); toast(undo ? 'Готово' : 'Своя страница стоит', r.message); }
+  const S = UI.decoy && UI.decoy.id === n.uuid ? UI.decoy : (UI.decoy = { id: n.uuid, donor: '' });
+  const go_ = (mode, undo) => e => busyBtn(e, async () => {
+    try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/decoy`, 'POST', { undo: !!undo, mode, donor: mode === 'masq' ? S.donor : '' }); toast(undo ? 'Готово' : 'Страница стоит', r.message); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
   });
   return [h('div', { class: 'section-h' }, h('h2', null, 'Страница для проверяющих')),
     h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:20px;display:grid;gap:12px' },
       h('div', { class: 'muted' }, 'Кто откроет ноду без ключа (например, проверка ТСПУ), увидит обычный сайт. Установщик ставит один и тот же сайт на все ноды — по нему их легко связать. '
-        + 'Бот сделает для этой ноды свой небольшой сайт (тема, название, страницы — случайные) и закроет снаружи служебный API установщика. Новые ноды получают такую страницу сами.'),
-      h('div', { class: 'chips' }, btn('Сделать свою', go_(false), 's primary', 'refresh'), btn('Вернуть как было', go_(true), 's')))];
+        + '«Прокси на сайт-донор»: нода прозрачно показывает настоящий сайт — соседа по подсети (бот найдёт сам, как SNI для моста) или тот, что укажете; '
+        + 'вход, загрузки и ссылки ведут на сам донор. Не откроется — будет свой небольшой сайт. Новые ноды получают это сами.'),
+      fld('Сайт-донор', h('input', { class: 'inp mono', placeholder: 'пусто — бот найдёт соседа по подсети', value: S.donor, oninput: e => { S.donor = e.target.value.trim(); } }),
+        'Настоящий работающий сайт с HTTPS, главная страница должна открываться без переадресации.'),
+      h('div', { class: 'chips' }, btn('Прокси на сайт-донор', go_('masq'), 's primary', 'refresh'), btn('Свой статический сайт', go_('static'), 's'),
+        btn('Вернуть как было', go_('', true), 's ghost')))];
 }
 /* версия Xray, с которой в России заметно лучше (XHTTP + XMUX, свежие uTLS) */
 const XRAY_RU_MIN = 'v26.10.21';
