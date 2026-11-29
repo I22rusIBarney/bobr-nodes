@@ -335,7 +335,7 @@ async function retryJob(j) {
   let full;
   try { full = await api('jobs/' + j.id); } catch (e) { return toast('Не получилось', e.message, 'bad'); }
   const rebuy = !full.server_id && (full.stages || []).some(s => s.code === 'buy');
-  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST'); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : null); D.job[j.id] = null; refreshSoon(); };
+  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST'); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : r.message || null); D.job[j.id] = null; refreshSoon(); };
   if (rebuy) confirmAct({ title: 'Купить сервер заново?', icon: ['wallet', 'warn'], ok: 'Повторить с покупкой', cls: 'danger solid',
     text: 'В прошлый раз сервер так и не был создан, поэтому повтор купит его снова и спишет оплату с баланса Bobr Cloud. Bobr Cloud сам возвращает деньги за несозданные серверы.', fn: run });
   else run().catch(e => toast('Не получилось', e.message, 'bad'));

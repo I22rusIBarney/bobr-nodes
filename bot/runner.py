@@ -411,7 +411,14 @@ class Runner:
             return None
         return res if res and res.get('blocked') else None
 
-    WIPE_EXTRA = 'systemctl disable --now bobr-masq bnodes-hy2-hop bobr-relay >/dev/null 2>&1; '
+    # сверх переделки в мост: своя приманка, прыжки портов, проброс моста и nginx целиком — установщик Nuvrion
+    # не ставится поверх «чужого» nginx (сайт-приманка ставил его на сервер)
+    WIPE_EXTRA = ('systemctl disable --now bobr-masq bnodes-hy2-hop bobr-relay nginx >/dev/null 2>&1; '
+                  'rm -f /etc/systemd/system/bobr-masq.service /etc/systemd/system/bnodes-hy2-hop.service '
+                  '/etc/systemd/system/bobr-relay.service; rm -rf /etc/bobr-masq /run/bobr-masq /var/www/decoy; '
+                  'DEBIAN_FRONTEND=noninteractive apt-get purge -y -q "nginx*" "libnginx-mod-*" >/dev/null 2>&1; '
+                  'rm -rf /etc/nginx; systemctl daemon-reload; '
+                  'command -v nginx >/dev/null 2>&1 && echo WIPE_NGINX_LEFT; ')
 
     async def _rebuild(self, jid: int, d: dict, prof: dict, bc) -> dict:
         """Нода заново на том же сервере: убрать с сервера прежнюю (как при переделке в мост — каталог ноды
@@ -438,7 +445,8 @@ class Runner:
                 try:
                     _, out = await asyncio.to_thread(r.run, cmd, 300)
                     out = engine.strip_ansi(out)
-                    why = '' if 'CONVERT_OK' in out else 'порт 443 так и не освободился' if 'CONVERT_BUSY' in out else out.strip()[-160:] or 'нет ответа'
+                    why = ('nginx не удалился' if 'WIPE_NGINX_LEFT' in out else '' if 'CONVERT_OK' in out
+                           else 'порт 443 так и не освободился' if 'CONVERT_BUSY' in out else out.strip()[-160:] or 'нет ответа')
                 except engine.StepError as e:
                     why = f'SSH: {e}'
             if rb.get('reinstall') or why:
