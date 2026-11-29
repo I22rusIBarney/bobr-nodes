@@ -188,7 +188,7 @@ def test_autopilot_refreshes_changed_presets(tmp_path, monkeypatch):
     pl = FakePanel([node('a', 'p1')], {'p1': {'name': plugins.NAME, 'pluginConfig': {
         'ingressFilter': {'enabled': True, 'blockedIps': ['1.1.1.0/24', '9.9.9.9']}}}})
     store.set(f'plug:{pid}', json.dumps({'ingress': {'ru': ['1.1.1.0/24']}, 'egress': {}}))
-    monkeypatch.setattr(plugins, 'fetch_preset', lambda p: ['2.2.2.0/24'])
+    monkeypatch.setattr(plugins, 'fetch_preset', lambda p, **kw: ['2.2.2.0/24'])
     pilot = ap.Autopilot(store, None, None, None)
     monkeypatch.setattr(pilot, 'panel', lambda prof: pl)
     asyncio.run(pilot.refresh_presets())
