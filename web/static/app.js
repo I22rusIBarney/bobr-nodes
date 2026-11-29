@@ -489,7 +489,6 @@ function vOverview() {
             h('div', { class: 'muted' }, loadingNodes ? 'Загружаю свежие данные с панелей групп.' : hiddenN ? 'Остальные уведомления вы скрыли — они вернутся, если проблема не уйдёт за сутки.'
               : 'Ноды на связи и проходят из России. Если что-то случится, бот напишет в Telegram.'))),
       showHidden),
-    adviceSection(gs.filter(p => D.nodes[p.id])),
     h('div', { class: 'grid2' },
       h('div', null,
         h('section', { class: 'section' },
@@ -509,6 +508,7 @@ function vOverview() {
         h('div', { class: 'section-h' }, h('h2', null, 'Недавно'), btn('Все задачи', () => go('activity'), 'ghost s more')),
         D.jobs.length ? h('div', { class: 'list' }, D.jobs.slice(0, 7).map(taskRow)) : empty('activity', 'Пока тихо', 'Здесь появятся установки, обновления и починки.'))),
     statsSection(),
+    adviceSection(gs.filter(p => D.nodes[p.id])),
   ];
 }
 function groupRow(p) {
