@@ -585,3 +585,7 @@ html[data-theme="light"] .fx-aurora { opacity: .7; }
   100% { transform: translate3d(6%, -1.5%, 0) scale(1.03) rotate(-1deg); }
 }
 @media (prefers-reduced-motion: reduce) { .fx-aurora { animation: none; } }
+details.adv summary::-webkit-details-marker { display: none; }
+details.adv summary::after { content: '›'; flex: none; color: var(--ink-3); transition: transform .15s; }
+details.adv[open] summary::after { transform: rotate(90deg); }
+details.adv + details.adv { border-top: 1px solid var(--line, rgba(255,255,255,.06)); padding-top: 10px; }
