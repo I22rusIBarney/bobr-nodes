@@ -215,15 +215,9 @@ function confirmAct({ title, text, ok, cls = 'primary', fn, icon }) {
     try { await fn(); c(); } catch (e) { err.textContent = e.message; b.classList.remove('busy'); b.disabled = false; haptic('bad'); }
   } }] });
 }
-function confirmTyped({ title, text, word, ok, fn }) {
-  let b;
-  const err = h('div', { class: 'err', role: 'alert' });
-  const inp = h('input', { class: 'inp mono', autocomplete: 'off', spellcheck: 'false', 'aria-label': `Введите ${word}`, oninput: e => { b.disabled = e.target.value.trim().toLowerCase() !== word.toLowerCase(); } });
-  modal({ title, icon: ['trash', 'bad'], body: h('div', { class: 'form' }, h('div', null, text), h('div', { class: 'fld' }, h('label', null, 'Чтобы подтвердить, введите ', h('span', { class: 'mono' }, word)), inp), err),
-    actions: [{ l: 'Отмена' }, { l: ok, cls: 'danger solid', disabled: true, ref: x => { b = x; }, fn: async (c, x) => {
-      x.classList.add('busy'); x.disabled = true; err.textContent = '';
-      try { await fn(); c(); } catch (e) { err.textContent = e.message; x.classList.remove('busy'); x.disabled = false; }
-    } }] });
+// удаление: одно подтверждение с красной кнопкой, без ввода названия
+function confirmTyped({ title, text, ok, fn }) {
+  confirmAct({ title, text, ok, fn, cls: 'danger solid', icon: ['trash', 'bad'] });
 }
 
 /* ── кнопка «Назад» Telegram: закрывает верхнее окно ── */
