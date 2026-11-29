@@ -1542,6 +1542,26 @@ FREE_APT = (
 )
 
 
+# Сеть сервера под VPN — как у установщика Nuvrion (он делает это сам): BBR + fq, буферы TCP/UDP по объёму памяти,
+# очереди соединений, TCP Fast Open. Для установщиков бота без Nuvrion (XHTTP + VLESS Encryption, eGames).
+# Cake не берём: он хорош на узком канале у пользователя, а на сервере BBR работает в паре с fq (pacing).
+NET_TUNE = (
+    'modprobe tcp_bbr >/dev/null 2>&1; modprobe sch_fq >/dev/null 2>&1; '
+    'M=$(awk \'/MemTotal/{print int($2/1024)}\' /proc/meminfo); B=16777216; '
+    '[ "$M" -ge 1536 ] && B=33554432; [ "$M" -ge 4096 ] && B=67108864; '
+    '{ grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control && '
+    'printf "net.core.default_qdisc = fq\nnet.ipv4.tcp_congestion_control = bbr\n"; '
+    'printf "net.core.rmem_max = %s\nnet.core.wmem_max = %s\n" $B $B; '
+    'printf "net.ipv4.tcp_rmem = 4096 131072 %s\nnet.ipv4.tcp_wmem = 4096 65536 %s\n" $B $B; '
+    'printf "net.ipv4.udp_rmem_min = 8192\nnet.ipv4.udp_wmem_min = 4096\n"; '
+    'printf "net.core.somaxconn = 65535\nnet.ipv4.tcp_max_syn_backlog = 65535\nnet.core.netdev_max_backlog = 16384\n"; '
+    'printf "net.ipv4.tcp_fastopen = 3\nnet.ipv4.tcp_mtu_probing = 1\nnet.ipv4.tcp_slow_start_after_idle = 0\n"; '
+    'printf "net.ipv4.ip_local_port_range = 1024 65535\nfs.file-max = 1048576\n"; } > /etc/sysctl.d/90-bobr-net.conf; '
+    'sysctl -p /etc/sysctl.d/90-bobr-net.conf >/dev/null 2>&1; '
+    '[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" = bbr ] && echo NET_BBR; '
+)
+
+
 def free_apt(r, log) -> None:
     """Перед установкой: дождаться, пока система не занята apt/dpkg (не дольше 20 минут, дальше — как есть)."""
     try:
