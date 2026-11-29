@@ -168,6 +168,7 @@ def install_cmd(domain: str, email: str, secret: str, node_port: int, panel_ips:
         'apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1; fi; '
         'command -v docker >/dev/null || { echo EG_NODOCKER; exit 0; }; systemctl enable --now docker >/dev/null 2>&1; '
         'docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin docker-compose-v2 >/dev/null 2>&1; '
+        + engine.NET_TUNE +
         # сертификат через порт 80
         'UFW=0; command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active" && UFW=1; '
         '[ $UFW = 1 ] && ufw allow 80/tcp comment bobr-egames >/dev/null; '
@@ -201,6 +202,8 @@ def install(r: engine.Remote, domain: str, email: str, secret: str, node_port: i
         ': Docker, сертификат, NGINX-заглушка, remnawave/node (до 5 минут)')
     rc, out = r.run(install_cmd(domain, email, secret, node_port, panel_ips, extra_ports, port, image), 1200)
     out = engine.strip_ansi(out)
+    if 'NET_BBR' in out:
+        log('сеть сервера настроена: BBR + fq, буферы TCP/UDP по памяти, TCP Fast Open')
     if 'EG_MOVED' in out:
         log('старая нода на сервере остановлена и отложена в /opt/remnanode.before-egames-…')
     if 'EG_BUSY' in out:

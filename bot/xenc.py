@@ -114,6 +114,7 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
         'apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1; fi; '
         'command -v docker >/dev/null || { echo XE_NODOCKER; exit 0; }; systemctl enable --now docker >/dev/null 2>&1; '
         'docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin docker-compose-v2 >/dev/null 2>&1; '
+        + engine.NET_TUNE +
         f'mkdir -p {CERT_DIR} /var/log/remnanode; '
         + (f'[ -s {CERT_DIR}/cert.pem ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 '
            f'-subj {cn} -keyout {CERT_DIR}/key.pem -out {CERT_DIR}/cert.pem >/dev/null 2>&1 || {{ echo XE_CERTFAIL; exit 0; }}; '
@@ -134,6 +135,8 @@ def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ip
     log('ставлю ноду XHTTP + VLESS Encryption: Docker и remnawave/node' + (', сертификат для CDN' if cdn else '') + ' (до 5 минут)')
     rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn), 1200)
     out = engine.strip_ansi(out)
+    if 'NET_BBR' in out:
+        log('сеть сервера настроена: BBR + fq, буферы TCP/UDP по памяти, TCP Fast Open')
     if 'XE_MOVED' in out:
         log('прежняя нода на сервере остановлена и отложена в /opt/remnanode.before-xenc-…')
     if 'XE_BUSY' in out:

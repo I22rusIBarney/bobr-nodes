@@ -27,3 +27,14 @@ def test_install_cmd_is_valid_bash():
         cmd = xenc.install_cmd('cz1.example.com', 'SECRET', 2222, ['1.2.3.4'], cdn)
         assert subprocess.run(['bash', '-n', '-c', cmd]).returncode == 0
         assert ('openssl req' in cmd) == cdn and xenc.MARK in cmd
+
+
+def test_net_tune_writes_sysctl(tmp_path):
+    """Настройка сети — валидный bash и записывает BBR + fq (проверяем на подменённых путях)."""
+    cmd = engine.NET_TUNE.replace('/etc/sysctl.d/', str(tmp_path) + '/').replace('sysctl -p', 'true').replace(
+        'modprobe', 'true').replace('/proc/sys/net/ipv4/tcp_available_congestion_control', str(tmp_path / 'cc'))
+    (tmp_path / 'cc').write_text('reno cubic bbr\n')
+    assert subprocess.run(['bash', '-c', cmd], capture_output=True).returncode in (0, 1)
+    conf = (tmp_path / '90-bobr-net.conf').read_text()
+    assert 'tcp_congestion_control = bbr' in conf and 'default_qdisc = fq' in conf and 'tcp_fastopen = 3' in conf
+    assert 'NET_TUNE' not in xenc.install_cmd('a.example.com', 'S', 2222, [], True) and '90-bobr-net.conf' in xenc.install_cmd('a.example.com', 'S', 2222, [], True)
