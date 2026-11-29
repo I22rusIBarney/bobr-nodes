@@ -93,8 +93,11 @@ async function wizNames(w) {  // автоимена для каждой лока
   for (const { loc, n } of items) {
     const have = (w.domains[loc] || []).filter(Boolean);
     if (have.length === n) { taken.push(...have); continue; }
-    const r = await api('domains/auto', 'POST', { pid: w.pid, location: loc, count: n, base: w.zone || undefined, exclude: taken });
+    // свой или уже купленный сервер: если в Cloudflare у него уже есть имя — берём его, а не заводим новое
+    const ips = w.src === 'ssh' ? [w.ssh.ip.trim()] : w.src === 'own' ? (w.own || []).filter(s => w.sel.has(s.id) && s.location === loc).map(s => s.ip || '') : [];
+    const r = await api('domains/auto', 'POST', { pid: w.pid, location: loc, count: n, base: w.zone || undefined, exclude: taken, ips });
     w.domains[loc] = r.domains; taken.push(...r.domains);
+    w.existing = { ...(w.existing || {}), ...(r.existing || {}) };
   }
   for (const k of Object.keys(w.domains)) if (!items.some(i => i.loc === k)) delete w.domains[k];
 }
@@ -119,7 +122,7 @@ function wizard() {
       await busyBtn(e, async () => {
         try {
           const all = items.flatMap(({ loc }) => w.domains[loc]);
-          const r = await api('domains/check', 'POST', { pid: w.pid, domains: all, count: all.length });
+          const r = await api('domains/check', 'POST', { pid: w.pid, domains: all, count: all.length, targets: w.existing || {} });
           let k = 0; items.forEach(({ loc, n }) => { w.domains[loc] = r.domains.slice(k, k + n); k += n; });
           w.dnsWarn = r.warnings || [];
           w.step++;
@@ -239,14 +242,17 @@ function wizTariff(w) {
 }
 function wizNamesStep(w, items) {
   const p = G(w.pid), z = w.zones || { zones: [] };
-  const regen = async e => busyBtn(e, async () => { w.domains = {}; w.err = ''; try { await wizNames(w); } catch (x) { w.err = x.message; } render(); });
+  const regen = async e => busyBtn(e, async () => { w.domains = {}; w.existing = {}; w.err = ''; try { await wizNames(w); } catch (x) { w.err = x.message; } render(); });
   return [h('h3', null, 'Имена'), h('p', null, 'Каждая нода получит свой адрес. Бот подобрал свободные по шаблону группы — можно поправить.'),
     z.zones.length > 1 ? h('div', { class: 'block' }, fld('Домен', h('select', { class: 'sel', value: w.zone, style: 'max-width:320px', onchange: e => { w.zone = e.target.value; w.domains = {}; regen({ currentTarget: e.target }); } },
       z.zones.map(x => h('option', { value: x }, x))), z.error || null)) : z.error ? h('div', { class: 'hint', style: 'margin-bottom:12px' }, z.error) : null,
     h('div', { class: 'sheet', style: 'padding:6px 0;margin-bottom:12px' }, items.flatMap(({ loc, n }) => Array.from({ length: n }, (_, i) =>
       h('div', { class: 'name-row' }, L(loc).flag ? h('span', { class: 'flag' }, L(loc).flag) : null,
         h('input', { class: 'name-in', style: 'flex:1;min-width:0;max-width:340px', 'data-k': `dn-${loc}-${i}`, spellcheck: 'false', 'aria-label': `Адрес ноды ${i + 1}, ${L(loc).name}`,
-          value: (w.domains[loc] || [])[i] || '', oninput: e => { (w.domains[loc] = w.domains[loc] || [])[i] = e.target.value.trim().toLowerCase(); } }))))),
+          value: (w.domains[loc] || [])[i] || '', oninput: e => { (w.domains[loc] = w.domains[loc] || [])[i] = e.target.value.trim().toLowerCase(); render(); } }),
+        (w.existing || {})[(w.domains[loc] || [])[i]] ? h('span', { class: 'faint', style: 'font-size:12px;flex:none' }, 'уже ведёт на этот сервер') : null)))),
+    Object.keys(w.existing || {}).length ? h('p', { class: 'muted', style: 'margin:-4px 0 12px;font-size:13px' },
+      'У сервера уже есть имя в Cloudflare — бот поставит ноду на него, нового поддомена не будет.') : null,
     h('div', { class: 'chips', style: 'margin-bottom:22px' }, btn('Подобрать заново', regen, 's', 'refresh')),
     h('div', { class: 'block' }, h('h4', null, 'Сквады'), !w.meta ? sk(60) : w.meta.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Панель не ответила'), w.meta.error), btn('Повторить', () => { wizLoad(); render(); }, 's'))
       : !w.meta.squads.length ? h('div', { class: 'err' }, 'В панели нет сквадов — создайте сквад в Remnawave, иначе пользователи не увидят новые ноды.')

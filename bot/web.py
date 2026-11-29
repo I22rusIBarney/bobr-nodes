@@ -3073,14 +3073,56 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not 1 <= n <= 50:
             raise ApiError('Количество: от 1 до 50')
         exclude = {naming.norm_domain(x) for x in (b.get('exclude') or []) if isinstance(x, str)}
-        return J({'domains': await svc.auto_domains(store, p, str(b.get('location', '')), n, b.get('base') or None, exclude)})
+        ips = [str(x).strip() for x in (b.get('ips') or []) if isinstance(x, str)][:n]
+        found = await existing_names(p, ips, exclude) if ips else {}
+        reuse = [found[ip] for ip in ips if found.get(ip)]
+        auto = await svc.auto_domains(store, p, str(b.get('location', '')), n - len(reuse), b.get('base') or None,
+                                      exclude | set(reuse)) if n > len(reuse) else []
+        it = iter(auto)
+        doms = [found.get(ip) or next(it) for ip in ips] + list(it)
+        return J({'domains': doms[:n], 'existing': {found[ip]: ip for ip in ips if found.get(ip)}})
+
+    async def existing_names(p: dict, ips: list[str], exclude: set[str]) -> dict[str, str]:
+        """У сервера уже есть имя в Cloudflare (запись A на его IP) — ставим ноду на него, а не заводим новое.
+        Имена, занятые другими нодами бота, и уже выбранные — пропускаем. {ip: имя}."""
+        try:
+            cf = svc.cf_for(store, p)
+        except engine.StepError:
+            return {}
+        used = store.used_domains()
+        tenant = svc.tenant_group(store, p, admins)  # в группе пользователя бот переписывает только свои записи
+
+        def look():
+            try:
+                zones = cf.zone_names()
+            except engine.StepError:
+                zones = [p['domain']] if p.get('domain') else []
+            out = {}
+            for ip in ips:
+                if not engine.is_ip(ip):
+                    continue
+                for name in cf.names_for_ip(ip, zones, bot_only=tenant):
+                    name = naming.norm_domain(name)
+                    if name in zones or name in exclude or name in out.values():
+                        continue  # сам домен зоны (сайт) и уже выбранные не берём
+                    if name in used and (bot_jobs_by_ip(p['id']).get(name) or {}).get('ip') != ip:
+                        continue
+                    out[ip] = name
+                    break
+            return out
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(look), 20)
+        except (asyncio.TimeoutError, engine.StepError):
+            return {}
 
     @r.post('/api/domains/check')
     async def domains_check(request):
         b = await body(request)
         p = profile_or_404(b.get('pid', 0), request)
         warns: list[str] = []
-        return J({'domains': await svc.check_domains(store, p, b.get('domains') or '', int(b.get('count') or 0), warns), 'warnings': warns})
+        targets = b.get('targets') if isinstance(b.get('targets'), dict) else None  # имя → IP сервера, если он уже известен
+        return J({'domains': await svc.check_domains(store, p, b.get('domains') or '', int(b.get('count') or 0), warns, targets),
+                  'warnings': warns})
 
     @r.post('/api/deploy/own')
     async def deploy_own(request):

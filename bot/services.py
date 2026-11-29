@@ -360,7 +360,8 @@ async def auto_domains(store: Store, prof: dict, location: str, count: int, base
         raise ValueError(str(e)) from None
 
 
-async def check_domains(store: Store, prof: dict, raw: list[str] | str, count: int, warnings: list | None = None) -> list[str]:
+async def check_domains(store: Store, prof: dict, raw: list[str] | str, count: int, warnings: list | None = None,
+                        targets: dict | None = None) -> list[str]:
     """Ручные домены: формат, количество, повторы, занятость, зона в Cloudflare и то, что сломает установку уже после
     оплаты: CNAME на имени, CAA без Let's Encrypt. warnings — сюда то, что не мешает, но стоит знать (имя уже ведёт на сервер)."""
     items = raw if isinstance(raw, list) else re.split(r'[\s,]+', raw or '')
@@ -392,7 +393,8 @@ async def check_domains(store: Store, prof: dict, raw: list[str] | str, count: i
                 if any(r['type'] == 'CNAME' for r in recs):
                     problems.append(f'у {d} есть CNAME — установка на нём упадёт, удалите его в Cloudflare или выберите другое имя')
                 for r in recs:
-                    if r['type'] == 'A' and r.get('comment') != 'nv-deploy' and warnings is not None:
+                    if r['type'] == 'A' and r.get('comment') != 'nv-deploy' and warnings is not None \
+                            and (targets or {}).get(d) != r['content']:  # уже ведёт на этот же сервер — менять нечего
                         warnings.append(f'{d} сейчас ведёт на {r["content"]} — бот перенаправит его на новый сервер')
                 if zid not in caa:
                     caa[zid] = [r for r in cf.call('GET', f'/zones/{zid}/dns_records?type=CAA&per_page=100') if r.get('type') == 'CAA']
