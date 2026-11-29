@@ -16,6 +16,13 @@ function locAdvice(code) {
   return code && D.stats && D.stats.blocks && (D.stats.blocks.advice || {})[code] || null;
 }
 const dec = x => String(x).replace('.', ',');
+/* блокировка — эпизод: мигания одной ноды (бан снят и снова через минуты) — одна блокировка, их число — отдельно */
+const epText = r => {
+  const n = r.episodes ?? r.blocks;
+  if (!n) return 'без блокировок';
+  return pl(n, 'блокировка', 'блокировки', 'блокировок') + (r.blocked_nodes && r.blocked_nodes < n ? ` у ${pl(r.blocked_nodes, 'ноды', 'нод', 'нод')}` : '')
+    + (r.flaps ? `, мигали ещё ${pl(r.flaps, 'раз', 'раза', 'раз')}` : '');
+};
 const rate = r => r.rate == null ? 'мало данных' : r.rate === 0 ? 'не блокировали' : `${dec(r.rate)} в мес. на ноду`;
 function adviceNote(a) {
   if (!a) return null;
@@ -49,7 +56,7 @@ function statsCards() {
         return h('div', { class: 'li' },
           by === 'locations' ? h('span', { class: 'flag', style: 'font-size:20px;width:28px;text-align:center' }, r.flag || '🏳') : h('div', { class: 'ic-tile' }, ic('box')),
           h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, r.label || 'не указано', r === best && rows.length > 1 ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'реже всех') : null),
-            h('div', { class: 's', style: 'white-space:normal' }, [pl(r.nodes, 'нода', 'ноды', 'нод'), r.blocks ? pl(r.blocks, 'блокировка', 'блокировки', 'блокировок') : 'без блокировок',
+            h('div', { class: 's', style: 'white-space:normal' }, [pl(r.nodes, 'нода', 'ноды', 'нод'), epText(r),
               r.life_days != null ? `живёт ~${dec(r.life_days)} дн` : '', r.hours != null ? `блокировка ~${dec(r.hours)} ч` : '', top ? 'чаще помогало: ' + fixName(top[0]) : '',
               r.outages ? pl(r.outages, 'падение сервера', 'падения сервера', 'падений сервера') : ''].filter(Boolean).join(' · '))),
           r.rate ? h('div', { style: 'text-align:right;flex:none' }, h('b', { class: 'num', style: 'font-size:17px;' + (best && r.rate >= Math.max(best.rate * 2, best.rate + 0.5) ? 'color:var(--warn)' : '') }, dec(r.rate)),
@@ -77,7 +84,7 @@ function statsSection() {
   const { B } = statsCards(), o = B && B.overall;
   return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, 'Блокировки'), btn('Статистика', () => go('stats'), 'ghost s more')),
     !B ? h('div', { class: 'sk', style: 'height:80px' }) : h('button', { type: 'button', class: 'sheet', style: 'display:block;width:100%;text-align:left;padding:16px;cursor:pointer;border:0;color:inherit;font:inherit', onclick: () => go('stats') },
-      h('div', null, B.total ? `${pl(B.total, 'блокировка', 'блокировки', 'блокировок')} за ${B.days} дней` + (o && o.rate != null ? ` · ${dec(o.rate)} в мес. на ноду` : '') : `За ${B.days} дней блокировок не было`),
+      h('div', null, B.total ? `${pl(B.total_episodes ?? B.total, 'блокировка', 'блокировки', 'блокировок')} за ${B.days} дней` + (o && o.rate != null ? ` · ${dec(o.rate)} в мес. на ноду` : '') : `За ${B.days} дней блокировок не было`),
       h('div', { class: 'muted', style: 'margin-top:4px' }, B.ai ? 'Нейросеть: ' + B.ai.summary.slice(0, 160) + (B.ai.summary.length > 160 ? '…' : '') : 'Хостеры, подсети, проверки соседей и разбор нейросетью — в «Статистике».')));
 }
 /* раздел «Статистика» */
@@ -90,7 +97,7 @@ function vStats() {
     h('div', { class: 'toolbar' }, seg([[30, '30 дн'], [90, '90 дн'], [180, '180 дн'], [365, 'Год']].map(([v, l]) => ({ v, l })), days,
       v => { UI.statsDays = v; loadStats(true); render(); }, 'Период')),
     !B ? h('div', { class: 'sk', style: 'height:90px;margin-bottom:16px' }) : h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:20px' },
-      tile(o ? o.nodes : 0, 'нод под наблюдением'), tile(B.total, 'блокировок', B.total > 0),
+      tile(o ? o.nodes : 0, 'нод под наблюдением'), tile(B.total_episodes ?? B.total, 'блокировок', B.total > 0),
       tile(o && o.rate != null ? dec(o.rate) : '—', 'в мес. на ноду'), tile(o && o.life_days != null ? dec(o.life_days) + ' дн' : '—', 'живёт до блокировки'),
       top ? tile(top.label.length > 18 ? top.label.slice(0, 17) + '…' : top.label, `чаще всех: ${dec(top.rate)} в мес.`, true) : null),
     B ? aiCard(B) : null,
