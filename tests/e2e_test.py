@@ -315,7 +315,8 @@ async def main():
     ok((await wapi('state', headers={'X-Init-Data': bad}))[0] == 403, 'подделанная подпись — 403')
     page = await web.get('/admin')
     ok(page.status == 200 and 'Bobr Nodes' in await page.text(), 'страница админки отдаётся')
-    ok((await web.get('/static/ui.css')).status == 200 and (await web.get('/static/../main.py')).status == 404, 'статика только своя')
+    ok((await web.get('/static/app.css')).status == 200 and (await web.get('/static/ui.css')).status == 404
+       and (await web.get('/static/../main.py')).status == 404, 'статика только своя')
     ok((await web.get('/static/fx.js')).status == 200, 'модуль оформления отдаётся')
     st, js = await wapi('state')
     ok(js['theme'] == {'bg': 'none', 'effect': 'none', 'image': '', 'glass': 0, 'hero': 'auto', 'ui': 'classic', 'mode': None}, 'оформление по умолчанию: без фона, без эффектов, поля непрозрачные, картинка по сезону, классический интерфейс, тема — как на устройстве')

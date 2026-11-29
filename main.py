@@ -107,7 +107,7 @@ async def main():
                                BotCommand(command='cancel', description='Отменить ввод')])
     if public_url.startswith('https://'):
         try:
-            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text='Панель', web_app=WebAppInfo(url=public_url + '/admin')))
+            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text='Панель', web_app=WebAppInfo(url=public_url + '/app')))
         except Exception as e:  # кнопка меню — удобство, не обязательна
             logging.warning('menu button: %s', e)
 
@@ -130,7 +130,7 @@ async def main():
     web_runner = web.AppRunner(app, access_log=None)
     await web_runner.setup()
     await web.TCPSite(web_runner, os.environ.get('WEB_HOST', '0.0.0.0'), int(os.environ.get('WEB_PORT', '8080'))).start()
-    logging.info('веб-админка: %s/admin', public_url or 'http://localhost:8080')
+    logging.info('веб-админка: %s/app', public_url or 'http://localhost:8080')
 
     selfupdate.take_note(data_dir)  # список коммитов от bnodes больше не нужен — что нового берём из истории версий
     rolled = selfupdate.rollback_note(data_dir)

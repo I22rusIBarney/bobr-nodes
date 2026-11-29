@@ -128,7 +128,7 @@ def kb(*rows) -> InlineKeyboardMarkup:
 BACK = [('« Меню', 'm:main')]
 
 
-def admin_button(public_url: str, text: str = '⚙️ Панель управления', path: str = '/admin'):
+def admin_button(public_url: str, text: str = '⚙️ Панель управления', path: str = '/app'):
     if not public_url.startswith('https://'):
         return None
     return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=public_url.rstrip('/') + path))

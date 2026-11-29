@@ -638,7 +638,7 @@ class Monitor:
             rows = [[InlineKeyboardButton(text='🛠 Починить', callback_data=f'mon:f:{st["tok"]}')]] if steps else []
             if 'replace' in cfg['mon_steps'] and self.public_url.startswith('https://'):
                 from aiogram.types import WebAppInfo  # домен, тариф и сквады новой ноды выбирают в панели
-                rows.append([InlineKeyboardButton(text='🆕 Сразу новая нода — выбрать', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/admin'))])
+                rows.append([InlineKeyboardButton(text='🆕 Сразу новая нода — выбрать', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))])
             rows.append([InlineKeyboardButton(text='🙈 Не трогать', callback_data=f'mon:i:{st["tok"]}')])
             return await self.say(prof, text, InlineKeyboardMarkup(inline_keyboard=rows), st=st, type_='node.ru_down')
         await self.say(prof, text, st=st, type_='node.ru_down')
@@ -844,7 +844,7 @@ class Monitor:
             rows.append([InlineKeyboardButton(text='🔁 Сменить IP (платно)', callback_data=f'mon:c:{st["tok"]}')])
         if self.public_url.startswith('https://'):
             rows.append([InlineKeyboardButton(text='🧾 Выбрать и подтвердить' if step == 'replace' else '⚙️ Открыть панель',
-                                              web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/admin'))])
+                                              web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))])
         rows.append([InlineKeyboardButton(text='🙈 Не трогать', callback_data=f'mon:i:{st["tok"]}')])
         what = ('купить новую ноду в той же локации. Выберите в панели домен, тариф и сквады — покупка только после вашего подтверждения'
                 if step == 'replace' else 'сменить IP в Bobr Cloud (платно). Подтвердите — и бот сменит адрес, DNS и панель сам')

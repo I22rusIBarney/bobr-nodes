@@ -292,7 +292,7 @@ class Autopilot:
         if not self.public_url.startswith('https://'):
             return None
         return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-            text='⚙️ Панель управления', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/admin'))]])
+            text='⚙️ Панель управления', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))]])
 
     async def say(self, prof: dict, text: str, markup=None, type_: str = 'node.load') -> None:
         """Событие группы — в ленту и в Telegram по настройкам получателей (см. notify)."""
@@ -560,7 +560,7 @@ class Autopilot:
         toks = [t for t in json.loads(self.store.get('ap:scaleasks') or '[]') if self.get(f'ap:scaleask:{t}').get('at', 0) > time.time() - 86400]
         self.store.set('ap:scaleasks', json.dumps((toks + [tok])[-50:]))
         b = self.public_url.startswith('https://') and InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-            text=f'➕ Докупить ноду · {plan["price"] // 100} ₽/мес — выбрать', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/admin'))]])
+            text=f'➕ Докупить ноду · {plan["price"] // 100} ₽/мес — выбрать', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))]])
         return (f'\n\n⚖️ Могу докупить ещё одну: {html.escape(plan["label"])}, {plan["price"] // 100} ₽/мес. '
                 'Домен, тариф и сквады — выберите в панели, без подтверждения бот ничего не покупает.', b or None)
 

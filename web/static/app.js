@@ -58,9 +58,7 @@ async function loadAll(force) {
   }
   if (newBuild()) return;
   if (D.st.role === 'paused') { D.loading = false; render(true); return; }  // подписка на паузе — только экран оплаты
-  try { localStorage.setItem('bn:ui', D.st.theme && D.st.theme.ui === 'classic' ? 'classic' : 'new'); } catch (e) {}  // /admin откроет сразу нужный
-  if (D.st.theme) syncTheme(D.st.theme.mode);
-  if (D.st.theme && D.st.theme.ui === 'classic') { location.replace('/admin?classic=1'); return; }  // классический выбрали на другом устройстве
+  if (D.st.theme) { syncTheme(D.st.theme.mode); applyLook(D.st.theme); }
   const first = D.loading, mark = k => { AT[k] = Date.now(); };
   // экран — сразу по /api/state; панели, мониторинг и Bobr Cloud догружаются следом: медленная панель не держит всё
   if (first) { D.loading = false; render(true); }
@@ -281,7 +279,21 @@ function ignoreNode(n) {
     text: 'Бот перестанет напоминать и чинить эту ноду, пока она снова не начнёт проходить из России.',
     fn: async () => { const r = await api('monitor/action', 'POST', { ...monRef(n), action: 'ignore' }); toast(`${n.name} · ${n.group}`, r.message); refreshSoon(); } });
 }
-function updateNodes(list) {
+function updateNodes(list, pick) {  // pick — выбрать версию самому (откатить или поставить конкретную)
+  if (pick) {
+    let tag = list[0].target || 'latest';
+    return modal({ title: `Версия для ${pl(list.length, 'ноды', 'нод', 'нод')}`, icon: ['up', 'run'], body: h('div', { class: 'form' },
+      fld('Версия remnawave/node', h('input', { class: 'inp mono', value: tag, placeholder: 'latest или 2.3.1', oninput: e => { tag = e.target.value.trim() || 'latest'; } }),
+        `По умолчанию — ${list[0].target || 'latest'}, последняя для вашей панели. Можно указать старую, чтобы откатиться.`),
+      h('div', { class: 'muted' }, 'Бот обновит по одной и вернёт прежнюю версию, если новая не запустится.')),
+      actions: [{ l: 'Отмена' }, { l: 'Обновить', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
+        const by = {}; list.forEach(n => { (by[n.pid] = by[n.pid] || []).push(n.uuid); });
+        let ids = [], skipped = [];
+        try { for (const [pid, uuids] of Object.entries(by)) { const r = await api(`profiles/${pid}/nodes/upgrade`, 'POST', { uuids, tag }); ids = ids.concat(r.ids || []); skipped = skipped.concat(r.skipped || []); } }
+        catch (x) { b.classList.remove('busy'); return toast('Не получилось', x.message, 'bad'); }
+        c(); UI.sel.clear(); toast(ids.length ? `Обновление запущено: ${ids.length}` : 'Ничего не запущено', skipped.length ? 'Пропущены: ' + skipped.map(s => `${s.name} — ${s.why}`).join('; ') : null, ids.length ? 'ok' : 'bad'); refreshSoon();
+      } }] });
+  }
   list = list.filter(outdated);
   if (!list.length) return toast('Обновлять нечего', 'Выбранные ноды уже на нужной версии', 'info');
   const byPid = {}; list.forEach(n => { (byPid[n.pid] = byPid[n.pid] || []).push(n); });
@@ -420,6 +432,7 @@ function vOverview() {
   const stat = (k, l, p, cls) => h('button', { type: 'button', class: 'stat', onclick: to(p) }, h('span', { class: 'k ' + (cls || '') }, k), h('span', { class: 'l' }, l));
   const loadingNodes = gs.some(p => !D.nodes[p.id] && !D.nerr[p.id]);
   return [
+    heroBanner(),
     pageH('Обзор', `${pl(ns.length, 'нода', 'ноды', 'нод')} в ${pl(gs.length, 'группе', 'группах', 'группах')}` + (D.cachedAt ? ` · данные на ${clock(D.cachedAt)}, обновляю…`
       : D.mon && D.mon.every ? ` · проверка из России раз в ${Math.round(D.mon.every / 60)} мин` : '')),
     nodesErrors(),
@@ -574,27 +587,10 @@ function bulkBar() {
   return h('div', { class: 'bulk', role: 'toolbar', 'aria-label': 'Действия с выбранными' },
     h('b', null, `Выбрано: ${list.length}`),
     btn('Обновить', () => updateNodes(list), 's primary', 'up', { disabled: !list.some(outdated), title: list.some(outdated) ? null : 'Все выбранные уже на нужной версии' }),
-    btn('Уникальные настройки', () => stealthNodes(list), 's', 'shield'),
+    btn('Обновить до версии…', () => updateNodes(list, true), 's', 'up'),
+    btn('Настроить', () => bulkApply(list), 's', 'sliders'),
     h('span', { class: 'sp' }),
     h('button', { type: 'button', class: 'btn s', 'aria-label': 'Снять выбор', onclick: () => { UI.sel.clear(); UI.selMode = false; render(); } }, ic('x')));
-}
-
-/* уникальные настройки на уже стоящих нодах: у каждой свои случайные порт, отпечаток и маска (задача на каждую ноду) */
-function stealthNodes(list) {
-  confirmAct({ title: `Уникальные настройки для ${pl(list.length, 'ноды', 'нод', 'нод')}?`, icon: ['shield', 'run'], ok: 'Применить',
-    text: 'Каждая нода получит свой случайный порт для клиентов (примерно половина останется на 443), TLS-отпечаток и фрагментацию ClientHello. '
-      + 'Порт 443 на нодах продолжит работать, так что клиенты со старой подпиской не отвалятся; новые параметры придут с обновлением подписки. Для смены порта нужен доступ по SSH.',
-    fn: async () => {
-      const by = {}; list.forEach(n => { (by[n.pid] = by[n.pid] || []).push(n.uuid); });
-      let ids = 0; const skipped = [];
-      for (const [pid, uuids] of Object.entries(by)) {
-        const r = await api(`profiles/${pid}/nodes/apply-many`, 'POST', { uuids, stealth: true });
-        ids += r.ids.length; skipped.push(...r.skipped.map(x => `${x.name}: ${x.why}`));
-      }
-      UI.sel.clear(); UI.selMode = false;
-      toast(`Запущено: ${pl(ids, 'задача', 'задачи', 'задач')}`, skipped.length ? 'Пропущены — ' + skipped.join('; ') : 'Ход — в «Задачах»', skipped.length ? 'info' : 'ok');
-      refreshSoon();
-    } });
 }
 
 /* ── Карточка ноды ── */
@@ -643,6 +639,7 @@ function nodeOverview(n, det) {
     running ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, jobTitle(running)), 'Идёт сейчас'), btn('Подробнее', () => go('task/' + running.id), 's')) : null,
     h('div', { class: 'chips', style: 'margin-bottom:16px' },
       outdated(n) ? btn(`Обновить до ${n.target}`, () => updateNodes([n]), 's primary', 'up') : null,
+      btn(outdated(n) ? 'Другая версия' : 'Версия ноды', () => updateNodes([n], true), 's ghost', outdated(n) ? null : 'up'),
       btn('Проверить из России', async e => { const b = e.currentTarget; b.classList.add('busy');
         try { await api('monitor/check', 'POST'); toast('Проверка из России запущена', 'Результат появится через 1–2 минуты'); } catch (x) { toast('Не получилось', x.message, 'bad'); }
         b.classList.remove('busy'); }, 's', 'shield'),
@@ -650,12 +647,16 @@ function nodeOverview(n, det) {
     nodeDiag(n, det),
     h('div', { class: 'kv', style: 'margin-bottom:16px' },
       kv('Состояние', h('span', { class: 'st ' + c.cls }, c.word)),
-      kv('Адрес', h('span', { class: 'mono' }, n.address), copyBtn(n.address, 'Адрес')),
+      kv('Адрес', h('span', { style: 'display:grid;gap:6px;min-width:0' }, h('span', { class: 'mono', style: 'overflow-wrap:anywhere' }, n.address),
+        d && d.address_is_ip && d.domain ? h('span', null, btn('Писать в панели домен', () => addressDomain(n, d), 's ghost', null, { title: `В панели вместо IP будет ${d.domain}: сменится IP — клиенты не заметят` })) : null),
+        copyBtn(n.address, 'Адрес')),
       d && d.ip ? kv('IP', h('span', { class: 'mono' }, d.ip), copyBtn(d.ip, 'IP')) : null,
       kv('Онлайн', n.online != null ? h('span', null, h('span', { class: 'num' }, n.online), ' ' + plural(n.online, 'пользователь', 'пользователя', 'пользователей')) : '—'),
       kv('Версия', h('span', null, verCell(n), d && d.xray ? h('span', { class: 'faint' }, ' · Xray ' + d.xray) : null)),
       d && d.inbound_port ? kv('Порт', h('span', { class: 'mono' }, d.inbound_port)) : null,
-      d ? kv('Хосты', `${pl(d.hosts.length, 'хост', 'хоста', 'хостов')}` + (d.hosts.some(x => x.final_mask) ? ' · Final Mask' : '')) : null,
+      d ? kv('Хосты', d.hosts.length ? h('details', null, h('summary', { style: 'cursor:pointer' }, `${pl(d.hosts.length, 'хост', 'хоста', 'хостов')}` + (d.hosts.some(x => x.final_mask) ? ' · Final Mask' : '')),
+        h('div', { style: 'display:grid;gap:4px;margin-top:6px' }, d.hosts.map(x => h('div', { style: 'min-width:0' }, h('div', null, x.remark), h('div', { class: 'mono faint', style: 'font-size:12.5px;overflow-wrap:anywhere' },
+          `${x.address}:${x.port}` + (x.hidden ? ' · скрытый' : '') + (x.final_mask ? ' · Final Mask' : '')))))) : 'нет') : null,
       nodeNet(n, d),
       r ? kv('Аренда', h('span', { style: 'display:grid;gap:8px' },
         h('span', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' },
@@ -673,6 +674,11 @@ function nodeOverview(n, det) {
         btn('Сменить IP', () => changeIp(n, d), 's')) : dangerRow('globe', 'Сменить IP', 'Нода куплена не через бота — новый адрес указываете вы, остальное бот сделает сам', btn('Указать IP', () => manualIp(n, d), 's')),
       dangerRow('trash', 'Убрать из панели', 'Нода, её хосты и DNS-запись. Сервер в Bobr Cloud не удаляется', btn('Убрать', () => removeNode(n), 's danger'))),
   ];
+}
+function addressDomain(n, d) {
+  confirmAct({ title: 'Писать в панели домен?', icon: ['globe', 'run'], ok: 'Писать домен',
+    text: `В панели у ноды «${n.name}» вместо ${n.address} будет ${d.domain}. Тогда при смене IP достаточно поправить DNS — клиентам ничего обновлять не нужно.`,
+    fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/address-domain`, 'POST', {}); toast(r.ok === false ? 'Не получилось' : 'Готово', r.message, r.ok === false ? 'bad' : 'ok'); D.detail[n.id] = null; refreshSoon(); } });
 }
 const dangerRow = (i, t, s, b) => h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic(i)), h('div', { class: 'grow' }, h('div', { class: 't' }, t), h('div', { class: 's', style: 'white-space:normal' }, s)), b);
 function loadChart(l) {
@@ -769,43 +775,69 @@ function drawerTask(id) {
 }
 
 /* ── Интерфейс и тема ── */
+/* картинка на обзоре: времена года × день и ночь; «auto» — по календарю и часу на устройстве */
+const SEASONS = { spring: 'Весна', summer: 'Лето', autumn: 'Осень', winter: 'Зима' }, DAYPART = { day: 'день', night: 'ночь' };
+const HEROES = Object.keys(SEASONS).flatMap(x => ['day', 'night'].map(t => `${x}-${t}`));
+function heroNow(d = new Date()) {
+  const m = d.getMonth(), hr = d.getHours();
+  return `${m <= 1 || m === 11 ? 'winter' : m <= 4 ? 'spring' : m <= 7 ? 'summer' : 'autumn'}-${hr >= 7 && hr < 20 ? 'day' : 'night'}`;
+}
+const heroName = k => { const [a, b] = k.split('-'); return `${SEASONS[a]}, ${DAYPART[b]}`; };
+function heroBanner() {
+  const k0 = (D.st.theme && D.st.theme.hero) || 'auto', k = k0 === 'auto' ? heroNow() : k0;
+  return k === 'none' ? null : h('div', { class: 'ov-hero', 'aria-hidden': 'true' }, h('img', { src: `/static/hero-${k}.webp`, alt: '', decoding: 'async', draggable: 'false' }));
+}
+const LOOK_KEYS = ['mode', 'bg', 'effect', 'glass', 'hero'];
+async function lookSave(patch, msg) {
+  try { const r = await api('theme', 'POST', patch); D.st.theme = { ...D.st.theme, ...r }; applyLook(D.st.theme); if (msg) toast(msg); }
+  catch (x) { toast('Не получилось', x.message, 'bad'); }
+  render();
+}
+function lookTiles(items, cur, pick) {
+  return h('div', { class: 'look-tiles' }, items.map(([k, label, bg]) => h('button', { type: 'button', class: 'look-tile', 'aria-pressed': String(k === cur), onclick: () => pick(k) },
+    h('div', { class: 'sw', style: bg ? `background:${bg}` : 'background:var(--paper)' }), h('span', null, label))));
+}
 function vLook() {
+  const t = D.st.theme || {}, dark = document.documentElement.dataset.theme === 'dark';
+  const sheet = (...k) => h('div', { class: 'sheet form', style: 'padding:16px;max-width:640px;margin-bottom:16px' }, ...k);
+  const upload = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    if (f.size > 4 * 1024 * 1024) return toast('Картинка больше 4 МБ', 'Уменьшите её и загрузите снова', 'bad');
+    (async () => { try { const res = await fetch('/api/theme/background', { method: 'PUT', headers: { 'X-Init-Data': tg ? tg.initData : '', 'Content-Type': f.type || 'application/octet-stream' }, body: f });
+      let j = null; try { j = await res.json(); } catch (x) { /* не JSON */ }
+      if (!res.ok) throw new Error((j && (j.error || j.message)) || 'Ошибка ' + res.status);
+      D.st.theme = { ...D.st.theme, ...j }; applyLook(D.st.theme); toast('Картинка загружена'); render(); } catch (x) { toast('Не получилось', x.message, 'bad'); } })(); };
+  const BG = window.FX ? FX.BACKGROUNDS : {}, BGN = (window.FX && FX.BG_NAMES) || {};
+  const bgs = [['none', 'Без фона', null], ...Object.keys(BG).filter(k => BG[k]).map(k => [k, BGN[k] || k, BG[k][dark ? 'dark' : 'light']]),
+    ...(t.image ? [['image', 'Своя картинка', `center / cover url("${t.image}")`]] : [])];
   return [pageH('Интерфейс и тема'),
-    h('div', { class: 'sheet form', style: 'padding:16px;max-width:640px;margin-bottom:20px' },
-      h('div', { class: 'fld' }, h('label', null, 'Тема'),
-        seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
-        h('div', { class: 'hint' }, 'Только для вас — на всех ваших устройствах.'))),
-    isAdmin() && D.st.theme_global ? lookForAll() : null,
-    h('div', { class: 'list', style: 'max-width:640px' },
-      dangerRow('contrast', 'Классический интерфейс', 'Вернуться к прежнему виду. Переключиться обратно можно в его «Оформлении».',
-        btn('Вернуть классический', async e => { const b = e.currentTarget; b.classList.add('busy');
-          try { await api('theme', 'POST', { ui: 'classic' }); try { localStorage.setItem('bn:ui', 'classic'); } catch (e) {} location.replace('/admin?classic=1'); } catch (x) { b.classList.remove('busy'); toast('Не получилось', x.message, 'bad'); } }, 's')))];
+    sheet(fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
+      'Только для вас — на всех ваших устройствах.')),
+    sheet(h('b', null, 'Фон'), lookTiles(bgs, t.bg || 'none', k => lookSave({ bg: k })),
+      h('div', { class: 'chips', style: 'margin:0;padding:0' },
+        h('label', { class: 'btn s', style: 'cursor:pointer' }, ic('plus'), t.image ? 'Другая картинка' : 'Своя картинка', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none', onchange: upload })),
+        t.image ? btn('Удалить картинку', async () => { try { const r = await api('theme/background', 'DELETE'); D.st.theme = { ...D.st.theme, ...r }; applyLook(D.st.theme); toast('Картинка удалена'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }, 's ghost') : null),
+      (t.bg || 'none') !== 'none' ? fld(`Прозрачность карточек: ${t.glass || 0}%`, h('input', { type: 'range', min: '0', max: '80', step: '5', value: String(t.glass || 0), 'aria-label': 'Прозрачность карточек',
+        oninput: e => { document.documentElement.style.setProperty('--glass', String(+e.target.value / 100)); document.documentElement.classList.toggle('glass', +e.target.value > 0); },
+        onchange: e => lookSave({ glass: +e.target.value }) }), 'Сквозь карточки виден фон. Слишком прозрачные хуже читаются.') : null),
+    sheet(fld('Эффект', h('select', { class: 'sel', style: 'max-width:280px', onchange: e => lookSave({ effect: e.target.value }) },
+      Object.entries((window.FX && FX.EFFECT_NAMES) || { none: 'Без эффектов' }).map(([k, l]) => h('option', { value: k, selected: (t.effect || 'none') === k }, l))),
+      'Снег, листопад и другое поверх фона. Не мешает нажатиям; выключается сам, если в системе включено «уменьшить движение».')),
+    sheet(h('b', null, 'Картинка на обзоре'), lookTiles([['auto', 'По сезону и времени', `center / cover url("/static/hero-${heroNow()}.webp")`],
+      ...HEROES.map(k => [k, heroName(k), `center / cover url("/static/hero-${k}.webp")`]), ['none', 'Без картинки', null]], t.hero || 'auto', k => lookSave({ hero: k }))),
+    isAdmin() && D.st.theme_global ? lookForAll() : null];
 }
 function lookForAll() {  // администратор: оформление по умолчанию для всех пользователей бота
-  const G0 = D.st.theme_global, set = G0.set || [];
-  const cur = { mode: set.includes('mode') ? G0.mode : themePref, ui: set.includes('ui') ? G0.ui : 'new' };  // не задано — как сейчас у вас
-  const S = UI.lookAll || (UI.lookAll = { ...cur });
-  const MODE = { auto: 'как в Telegram', light: 'светлая', dark: 'тёмная' }, UIN = { new: 'новый', classic: 'классический' };
-  const diff = ['mode', 'ui'].filter(k => S[k] !== cur[k]);
-  const send = diff.length ? diff : ['mode', 'ui'];  // ничего не меняли — применить текущее ещё раз (сбросить личный выбор)
-  const what = send.map(k => k === 'mode' ? `тема «${MODE[S.mode]}»` : `${UIN[S.ui]} интерфейс`).join(' и ');
+  const t = { ...(D.st.theme || {}), mode: themePref };
   const apply = () => confirmAct({ title: 'Применить для всех?', icon: ['contrast', 'run'], ok: 'Применить',
-    text: `${what[0].toUpperCase() + what.slice(1)} — у всех пользователей бота, включая вас. Личный выбор у них сбросится на этот; потом каждый сможет поменять у себя.`,
+    text: 'Ваши тема, фон, эффект, прозрачность и картинка на обзоре станут у всех пользователей бота. Личный выбор у них сбросится на этот; потом каждый сможет поменять у себя. Своя картинка фона у других не появится.',
     fn: async () => {
-      const r = await api('theme', 'POST', { scope: 'all', ...Object.fromEntries(send.map(k => [k, S[k]])) });
-      D.st.theme_global = r.global; D.st.theme = { ...r, global: undefined }; UI.lookAll = null;
-      syncTheme(r.mode); toast('Оформление для всех обновлено', 'Пользователи увидят его при следующем открытии');
-      if (r.ui === 'classic') { try { localStorage.setItem('bn:ui', 'classic'); } catch (e) {} location.replace('/admin?classic=1'); } else render();
+      const r = await api('theme', 'POST', { scope: 'all', ...Object.fromEntries(LOOK_KEYS.filter(k => t[k] !== undefined && !(k === 'bg' && t.bg === 'image')).map(k => [k, t[k]])) });
+      D.st.theme_global = r.global; toast('Оформление для всех обновлено', 'Пользователи увидят его при следующем открытии'); render();
     } });
   return h('div', { class: 'sheet form', style: 'padding:16px;max-width:640px;margin-bottom:20px' },
     h('h3', { style: 'margin:0 0 4px' }, 'Для всех пользователей'),
-    h('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Что увидят все пользователи бота. Видно только администраторам.'),
-    h('div', { class: 'fld' }, h('label', null, 'Тема'),
-      seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], S.mode, v => { S.mode = v; render(); }, 'Тема для всех')),
-    h('div', { class: 'fld' }, h('label', null, 'Интерфейс'),
-      seg([{ v: 'new', l: 'Новый' }, { v: 'classic', l: 'Классический' }], S.ui, v => { S.ui = v; render(); }, 'Интерфейс для всех'),
-      set.includes('ui') && G0.ui === 'classic' ? h('div', { class: 'hint' }, 'Сейчас у всех по умолчанию классический.') : null),
-    h('div', { class: 'chips', style: 'margin-top:4px' }, btn(diff.length ? 'Применить для всех' : 'Применить ещё раз для всех', apply, 's ' + (diff.length ? 'primary' : ''))));
+    h('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Сделать ваше оформление общим. Видно только администраторам.'),
+    h('div', null, btn('Применить моё оформление ко всем', apply, 's')));
 }
 function vMore() {
   const row = (i, t, s, fn) => h('button', { type: 'button', class: 'li', onclick: fn }, h('div', { class: 'ic-tile' }, ic(i)),

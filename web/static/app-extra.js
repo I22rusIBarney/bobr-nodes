@@ -16,6 +16,30 @@ function xhNote(mode) {
     : mode === 'both' ? 'Появятся два хоста: ' + direct + ', и ' + cdn + '.' + why
     : 'Появится хост ' + direct + '. Записей и правил в Cloudflare бот не создаёт.';
 }
+/* тонкие настройки дополнений: страна и домены Psiphon, домены WARP, своя Final Mask — общие для установки, одной ноды и выбранных;
+   бот запоминает их на устройстве. Пусто — значения по умолчанию у бота */
+const PSI_DEF = 'google.com\ngoogleapis.com\ngstatic.com\ngoogleusercontent.com', WARP_DEF = 'geosite:tiktok\ndomain:cloudflare.com';
+const MASK_DEF = JSON.stringify({ tcp: [{ type: 'fragment', settings: { length: '10-20', packets: 'tlshello', interval: '10-20' } }] }, null, 2);
+function XO() {
+  if (!UI.xo) { let v = {}; try { v = JSON.parse(localStorage.getItem('bn_xo') || '{}') || {}; } catch (e) { /* без памяти */ }
+    UI.xo = { region: v.region || '', psi: v.psi || PSI_DEF, warp: v.warp || WARP_DEF, mask: v.mask || MASK_DEF }; }
+  return UI.xo;
+}
+const xoSave = () => { try { localStorage.setItem('bn_xo', JSON.stringify(UI.xo)); } catch (e) { /* без памяти */ } };
+const jsonOk = t => { try { return typeof JSON.parse(t) === 'object'; } catch (e) { return false; } };
+function extrasFields(on) {  // on: { psi, warp, mask } — какие поля показать
+  const o = XO(), area = (k, rows, ph) => h('textarea', { class: 'inp mono', rows: String(rows), spellcheck: 'false', placeholder: ph, oninput: e => { o[k] = e.target.value; xoSave(); } }, o[k]);
+  const out = [];
+  if (on.psi) out.push(fld('Psiphon: страна выхода', h('input', { class: 'inp mono', style: 'max-width:200px', value: o.region, placeholder: 'авто, или DE, NL',
+      oninput: e => { o.region = e.target.value.toUpperCase().trim(); xoSave(); } })),
+    fld('Psiphon: какие сайты через него', area('psi', 4, PSI_DEF), 'По одному домену в строке.'));
+  if (on.warp) out.push(fld('WARP: какие сайты через него', area('warp', 3, WARP_DEF), 'Домены или geosite:, по одному в строке.'));
+  if (on.mask) out.push(fld('Final Mask (JSON)', area('mask', 6, MASK_DEF), jsonOk(o.mask) ? 'По умолчанию — фрагментация начала соединения.' : h('span', { class: 'err' }, 'Это не JSON-объект')));
+  return out.length ? h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' }, out) : null;
+}
+const extrasOut = on => { const o = XO(); return {
+  psiphon: on.psi ? { enabled: true, region: o.region, domains: o.psi } : undefined, warp: on.warp ? { enabled: true, domains: o.warp } : undefined,
+  final_mask_json: on.mask && jsonOk(o.mask) ? o.mask : undefined }; };
 /* вход через Cloudflare CDN одной кнопкой (из диагностики): к прямому XHTTP — добавить CDN, иначе — только CDN */
 function cdnXhttp(n, d, after) {
   const mode = d && d.xhttp_mode === 'direct' ? 'both' : 'cdn';
@@ -43,17 +67,20 @@ function nodeSettings(n, det) {
     fn: async () => {
       const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/apply`, 'POST', { stealth: !!st.stealth || undefined,
         port: st.stealth ? undefined : st.port || undefined, final_mask: st.stealth || st.mask == null ? undefined : st.mask,
-        psiphon: st.add.psiphon ? { enabled: true, region: '', domains: '' } : undefined, warp: st.add.warp ? { enabled: true, domains: '' } : undefined,
+        ...extrasOut({ psi: st.add.psiphon, warp: st.add.warp, mask: !st.stealth && st.mask === true }),
         xhttp: st.add.xhttp ? { enabled: true, mode: st.xhMode } : xhChanged ? { enabled: true, mode: st.xhChange } : undefined,
         hy2: st.add.hy2 ? { enabled: true } : undefined });
       UI.ns = null; jobToast(`${n.name}: настройки применяются`, r.id); refreshSoon();
     } });
   const hasFM = (d.hosts || []).some(x => x.final_mask);
   return [
-    h('div', { class: 'section-h' }, h('h2', null, 'Дополнения')),
+    h('div', { class: 'section-h' }, h('h2', null, 'Дополнения'), has.size ? btn('Убрать все', () => confirmAct({ title: 'Убрать дополнения?', icon: ['trash', 'warn'], ok: 'Убрать',
+      text: `Нода и её хосты вернутся в профиль без ${[...has].map(k => (EXTRAS.find(x => x[0] === k) || [k, k])[1]).join(', ')}. Бот зайдёт по SSH и перезапустит ноду.`,
+      fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/rollback`, 'POST', {}); jobToast(`${n.name}: убираю дополнения`, r.id); refreshSoon(); } }), 's ghost', null, { style: 'margin-left:auto' }) : null),
     h('div', { class: 'list', style: 'margin-bottom:' + (st.add.xhttp || has.has('xhttp') ? '12px' : '20px') }, EXTRAS.map(([k, t, s]) => has.has(k)
       ? h('div', { class: 'switch' }, h('span', { class: 'grow' }, h('b', null, t), h('span', null, k === 'xhttp' && XH_LABEL[xhNow] ? 'Сейчас: ' + XH_LABEL[xhNow] : s)), h('span', { class: 'st ok' }, 'стоит'))
       : switchRow(t, s, !!st.add[k], v => { st.add[k] = v; render(); }))),
+    extrasFields({ psi: st.add.psiphon, warp: st.add.warp }),
     st.add.xhttp || has.has('xhttp') ? (() => {
       const cur = has.has('xhttp') ? (st.xhChange || xhNow || 'direct') : st.xhMode;
       return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:20px' },
@@ -69,6 +96,7 @@ function nodeSettings(n, det) {
         oninput: e => { st.port = e.target.value.trim(); render(); } }), `Сейчас ${d.inbound_port || 443}. Пусто — не менять, 443 — вернуть стандартный.`),
       fld('Final Mask', seg([{ v: null, l: 'Не менять' }, { v: true, l: 'Включить' }, { v: false, l: 'Выключить' }], st.mask, v => { st.mask = v; render(); }, 'Final Mask'),
         `Сейчас ${hasFM ? 'включён' : 'выключен'}. Маскирует начало соединения — помогает, когда провайдер режет по шаблону.`)),
+    !st.stealth && st.mask === true ? extrasFields({ mask: true }) : null,
     h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, changes ? pl(changes, 'изменение', 'изменения', 'изменений') : 'Изменений нет'),
       h('span', { class: 'sp' }), changes ? btn('Сбросить', () => { UI.ns = null; render(); }, 's') : null, btn('Применить', apply, 's primary', null, { disabled: !changes })),
     nodeXray(n, d),
@@ -212,7 +240,9 @@ function setBot() {
         h('div', { class: 'grow', style: 'flex:1 1 220px' }, h('div', { class: 't' }, `Bobr Nodes ${c.version.number}`),
           h('div', { class: 's', style: 'white-space:normal' }, S.remLoading ? 'Проверяю GitHub…' : !rem ? 'GitHub не ответил' : latest ? 'Последняя версия' : rem.state === 'ready' ? (fresh ? `Есть ${fresh}` : 'Есть обновление')
             : testing ? `${fresh ? 'Готовится ' + fresh : 'Новая версия'} — проходит тесты на GitHub, обычно 2–3 минуты` : rem.state === 'failed' ? `${fresh || 'Новая версия'} не прошла тесты — обновление недоступно` : rem.error || 'Не удалось проверить')),
-        rem && (rem.state === 'ready' || testing) ? btn(testing ? 'Обновить, когда пройдут тесты' : 'Обновить сейчас', upNow, 's primary')
+        rem && (rem.state === 'ready' || testing) ? h('span', { class: 'chips', style: 'margin:0;padding:0' }, btn(testing ? 'Обновить, когда пройдут тесты' : 'Обновить сейчас', upNow, 's primary'),
+          !c.on && !c.once ? btn(`Ночью в ${String(c.hour).padStart(2, '0')}:00`, e => busyBtn(e, async () => { try { const r = await api('selfupdate/night', 'POST', {}); c.once = true; toast('Запланировано', r.message); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }), 's')
+            : c.once && !c.on ? h('span', { class: 'tag' }, `обновлюсь ночью в ${String(c.hour).padStart(2, '0')}:00`) : null)
           : btn('Проверить', e => busyBtn(e, async () => {
             try { S.rem = await api('selfupdate/check?force=1');
               const st = S.rem.state; toast(st === 'latest' ? 'Новых версий нет' : st === 'ready' ? 'Есть обновление' : st === 'testing' ? 'Новая версия проходит тесты' : st === 'failed' ? 'Новая версия не прошла тесты' : 'Не удалось проверить', st === 'unknown' ? S.rem.error : null, st === 'failed' || st === 'unknown' ? 'bad' : 'ok'); }
@@ -225,4 +255,35 @@ function setBot() {
     next ? h('details', { class: 'more-opts', style: 'margin-bottom:22px' }, h('summary', null, `Что нового в ${next.version}`),
       h('ul', { style: 'margin:8px 0 0;padding-left:18px' }, next.items.map(i => h('li', { style: 'margin-bottom:6px' }, i.text)))) : null,
     h('div', { class: 'list' }, dangerRow('box', 'Резервные копии', !bk ? 'Загружаю…' : bk.error ? bk.error : bk.on ? `Каждую ночь в ${bk.hour}:00` + (bk.last_at ? ` · последняя ${ago(bk.last_at * 1000)}` : '') : 'Выключены', btn('Открыть', () => go('settings/backup'), 's'))));
+}
+
+/* выбранные ноды: дополнения, порт, Final Mask, уникальные настройки — задача на каждую */
+function bulkApply(list) {
+  const S = { add: {}, xh: 'direct', port: '', mask: null, stealth: false };
+  const body = () => h('div', { class: 'form' },
+    h('div', { class: 'muted' }, list.map(n => n.name).join(', ')),
+    h('div', { class: 'list' }, EXTRAS.map(([k, t, sub]) => switchRow(t, sub, !!S.add[k], v => { S.add[k] = v; draw(); }))),
+    S.add.xhttp ? fld('Запасной XHTTP', seg(XH_MODES, S.xh, v => { S.xh = v; draw(); }, 'Режим XHTTP'), xhNote(S.xh)) : null,
+    extrasFields({ psi: S.add.psiphon, warp: S.add.warp }),
+    h('div', { class: 'list' }, switchRow('Уникальные настройки', 'У каждой ноды свои случайные порт, отпечаток и маска — порт и маска ниже не нужны', S.stealth, v => { S.stealth = v; draw(); })),
+    S.stealth ? null : [fld('Порт для клиентов', h('input', { class: 'inp mono', inputmode: 'numeric', style: 'max-width:160px', placeholder: 'не менять', value: S.port,
+        oninput: e => { S.port = e.target.value.replace(/\D/g, ''); } }), 'Пусто — не менять, 443 — вернуть стандартный.'),
+      fld('Final Mask', seg([{ v: null, l: 'Не менять' }, { v: true, l: 'Включить' }, { v: false, l: 'Выключить' }], S.mask, v => { S.mask = v; draw(); }, 'Final Mask')),
+      S.mask === true ? extrasFields({ mask: true }) : null]);
+  const box = h('div'); const draw = () => box.replaceChildren(body()); draw();
+  modal({ title: `Настроить ${pl(list.length, 'ноду', 'ноды', 'нод')}`, icon: ['sliders', 'run'], body: box,
+    actions: [{ l: 'Отмена' }, { l: 'Применить', cls: 'primary', fn: async (c, b) => {
+      const adds = Object.keys(S.add).filter(k => S.add[k]);
+      if (!adds.length && !S.stealth && !S.port && S.mask == null) return toast('Нечего менять', 'Включите дополнение или выберите, что поменять', 'info');
+      b.classList.add('busy');
+      const payload = { stealth: S.stealth || undefined, port: S.stealth || !S.port ? undefined : +S.port, final_mask: S.stealth || S.mask == null ? undefined : S.mask,
+        ...extrasOut({ psi: S.add.psiphon, warp: S.add.warp, mask: !S.stealth && S.mask === true }),
+        xhttp: S.add.xhttp ? { enabled: true, mode: S.xh } : undefined, hy2: S.add.hy2 ? { enabled: true } : undefined };
+      const by = {}; list.forEach(n => { (by[n.pid] = by[n.pid] || []).push(n.uuid); });
+      let ids = 0; const skipped = [];
+      try { for (const [pid, uuids] of Object.entries(by)) { const r = await api(`profiles/${pid}/nodes/apply-many`, 'POST', { uuids, ...payload }); ids += r.ids.length; skipped.push(...r.skipped.map(x => `${x.name}: ${x.why}`)); } }
+      catch (x) { b.classList.remove('busy'); return toast('Не получилось', x.message, 'bad'); }
+      c(); UI.sel.clear(); UI.selMode = false;
+      toast(`Запущено: ${pl(ids, 'задача', 'задачи', 'задач')}`, skipped.length ? 'Пропущены — ' + skipped.join('; ') : 'Ход — в «Задачах»', skipped.length && !ids ? 'bad' : 'ok'); refreshSoon();
+    } }] });
 }

@@ -139,7 +139,16 @@ function setProblem() {
     Array.isArray(M) && M.length ? [...section('Мои обращения'), h('div', { class: 'list' }, M.map(x => h('div', { class: 'li' },
       h('div', { class: 'grow' }, h('div', { class: 't', style: 'white-space:normal' }, repHead(x)),
         h('div', { class: 's', style: 'white-space:normal' }, `#${x.id} · ${dt(x.ts, true)}` + (x.replies.length ? ' · ответ: ' + x.replies[x.replies.length - 1].text.slice(0, 140) : ''))),
+      x.status === 'done' ? null : btn('Дописать', () => reportComment(x.id), 's ghost'),
       h('span', { class: 'st ' + (x.status === 'done' ? 'ok' : 'warn') }, x.status === 'done' ? 'решено' : 'у администратора'))))] : null);
+}
+function reportComment(rid) {  // пользователь дописывает подробности к своему обращению
+  let text = '';
+  modal({ title: 'Подробности к обращению #' + rid, icon: ['alert', 'run'], body: h('div', { class: 'form' },
+    fld('Что добавить', h('textarea', { class: 'inp', rows: '5', placeholder: 'Что делали, что видите, когда началось…', oninput: e => { text = e.target.value; } }))),
+    actions: [{ l: 'Отмена' }, { l: 'Отправить', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
+      try { const r = await api(`reports/${rid}/comment`, 'POST', { text }); c(); toast('Отправлено', r.message); D.myrep = null; render(); }
+      catch (x) { b.classList.remove('busy'); toast('Не получилось', x.message, 'bad'); } } }] });
 }
 
 /* ═════════ Журнал действий ═════════ */

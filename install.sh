@@ -393,7 +393,7 @@ case "${1:-install}" in
   status)
     compose ps
     [[ -d .git ]] && say "Версия: $(git log -1 --format='%h от %cd' --date=format:'%d.%m.%Y %H:%M')"
-    say "Панель: $(env_get PUBLIC_URL)/admin"
+    say "Панель: $(env_get PUBLIC_URL)/app"
     exit 0 ;;
   backup)
     mkdir -p /root/bnodes-backups && chmod 700 /root/bnodes-backups

@@ -131,8 +131,6 @@ async function api(path, method = 'GET', body) {
   return j;
 }
 const haptic = k => { try { tg && tg.HapticFeedback && (k === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : k === 'bad' ? tg.HapticFeedback.notificationOccurred('error') : tg.HapticFeedback.selectionChanged()); } catch (e) { /* нет вибро */ } };
-/* классический интерфейс: разделы, которые ещё не перенесены, открываются там */
-function classic(open) { location.href = '/admin?classic=1' + (open ? '&open=' + encodeURIComponent(open) : ''); }
 
 /* ── аватарки: фото из Telegram (через бота) или инициалы; каждое фото грузим один раз за сессию ── */
 const AVA = new Map();           // tg_id → objectURL | null (фото нет)
@@ -250,7 +248,8 @@ try { themePref = localStorage.getItem(THEME_KEY) || 'auto'; } catch (e) { /* б
 const mq = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
   const dark = themePref === 'auto' ? (tg && tg.colorScheme ? tg.colorScheme === 'dark' : mq.matches) : themePref === 'dark';
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.theme = document.documentElement.dataset.scheme = dark ? 'dark' : 'light';
+  if (typeof D !== 'undefined' && D.st && D.st.theme) applyLook(D.st.theme, true);
   try { if (tg && tg.isVersionAtLeast('6.1')) { const c = dark ? '#0E1421' : '#F3F4F7'; tg.setHeaderColor(c); tg.setBackgroundColor(c); } } catch (e) { /* старый клиент */ }
 }
 function setThemeLocal(v) { themePref = v; try { localStorage.setItem(THEME_KEY, v); } catch (e) { /* без хранилища */ } applyTheme(); }
@@ -258,6 +257,16 @@ function setTheme(v) { setThemeLocal(v); api('theme', 'POST', { mode: v }).catch
 function syncTheme(mode) {  // тема от бота; ещё не выбрана — выбор этого устройства запоминаем у бота
   if (mode) { if (mode !== themePref) setThemeLocal(mode); }
   else if (themePref !== 'auto') api('theme', 'POST', { mode: themePref }).catch(() => {});
+}
+/* оформление: фон (готовый или своя картинка), сезонный эффект, прозрачность карточек — модуль fx.js */
+let lookFx = null;
+function applyLook(t, schemeOnly) {
+  if (!t || !window.FX) return;
+  const r = document.documentElement, bg = t.bg || 'none', g = bg !== 'none' ? (t.glass || 0) : 0;
+  FX.background(bg, bg === 'image' ? t.image : null);
+  if (schemeOnly && lookFx === t.effect) return;
+  r.style.setProperty('--glass', String(g / 100)); r.classList.toggle('glass', g > 0);
+  if (lookFx !== t.effect || schemeOnly) { lookFx = t.effect; try { if (tg && tg.platform === 'android') FX.intensity('low'); } catch (e) { /* нет */ } FX.effect(t.effect || 'none'); }
 }
 mq.addEventListener('change', applyTheme);
 try { tg && tg.onEvent('themeChanged', applyTheme); } catch (e) { /* старый клиент */ }

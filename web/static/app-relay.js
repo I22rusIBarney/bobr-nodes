@@ -3,7 +3,6 @@
 
 const RL_ST = { new: ['run', 'создаётся'], buying: ['run', 'покупаю сервер'], installing: ['run', 'ставлю'], ok: ['ok', 'работает'], warn: ['warn', 'нода не отвечает'], failed: ['bad', 'ошибка'] };
 const RL_MODE = { egames: 'роутинг, как в eGames', vision: 'роутинг, Vision TLS', xray: 'роутинг, REALITY', haproxy: 'проброс (HAProxy)' };
-const MASK_DEF = JSON.stringify({ tcp: [{ type: 'fragment', settings: { length: '10-20', packets: 'tlshello', interval: '10-20' } }] });
 // обновление во время установки: прежние данные остаются на экране, пока грузятся свежие (без мигания заглушкой)
 // название входа по умолчанию — как его задаст бот: флаг и страна ноды-выхода по-английски, «🇩🇪 Germany ⇄»
 const bridgeName = n => {
@@ -204,8 +203,11 @@ function relayDetail(n, d, x) {
         btn('Переустановить', () => confirmAct({ title: 'Переустановить выход?', icon: ['refresh', 'warn'], ok: 'Переустановить', text: `На сервер ${n.name} встанет нода как в eGames: сертификат, заглушка, свой профиль; прежние хосты этой ноды выключатся.`,
           fn: async () => { await api(`relays/${x.id}/exit-egames`, 'POST'); reloadDetail(n); } }), 's'))
         : dangerRow('shield', 'Переделать как в eGames', shared ? 'На сервере есть другие входы — сначала уберите их' : 'REALITY «под себя» на своём домене, до выхода — Shadowsocks. Клиентам нужно обновить подписку',
-          shared ? null : btn('Переделать', () => confirmAct({ title: 'Переделать мост?', icon: ['shield', 'run'], ok: 'Переделать', text: 'Бот уберёт прежний мост из панели и с сервера, даст входу имя на вашем домене, выпустит сертификат и поставит ноду с REALITY. Сервер и оплата не меняются.',
-            fn: async () => { await api(`relays/${x.id}/to-xray`, 'POST', { mode: 'egames', exit_egames: false }); reloadDetail(n); } }), 's'))) : null,
+          shared ? null : btn('Переделать', () => { let ex = false;
+            modal({ title: 'Переделать мост?', icon: ['shield', 'run'], body: h('div', { class: 'form' }, h('div', null, 'Бот уберёт прежний мост из панели и с сервера, даст входу имя на вашем домене, выпустит сертификат и поставит ноду с REALITY. Сервер и оплата не меняются.'),
+              h('div', { class: 'list' }, switchRow('Переустановить и выход', `${n.name} — тоже нодой как в eGames. Для чистого сервера выхода; нужен его SSH`, false, v => { ex = v; }))),
+              actions: [{ l: 'Отмена' }, { l: 'Переделать', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
+                try { await api(`relays/${x.id}/to-xray`, 'POST', { mode: 'egames', exit_egames: ex }); c(); reloadDetail(n); } catch (er) { b.classList.remove('busy'); toast('Не получилось', er.message, 'bad'); } } }] }); }, 's'))) : null,
     (x.log || []).length ? [h('div', { class: 'section-h' }, h('h2', null, running ? 'Журнал' : 'Последняя установка')), h('div', { class: 'log', style: 'margin-bottom:14px', 'data-keep': 'rllog' + x.id, 'data-tail': '' }, x.log.slice(-16).join('\n'))] : null,
     h('div', { class: 'list' },
       dangerRow('key', 'Забыть ключ сервера', 'Только если систему на сервере переустанавливали', btn('Забыть', () => confirmAct({ title: 'Забыть ключ сервера?', icon: ['key', 'warn'], ok: 'Забыть',
