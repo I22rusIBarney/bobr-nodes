@@ -130,6 +130,15 @@ class Bcloud:
         """Смена IP у провайдера с баланса владельца сервера. pending — итог придёт позже (проверять server(sync))."""
         return await self._call('POST', f'/servers/{sid}/change-ip', json={'tg_id': self.tg_id})
 
+    async def reinstall(self, sid: int, os_: str = '') -> dict:
+        """Переустановить систему (все данные стираются). Пока идёт — reinstalling=true; новый пароль — в server()."""
+        try:
+            return await self._call('POST', f'/servers/{sid}/reinstall', json={'tg_id': self.tg_id, 'os': os_})
+        except BcloudError as e:
+            if e.no_route:
+                raise BcloudError('Bobr Cloud не умеет переустанавливать систему по запросу бота — обновите его: bcloud update') from None
+            raise
+
     async def rename(self, sid: int, name: str) -> None:
         await self._call('POST', f'/servers/{sid}/rename', json={'tg_id': self.tg_id, 'name': name})
 

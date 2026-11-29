@@ -411,6 +411,78 @@ class Runner:
             return None
         return res if res and res.get('blocked') else None
 
+    WIPE_EXTRA = 'systemctl disable --now bobr-masq bnodes-hy2-hop bobr-relay >/dev/null 2>&1; '
+
+    async def _rebuild(self, jid: int, d: dict, prof: dict, bc) -> dict:
+        """Нода заново на том же сервере: убрать с сервера прежнюю (как при переделке в мост — каталог ноды
+        уезжает в /opt/remnanode.bridge-<время>); не вышло — переустановить систему через Bobr Cloud.
+        Потом прежняя нода уходит из панели — её место займёт новая с доменом."""
+        from . import relay as rl
+        from .services import bridge_entries
+        rb = d['rebuild']
+        sid = d.get('server_id')
+
+        async def say(text: str) -> None:
+            self.last[jid] = text
+            with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
+                lf.write(f'\n### {time.strftime("%H:%M:%S")} {text}\n')
+            await self.render(jid)
+
+        if not rb.get('wiped'):
+            why = ''
+            if not rb.get('reinstall'):  # пользователь мог сразу попросить чистую систему
+                await say('убираю прежнюю ноду с сервера')
+                r = engine.Remote({'ip': d['ip'], 'ssh_user': 'root', 'ssh_password': d['password'],
+                                   'known_hosts': self.known_hosts()}, None)
+                cmd = rl.convert_cmd('').replace('set +e; ', 'set +e; ' + self.WIPE_EXTRA, 1)
+                try:
+                    _, out = await asyncio.to_thread(r.run, cmd, 300)
+                    out = engine.strip_ansi(out)
+                    why = '' if 'CONVERT_OK' in out else 'порт 443 так и не освободился' if 'CONVERT_BUSY' in out else out.strip()[-160:] or 'нет ответа'
+                except engine.StepError as e:
+                    why = f'SSH: {e}'
+            if rb.get('reinstall') or why:
+                if bc is None or not sid:
+                    raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}), а переустановить систему можно только у серверов из Bobr Cloud')
+                await say((f'прежнюю ноду убрать не вышло ({why}) — ' if why else '') + 'переустанавливаю систему через Bobr Cloud, обычно 3–10 минут')
+                old_pw = d.get('password') or ''
+                await bc.reinstall(int(sid), d.get('os') or '')
+                started, end = time.monotonic(), time.monotonic() + 25 * 60
+                await asyncio.sleep(self.poll_every)
+                while True:
+                    try:
+                        srv = await bc.server(int(sid), sync=True)
+                    except BcloudError:
+                        srv = {}
+                    pw = srv.get('root_password') or ''
+                    ready = srv.get('status') == 'active' and srv.get('ip') and pw and not srv.get('reinstalling')
+                    if ready and (pw != old_pw or time.monotonic() - started > 600):
+                        break
+                    if srv.get('status') in ('deleted', 'failed', 'error'):
+                        raise Fail(f'переустановка системы в Bobr Cloud не удалась (статус {srv["status"]})')
+                    if time.monotonic() > end:
+                        raise Fail('система переустанавливается дольше 25 минут — проверьте сервер в Bobr Cloud и нажмите «Повторить»')
+                    await asyncio.sleep(self.poll_every)
+                engine.forget_host(self.known_hosts(), srv['ip'])
+                d = self.store.patch_job_data(jid, ip=srv['ip'], password=pw)
+                await say('система переустановлена, жду SSH')
+                r = engine.Remote({'ip': d['ip'], 'ssh_user': 'root', 'ssh_password': pw, 'known_hosts': self.known_hosts()}, None)
+                await asyncio.to_thread(engine.wait_ssh, r, lambda t: None)
+            else:
+                await say('прежняя нода с сервера убрана (её файлы — в /opt/remnanode.bridge-<время>)')
+            d = self.store.patch_job_data(jid, rebuild={**rb, 'wiped': True})
+        rb = d['rebuild']
+        pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
+        try:
+            await asyncio.to_thread(engine.remove_node, pconf, rb.get('ip') or '', '', lambda t: None, rb['uuid'],
+                                    bridge_entries(self.store, prof['id']))
+            await say('прежняя нода без домена убрана из панели — на её место встанет новая')
+        except engine.StepError as e:
+            await say(f'прежнюю ноду из панели убрать не вышло ({e}) — уберите её вручную после установки')
+        for k in ('node_ssh', 'node_srv', 'decoy', 'decoyinfo'):
+            self.store.set(f'{k}:{prof["id"]}:{rb["uuid"]}', '')
+        return self.store.patch_job_data(jid, rebuild={**rb, 'done': True})
+
     async def _precheck(self, jid: int, d: dict, prof: dict, bc) -> dict:
         """Новый сервер: IP не заблокирован ли уже в России. По настройке группы — остановиться или один раз сменить IP."""
         from .monitor import settings_of
@@ -621,6 +693,8 @@ class Runner:
                     except BcloudError as e:  # имя в bcloud — удобство, не повод останавливать установку
                         log.info('rename %s: %s', jid, e)
 
+            if d.get('rebuild') and not d['rebuild'].get('done'):
+                d = await self._rebuild(jid, d, prof, bc)
             d = await self._precheck(jid, d, prof, bc)
             self.last[jid] = 'ждём свободный слот установки'
             await self.render(jid)

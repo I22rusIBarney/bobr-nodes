@@ -107,7 +107,7 @@ function nodeSettings(n, det) {
     h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, changes ? pl(changes, 'изменение', 'изменения', 'изменений') : 'Изменений нет'),
       h('span', { class: 'sp' }), changes ? btn('Сбросить', () => { UI.ns = null; render(); }, 's') : null, btn('Применить', apply, 's primary', null, { disabled: !changes })),
     nodeXray(n, d),
-    nodeDecoy(n),
+    nodeDecoy(n, d),
     nodeSsh(n, d, st.ssh),
   ];
 }
@@ -150,7 +150,13 @@ function decoyNow(i) {
       h('div', { class: 's', style: 'white-space:normal' }, (mdown ? 'прокси не запущен — показывается запасной сайт · ' : '') + (i.ts ? 'проверено ' + ago(i.ts * 1000) : ''))),
     h('span', { class: 'st ' + (down ? 'bad' : mdown ? 'warn' : i.mode === 'installer' ? 'off' : 'ok') }, down ? 'не работает' : mdown ? 'запасной' : i.mode === 'installer' ? 'общий' : 'работает'));
 }
-function nodeDecoy(n) {
+function nodeDecoy(n, d) {
+  if (d && !d.domain) return [h('div', { class: 'section-h' }, h('h2', null, 'Страница для проверяющих')),
+    h('div', { class: 'notice', style: 'margin-bottom:20px' }, h('span', { class: 'i' }, ic('globe')),
+      h('div', { class: 'grow' }, h('b', null, 'У ноды нет домена'),
+        'Нода подключена по голому IP — без домена нет сертификата, а с ним ни своей страницы, ни прокси на сайт-донор. '
+        + 'Бот может поставить её заново на этом же сервере — с доменом, как новую.'),
+      btn('Поставить заново', () => openRebuild(n), 's primary', 'refresh'))];
   const S = UI.decoy && UI.decoy.id === n.uuid ? UI.decoy : (UI.decoy = { id: n.uuid, donor: '', st: null, loading: false, checked: false });
   const load = check => {
     if (S.loading) return;
