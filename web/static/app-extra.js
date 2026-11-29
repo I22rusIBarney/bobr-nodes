@@ -4,7 +4,11 @@
 /* ═════════ Настройки ноды ═════════ */
 const EXTRAS = [['psiphon', 'Psiphon', 'Запасной выход, когда сайты блокируют IP хостера'], ['warp', 'WARP', 'Выход через Cloudflare для сервисов, которые не любят IP дата-центров'],
   ['xhttp', 'Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут'],
-  ['hy2', 'Hysteria2', 'Второй протокол на UDP 443, быстрый на плохих каналах. Делит IP с основным входом: если его распознают и забанят IP, отвалится и VLESS']];
+  ['hy2', 'Hysteria2', 'Второй протокол на UDP 443 с обфускацией Salamander, быстрый на плохих каналах. Делит IP с основным входом: если его распознают и забанят IP, отвалится и VLESS']];
+/* смена портов Hysteria2: клиент прыгает по UDP 20000–30000, нода переадресует их на 443 */
+const HY_HOP_NOTE = 'Клиент каждые 20–40 секунд переходит на другой UDP-порт из 20000–30000 — против провайдеров, которые душат долгий UDP на одном порту. '
+  + 'Если у хостера есть внешний фаервол, откройте в нём UDP 20000–30000, иначе связь будет рваться.';
+const hyHopRow = (on, set) => switchRow('Смена портов (port hopping)', HY_HOP_NOTE, on, set);
 /* запасной XHTTP: напрямую на домен ноды, через Cloudflare CDN или оба */
 const XH_MODES = [{ v: 'direct', l: 'Напрямую' }, { v: 'cdn', l: 'Через CDN' }, { v: 'both', l: 'Оба' }];
 const XH_LABEL = { direct: 'напрямую', cdn: 'через CDN', both: 'напрямую и через CDN', off: 'без хостов' };
@@ -52,13 +56,13 @@ function cdnXhttp(n, d, after) {
 function nodeSettings(n, det) {
   const d = det.d;
   if (!d) return det.err ? empty('alert', 'Не загрузилось', det.err) : h('div', { class: 'sk', style: 'height:280px' });
-  const st = UI.ns && UI.ns.id === n.id ? UI.ns : (UI.ns = { id: n.id, add: {}, port: '', mask: null, xhMode: 'direct', xhChange: null, ssh: { user: d.ssh.user, port: String(d.ssh.port), key: d.ssh.key, password: '', key_text: '', sudo_password: '' } });
+  const st = UI.ns && UI.ns.id === n.id ? UI.ns : (UI.ns = { id: n.id, add: {}, port: '', mask: null, xhMode: 'direct', xhChange: null, hyHop: true, ssh: { user: d.ssh.user, port: String(d.ssh.port), key: d.ssh.key, password: '', key_text: '', sudo_password: '' } });
   const has = new Set(d.features || []), adds = Object.keys(st.add).filter(k => st.add[k]);
   const xhNow = d.xhttp_mode || '', xhChanged = has.has('xhttp') && !!st.xhChange && st.xhChange !== xhNow;
   const changes = adds.length + (xhChanged ? 1 : 0) + (st.stealth ? 1 : (st.port ? 1 : 0) + (st.mask != null ? 1 : 0));
   const apply = () => confirmAct({ title: `Применить к ${n.name}?`, icon: ['sliders', 'run'], ok: 'Применить',
     text: h('div', null, h('ul', { style: 'margin:0 0 10px;padding-left:18px;color:var(--ink)' },
-      adds.map(k => h('li', null, 'Добавить ' + EXTRAS.find(x => x[0] === k)[1] + (k === 'xhttp' ? ` (${XH_LABEL[st.xhMode]})` : ''))),
+      adds.map(k => h('li', null, 'Добавить ' + EXTRAS.find(x => x[0] === k)[1] + (k === 'xhttp' ? ` (${XH_LABEL[st.xhMode]})` : k === 'hy2' && st.hyHop ? ' (со сменой портов)' : ''))),
       xhChanged ? h('li', null, `Запасной XHTTP: ${XH_LABEL[st.xhChange]} вместо «${XH_LABEL[xhNow] || 'как сейчас'}»`) : null,
       st.stealth ? h('li', null, 'Уникальные настройки: случайные порт, отпечаток и маска') : null,
       !st.stealth && st.port ? h('li', null, `Порт для клиентов: ${st.port}`) : null,
@@ -69,7 +73,7 @@ function nodeSettings(n, det) {
         port: st.stealth ? undefined : st.port || undefined, final_mask: st.stealth || st.mask == null ? undefined : st.mask,
         ...extrasOut({ psi: st.add.psiphon, warp: st.add.warp, mask: !st.stealth && st.mask === true }),
         xhttp: st.add.xhttp ? { enabled: true, mode: st.xhMode } : xhChanged ? { enabled: true, mode: st.xhChange } : undefined,
-        hy2: st.add.hy2 ? { enabled: true } : undefined });
+        hy2: st.add.hy2 ? { enabled: true, hop: !!st.hyHop } : undefined });
       UI.ns = null; jobToast(`${n.name}: настройки применяются`, r.id); refreshSoon();
     } });
   const hasFM = (d.hosts || []).some(x => x.final_mask);
@@ -80,6 +84,7 @@ function nodeSettings(n, det) {
     h('div', { class: 'list', style: 'margin-bottom:' + (st.add.xhttp || has.has('xhttp') ? '12px' : '20px') }, EXTRAS.map(([k, t, s]) => has.has(k)
       ? h('div', { class: 'switch' }, h('span', { class: 'grow' }, h('b', null, t), h('span', null, k === 'xhttp' && XH_LABEL[xhNow] ? 'Сейчас: ' + XH_LABEL[xhNow] : s)), h('span', { class: 'st ok' }, 'стоит'))
       : switchRow(t, s, !!st.add[k], v => { st.add[k] = v; render(); }))),
+    st.add.hy2 && !has.has('hy2') ? h('div', { class: 'list', style: 'margin:-8px 0 20px' }, hyHopRow(!!st.hyHop, v => { st.hyHop = v; render(); })) : null,
     extrasFields({ psi: st.add.psiphon, warp: st.add.warp }),
     st.add.xhttp || has.has('xhttp') ? (() => {
       const cur = has.has('xhttp') ? (st.xhChange || xhNow || 'direct') : st.xhMode;
@@ -259,10 +264,11 @@ function setBot() {
 
 /* выбранные ноды: дополнения, порт, Final Mask, уникальные настройки — задача на каждую */
 function bulkApply(list) {
-  const S = { add: {}, xh: 'direct', port: '', mask: null, stealth: false };
+  const S = { add: {}, xh: 'direct', port: '', mask: null, stealth: false, hyHop: true };
   const body = () => h('div', { class: 'form' },
     h('div', { class: 'muted' }, list.map(n => n.name).join(', ')),
     h('div', { class: 'list' }, EXTRAS.map(([k, t, sub]) => switchRow(t, sub, !!S.add[k], v => { S.add[k] = v; draw(); }))),
+    S.add.hy2 ? h('div', { class: 'list', style: 'margin-top:8px' }, hyHopRow(S.hyHop, v => { S.hyHop = v; draw(); })) : null,
     S.add.xhttp ? fld('Запасной XHTTP', seg(XH_MODES, S.xh, v => { S.xh = v; draw(); }, 'Режим XHTTP'), xhNote(S.xh)) : null,
     extrasFields({ psi: S.add.psiphon, warp: S.add.warp }),
     h('div', { class: 'list' }, switchRow('Уникальные настройки', 'У каждой ноды свои случайные порт, отпечаток и маска — порт и маска ниже не нужны', S.stealth, v => { S.stealth = v; draw(); })),
@@ -278,7 +284,7 @@ function bulkApply(list) {
       b.classList.add('busy');
       const payload = { stealth: S.stealth || undefined, port: S.stealth || !S.port ? undefined : +S.port, final_mask: S.stealth || S.mask == null ? undefined : S.mask,
         ...extrasOut({ psi: S.add.psiphon, warp: S.add.warp, mask: !S.stealth && S.mask === true }),
-        xhttp: S.add.xhttp ? { enabled: true, mode: S.xh } : undefined, hy2: S.add.hy2 ? { enabled: true } : undefined };
+        xhttp: S.add.xhttp ? { enabled: true, mode: S.xh } : undefined, hy2: S.add.hy2 ? { enabled: true, hop: S.hyHop !== false } : undefined };
       const by = {}; list.forEach(n => { (by[n.pid] = by[n.pid] || []).push(n.uuid); });
       let ids = 0; const skipped = [];
       try { for (const [pid, uuids] of Object.entries(by)) { const r = await api(`profiles/${pid}/nodes/apply-many`, 'POST', { uuids, ...payload }); ids += r.ids.length; skipped.push(...r.skipped.map(x => `${x.name}: ${x.why}`)); } }

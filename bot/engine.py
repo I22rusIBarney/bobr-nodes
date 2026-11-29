@@ -49,6 +49,10 @@ EXTRAS = [('psiphon', 'Psiphon', 'PS'), ('warp', 'WARP', 'WP'), ('xhttp', 'XHTTP
 # Hysteria2: свой inbound на UDP (тот же номер, что у TCP-входа, не мешает), сертификат ноды, хост — домен ноды
 HY2_PORT = 443
 HY2_PREFIX = 'HY2-'          # тег inbound: HY2-<тег основного inbound>
+# смена портов (port hopping): клиент прыгает по UDP-диапазону, нода переадресует его на порт Hysteria2.
+# Ниже эфемерных портов Linux (32768+), чтобы не задеть ответы на исходящие соединения ноды (WARP и т.п.)
+HY2_HOP = '20000-30000'
+HY2_HOP_INTERVAL = '20-40'   # секунды между прыжками, случайно в диапазоне
 EXTRA_PREFIXES = ('XHTTP-', HY2_PREFIX)  # inbound'ы дополнений: на ноде вместе с основным, хосты — свои
 # запасной вход XHTTP: свой inbound на порту, который проксирует Cloudflare, с сертификатом ноды;
 # напрямую — домен ноды:порт, через CDN — cdn-<домен ноды> (Cloudflare на 443 → нода на порт по Origin Rule)
@@ -554,11 +558,27 @@ def add_xhttp(config: dict, port: int = XHTTP_PORT) -> dict:
 
 
 def hy2_of(config) -> dict | None:
-    """Inbound Hysteria2 профиля: {'tag', 'port'} или None."""
+    """Inbound Hysteria2 профиля: {'tag', 'port', 'obfs'} или None. obfs — пароль Salamander ('' — без обфускации)."""
     for i in (config or {}).get('inbounds', []) if isinstance(config, dict) else []:
         if str(i.get('tag', '')).startswith(HY2_PREFIX):
-            return {'tag': i['tag'], 'port': int(i.get('port') or HY2_PORT)}
+            udp = (((i.get('streamSettings') or {}).get('finalmask') or {}).get('udp')) or []
+            obfs = next((str((m.get('settings') or {}).get('password') or '') for m in udp
+                         if isinstance(m, dict) and m.get('type') == 'salamander'), '')
+            return {'tag': i['tag'], 'port': int(i.get('port') or HY2_PORT), 'obfs': obfs}
     return None
+
+
+def hy2_mask(obfs: str, hop: str, port: int) -> dict | None:
+    """Final Mask хоста Hysteria2 для клиента: Salamander (как на ноде) и смена портов. Remnawave кладёт её в
+    подписку (obfs=salamander и fm=…); без пароля Salamander на хосте клиент с обфускацией не подключится.
+    Порядок масок: Salamander — внутренняя, udphop — внешняя."""
+    udp = []
+    if obfs:
+        udp.append({'type': 'salamander', 'settings': {'password': obfs}})
+    if hop:
+        udp.append({'type': 'udphop', 'settings': {'mode': 'intervalremote', 'interval': HY2_HOP_INTERVAL,
+                                                   'remotePorts': f'{hop},{port}'}})
+    return {'udp': udp} if udp else None
 
 
 # параметры QUIC — как в рабочем профиле Remnawave с Hysteria2
@@ -567,8 +587,9 @@ HY2_QUIC = {'congestion': 'bbr', 'maxIdleTimeout': 30, 'keepAlivePeriod': 10, 'm
             'initConnectionReceiveWindow': 20971520, 'maxConnectionReceiveWindow': 20971520, 'disablePathMTUDiscovery': False}
 
 
-def add_hy2(config: dict, port: int = HY2_PORT) -> dict:
-    """Копия профиля с Hysteria2 на UDP port: сертификат — как у основного inbound (TLS), ALPN h3."""
+def add_hy2(config: dict, port: int = HY2_PORT, obfs: str = '') -> dict:
+    """Копия профиля с Hysteria2 на UDP port: сертификат — как у основного inbound (TLS), ALPN h3.
+    obfs — пароль Salamander: пакеты QUIC перемешиваются в случайные байты, DPI не видит в них QUIC/HTTP3."""
     cfg = json.loads(json.dumps(config))
     main = _main_tls(cfg)
     if not main:
@@ -580,6 +601,8 @@ def add_hy2(config: dict, port: int = HY2_PORT) -> dict:
           'streamSettings': {'network': 'hysteria', 'security': 'tls', 'hysteriaSettings': {'version': 2},
                              'finalmask': {'quicParams': dict(HY2_QUIC)},
                              'tlsSettings': {'alpn': ['h3'], 'certificates': json.loads(json.dumps(tls.get('certificates') or []))}}}
+    if obfs:
+        ib['streamSettings']['finalmask']['udp'] = [{'type': 'salamander', 'settings': {'password': obfs}}]
     cfg['inbounds'] = [i for i in cfg['inbounds'] if not str(i.get('tag', '')).startswith(HY2_PREFIX)] + [ib]
     return cfg
 
@@ -598,7 +621,7 @@ def apply_extras(config: dict, extras: dict) -> dict:
     if 'xhttp' in extras:
         config = add_xhttp(config, int(extras['xhttp'].get('port') or XHTTP_PORT))
     if 'hy2' in extras:
-        config = add_hy2(config, int(extras['hy2'].get('port') or HY2_PORT))
+        config = add_hy2(config, int(extras['hy2'].get('port') or HY2_PORT), extras['hy2'].get('obfs') or '')
     return config
 
 
@@ -1102,23 +1125,28 @@ class Panel:
             except StepError as e:
                 log(f'⚠️ Cloudflare: {e}')
 
-    def hy2_publish(self, prof: dict, domain: str, remark: str, port: int | None, log) -> None:
-        """Хост Hysteria2 ноды: домен ноды, UDP-порт (свой при уникальных настройках), SNI — домен, ALPN h3."""
+    def hy2_publish(self, prof: dict, domain: str, remark: str, port: int | None, log, hop: str = '') -> None:
+        """Хост Hysteria2 ноды: домен ноды, UDP-порт (свой при уникальных настройках), SNI — домен, ALPN h3.
+        Final Mask хоста — Salamander с паролем из профиля и, если hop, смена портов по этому диапазону."""
         x = hy2_of(prof.get('config'))
         hin = next((i for i in prof['inbounds'] if x and i['tag'] == x['tag']), None)
         if not x or not hin:
             raise StepError(f'в профиле «{prof["name"]}» нет Hysteria2')
         port = int(port or x['port'])
+        mask = hy2_mask(x.get('obfs') or '', hop, port)
+        what = ' + '.join(w for w, on in (('Salamander', x.get('obfs')), (f'смена портов {hop}', hop)) if on)
         mine = [h for h in self.call('GET', '/api/hosts')
                 if (h.get('inbound') or {}).get('configProfileInboundUuid') == hin['uuid'] and h.get('address') == domain]
         if mine:
-            self.call('PATCH', '/api/hosts', {'uuid': mine[0]['uuid'], 'port': port})
-            log(f'панель: хост «{mine[0].get("remark", domain)}» обновлён ({domain}:{port}/udp)')
+            self.call('PATCH', '/api/hosts', {'uuid': mine[0]['uuid'], 'port': port, 'finalMask': mask})
+            log(f'панель: хост «{mine[0].get("remark", domain)}» обновлён ({domain}:{port}/udp' + (f', {what}' if what else '') + ')')
             return
         body = {'inbound': {'configProfileUuid': prof['uuid'], 'configProfileInboundUuid': hin['uuid']},
                 'remark': f'{remark} HY2'[:100], 'address': domain, 'port': port, 'sni': domain, 'alpn': 'h3', 'securityLayer': 'TLS'}
+        if mask:
+            body['finalMask'] = mask
         self.call('POST', '/api/hosts', body)
-        log(f'панель: хост «{body["remark"]}» создан ({domain}:{port}/udp)')
+        log(f'панель: хост «{body["remark"]}» создан ({domain}:{port}/udp' + (f', {what}' if what else '') + ')')
 
     def hy2_unpublish(self, cur: dict, domain: str, ip: str, log) -> None:
         """Убрать хосты Hysteria2 ноды (её домен или IP) с inbound'а профиля cur."""
@@ -1624,8 +1652,43 @@ def install_extras(r: 'Remote', node: dict, log) -> dict:
         extras['xhttp'] = {'port': open_xhttp_port(r, XHTTP_PORT, log), 'mode': xhttp_mode((node['xhttp'] or {}).get('mode')
                                                                                          if isinstance(node['xhttp'], dict) else None)}
     if node.get('hy2'):
-        extras['hy2'] = {'port': open_udp_port(r, HY2_PORT, log)}
+        hy = node['hy2'] if isinstance(node['hy2'], dict) else {}
+        port = open_udp_port(r, HY2_PORT, log)
+        # пароль Salamander — для нового профиля; у готового профиля хост берёт пароль из него самого
+        extras['hy2'] = {'port': port, 'obfs': secrets.token_hex(16), 'hop': HY2_HOP if hy.get('hop') else ''}
+        if extras['hy2']['hop']:
+            setup_hop(r, extras['hy2']['hop'], port, log)
     return extras
+
+
+def setup_hop(r: 'Remote', hop: str, target: int, log) -> None:
+    """Смена портов Hysteria2: весь UDP-диапазон hop ('20000-30000') переадресуется на target (порт Xray).
+    Как и у setup_port, фаервол видит уже target. Правило переживает перезагрузку (служба bnodes-hy2-hop)."""
+    lo, hi = (int(x) for x in hop.split('-'))
+    unit = 'bnodes-hy2-hop'
+    rule = f'PREROUTING -p udp --dport {lo}:{hi} -m comment --comment bnodes-hy2-hop -j REDIRECT --to-ports {target}'
+    body = (f'[Unit]\nDescription=Bobr Nodes: Hysteria2 port hopping {lo}-{hi} -> {target}\n'
+            'After=network-online.target docker.service ufw.service nftables.service\n'
+            f'[Service]\nType=oneshot\nRemainAfterExit=yes\n'
+            f"ExecStart=/bin/sh -c 'iptables -t nat -C {rule} 2>/dev/null || iptables -t nat -I {rule}; "
+            f"ip6tables -t nat -C {rule} 2>/dev/null || ip6tables -t nat -I {rule} 2>/dev/null; true'\n"
+            f"ExecStop=/bin/sh -c 'iptables -t nat -D {rule}; ip6tables -t nat -D {rule}; true'\n"
+            '[Install]\nWantedBy=multi-user.target\n')
+    # чужие UDP-службы в диапазоне снаружи перестанут быть доступны — тогда не ставим
+    busy = (f"B=$(ss -lunpH 2>/dev/null | grep -vE 'xray|rw-core' | awk '{{n=split($4,a,\":\"); p=a[n]+0; "
+            f"if (p>={lo} && p<={hi}) print p}}' | sort -un | tr '\\n' ' '); "
+            'if [ -n "$B" ]; then echo "HOP_BUSY $B"; exit 0; fi; ')
+    rc, out = r.run(
+        busy + 'command -v iptables >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null; }; '
+        f'printf "{body}" > /etc/systemd/system/{unit}.service && systemctl daemon-reload && '
+        f'systemctl enable -q {unit} && systemctl restart {unit} && iptables -t nat -C {rule} && echo HOP_OK; true', 300)
+    if 'HOP_BUSY' in out:
+        ports = strip_ansi(out).split('HOP_BUSY', 1)[1].strip().split('\n')[0]
+        raise StepError(f'в диапазоне смены портов {hop} на ноде уже слушают UDP: {ports} — смена портов их перехватит')
+    if 'HOP_OK' not in out:
+        raise StepError(f'не удалось включить смену портов {hop} → {target}: {strip_ansi(out).strip()[-200:]}')
+    log(f'смена портов Hysteria2: UDP {hop} → {target} (служба {unit}). '
+        f'Если у хостера есть внешний фаервол — откройте в нём UDP {hop}')
 
 
 def open_udp_port(r: 'Remote', port: int, log) -> int:
@@ -1744,7 +1807,8 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
             panel.xhttp_publish(pprof, node['domain'], node['ip'], node.get('remark') or node['name'],
                                 Cloudflare(prof['cf_token']) if prof.get('cf_token') else None, log, extras['xhttp']['mode'], host)
         if 'hy2' in extras:
-            panel.hy2_publish(pprof, node['domain'], node.get('remark') or node['name'], host.get('hy2_port'), log)
+            panel.hy2_publish(pprof, node['domain'], node.get('remark') or node['name'], host.get('hy2_port'), log,
+                              extras['hy2'].get('hop') or '')
 
     stage('check')
     for attempt in range(check_tries):
@@ -2009,7 +2073,7 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
             main_in = {i['uuid'] for i in (cur or {}).get('inbounds', []) if not i['tag'].startswith(EXTRA_PREFIXES)}
             remark = next((h['remark'] for h in hosts if (h.get('inbound') or {}).get('configProfileInboundUuid') in main_in
                            and h.get('address') == domain), None) or pnode['name']
-            panel.hy2_publish(cur, domain, remark, None, log)
+            panel.hy2_publish(cur, domain, remark, None, log, extras['hy2'].get('hop') or '')
         if want_port is not None and want_port != '':
             active = set(active_inbounds(pnode))
             ib = next((i for i in (cur or {}).get('inbounds', []) if i['uuid'] in active and i.get('port')), None)

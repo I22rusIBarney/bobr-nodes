@@ -15,7 +15,7 @@ function openDeploy(pid) {
     actions: [{ l: 'Отмена' }, { l: 'Открыть настройки', cls: 'primary', fn: c => { c(); go('settings/connections'); } }] });
   const p = parse();
   UI.wiz = { step: 0, pid: pid || (p.name === 'group' && +p.arg) || groups()[0].id, src: noBc ? 'ssh' : 'buy', locs: [], offer: {}, count: {}, period: '1m', sel: new Set(),
-    domains: {}, err: '', extras: { psi: false, warp: false, xh: false, xhMode: 'direct', hy: false }, port: '', ids: null,
+    domains: {}, err: '', extras: { psi: false, warp: false, xh: false, xhMode: 'direct', hy: false, hyHop: true }, port: '', ids: null,
     ssh: { ip: '', cc: '', other: '', hoster: '', user: 'root', port: '22', auth: 'password', password: '', key_text: '' } };
   wizLoad(); go('deploy');
 }
@@ -234,7 +234,8 @@ function wizNamesStep(w, items) {
         p.script ? null : switchRow('Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут', w.extras.xh, v => { w.extras.xh = v; render(); }),
         !p.script && w.extras.xh ? h('div', { style: 'padding:4px 0 8px' }, fld('Как подключаться к запасному XHTTP',
           seg(XH_MODES, w.extras.xhMode, v => { w.extras.xhMode = v; render(); }, 'Режим XHTTP'), xhNote(w.extras.xhMode))) : null,
-        p.script ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; }),
+        p.script ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443 с обфускацией Salamander. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; render(); }),
+        !p.script && w.extras.hy ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = v; render(); }) : null,
         switchRow('Уникальные настройки', 'У каждой ноды свой порт, TLS-отпечаток, маска и параметры XHTTP — без общего шаблона', w.stealth, v => { w.stealth = v; render(); })),
       extrasFields({ psi: w.extras.psi, warp: w.extras.warp }),
       w.stealth ? null : fld('Порт для клиентов', h('input', { class: 'inp mono', 'data-k': 'wport', style: 'max-width:160px', inputmode: 'numeric', placeholder: '443', value: w.port, oninput: e => { w.port = e.target.value.trim(); } }),
@@ -314,7 +315,7 @@ function switchRow(title, text, checked, onchange) {
 function wizReview(w, items, cost) {
   const own = w.src !== 'buy', cat = w.cat || { periods: [] }, per = (cat.periods.find(p => p.code === w.period) || { months: 1, pct: 0 }), bal = cat.balance_kop;
   const row = (l, v, cls) => h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, l), h('span', { class: 'num ' + (cls || '') }, v));
-  const ex = [w.extras.psi && 'Psiphon', w.extras.warp && 'WARP', w.extras.xh && `XHTTP ${XH_LABEL[w.extras.xhMode] || ''}`.trim(), w.extras.hy && 'Hysteria2'].filter(Boolean);
+  const ex = [w.extras.psi && 'Psiphon', w.extras.warp && 'WARP', w.extras.xh && `XHTTP ${XH_LABEL[w.extras.xhMode] || ''}`.trim(), w.extras.hy && (w.extras.hyHop ? 'Hysteria2 со сменой портов' : 'Hysteria2')].filter(Boolean);
   return [h('h3', null, 'Проверьте и запустите'), h('p', null, w.src === 'ssh' ? `Покупки нет: бот зайдёт на ${w.ssh.ip.trim()} по SSH и поставит ноду поверх системы сервера.`
       : own ? 'Покупки нет: нода ставится поверх системы сервера.' : `Деньги спишутся с баланса: ${w.cat.buyer}. Если что-то пойдёт не так, повтор не купит сервер второй раз.`),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
@@ -342,7 +343,7 @@ async function wizSubmit(w, items) {
     items: items.map(({ loc }) => ({ location: loc, domains: w.domains[loc],
       ...(own ? { servers: (w.own || []).filter(s => w.sel.has(s.id) && s.location === loc).map(s => s.id) } : w.offer[loc] === 'custom' ? { idx: null, spec: { ...w.spec[loc] } } : { idx: w.offer[loc] }) })),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
-    xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct' } : undefined, hy2: w.extras.hy ? { enabled: true } : undefined, stealth: !!w.stealth,
+    xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct' } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, stealth: !!w.stealth,
     ...wizHostsPayload(w, items) };
   try { const r = await api('deploy', 'POST', payload); w.ids = r.ids; w.err = ''; toast(`Запущено: ${pl(r.ids.length, 'установка', 'установки', 'установок')}`); refreshSoon(); }
   catch (e) { w.err = e.message; }
@@ -354,7 +355,7 @@ async function wizSubmitSsh(w, items) {
     ...(x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
-    xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct' } : undefined, hy2: w.extras.hy ? { enabled: true } : undefined, ...wizHostsPayload(w, items) };
+    xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct' } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, ...wizHostsPayload(w, items) };
   try { const r = await api('deploy/own', 'POST', payload); w.ids = r.ids; w.err = ''; x.password = x.key_text = ''; toast('Установка запущена', r.domain); refreshSoon(); }
   catch (e) { w.err = e.message; }
   render();

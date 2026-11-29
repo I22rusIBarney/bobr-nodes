@@ -56,3 +56,40 @@ def test_hy2_hosts_and_activation():
     assert pnode['configProfile']['activeInbounds'] == ['i2', 'h2']
     sq = next(b for m, p, b in pn3.calls if m == 'PATCH' and p == '/api/internal-squads')
     assert sq['inbounds'] == ['i1', 'i2', 'h2']
+
+
+def test_hy2_salamander_and_port_hopping():
+    """Salamander — в inbound профиля и в Final Mask хоста (иначе подписка без obfs), смена портов — только на хосте."""
+    cfg = engine.apply_extras(BASE, {'hy2': {'port': 443, 'obfs': 'pw1'}})
+    hy = next(i for i in cfg['inbounds'] if i['protocol'] == 'hysteria')
+    fm = hy['streamSettings']['finalmask']
+    assert fm['udp'] == [{'type': 'salamander', 'settings': {'password': 'pw1'}}] and fm['quicParams']['congestion'] == 'bbr'
+    assert engine.hy2_of(cfg)['obfs'] == 'pw1'
+    assert engine.hy2_of(engine.apply_extras(BASE, {'hy2': {'port': 443}}))['obfs'] == ''   # старые профили — без обфускации
+    assert engine.hy2_mask('', '', 443) is None
+    m = engine.hy2_mask('pw1', '20000-30000', 31000)['udp']
+    assert m[0] == {'type': 'salamander', 'settings': {'password': 'pw1'}}           # Salamander — внутренняя маска
+    assert m[1]['type'] == 'udphop' and m[1]['settings']['remotePorts'] == '20000-30000,31000'
+    assert m[1]['settings']['mode'] == 'intervalremote'
+
+    prof = {'uuid': 'p2', 'name': 'NV Vision Hysteria2', 'config': engine.retag(cfg, 'Vision-NV', 'Vision-NV'),
+            'inbounds': [{'uuid': 'h2', 'tag': 'HY2-Vision-NV'}]}
+    pn = FakePanel()
+    pn.hy2_publish(prof, 'a.example.com', 'Germany', None, lambda t: None, '20000-30000')
+    body = next(b for m_, _, b in pn.calls if m_ == 'POST')
+    assert body['finalMask'] == engine.hy2_mask('pw1', '20000-30000', 443)
+    # хост уже есть: пароль берётся из профиля, а не из новой установки
+    pn2 = FakePanel([{'uuid': 'x', 'address': 'a.example.com', 'inbound': {'configProfileInboundUuid': 'h2'}}])
+    pn2.hy2_publish(prof, 'a.example.com', 'Germany', None, lambda t: None)
+    patch = next(b for m_, _, b in pn2.calls if m_ == 'PATCH')
+    assert patch['finalMask'] == {'udp': [{'type': 'salamander', 'settings': {'password': 'pw1'}}]}
+
+
+def test_install_extras_hy2_hop(monkeypatch):
+    calls = []
+    monkeypatch.setattr(engine, 'open_udp_port', lambda r, port, log: port)
+    monkeypatch.setattr(engine, 'setup_hop', lambda r, hop, target, log: calls.append((hop, target)))
+    ex = engine.install_extras(None, {'hy2': {'port': 443, 'hop': True}}, lambda t: None)
+    assert ex['hy2']['hop'] == engine.HY2_HOP and calls == [(engine.HY2_HOP, 443)] and len(ex['hy2']['obfs']) == 32
+    ex = engine.install_extras(None, {'hy2': {'port': 443}}, lambda t: None)
+    assert ex['hy2']['hop'] == '' and len(calls) == 1
