@@ -61,6 +61,11 @@ XHTTP_PREFIX = 'XHTTP-'      # тег inbound: XHTTP-<тег основного 
 CDN_PREFIX = 'cdn-'
 CF_RULE = 'Bobr Nodes XHTTP'
 XHTTP_MODES = {'both': 'напрямую и через CDN', 'direct': 'только напрямую', 'cdn': 'только через CDN'}
+# XMUX клиента для хостов XHTTP: всё — в одном-двух соединениях. Частые TLS-рукопожатия к одному серверу ТСПУ
+# замораживает (правило «пачки»), а maxConcurrency по нагрузке открывает новые соединения. maxConnections нельзя
+# вместе с maxConcurrency — клиент не запустится
+XHTTP_XMUX = {'maxConnections': 2, 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000'}
+XHTTP_EXTRA = {'xmux': XHTTP_XMUX}
 
 
 def xhttp_mode(v) -> str:
@@ -445,7 +450,7 @@ def stealth(rng=_RNG) -> dict:
             'hy2_port': rng.choice((443, 8443, 2053, 2096)) if rng.random() < .5 else rng.randint(20000, 60000),  # UDP
             # xPaddingBytes — внутри 100–1000: сервер Xray отклоняет padding вне своего диапазона по умолчанию
             'xhttp_extra': {'xPaddingBytes': span(100, 1000),
-                            'xmux': {'maxConcurrency': span(4, 32), 'hMaxRequestTimes': span(300, 900),
+                            'xmux': {'maxConnections': span(1, 3), 'cMaxReuseTimes': 0, 'hMaxRequestTimes': span(300, 900),
                                      'hMaxReusableSecs': span(900, 3000)}}}
 
 
@@ -1067,7 +1072,7 @@ class Panel:
         opts — уникальные настройки ноды (stealth): свой порт прямого хоста, отпечаток, xhttpExtraParams."""
         opts = opts or {}
         own = {k: v for k, v in (('fingerprint', opts.get('xhttp_fingerprint')),
-                                 ('xhttpExtraParams', opts.get('xhttp_extra'))) if v}
+                                 ('xhttpExtraParams', opts.get('xhttp_extra') or json.loads(json.dumps(XHTTP_EXTRA)))) if v}
         mode = xhttp_mode(mode)
         x = xhttp_of(prof.get('config'))
         xin = next((i for i in prof['inbounds'] if x and i['tag'] == x['tag']), None)

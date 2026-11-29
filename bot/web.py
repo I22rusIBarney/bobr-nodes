@@ -1379,7 +1379,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     raise ApiError('Чтобы переустановить выход, нужен доступ по SSH к нему — укажите его на странице ноды')
         if mode == 'xray':
             try:
-                extra.update(mode='xray', sni=xb.clean_sni(b.get('sni') or xb.SNI_SUGGEST[0]), node_port=int(p.get('node_port') or 2222),
+                extra.update(mode='xray', sni=xb.clean_sni(b.get('sni') or xb.SNI_SUGGEST[0]), sni_auto=not b.get('sni'),
+                             node_port=int(p.get('node_port') or 2222),
                              country=(extra.get('loc') or '')[:2].upper())
             except ValueError as e:
                 raise ApiError(str(e)) from None
@@ -1596,6 +1597,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         image = await asyncio.to_thread(up.node_image, pl)
         await asyncio.to_thread(xb.install, relay_remote(x), secret, int(x.get('node_port') or 2222), int(x['listen']),
                                 xb.env_panel_ips(p), say, image)
+        if x.get('sni_auto'):  # SNI не задали — ищем один раз, при первой установке моста
+            sni = await asyncio.to_thread(xb.find_sni, relay_remote(x), x['ip'], say)
+            x['sni_auto'] = False
+            if sni:
+                x['sni'] = sni
+            store.save_relay({**store.relay(x['id']), 'sni': x['sni'], 'sni_auto': False})
         relay_say(x['id'], 'панель: профиль моста, служебный пользователь выхода, нода входа, хост, сквады', stage='panel')
 
         def setup():
@@ -1993,6 +2000,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if target == 'xray':
             try:
                 sni = xb.clean_sni(b.get('sni') or xb.SNI_SUGGEST[0])
+                x['sni_auto'] = not b.get('sni')
             except ValueError as e:
                 raise ApiError(str(e)) from None
         elif target == 'egames' and not p.get('email'):

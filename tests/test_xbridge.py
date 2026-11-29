@@ -364,3 +364,59 @@ def test_ss_inbound_moves_from_old_exit_profile():
     ss = xb.ensure_ss_exit(P(), node, lambda t: None)
     assert profiles[0]['config']['inbounds'] == [] and ss['port'] == 9999 and ss['inbound'] == 'i-' + tag
     assert ('PATCH', '/api/internal-squads', {'uuid': 'sq-ss', 'inbounds': ['i-' + tag]}) in calls
+
+
+def xhttp_exit_panel():
+    """Выход с запасным XHTTP (включён на ноде, в своём скваде)."""
+    pl = FakePanel()
+    pl.profiles[0]['inbounds'].append({'uuid': 'inb-xh', 'tag': 'XHTTP-VLESS_TLS'})
+    pl.profiles[0]['config']['inbounds'].append({'tag': 'XHTTP-VLESS_TLS', 'port': 2083, 'protocol': 'vless',
+                                                 'streamSettings': {'network': 'xhttp', 'security': 'tls',
+                                                                    'xhttpSettings': {'path': '/p1', 'mode': 'auto'}}})
+    pl.squads.append({'uuid': 'sq-xh', 'name': 'XH', 'inbounds': [{'uuid': 'inb-xh'}]})
+    pnode = {**EXIT_NODE, 'address': '198.51.100.9',
+             'configProfile': {'activeConfigProfileUuid': 'prof-exit', 'activeInbounds': [EXIT_INB, 'inb-xh']}}
+    hosts = [{**EXIT_HOSTS[0], 'sni': 'swe.example.com'},
+             {'uuid': 'h-cdn', 'address': 'cdn-swe.example.com', 'port': 443, 'sni': 'cdn-swe.example.com',
+              'inbound': {'configProfileUuid': 'prof-exit', 'configProfileInboundUuid': 'inb-xh'}}]
+    return pl, pnode, hosts
+
+
+def test_bridge_goes_to_exit_over_xhttp_with_few_connections():
+    """Есть запасной XHTTP на выходе — вход ходит через него (домен выхода, не CDN), XMUX: до 2 соединений, без flow."""
+    pl, pnode, hosts = xhttp_exit_panel()
+    xh = xb.exit_xhttp(pl, pnode, hosts)
+    assert xh == {'inbound': 'inb-xh', 'domain': 'swe.example.com', 'port': 2083, 'path': '/p1'}
+    log = []
+    xb.setup_panel(pl, RELAY, pnode, hosts, log.append)
+    out = next(p for p in pl.profiles if p['uuid'] == 'prof-bridge')['config']['outbounds'][0]
+    st = out['streamSettings']
+    assert (st['network'], st['security'], st['tlsSettings']['fingerprint']) == ('xhttp', 'tls', 'firefox')
+    assert st['xhttpSettings']['xmux']['maxConnections'] == 2 and 'maxConcurrency' not in st['xhttpSettings']['xmux']
+    assert out['settings']['vnext'][0] == {'address': 'swe.example.com', 'port': 2083, 'users': [{'id': 'vless-1', 'encryption': 'none'}]}
+    assert 'sq-xh' in {s['uuid'] for s in pl.users['bridge_exitnodeuuid']['activeInternalSquads']}   # доступ к XHTTP
+    # XHTTP выключен на ноде — по-старому, с подсказкой
+    pnode['configProfile']['activeInbounds'] = [EXIT_INB]
+    assert xb.exit_xhttp(pl, pnode, hosts) is None
+
+
+def test_ru_entry_does_not_use_shadowsocks():
+    """Вход в России: Shadowsocks до выхода ТСПУ узнаёт — связь по VLESS, российские сайты всё равно напрямую."""
+    pl, pnode, hosts = xhttp_exit_panel()
+    log = []
+    xb.setup_panel(pl, {**RELAY, 'country': 'RU', 'hop': 'ss'}, pnode, hosts, log.append)
+    assert not any(path == '/api/internal-squads' and m == 'POST' for m, path in pl.calls)   # SS-сквад не создан
+    cfg = next(p for p in pl.profiles if p['uuid'] == 'prof-bridge')['config']
+    assert cfg['outbounds'][0]['protocol'] == 'vless' and cfg['outbounds'][0]['streamSettings']['network'] == 'xhttp'
+    assert any(r.get('ip') == ['geoip:ru'] and r['outboundTag'] == 'DIRECT' for r in cfg['routing']['rules'])
+    assert any('вход в России' in t for t in log)
+
+
+def test_pick_sni_from_neighbours():
+    scan = ('203.0.113.7 *.cdn.example.net shop.example.net\n'
+            '203.0.113.8 www.google.com\n'
+            '203.0.113.9 vpn.example.org mail-host.example.org\n'
+            '198.51.100.1 other.example.com\n'               # не наша /24
+            '203.0.113.10 shop.example.net\n')
+    assert xb.pick_sni(scan, '203.0.113.50') == ['shop.example.net', 'mail-host.example.org']
+    assert '203.0.113.50' not in xb.find_sni_cmd('203.0.113.50') and 'grep -vx 50' in xb.find_sni_cmd('203.0.113.50')
