@@ -808,7 +808,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     bc_ssh_seen: dict[tuple, tuple[float, str]] = {}  # (группа, нода) → (когда искали, почему не нашли)
 
     async def ssh_auto(p: dict, n: dict, ip: str = '', force: bool = False) -> tuple[dict, str]:
-        """Доступ к ноде; нет его — пароль root из Bobr Cloud по IP сервера (сохраняется у ноды).
+        """Доступ к ноде; нет его — пароль root её сервера из Bobr Cloud (сохраняется у ноды).
+        Сервер ищем по номеру в Bobr Cloud (он не меняется при смене IP), затем по IP.
         (доступ, почему не нашёлся) — причину показываем на странице ноды."""
         ssh = node_ssh(p['id'], n['uuid'], n['address'])
         if ssh:
@@ -819,17 +820,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         seen = bc_ssh_seen.get(key)
         if seen and not force and time.time() - seen[0] < 300:
             return {}, seen[1]
+        bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
         if not ip:
-            bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
             ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else await asyncio.to_thread(resolve, n['address']))
-        if not ip:
-            bc_ssh_seen[key] = (time.time(), why := f'не узнал IP ноды ({n["address"]} не резолвится)')
-            return {}, why
-        accounts = [buyer_of(store, p)]
+        ids = await asyncio.to_thread(svc.node_server_ids, store, p['id'], n['uuid'], {n['address'], ip})
+        accounts = [bd.get('buyer'), buyer_of(store, p)]
         if not svc.tenant_group(store, p, admins) and store.get('bcloud_tg_id'):
             accounts.append(int(store.get('bcloud_tg_id')))   # группа администратора: и его общий аккаунт
         tried, errs = 0, []
-        for acc in dict.fromkeys(a for a in accounts if a):
+        for acc in dict.fromkeys(int(a) for a in accounts if a):
             try:
                 c = bc_srv_cache.get(acc)
                 if c and time.time() - c[0] < 60:
@@ -841,17 +840,25 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 errs.append(f'аккаунт {acc}: {e or "не ответил"}')
                 continue
             tried += len(srvs)
-            srv = next((x for x in srvs if x.get('ip') == ip), None)
+            srv = next((x for i in ids for x in srvs if int(x['id']) == i), None) or \
+                (next((x for x in srvs if x.get('ip') == ip), None) if ip else None)
             if srv and srv.get('root_password'):
                 ssh = {'user': 'root', 'port': 22, 'password': srv['root_password'], 'key': '', 'from': 'bcloud',
                        'server_id': int(srv['id'])}
                 store.set(f'node_ssh:{p["id"]}:{n["uuid"]}', json.dumps(ssh))
+                store.set(f'node_srv:{p["id"]}:{n["uuid"]}', str(int(srv['id'])))
                 bc_ssh_seen.pop(key, None)
                 logging.getLogger(__name__).info('ssh for %s taken from Bobr Cloud server #%s', n['name'], srv['id'])
                 return ssh, ''
             if srv:
-                errs.append(f'сервер #{srv["id"]} с IP {ip} есть, но Bobr Cloud не отдал его пароль')
-        why = '; '.join(errs) or f'в Bobr Cloud нет сервера с IP {ip} (просмотрено {tried})'
+                errs.append(f'сервер #{srv["id"]} есть, но Bobr Cloud не отдал его пароль')
+        if errs:
+            why = '; '.join(errs)
+        elif ids:
+            why = f'серверов #{", #".join(map(str, ids))} больше нет в Bobr Cloud' + (f', сервера с IP {ip} тоже' if ip else '')
+        else:
+            why = (f'в Bobr Cloud нет сервера с IP {ip} (просмотрено {tried}), а номер сервера бот не знает — ноду ставили не через бота'
+                   if ip else f'не узнал IP ноды ({n["address"]} не резолвится)')
         bc_ssh_seen[key] = (time.time(), why)
         return {}, why
 
