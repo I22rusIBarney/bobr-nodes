@@ -23,6 +23,14 @@ MARK = 'BOBR_DECOY'
 SITE = '/var/www/decoy'
 BACKUP = '/var/www/decoy.nuvrion'
 NGINX = '/opt/remnanode/nginx.conf'
+# перезапуск службы приманки. Бывает, что сокеты держит nginx, запущенный мимо systemd (установщиком при первой
+# установке): restart его не трогает, и новый nginx не может занять сокеты — «Address already in use». Тогда
+# останавливаем службу, гасим такой nginx (по конфигу приманки) и запускаем службу заново
+RESTART = ('rs() { systemctl restart nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
+           'systemctl stop nuvrion-decoy >/dev/null 2>&1; pkill -QUIT -f "nginx: master process.*/opt/remnanode/nginx.conf"; sleep 2; '
+           'pkill -KILL -f "nginx: .*process.*/opt/remnanode/nginx.conf"; sleep 1; systemctl reset-failed nuvrion-decoy >/dev/null 2>&1; '
+           'systemctl start nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
+           'echo DECOY_DOWN; journalctl -u nuvrion-decoy -n 4 --no-pager -o cat 2>/dev/null | tail -4; return 1; }; ')
 
 THEMES = [
     ('Interiors', 'Interior design studio', ['Residential interiors', 'Kitchen planning', 'Lighting design', 'Colour consultations',
@@ -172,26 +180,26 @@ def install_cmd(domain: str, files: dict[str, bytes]) -> str:
     q = shlex.quote
     marker = q(json.loads(files['.bobr-decoy'])['name'])
     return (
-        f'{MARK}=1; set -u; [ -f /opt/remnanode/.nuvrion-managed ] && [ -d {SITE} ] && [ -f {NGINX} ] || {{ echo DECOY_NONUVRION; exit 0; }}; '
+        f'{MARK}=1; set -u; {RESTART}[ -f /opt/remnanode/.nuvrion-managed ] && [ -d {SITE} ] && [ -f {NGINX} ] || {{ echo DECOY_NONUVRION; exit 0; }}; '
         f'[ -d {BACKUP} ] || cp -a {SITE} {BACKUP}; [ -f {NGINX}.nuvrion ] || cp -a {NGINX} {NGINX}.nuvrion; '
         f'T=$(mktemp -d) && echo {q(pack(files))} | base64 -d | tar -xz -C "$T" && '
         f'cp -a {NGINX} "$T.conf" && rm -rf "$T.site" && cp -a {SITE} "$T.site" && find {SITE} -mindepth 1 -delete && '
         f'cp -a "$T"/. {SITE}/ && rm -rf "$T" && '
         f'chown -R root:root {SITE} && find {SITE} -type d -exec chmod 755 {{}} + && find {SITE} -type f -exec chmod 644 {{}} + && '
-        f'python3 -c {q(PATCH_NGINX)} {NGINX} && nginx -t -c {NGINX} >/dev/null 2>&1 && systemctl restart nuvrion-decoy && sleep 1 && '
+        f'python3 -c {q(PATCH_NGINX)} {NGINX} && nginx -t -c {NGINX} >/dev/null 2>&1 && rs && '
         f'curl -s --unix-socket /opt/remnanode/fallback-sockets/h1.sock http://localhost/ | grep -qF {marker} && '
         f'[ "$(curl -s -o /dev/null -w "%{{http_code}}" --unix-socket /opt/remnanode/fallback-sockets/h1.sock http://localhost/api/game/me)" = 404 ] '
         f'&& {{ rm -rf "$T.conf" "$T.site"; echo DECOY_OK; exit 0; }}; '
         f'echo DECOY_FAIL; [ -f "$T.conf" ] && cp -a "$T.conf" {NGINX}; '
         f'if [ -d "$T.site" ]; then find {SITE} -mindepth 1 -delete; cp -a "$T.site"/. {SITE}/; fi; '
-        f'rm -rf "$T" "$T.conf" "$T.site"; systemctl restart nuvrion-decoy; exit 0')
+        f'rm -rf "$T" "$T.conf" "$T.site"; rs; exit 0')
 
 
 def rollback_cmd() -> str:
     """Вернуть сайт и nginx.conf установщика."""
-    return (f'{MARK}=0; [ -d {BACKUP} ] && [ -f {NGINX}.nuvrion ] || {{ echo DECOY_NOBACKUP; exit 0; }}; '
+    return (f'{MARK}=0; {RESTART}[ -d {BACKUP} ] && [ -f {NGINX}.nuvrion ] || {{ echo DECOY_NOBACKUP; exit 0; }}; '
             f'find {SITE} -mindepth 1 -delete && cp -a {BACKUP}/. {SITE}/ && cp -a {NGINX}.nuvrion {NGINX} && '
-            f'systemctl restart nuvrion-decoy && echo DECOY_BACK')
+            f'rs && echo DECOY_BACK')
 
 
 def install(r: engine.Remote, domain: str, log) -> bool:
@@ -205,6 +213,9 @@ def install(r: engine.Remote, domain: str, log) -> bool:
         return True
     if 'DECOY_NONUVRION' in out:
         log('страница-приманка: нода поставлена не установщиком Nuvrion — не трогаю')
+    elif 'DECOY_DOWN' in out:
+        log('⚠️ страница-приманка не поставилась, и служба приманки (nginx) не поднялась даже с прежним сайтом: '
+            + out.split('DECOY_DOWN', 1)[1].strip()[-300:] + ' — проверьте: systemctl status nuvrion-decoy')
     else:
-        log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {out.strip()[-200:]}')
+        log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {out.strip()[-300:]}')
     return False
