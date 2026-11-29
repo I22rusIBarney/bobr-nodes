@@ -665,3 +665,11 @@ async def sync_bridge_marks(store: Store) -> int:
             except BcloudError:
                 break  # Bobr Cloud не принимает отметки (старая версия) или недоступен — в другой раз
     return fixed
+
+
+def own_ips(store: Store) -> set[str]:
+    """Адреса, которые бот не должен блокировать на нодах: чекеры в России, входы мостов, исходящие IP панелей."""
+    out = {c.get('ip') for c in store.checkers()} | {x.get('ip') for x in store.relays()}
+    for p in store.profiles():
+        out |= set(str(p.get('outgoing_ips') or '').split())
+    return {x for x in out if x}

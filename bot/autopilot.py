@@ -915,7 +915,8 @@ class Autopilot:
                     continue
                 if pid not in lists:
                     try:
-                        lists[pid] = await asyncio.to_thread(plugins.fetch_preset, pid)
+                        from .services import own_ips
+                        lists[pid] = await asyncio.to_thread(lambda: plugins.fetch_preset(pid, keep=own_ips(self.store)))
                     except plugins.PluginError as e:
                         log.info('preset %s: %s', pid, e)
                         lists[pid] = None
