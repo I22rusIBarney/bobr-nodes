@@ -3594,7 +3594,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         j = job_or_404(request.match_info['jid'], request)
         if j['status'] != 'failed':
             raise ApiError('Повторить можно только задачу с ошибкой')
-        b = await body(request)
+        try:  # без тела — обычный повтор (так зовут старые клиенты и кнопка в Telegram)
+            b = await body(request) if request.can_read_body else {}
+        except ApiError:
+            b = {}
         d, msg = j['data'], ''
         if b.get('reinstall'):  # пользователь сам выбрал «переустановить систему и повторить»
             if not d.get('server_id') or d.get('kind') in SERVICE_KINDS:
