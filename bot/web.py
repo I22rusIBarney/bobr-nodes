@@ -769,7 +769,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['xhttp'] = {'port': engine.XHTTP_PORT, 'mode': engine.xhttp_mode(xh.get('mode'))}
         hy = b.get('hy2')
         if isinstance(hy, dict) and hy.get('enabled'):
-            out['hy2'] = {'port': engine.HY2_PORT}
+            out['hy2'] = {'port': engine.HY2_PORT, 'hop': bool(hy.get('hop'))}
         return out
 
     # ── ноды панели: дополнения на уже работающих нодах ──
