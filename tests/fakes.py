@@ -330,6 +330,7 @@ def make_fake_remote(engine, mock_sh: str, behaviour: dict):
         ports: list = []
         calls: list = []
         post: list = []
+        decoys: list = []
         psiphon_calls: list = []
         checker_polls: list = []
         files: dict = {}
@@ -434,6 +435,9 @@ def make_fake_remote(engine, mock_sh: str, behaviour: dict):
                 m = _re.search(r'--dport (\d+) -j REDIRECT --to-ports (\d+)', cmd)
                 FakeRemote.ports.append((ip, int(m.group(1)), int(m.group(2))))
                 return 0, 'PORT_OK\n'
+            if cmd.startswith('BOBR_DECOY=1'):  # своя страница-приманка после установщика
+                FakeRemote.decoys.append(ip)
+                return 0, 'DECOY_OK\n'
             if '--check' in cmd:
                 return 0, 'rc=0\n'
             if cmd.startswith('ufw ') or cmd.startswith('docker ps'):

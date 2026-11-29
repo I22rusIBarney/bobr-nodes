@@ -107,6 +107,7 @@ function nodeSettings(n, det) {
     h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, changes ? pl(changes, 'изменение', 'изменения', 'изменений') : 'Изменений нет'),
       h('span', { class: 'sp' }), changes ? btn('Сбросить', () => { UI.ns = null; render(); }, 's') : null, btn('Применить', apply, 's primary', null, { disabled: !changes })),
     nodeXray(n, d),
+    nodeDecoy(n),
     nodeSsh(n, d, st.ssh),
   ];
 }
@@ -136,6 +137,18 @@ function nodeXray(n, d) {
           + ' «В ноде» — в какие версии ноды этот Xray вшит. Свою версию ставьте, если в ней есть нужное исправление.'),
       h('div', { class: 'chips' }, btn(sel.v === 'image' ? 'Вернуть из образа' : `Поставить ${sel.v}`, go_, 's primary', 'up'),
         X.error ? btn('Повторить', () => { D.xrv = null; render(); }, 's', 'refresh') : null))];
+}
+/* страница, которую видит проверяющий без ключа: своя у каждой ноды вместо общей у установщика Nuvrion */
+function nodeDecoy(n) {
+  const go_ = undo => e => busyBtn(e, async () => {
+    try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/decoy`, 'POST', { undo: !!undo }); toast(undo ? 'Готово' : 'Своя страница стоит', r.message); }
+    catch (x) { toast('Не получилось', x.message, 'bad'); }
+  });
+  return [h('div', { class: 'section-h' }, h('h2', null, 'Страница для проверяющих')),
+    h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:20px;display:grid;gap:12px' },
+      h('div', { class: 'muted' }, 'Кто откроет ноду без ключа (например, проверка ТСПУ), увидит обычный сайт. Установщик ставит один и тот же сайт на все ноды — по нему их легко связать. '
+        + 'Бот сделает для этой ноды свой небольшой сайт (тема, название, страницы — случайные) и закроет снаружи служебный API установщика. Новые ноды получают такую страницу сами.'),
+      h('div', { class: 'chips' }, btn('Сделать свою', go_(false), 's primary', 'refresh'), btn('Вернуть как было', go_(true), 's')))];
 }
 /* версия Xray, с которой в России заметно лучше (XHTTP + XMUX, свежие uTLS) */
 const XRAY_RU_MIN = 'v26.10.21';

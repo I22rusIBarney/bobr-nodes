@@ -1833,6 +1833,12 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
         if rc not in (0, 2):
             raise StepError(f'установщик завершился с кодом {rc}')
         log(f'установщик завершён, код {rc}' + (' (ждёт профиль из панели)' if rc == 2 else ''))
+        if node.get('decoy', prof.get('decoy', True)):  # своя страница-приманка вместо общей у всех нод установщика
+            from . import decoy
+            try:
+                decoy.install(r, node['domain'], log)
+            except StepError as e:
+                log(f'⚠️ страница-приманка: {e} — оставлена прежняя')
 
     host = node.get('host') or {}
     if host.get('stealth') and 'xhttp_port' not in host:

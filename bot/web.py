@@ -1044,6 +1044,43 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.set(f'hoster:{p["id"]}:{n["address"]}', v)
         return J({'hoster': v})
 
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/decoy')
+    async def panel_node_decoy(request):
+        """Своя страница-приманка ноды ({undo: true} — вернуть сайт установщика). Только для нод установщика Nuvrion."""
+        from . import decoy, sshaccess
+        p = profile_or_404(request.match_info['pid'], request)
+        uuid = request.match_info['uuid']
+        b = await body(request)
+        n = await asyncio.to_thread(node_of, p, uuid)
+        if any(j['data'].get('node_uuid') == uuid for j in store.active_jobs() if j['profile_id'] == p['id']):
+            raise ApiError('По ноде идёт задача — дождитесь её окончания')
+        bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+        dom = bd.get('domain') or ('' if engine.is_ip(n['address']) else n['address'])
+        ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else await asyncio.to_thread(resolve, n['address']))
+        ssh = node_ssh(p['id'], uuid, n['address'])
+        if not ssh:
+            raise ApiError('Нужен доступ по SSH к ноде — укажите его ниже на этой странице')
+        if not dom or not ip:
+            raise ApiError('Не знаю домен или IP ноды')
+        rr = engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
+        lines: list[str] = []
+
+        def run():
+            if b.get('undo'):
+                _, out = rr.run(decoy.rollback_cmd(), 120)
+                return 'DECOY_BACK' in out, 'Вернул сайт установщика' if 'DECOY_BACK' in out else 'Нечего возвращать: своей страницы на ноде не было'
+            ok = decoy.install(rr, dom, lines.append)
+            return ok, (lines[-1] if lines else '')
+        try:
+            ok, msg = await asyncio.to_thread(run)
+        except engine.StepError as e:
+            raise ApiError(f'SSH: {e}') from None
+        audit.log(store, uid_of(request), 'node.decoy', f'{n["name"]}: ' + ('вернул сайт установщика' if b.get('undo') else 'своя страница-приманка'),
+                  who=audit.who_of(request['user']))
+        if not ok and not b.get('undo'):
+            raise ApiError(msg.lstrip('⚠️ ') or 'Не получилось')
+        return J({'ok': ok, 'message': msg})
+
     @r.post('/api/profiles/{pid}/nodes/{uuid}/neighbors')
     async def panel_node_neighbors(request):
         """Соседи ноды по /24: открываются ли из России те, что живы из-за рубежа. Отвечает, режут подсеть или только ноду."""
