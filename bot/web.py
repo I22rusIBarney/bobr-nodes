@@ -700,6 +700,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         sid = b.get('script_id', 'group')
         if sid == 'group':
             return 'group', p.get('script_id')
+        if sid == 'xenc':  # «только XHTTP + VLESS Encryption» — встроенный, без установщика Nuvrion
+            return 'xenc', None
         if sid in (None, '', 0, 'builtin'):
             return None, None
         try:
@@ -3208,6 +3210,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         script, script_eff = pick_script(p, b)
         if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
             raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
+        xenc_note = {}
+        if script == 'xenc':
+            if any(extras.values()) or b.get('stealth'):
+                raise ApiError('Нода «XHTTP + VLESS Encryption» ставится без дополнений — выключите их в «Дополнительно»')
+            script, xenc_note = None, {'installer': 'xenc'}
         squads = b.get('squads')
         if squads is not None and (not isinstance(squads, list) or not squads or not all(isinstance(x, str) for x in squads)):
             raise ApiError('Выберите хотя бы один сквад — без него пользователи не увидят новую ноду')
@@ -3231,7 +3238,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             store.set(f'hoster:{p["id"]}:{doms[0]}', hoster)
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
                                     squads, str(b.get('remark') or '')[:100], host, 'en' if b.get('remark_lang') == 'en' else 'ru',
-                                    extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script)
+                                    extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script,
+                                    note=xenc_note or None)
         return J({'ids': ids, 'domain': doms[0]})
 
     @r.post('/api/deploy')
@@ -3251,6 +3259,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         script, script_eff = pick_script(p, b)
         if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
             raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
+        xenc_note = {}
+        if script == 'xenc':
+            if any(extras.values()) or b.get('stealth'):
+                raise ApiError('Нода «XHTTP + VLESS Encryption» ставится без дополнений — выключите их в «Дополнительно»')
+            script, xenc_note = None, {'installer': 'xenc'}
         if extras.get('xhttp') and port == engine.XHTTP_PORT and not b.get('stealth'):
             raise ApiError(f'Порт {engine.XHTTP_PORT} занят запасным XHTTP — выберите другой порт для клиентов')
         period = str(b.get('period') or '1m')
@@ -3349,6 +3362,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             note = {'rebuild': {'uuid': rebuild['uuid'], 'ip': rebuild['ip'] if engine.is_ip(rebuild['address']) else '',
                                 'reinstall': rebuild['reinstall'], 'from': rebuild['node']}} \
                 if rebuild and servers and int(servers[0]['id']) == rebuild['server_id'] else None
+            note = {**(note or {}), **xenc_note} or None
             ids += await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], cat, loc, idx, period, doms,
                                          squads, str(b.get('remark') or '')[:100], host,
                                          'en' if b.get('remark_lang') == 'en' else 'ru', places, extras, custom, servers, note=note,

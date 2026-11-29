@@ -145,7 +145,7 @@ def job_text(job: dict, profile_name: str = '', last: str = '') -> str:
 class Runner:
     def __init__(self, store: Store, bot, logdir: str | Path = 'data/logs', *, deploy=engine.deploy,
                  deploy_recipe=engine.deploy_recipe, update_node=engine.update_node, reip=engine.reip,
-                 upgrade_node=upgrade.upgrade_node,
+                 upgrade_node=upgrade.upgrade_node, deploy_xenc=None,
                  bcloud_factory=bcloud_from, poll_every: float = 10, ip_timeout: float = 20 * 60, edit_every: float = 3):
         self.store = store
         self.bot = bot
@@ -156,6 +156,10 @@ class Runner:
         self.logdir.mkdir(parents=True, exist_ok=True)
         self.deploy = deploy
         self.deploy_recipe = deploy_recipe
+        if deploy_xenc is None:
+            from . import xenc
+            deploy_xenc = xenc.deploy
+        self.deploy_xenc = deploy_xenc  # нода «только XHTTP + VLESS Encryption» без установщика Nuvrion
         self.update_node = update_node
         self.upgrade_node = upgrade_node
         self.reip = reip
@@ -738,7 +742,9 @@ class Runner:
                          'ssh_pubkey': self.pubkeys(prof)}
                 fn = self.deploy
                 sid = d.get('script_id', prof.get('script_id'))
-                if sid:
+                if d.get('installer') == 'xenc':
+                    fn = self.deploy_xenc
+                elif sid:
                     script = self.store.script(int(sid))
                     if not script or script.get('status') != 'approved' or not script.get('recipe'):
                         raise Fail('скрипт установки группы удалён или не утверждён — проверьте «Мои скрипты»')

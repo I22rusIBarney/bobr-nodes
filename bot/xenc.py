@@ -1,0 +1,227 @@
+"""Нода «только XHTTP + VLESS Encryption» — без установщика Nuvrion.
+
+На сервере — Docker и контейнер remnawave/node, больше ничего: ни nginx, ни сайта, ни сертификата Let's Encrypt.
+В профиле панели два inbound'а, оба VLESS XHTTP с шифрованием VLESS Encryption (ML-KEM + X25519) и Vision:
+
+- напрямую — на 443 через REALITY под чужой SNI: сосед по подсети (бот находит его сам, как для мостов) с TLS 1.3
+  и HTTP/2. Кто зайдёт на 443 без ключа, получит настоящий сайт соседа: Xray прозрачно проксирует ему соединение;
+- через Cloudflare CDN — на 2083 с самоподписанным сертификатом (Cloudflare в режиме SSL «Full» его принимает):
+  клиенты идут на cdn-имя ноды через Cloudflare, IP ноды им не виден. Без токена Cloudflare — только напрямую.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import secrets
+import shlex
+import time
+
+from . import engine
+
+MARK = 'BOBR_XENC'
+NODE_DIR = '/opt/remnanode'
+CERT_DIR = '/etc/bobr-xenc'
+CDN_PORT = 2083
+DIRECT_PREFIX = 'XRE-'
+
+
+def tags(name: str) -> tuple[str, str]:
+    """(прямой REALITY, CDN) — теги inbound уникальны в панели; CDN — с префиксом запасного XHTTP: его хосты
+    ставит и чинит та же логика, что у запасного XHTTP."""
+    slug = re.sub(r'[^A-Za-z0-9_-]', '-', name)[:40]
+    return DIRECT_PREFIX + slug, engine.XHTTP_PREFIX + 'XENC-' + slug
+
+
+def profile_name(name: str) -> str:
+    return re.sub(r'[^A-Za-z0-9_ -]', '-', f'XE {name}')[:30]
+
+
+def _vless(tag: str, port: int, dec: str, path: str, stream: dict) -> dict:
+    return {'tag': tag, 'port': int(port), 'listen': '0.0.0.0', 'protocol': 'vless',
+            'settings': {'clients': [], 'decryption': dec, 'flow': 'xtls-rprx-vision'},
+            'sniffing': {'enabled': True, 'routeOnly': True, 'destOverride': ['http', 'tls', 'quic']},
+            'streamSettings': {'network': 'xhttp', 'xhttpSettings': {'path': path, 'mode': 'auto'}, **stream}}
+
+
+def profile_config(name: str, sni: str, private_key: str, short_id: str, dec: str, cdn: bool,
+                   paths: tuple[str, str] | None = None) -> dict:
+    direct_tag, cdn_tag = tags(name)
+    p1, p2 = paths or ('/' + secrets.token_hex(8), '/' + secrets.token_hex(8))
+    inbounds = [_vless(direct_tag, 443, dec, p1, {
+        'security': 'reality',
+        'realitySettings': {'show': False, 'dest': f'{sni}:443', 'xver': 0, 'serverNames': [sni],
+                            'privateKey': private_key, 'shortIds': [short_id]}})]
+    if cdn:
+        inbounds.append(_vless(cdn_tag, CDN_PORT, dec, p2, {
+            'security': 'tls',
+            'tlsSettings': {'alpn': ['h2', 'http/1.1'], 'minVersion': '1.2', 'rejectUnknownSni': False,
+                            'certificates': [{'certificateFile': f'{CERT_DIR}/cert.pem', 'keyFile': f'{CERT_DIR}/key.pem'}]}}))
+    return {'log': {'loglevel': 'warning'},
+            'dns': {'queryStrategy': 'UseIPv4', 'servers': [{'address': 'https://dns.google/dns-query', 'skipFallback': False}]},
+            'inbounds': inbounds,
+            'outbounds': [{'tag': 'DIRECT', 'protocol': 'freedom'}, {'tag': 'BLOCK', 'protocol': 'blackhole'}],
+            'routing': {'rules': [{'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'BLOCK'},
+                                  {'type': 'field', 'protocol': ['bittorrent'], 'outboundTag': 'BLOCK'}]}}
+
+
+def compose_text(secret: str, node_port: int, image: str = 'remnawave/node:latest') -> str:
+    return f'''# {MARK}
+services:
+  remnanode:
+    image: {image}
+    container_name: remnanode
+    hostname: remnanode
+    restart: always
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 1048576
+        hard: 1048576
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "5"
+    environment:
+      - NODE_PORT={int(node_port)}
+      - SECRET_KEY={secret}
+    volumes:
+      - /var/log/remnanode:/var/log/remnanode
+      - {CERT_DIR}:{CERT_DIR}:ro
+'''
+
+
+def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], cdn: bool,
+                image: str = 'remnawave/node:latest') -> str:
+    """Docker и remnawave/node; для CDN — самоподписанный сертификат. Чужую ноду в /opt/remnanode откладывает в сторону."""
+    b64 = lambda t: base64.b64encode(t.encode()).decode()  # noqa: E731
+    ips = ' '.join(shlex.quote(i) for i in panel_ips if engine.is_ip(i))
+    ports = [443] + ([CDN_PORT] if cdn else [])
+    cn = shlex.quote('/CN=' + (domain or 'localhost'))
+    return (
+        f': {MARK}; set +e; export DEBIAN_FRONTEND=noninteractive; '
+        'systemctl disable --now bobr-relay >/dev/null 2>&1; '
+        f'if [ -f {NODE_DIR}/docker-compose.yml ] && ! grep -q {MARK} {NODE_DIR}/docker-compose.yml; then '
+        f'(cd {NODE_DIR} && docker compose down >/dev/null 2>&1); mv {NODE_DIR} "{NODE_DIR}.before-xenc-$(date +%Y%m%d-%H%M%S)"; '
+        'echo XE_MOVED; fi; '
+        f'for p in {" ".join(map(str, ports))}; do if ss -Hltnp "sport = :$p" | grep -vE \'"(rw-core|xray|docker-proxy)"\' | grep -q .; then '
+        'echo "XE_BUSY $p"; ss -Hltnp "sport = :$p" | head -2; exit 0; fi; done; '
+        '(apt-get update -qq; apt-get install -y -qq curl ca-certificates openssl >/dev/null) >/dev/null 2>&1; '
+        'if ! command -v docker >/dev/null; then curl -fsSL https://get.docker.com | sh >/dev/null 2>&1 || '
+        'apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1; fi; '
+        'command -v docker >/dev/null || { echo XE_NODOCKER; exit 0; }; systemctl enable --now docker >/dev/null 2>&1; '
+        'docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin docker-compose-v2 >/dev/null 2>&1; '
+        f'mkdir -p {CERT_DIR} /var/log/remnanode; '
+        + (f'[ -s {CERT_DIR}/cert.pem ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 '
+           f'-subj {cn} -keyout {CERT_DIR}/key.pem -out {CERT_DIR}/cert.pem >/dev/null 2>&1 || {{ echo XE_CERTFAIL; exit 0; }}; '
+           f'chmod 644 {CERT_DIR}/cert.pem {CERT_DIR}/key.pem; ' if cdn else '') +
+        f'mkdir -p {NODE_DIR} && cd {NODE_DIR} && echo {b64(compose_text(secret, node_port, image))} | base64 -d > docker-compose.yml '
+        '&& chmod 600 docker-compose.yml; '
+        'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then '
+        + ''.join(f'ufw allow {p}/tcp comment bobr-xenc >/dev/null; ' for p in ports) +
+        (f'for ip in {ips}; do ufw allow from "$ip" to any port {int(node_port)} proto tcp comment bobr-xenc >/dev/null; done; '
+         if ips else f'ufw allow {int(node_port)}/tcp comment bobr-xenc >/dev/null; ') + 'fi; '
+        'timeout 600 docker compose pull -q >/dev/null 2>&1; docker compose up -d >/dev/null 2>&1 || '
+        '{ echo XE_UPFAIL; docker compose up -d 2>&1 | tail -5; exit 0; }; sleep 4; '
+        'docker ps --format "{{.Names}} {{.Status}}" | grep -q "^remnanode Up" && echo XE_OK || '
+        '{ echo XE_DOWN; docker logs --tail 8 remnanode 2>&1; }')
+
+
+def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ips: list[str], cdn: bool, log) -> None:
+    log('ставлю ноду XHTTP + VLESS Encryption: Docker и remnawave/node' + (', сертификат для CDN' if cdn else '') + ' (до 5 минут)')
+    rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn), 1200)
+    out = engine.strip_ansi(out)
+    if 'XE_MOVED' in out:
+        log('прежняя нода на сервере остановлена и отложена в /opt/remnanode.before-xenc-…')
+    if 'XE_BUSY' in out:
+        raise engine.StepError('порт ' + out.split('XE_BUSY', 1)[1].strip()[:200] + ' на сервере занят другой программой — '
+                               'поставьте ноду заново с переустановкой системы')
+    if 'XE_NODOCKER' in out:
+        raise engine.StepError('не удалось поставить Docker')
+    if 'XE_CERTFAIL' in out:
+        raise engine.StepError('не удалось сделать сертификат для CDN (openssl)')
+    if 'XE_UPFAIL' in out or 'XE_DOWN' in out:
+        raise engine.StepError('контейнер ноды не запустился: ' + out.strip()[-300:])
+    if 'XE_OK' not in out:
+        raise engine.StepError('нода не поставилась: ' + (out.strip()[-300:] or f'код {rc}'))
+    log('remnawave/node запущен')
+
+
+def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, check_every: int = 10) -> str:
+    """Установка ноды «только XHTTP + VLESS Encryption» (см. описание модуля)."""
+    from . import xbridge as xb
+    panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+    secret = panel.secret_key()
+    node_port = int(prof.get('node_port') or 2222)
+    cf = engine.Cloudflare(prof['cf_token']) if prof.get('cf_token') else None
+    cdn = cf is not None
+    if not cdn:
+        log('⚠️ нет токена Cloudflare — нода будет только напрямую, без CDN')
+
+    if not prof.get('skip_dns') and cf:
+        stage('dns')
+        cf.upsert_a(node['domain'], node['ip'], log)
+        engine.wait_dns(node['domain'], node['ip'], log, cf=cf)
+
+    stage('ssh')
+    r = engine.Remote(node, logfile)
+    engine.wait_ssh(r, log)
+    engine.add_keys(r, prof.get('ssh_pubkey') or '', log)
+
+    stage('install')
+    sni = node.get('sni') or xb.find_sni(r, node['ip'], log) or xb.SNI_SUGGEST[0]
+    install(r, node['domain'], secret, node_port, prof['outgoing_ips'].split(), cdn, log)
+
+    stage('panel')
+    # свой порт и Final Mask относятся к TCP-ноде установщика; здесь хосты ставит сам модуль
+    node = {**node, 'host': {k: v for k, v in (node.get('host') or {}).items() if k not in ('port', 'final_mask', 'stealth')}}
+    squads = list(node['squads']) if node.get('squads') is not None else \
+        [x for x in re.split(r'[\s,]+', prof.get('squads') or '') if x]
+    direct_tag, cdn_tag = tags(node['name'])
+    with engine.PANEL_LOCK:
+        pname = profile_name(node['name'])
+        profiles = panel.call('GET', '/api/config-profiles')['configProfiles']
+        have = next((p for p in profiles if p['name'] == pname), None)
+        if have:  # повтор задачи: ключи и пути — прежние, клиенты не теряют подписку
+            old = {i['tag']: i for i in (have.get('config') or {}).get('inbounds', [])}
+            d_in = old.get(direct_tag) or {}
+            rs = (d_in.get('streamSettings') or {}).get('realitySettings') or {}
+            priv, sid = rs.get('privateKey') or xb.reality_keys()[0], (rs.get('shortIds') or [secrets.token_hex(8)])[0]
+            dec = (d_in.get('settings') or {}).get('decryption') or engine.vless_decryption()
+            paths = tuple(((old.get(t) or {}).get('streamSettings') or {}).get('xhttpSettings', {}).get('path')
+                          or '/' + secrets.token_hex(8) for t in (direct_tag, cdn_tag))
+            cfg = profile_config(node['name'], sni, priv, sid, dec, cdn, paths)
+            panel.call('PATCH', '/api/config-profiles', {'uuid': have['uuid'], 'config': cfg})
+            log(f'панель: профиль «{pname}» обновлён (SNI {sni})')
+        else:
+            cfg = profile_config(node['name'], sni, xb.reality_keys()[0], secrets.token_hex(8), engine.vless_decryption(), cdn)
+            panel.call('POST', '/api/config-profiles', {'name': pname, 'config': cfg})
+            log(f'панель: профиль «{pname}» создан (REALITY под {sni}' + (', CDN' if cdn else '') + ')')
+        pr = next(p for p in panel.call('GET', '/api/config-profiles')['configProfiles'] if p['name'] == pname)
+        d_in = next(i for i in pr['inbounds'] if i['tag'] == direct_tag)
+        c_in = next((i for i in pr['inbounds'] if i['tag'] == cdn_tag), None)
+        panel.attach(node, pr, [d_in], squads, node_port, log, tls=False, also=[c_in] if c_in else [])
+        for h in panel.call('GET', '/api/hosts'):  # прямой хост: отпечаток и XMUX — как у остальных XHTTP-хостов
+            if str(((h.get('inbound') or {}).get('configProfileInboundUuid')) or '') == d_in['uuid']:
+                panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'fingerprint': engine.FP,
+                                                   'xhttpExtraParams': json.loads(json.dumps(engine.XHTTP_EXTRA))})
+        if c_in:
+            try:
+                panel.xhttp_publish({**pr, 'config': cfg}, node['domain'], node['ip'], node.get('remark') or node['name'],
+                                    cf, log, mode='cdn')
+            except engine.StepError as e:  # CDN — второй путь: без него нода всё равно работает напрямую
+                log(f'⚠️ хост через CDN не создан: {e}')
+
+    stage('check')
+    for attempt in range(check_tries):
+        st = panel.node_state(node['ip'], node.get('domain', '')) or {}
+        if st.get('isConnected'):
+            log('нода подключилась к панели ✓')
+            return 'готово'
+        log(f'жду подключения ноды к панели ({attempt + 1}/{check_tries})' +
+            (f': {st["lastStatusMessage"]}' if st.get('lastStatusMessage') else ''))
+        time.sleep(check_every)
+    raise engine.StepError('нода установлена, но к панели так и не подключилась — проверьте порт API и фаервол')
