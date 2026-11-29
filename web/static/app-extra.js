@@ -151,19 +151,21 @@ function decoyNow(i) {
     h('span', { class: 'st ' + (down ? 'bad' : mdown ? 'warn' : i.mode === 'installer' ? 'off' : 'ok') }, down ? 'не работает' : mdown ? 'запасной' : i.mode === 'installer' ? 'общий' : 'работает'));
 }
 function nodeDecoy(n) {
-  const S = UI.decoy && UI.decoy.id === n.uuid ? UI.decoy : (UI.decoy = { id: n.uuid, donor: '', st: null, loading: false });
+  const S = UI.decoy && UI.decoy.id === n.uuid ? UI.decoy : (UI.decoy = { id: n.uuid, donor: '', st: null, loading: false, checked: false });
   const load = check => {
     if (S.loading) return;
     S.loading = true;
     api(`profiles/${n.pid}/nodes/${n.uuid}/decoy` + (check ? '?check=1' : '')).then(r => {
       const was = S.st && S.st.run && S.st.run.running;
+      const same = JSON.stringify(S.st) === JSON.stringify(r);
       S.st = r; S.loading = false;
+      if (same) return;
       if (was && r.run && !r.run.running) toast(r.run.ok ? (r.run.undo ? 'Готово' : 'Страница стоит') : 'Не получилось', r.run.message, r.run.ok ? 'ok' : 'bad');
       render(true);
-    }).catch(x => { S.loading = false; S.st = { ...(S.st || {}), error: x.message }; render(true); });
+    }).catch(x => { S.loading = false; if (S.st && S.st.error === x.message) return; S.st = { ...(S.st || {}), error: x.message }; render(true); });
   };
   if (!S.st && !S.loading) setTimeout(() => load(false), 0);
-  else if (S.st && !S.st.info && !S.st.checked && !S.loading && !(S.st.run && S.st.run.running)) { S.st.checked = true; setTimeout(() => load(true), 0); }
+  else if (S.st && !S.st.info && !S.st.error && !S.checked && !S.loading && !(S.st.run && S.st.run.running)) { S.checked = true; setTimeout(() => load(true), 0); }
   const run = S.st && S.st.run, busy = !!(run && run.running);
   if (busy && !S.poll) S.poll = setTimeout(() => { S.poll = null; if (UI.decoy === S && document.querySelector('[data-decoy]')) load(false); }, 3000);
   const go_ = (mode, undo) => e => busyBtn(e, async () => {
