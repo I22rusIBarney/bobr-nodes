@@ -181,9 +181,24 @@ function upInfo(i) {
   const used = (i.upload || 0) + (i.download || 0);
   return [used || i.total ? `трафик ${upGb(used)}${i.total ? ' из ' + upGb(i.total) : ''}` : '', i.expire ? 'до ' + dt(i.expire) : ''].filter(Boolean).join(' · ');
 }
+// последние известные названия хостов панели: список подписки показывает их сразу, не ждёт ответа панели
+const HN = (() => { try { return JSON.parse(localStorage.getItem('bn_up_hn') || '{}') || {}; } catch (e) { return {}; } })();
+const hnSave = () => { try { localStorage.setItem('bn_up_hn', JSON.stringify(HN)); } catch (e) { /* без памяти */ } };
+function hnSync(hosts) {
+  let ch = false;
+  for (const x of hosts) if (x.remark && HN[x.uuid] !== x.remark) { HN[x.uuid] = x.remark; ch = true; }
+  if (Object.keys(HN).length > 600) { for (const k of Object.keys(HN)) delete HN[k]; hosts.forEach(x => { if (x.remark) HN[x.uuid] = x.remark; }); ch = true; }
+  if (ch) hnSave();
+}
+// переименовали — запоминаем и правим уже загруженный список хостов панели, без повторных запросов
+function hnSet(U, host, name) {
+  if (!name) return;
+  HN[host] = name; hnSave();
+  const o = U.meta && U.meta.hosts && U.meta.hosts.find(x => x.uuid === host); if (o) o.remark = name;
+}
 function upLoad(U) {
   if (U.listPid === U.pid) return;
-  U.listPid = U.pid; U.list = null;
+  U.listPid = U.pid;   // прежний список остаётся на экране, пока приходит новый
   api(`profiles/${U.pid}/upstreams`).then(r => { if (U.listPid === U.pid) { U.list = r; render(true); } })
     .catch(e => { if (U.listPid === U.pid) { U.list = { error: e.message }; render(true); } });
 }
@@ -194,7 +209,12 @@ const upEnSaved = () => { try { return localStorage.getItem('bn_up_en') === '1';
 function upPicker(F, hosts) {
   const tplHosts = hosts.filter(x => x.template);
   const anyNew = F.prev.items.some(it => !it.stub && !it.linked && it.en && it.en !== it.remark);
-  return [anyNew ? h('div', { class: 'chips', style: 'margin:0;padding:0' },
+  const free = F.prev.items.filter(it => !it.stub && !it.linked), nOn = free.filter(it => F.picks[it.key] !== undefined).length;
+  return [free.length > 1 ? h('div', { class: 'chips', style: 'margin:0 0 8px;padding:0;align-items:center' },
+      btn('Выбрать все', () => { free.forEach(it => { if (F.picks[it.key] === undefined) F.picks[it.key] = it.suggest || ''; }); render(); }, 's ghost', null, { disabled: nOn === free.length }),
+      btn('Снять все', () => { free.forEach(it => { delete F.picks[it.key]; delete F.names[it.key]; }); render(); }, 's ghost', null, { disabled: !nOn }),
+      h('span', { class: 'faint s' }, `выбрано ${nOn} из ${free.length}`)) : null,
+    anyNew ? h('div', { class: 'chips', style: 'margin:0;padding:0' },
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!F.en), onclick: () => { F.en = false; F.names = {}; try { localStorage.setItem('bn_up_en', '0'); } catch (e) { /* без памяти */ } render(); } }, 'Названия как у продавца'),
       h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!!F.en), onclick: () => { F.en = true; F.names = {}; try { localStorage.setItem('bn_up_en', '1'); } catch (e) { /* без памяти */ } render(); } }, 'По-английски')) : null,
     h('div', { class: 'list', style: 'margin-bottom:16px' }, F.prev.items.map(it => {
@@ -210,7 +230,7 @@ function upPicker(F, hosts) {
     return h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:8px' },
       h('label', { class: 'grow', style: 'display:flex;gap:10px;align-items:center;min-width:0;flex:1 1 220px;cursor:pointer' },
         h('input', { type: 'checkbox', class: 'cb', checked: on, onchange: e => { if (e.target.checked) F.picks[it.key] = it.suggest || ''; else delete F.picks[it.key]; delete F.names[it.key]; render(); } }),
-        h('div', { style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, it.remark), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, sub))),
+        h('div', { style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, it.remark, F.fresh && F.fresh.has(it.key) ? h('span', { class: 'st run', style: 'margin-left:8px' }, 'новый') : null), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, sub))),
       on ? h('select', { class: 'sel', style: 'flex:1 1 180px;max-width:100%', 'aria-label': 'Куда ' + it.remark, onchange: e => { F.picks[it.key] = e.target.value; delete F.names[it.key]; render(); } },
         h('option', { value: '', selected: !F.picks[it.key] }, 'Новый хост'),
         tplHosts.map(o => h('option', { value: o.uuid, selected: F.picks[it.key] === o.uuid }, `В хост «${o.remark}»`))) : null,
@@ -249,7 +269,7 @@ function upForm(U, M) {
   };
   if (F.id && !F.prev && !F.loading && !F.err) {
     F.loading = true;
-    api(`upstreams/${F.id}/items`).then(r => { F.prev = r; F.picks = {}; (F.want || []).forEach(k => { const it = r.items.find(i => i.key === k && !i.stub && !i.linked); if (it) F.picks[k] = it.suggest || ''; }); })
+    api(`upstreams/${F.id}/items`).then(r => { F.prev = r; F.picks = {}; })
       .catch(x => { F.err = x.message; }).finally(() => { F.loading = false; if (U.form === F) render(true); });
   }
   F.names = F.names || {}; if (F.en === undefined) F.en = upEnSaved();
@@ -298,7 +318,7 @@ function upForm(U, M) {
         { disabled: !picks.length || (!F.id && needIb && !F.inbound) }), btn('Отмена', () => { U.form = null; render(); }, 's ghost'))] : null);
 }
 function upCard(U, x, hosts) {
-  const H = u => (hosts.find(o => o.uuid === u) || {}).remark;
+  const H = u => (hosts.find(o => o.uuid === u) || {}).remark || HN[u];
   const L = x.last || {};
   const act = (path, method, body, done) => async e => { const b = e.currentTarget; b.classList.add('busy');
     try { const r = await api(path, method, body); U.result = r; if (done) done(r); U.listPid = null; U.metaPid = null; } catch (er) { toast('Не получилось', er.message, 'bad'); }
@@ -319,7 +339,7 @@ function upCard(U, x, hosts) {
     modal({ title: 'Название хоста', icon: ['edit', 'run'], body: h('div', { class: 'form' },
       fld('Название', h('input', { class: 'inp', value: name, oninput: e => { name = e.target.value; } }), 'У продавца: ' + l.remark)),
       actions: [{ l: 'Отмена' }, { l: 'Сохранить', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
-        try { await api(`upstreams/${x.id}/rename`, 'POST', { names: [{ host: l.host, name: name.trim() }] }); c(); U.listPid = null; U.metaPid = null; render(); toast('Переименовано', ''); }
+        try { await api(`upstreams/${x.id}/rename`, 'POST', { names: [{ host: l.host, name: name.trim() }] }); hnSet(U, l.host, name.trim()); c(); render(); toast('Переименовано', ''); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
   const namesEn = async e => {
@@ -332,7 +352,7 @@ function upCard(U, x, hosts) {
         h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, n.old), h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, '→ ' + n.name))))),
       h('div', { class: 'hint' }, 'Страны и города — по словарю, остальное — транслитом. Любой хост потом можно переименовать вручную.')),
       actions: [{ l: 'Отмена' }, { l: 'Переименовать', cls: 'primary', fn: async (c, b) => { b.classList.add('busy');
-        try { const q = await api(`upstreams/${x.id}/rename`, 'POST', { en: true }); c(); U.listPid = null; U.metaPid = null; render(); toast('Переименовано', pl(q.renamed.length, 'хост', 'хоста', 'хостов')); }
+        try { const q = await api(`upstreams/${x.id}/rename`, 'POST', { en: true }); r.names.forEach(n => hnSet(U, n.host, n.name)); c(); render(); toast('Переименовано', pl(q.renamed.length, 'хост', 'хоста', 'хостов')); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
   const remove = () => {
@@ -344,7 +364,7 @@ function upCard(U, x, hosts) {
         try { await api(`upstreams/${x.id}` + (drop ? '?drop=1' : ''), 'DELETE'); c(); U.listPid = null; render(); toast('Подписка отключена', ''); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
-  const open = want => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), want }; U.result = null; render();
+  const open = fresh => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), fresh: new Set(fresh) }; U.result = null; render();
     setTimeout(() => { const el = document.querySelector(`[data-upform="${x.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); };
   const NEW = L.new || [], here = U.form && U.form.id === x.id;
   return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px;min-width:0;overflow-wrap:anywhere' },
@@ -384,6 +404,7 @@ function setUpstreams(pid) {
   const U = UI.up || (UI.up = { pid: pid || gs[0].id, form: null, result: null });
   upLoad(U); txMeta(U, U.pid, 'meta');
   const M = U.meta, hosts = M && !M.error ? M.hosts : [], L = U.list, r = U.result;
+  if (hosts.length) hnSync(hosts);
   const startForm = () => {
     let saved = {}; try { saved = JSON.parse(localStorage.getItem('bn_up_conn') || '{}') || {}; } catch (e) { /* пусто */ }
     U.form = { url: '', hwid: saved.hwid || '', ua: saved.ua || 'Happ/6.4.0', os: saved.os || '', os_ver: saved.os_ver || '', model: saved.model || '',
