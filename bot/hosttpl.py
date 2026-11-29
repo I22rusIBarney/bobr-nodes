@@ -77,6 +77,21 @@ def sort_key(name: str) -> list:
     return [int(x) if x.isdigit() else x.lower() for x in re.split(r'(\d+)', s)]
 
 
+# Remnawave ставит перед outbound'ами шаблона свой «proxy» из inbound хоста (с ключами вашей панели).
+# В конфиге уже есть свой сервер (продавца или присланный) — получилось бы два «proxy», и клиент (Incy, Happ)
+# такой конфиг не запускает. Пустой injectHosts — панель отдаёт шаблон как есть, только с названием хоста.
+VERBATIM = {'injectHosts': []}
+
+
+def verbatim(tj: dict, old: dict | None = None) -> dict:
+    """Шаблон с собственным сервером → как есть; служебное «remnawave» прежнего шаблона сохраняем."""
+    old = old if isinstance(old, dict) else {}
+    out = {**tj, **{k: old[k] for k in KEEP if k in old and k not in tj}}
+    if 'remnawave' not in out and main_of(out):
+        out['remnawave'] = dict(VERBATIM)
+    return out
+
+
 def main_of(tj) -> dict | None:
     """Главный сервер конфига: первый прокси-outbound — {tag, address, port, sni}."""
     for o in (tj or {}).get('outbounds') or []:
@@ -141,7 +156,7 @@ def apply(panel, pairs: list[tuple[str, str, dict]], log) -> tuple[dict, list[di
                             'новый конфиг поменял бы оба хоста. Выберите для этих файлов хосты с разными шаблонами')
         seen[tu] = h.get('remark', '')
         old = t.get('templateJson') if isinstance(t.get('templateJson'), dict) else {}
-        new = {**tj, **{k: old[k] for k in KEEP if k in old and k not in tj}}
+        new = verbatim(tj, old)
         plan.append((h, t, old, new, fname))
     res, backup = {'updated': 0, 'same': 0}, []
     for h, t, old, new, fname in plan:

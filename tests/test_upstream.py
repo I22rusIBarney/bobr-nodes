@@ -288,3 +288,12 @@ def test_refresh_when_host_down_from_russia(tmp_path):
     assert asyncio.run(ups.on_host_down(prof, 'h1', now=1000 + 60)) == 'wait'      # через минуту — не дёргаем продавца
     assert asyncio.run(ups.on_host_down(prof, 'h1', now=1000 + 11 * 60)) == 'updated'  # продавец сменил сервер
     assert len(n.sent) == 1 and store.upstream(sid).get('down_said') == []
+
+
+def test_template_is_served_as_is():
+    """Свой сервер в конфиге — шаблон с пустым injectHosts: иначе Remnawave добавит второй «proxy» из inbound панели."""
+    t = U.template_json(cfg('🇫🇮 Финляндия-2', '1.2.3.4'), None)
+    assert t['remnawave'] == {'injectHosts': []}
+    kept = U.template_json(cfg('X', '1.2.3.4'), {'remnawave': {'injectHosts': [{'selector': {'type': 'sameTagAsRecipient'}}]}})
+    assert kept['remnawave']['injectHosts'][0]['selector']['type'] == 'sameTagAsRecipient'   # настройку из панели не трогаем
+    assert 'remnawave' not in U.template_json({'outbounds': [{'tag': 'direct', 'protocol': 'freedom'}]}, None)  # без своего сервера — как было

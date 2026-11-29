@@ -348,8 +348,9 @@ def tpl_name(sid: int, remark: str, taken: set[str]) -> str:
 
 
 def template_json(cfg: dict, old: dict | None) -> dict:
-    old = old if isinstance(old, dict) else {}
-    return {**cfg, **{k: old[k] for k in KEEP if k in old and k not in cfg}}
+    """Конфиг продавца — в шаблон как есть: без «remnawave» панель добавила бы свой второй «proxy» (см. hosttpl.verbatim)."""
+    from .hosttpl import verbatim
+    return verbatim(cfg, old)
 
 
 def suggest(items: list[dict], hosts: list[dict], tpls: dict[str, dict]) -> dict[str, str]:
