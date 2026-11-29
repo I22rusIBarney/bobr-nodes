@@ -27,8 +27,17 @@ ROUTED = ('xray', 'vision', 'egames')  # мосты с серверным роу
 NODE_DIR = '/opt/remnanode'
 IMAGE = 'remnawave/node:latest'
 MARK = 'BOBR_XBRIDGE'
-# SNI для REALITY: крупные сайты с TLS 1.3 и HTTP/2, которые открываются из России
+# SNI для REALITY, если не нашли сайт среди соседей входа (find_sni): крупные сайты с TLS 1.3 и HTTP/2.
+# Это запасной вариант: SNI крупного бренда на IP чужого хостера — заметное несоответствие для ТСПУ
 SNI_SUGGEST = ['www.microsoft.com', 'dl.google.com', 'www.apple.com', 'www.amazon.com', 'www.samsung.com']
+# сайты-«бренды» и слова, которые выдают прокси: такие SNI из скана соседей не берём
+SNI_AVOID = re.compile(r'(^|[.-])(google|gstatic|youtube|microsoft|azure|bing|apple|icloud|amazon|aws|cloudflare|facebook|'
+                       r'instagram|whatsapp|telegram|yandex|samsung)([.-]|$)|(^|\.)(vk\.com|mail\.ru)$|'
+                       r'vpn|proxy|xray|reality|node|v2ray|tunnel')
+# XMUX связи вход → выход: всё, что идёт через мост, — в одном-двух соединениях. Иначе каждое подключение клиента —
+# новое TLS-рукопожатие с выходом, а частые рукопожатия к одному серверу ТСПУ замораживает (правило «пачки»).
+# maxConnections нельзя вместе с maxConcurrency — Xray не запустится
+BRIDGE_XMUX = {'maxConnections': 2, 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600-900', 'hMaxReusableSecs': '1800-3000'}
 
 
 # ───────── ключи REALITY ─────────
@@ -116,6 +125,96 @@ def exit_outbound(panel: engine.Panel, pnode: dict, hosts: list[dict], target_po
     return {'tag': OUT_TAG, 'protocol': 'vless',
             'settings': {'vnext': [{'address': address, 'port': int(h.get('port') or 443), 'users': [user]}]},
             'streamSettings': stream, '_inbound': inb_uuid}
+
+
+def exit_xhttp(panel: engine.Panel, pnode: dict, hosts: list[dict]) -> dict | None:
+    """Запасной XHTTP ноды-выхода, если он на ней включён: {'inbound', 'domain', 'port', 'path'} или None.
+    Мост ходит на выход через него: XHTTP мультиплексирует все подключения в одно-два соединения (XMUX)."""
+    cp = pnode.get('configProfile') or {}
+    prof = next((p for p in panel.call('GET', '/api/config-profiles')['configProfiles']
+                 if p['uuid'] == cp.get('activeConfigProfileUuid')), None)
+    x = engine.xhttp_of((prof or {}).get('config'))
+    if not prof or not x:
+        return None
+    xin = next((i['uuid'] for i in prof.get('inbounds', []) if i['tag'] == x['tag']), None)
+    if not xin or xin not in engine.active_inbounds(pnode):
+        return None
+    # домен выхода: сертификат на нём (адрес ноды в панели бывает IP); хост через CDN — не он
+    names = [h.get('sni') or h.get('address') or '' for h in hosts] + [pnode.get('address') or '']
+    domain = next((d for d in names if d and not engine.is_ip(d) and not d.startswith(engine.CDN_PREFIX)), '')
+    if not domain:
+        return None
+    return {'inbound': xin, 'domain': domain, 'port': int(x['port']), 'path': x['path']}
+
+
+def xhttp_outbound(xh: dict, user_uuid: str) -> dict:
+    """Outbound VLESS XHTTP+TLS на запасной XHTTP выхода: все подключения моста — в 1–2 соединениях (XMUX)."""
+    return {'tag': OUT_TAG, 'protocol': 'vless',
+            'settings': {'vnext': [{'address': xh['domain'], 'port': xh['port'],
+                                    'users': [{'id': user_uuid, 'encryption': 'none'}]}]},
+            'streamSettings': {'network': 'xhttp', 'security': 'tls',
+                               'tlsSettings': {'serverName': xh['domain'], 'fingerprint': engine.FP, 'alpn': ['h2']},
+                               'xhttpSettings': {'path': xh['path'], 'mode': 'auto', 'xmux': dict(BRIDGE_XMUX)}},
+            '_inbound': xh['inbound']}
+
+
+def is_ru(x: dict) -> bool:
+    """Вход моста в России: связь вход → выход идёт через ТСПУ."""
+    return (x.get('country') or '').strip().upper() == 'RU'
+
+
+# ───────── SNI для REALITY: сайт по соседству со входом ─────────
+def find_sni_cmd(ip: str) -> str:
+    """Команда для входа: обойти его /24 и найти соседей с TLS 1.3 и HTTP/2 на 443 — «ip имя имя…» по строке."""
+    net = '.'.join(ip.split('.')[:3])
+    probe = ('o=$(timeout 4 openssl s_client -connect "$1:443" -tls1_3 -alpn h2 </dev/null 2>/dev/null) || exit 0; '
+             'printf "%s" "$o" | grep -q "ALPN protocol: h2" || exit 0; '
+             'n=$(printf "%s" "$o" | openssl x509 -noout -ext subjectAltName 2>/dev/null | grep -o "DNS:[^,]*" | '
+             'sed "s/DNS://" | grep -v "^\\*" | head -5 | tr "\\n" " "); [ -n "$n" ] && echo "$1 $n"; exit 0')
+    return (f'{MARK}=sni; command -v openssl >/dev/null || exit 0; '
+            f'seq 1 254 | grep -vx {ip.split(".")[3]} | sed "s/^/{net}./" | '
+            f'xargs -P 32 -I{{}} bash -c {shlex.quote(probe)} _ {{}} 2>/dev/null | head -200')
+
+
+def pick_sni(lines: str, ip: str) -> list[str]:
+    """Имена из скана соседей (find_sni_cmd) по порядку: без масок, брендов и «прокси»-слов, по одному на сосед."""
+    net = '.'.join(ip.split('.')[:3]) + '.'
+    out = []
+    for line in (lines or '').splitlines():
+        parts = line.split()
+        if len(parts) < 2 or not parts[0].startswith(net):
+            continue
+        for name in parts[1:]:
+            name = name.strip().lower().rstrip('.')
+            if re.fullmatch(r'([a-z0-9-]+\.)+[a-z]{2,}', name) and not SNI_AVOID.search(name) and name not in out:
+                out.append(name)
+                break
+    return out
+
+
+def check_sni_cmd(names: list[str]) -> str:
+    """Проверка кандидатов с входа уже по их имени: TLS 1.3, h2 и сертификат на это имя — «OK имя»."""
+    one = ('o=$(timeout 5 openssl s_client -connect "$1:443" -servername "$1" -tls1_3 -alpn h2 -verify_hostname "$1" '
+           '-verify_return_error </dev/null 2>/dev/null) && printf "%s" "$o" | grep -q "ALPN protocol: h2" && echo "OK $1"; exit 0')
+    return f'{MARK}=sni2; for n in {" ".join(shlex.quote(n) for n in names)}; do bash -c {shlex.quote(one)} _ "$n"; done'
+
+
+def find_sni(r: engine.Remote, ip: str, log) -> str:
+    """SNI для REALITY входа — сайт с TLS 1.3 и HTTP/2 в той же /24: тот же хостер, IP и SNI не расходятся.
+    '' — не нашли (тогда остаётся SNI по умолчанию)."""
+    log(f'ищу SNI для REALITY среди соседей входа ({".".join(ip.split(".")[:3])}.0/24, до минуты)')
+    _, out = r.run(find_sni_cmd(ip), 240)
+    names = pick_sni(engine.strip_ansi(out), ip)[:8]
+    if not names:
+        log('подходящих соседей не нашлось — SNI по умолчанию')
+        return ''
+    _, ok = r.run(check_sni_cmd(names), 120)
+    good = [n for n in names if f'OK {n}' in engine.strip_ansi(ok)]
+    if not good:
+        log(f'соседи нашлись ({", ".join(names[:3])}), но с SNI по имени не прошли проверку — SNI по умолчанию')
+        return ''
+    log(f'SNI для REALITY: {good[0]} (сосед по подсети: TLS 1.3, HTTP/2, сертификат на это имя)')
+    return good[0]
 
 
 def profile_config(listen: int, sni: str, private_key: str, short_id: str, outbound: dict) -> dict:
@@ -428,8 +527,17 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
     squads = squads_with(panel, exit_inbound)
     if not squads:
         raise engine.StepError('inbound ноды-выхода не входит ни в один сквад — некому выдавать мост')
-    ss = ensure_ss_exit(panel, pnode, log) if x.get('hop') == 'ss' else None
-    user = ensure_user(panel, pnode['uuid'], squads + ([ss['squad']] if ss else []), log)
+    ru = is_ru(x)
+    if x.get('hop') == 'ss' and ru:
+        log('вход в России: Shadowsocks до выхода ТСПУ узнаёт — связь вход → выход по VLESS, российские сайты по-прежнему напрямую')
+    ss = ensure_ss_exit(panel, pnode, log) if x.get('hop') == 'ss' and not ru else None
+    ru_direct = bool(ss) or (x.get('hop') == 'ss' and ru)
+    xh = None if ss else exit_xhttp(panel, pnode, hosts)
+    xh_squads = squads_with(panel, xh['inbound']) if xh else []
+    if xh and not xh_squads:
+        log('⚠️ запасной XHTTP выхода не входит ни в один сквад — мост пойдёт на выход по-старому')
+        xh = None
+    user = ensure_user(panel, pnode['uuid'], squads + xh_squads + ([ss['squad']] if ss else []), log)
     if ss:
         pw = user.get('ssPassword') or user.get('ss_password')
         if not pw:
@@ -439,7 +547,13 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
         uid = user.get('vlessUuid') or user.get('vless_uuid')
         if not uid:
             raise engine.StepError('панель не вернула VLESS UUID служебного пользователя')
-        outbound = exit_outbound(panel, pnode, hosts, x['target_port'], uid)
+        if xh:
+            outbound = xhttp_outbound(xh, uid)
+        else:
+            outbound = exit_outbound(panel, pnode, hosts, x['target_port'], uid)
+            log('⚠️ у выхода нет запасного XHTTP: каждое подключение через мост — отдельное TLS-соединение с выходом'
+                + (', а из России частые рукопожатия ТСПУ замораживает. Включите на выходе «Запасной XHTTP» и переустановите мост'
+                   if ru else '. Включите на выходе «Запасной XHTTP» — мост пойдёт через него одним-двумя соединениями'))
     try:  # Torrent Blocker выхода не должен банить весь вход разом
         from . import plugins
         plugins.protect_bridge(panel, x['ip'], user.get('id'), log)
@@ -456,12 +570,12 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
         base = egames.profile_config(x['domain'], tag, priv, sid, int(x.get('listen') or 443))
         out = {k: v for k, v in outbound.items() if not k.startswith('_')}
         cfg = {**base, 'outbounds': [out, *base['outbounds']],
-               'routing': {'rules': bridge_rules(base['routing']['rules'], tag, {'BLOCK'}, bool(ss))}}
+               'routing': {'rules': bridge_rules(base['routing']['rules'], tag, {'BLOCK'}, ru_direct)}}
     elif vision:
-        cfg = vision_config(x['base_cfg'], x['domain'], tag, outbound, ru_direct=bool(ss))
+        cfg = vision_config(x['base_cfg'], x['domain'], tag, outbound, ru_direct=ru_direct)
     else:
         cfg = profile_config(x['listen'], x['sni'], priv, sid, outbound)
-        if ss:
+        if ru_direct:
             cfg['routing']['rules'] = bridge_rules(cfg['routing']['rules'], tag, {'BLOCK'}, True)
     profiles = panel.call('GET', '/api/config-profiles')['configProfiles']
     old = next((p for p in profiles if p['name'] == name), None)
@@ -469,7 +583,8 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
         via = f'выход на {ss["address"]}:{ss["port"]} (Shadowsocks, как в eGames), российские сайты — напрямую со входа'
     else:
         via = (f'выход на {outbound["settings"]["vnext"][0]["address"]}:{outbound["settings"]["vnext"][0]["port"]} '
-               f'({outbound["streamSettings"]["network"]}, {outbound["streamSettings"]["security"]})')
+               f'({outbound["streamSettings"]["network"]}, {outbound["streamSettings"]["security"]}'
+               + (', до 2 соединений на весь мост' if xh else '') + ')')
     if old:
         # переустановка: inbound входа (SNI, ключи — их могли поменять в панели руками) не трогаем, меняем выход
         oc = old.get('config') or {}
@@ -478,7 +593,7 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
             routing = oc.get('routing') or cfg['routing']
             block = {o.get('tag') for o in outs if o.get('protocol') == 'blackhole'}
             cfg = {**oc, 'outbounds': [cfg['outbounds'][0], *outs],
-                   'routing': {**routing, 'rules': bridge_rules(routing.get('rules') or [], tag, block, bool(ss))}}
+                   'routing': {**routing, 'rules': bridge_rules(routing.get('rules') or [], tag, block, ru_direct)}}
         panel.call('PATCH', '/api/config-profiles', {'uuid': old['uuid'], 'config': cfg})
         prof = next(p for p in panel.call('GET', '/api/config-profiles')['configProfiles'] if p['uuid'] == old['uuid'])
         log(f'панель: профиль «{name}» обновлён — {via}')

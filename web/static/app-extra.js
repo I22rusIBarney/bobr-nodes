@@ -120,7 +120,11 @@ function nodeXray(n, d) {
     text: (sel.v === 'image' ? 'Нода вернётся к версии Xray, которая идёт с её образом.' : `Бот скачает Xray ${sel.v} с GitHub (с проверкой контрольной суммы) и подключит его к ноде, не трогая её docker-compose.`)
       + ' Нода перезапустится на несколько секунд. Если с новой версией она не выйдет на связь, бот вернёт прежнюю.',
     fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/xray`, 'POST', { version: sel.v }); jobToast(`${n.name}: меняю Xray`, r.id); refreshSoon(); } });
+  const old = xrayBelow(d.xray, XRAY_RU_MIN);
   return [h('div', { class: 'section-h' }, h('h2', null, 'Версия Xray')),
+    old ? h('div', { class: 'notice', style: 'background:var(--warn-soft);margin:0 0 12px' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
+      h('div', null, h('b', null, `Xray ${d.xray} старше ${XRAY_RU_MIN}`), 'В новых версиях исправления для России: XHTTP с ограничением соединений, отпечатки без устаревшего Chrome 133. '
+        + 'Если нода часто «мигает» из России — поставьте версию не ниже ' + XRAY_RU_MIN + ' и обновите приложения у клиентов (Happ с Xray от 26.9).')) : null,
     h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:20px' },
       fld('Версия', X.loading ? sk(40) : h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Версия Xray', onchange: e => { sel.v = e.target.value; render(); } },
         h('option', { value: 'image', selected: sel.v === 'image' || null }, 'Как в образе ноды (рекомендуется)'),
@@ -130,6 +134,15 @@ function nodeXray(n, d) {
           + ' «В ноде» — в какие версии ноды этот Xray вшит. Свою версию ставьте, если в ней есть нужное исправление.'),
       h('div', { class: 'chips' }, btn(sel.v === 'image' ? 'Вернуть из образа' : `Поставить ${sel.v}`, go_, 's primary', 'up'),
         X.error ? btn('Повторить', () => { D.xrv = null; render(); }, 's', 'refresh') : null))];
+}
+/* версия Xray, с которой в России заметно лучше (XHTTP + XMUX, свежие uTLS) */
+const XRAY_RU_MIN = 'v26.10.21';
+function xrayBelow(v, min) {
+  const p = x => (String(x || '').match(/(\d+)\.(\d+)\.(\d+)/) || []).slice(1).map(Number);
+  const a = p(v), b = p(min);
+  if (a.length < 3) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
 }
 function nodeSsh(n, d, s) {
   const KEYS = [{ v: '', l: 'Без ключа' }, { v: 'own', l: 'Свой ключ' }, ...(isAdmin() || d.ssh.key === 'bot' ? [{ v: 'bot', l: 'Ключ бота' }] : [])];
