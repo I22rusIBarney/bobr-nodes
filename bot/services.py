@@ -125,6 +125,24 @@ def node_ssh(store: Store, runner: Runner, pid: int, uuid: str, ip: str) -> dict
     return guard_bot_key(store, store.profile(pid), ssh_from_history(store, pid, ip), ip, runner.admins)
 
 
+def node_server_ids(store: Store, pid: int, uuid: str, addrs) -> list[int]:
+    """Номера серверов Bobr Cloud, на которых стоит (или стояла) нода: запомненная связь, затем задачи бота
+    по этой ноде или её адресам (и убранные — сервер мог побыть мостом). Номер не меняется при смене IP."""
+    out = []
+    try:
+        if store.get(f'node_srv:{pid}:{uuid}'):
+            out.append(int(store.get(f'node_srv:{pid}:{uuid}')))
+    except ValueError:
+        pass
+    addrs = {a for a in addrs if a}
+    for j in reversed(store.done_jobs(pid)):
+        d = j['data']
+        if d.get('server_id') and (d.get('node_uuid') == uuid or addrs & {d.get('ip'), d.get('domain'), d.get('new_ip'), d.get('old_ip')}):
+            out.append(int(d['server_id']))
+    out += [int(x['server_id']) for x in store.relays() if x.get('pid') == pid and x.get('server_id') and x.get('ip') in addrs]
+    return list(dict.fromkeys(out))
+
+
 def ssh_from_history(store: Store, pid: int, ip: str) -> dict:
     """Сервер был мостом или нодой, которую бот потом убрал (переделал в мост и обратно): доступ оттуда.
     Только этой же группы и только по тому же адресу."""

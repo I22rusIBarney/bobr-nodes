@@ -275,3 +275,19 @@ def test_ssh_from_bridge_or_removed_node(tmp_path):
     assert svc.node_ssh(store, runner, pid, 'u1', '10.0.0.7')['password'] == 'relay'
     assert svc.node_ssh(store, runner, other, 'u1', '10.0.0.7') == {}
     assert svc.node_ssh(store, runner, pid, 'u1', '10.0.0.8') == {}
+
+
+def test_node_server_ids_survive_ip_change(tmp_path):
+    """Сервер ноды ищем по номеру в Bobr Cloud: он не меняется, когда меняют IP."""
+    store, runner = make(tmp_path)
+    pid = store.save_profile({'name': 'Основная', 'owner': str(ADMIN)})
+    jid = store.add_job('b', pid, ADMIN, {'ip': '10.0.0.7', 'domain': 'cz1.example.com', 'server_id': 42, 'node_uuid': 'u1'})
+    store.update_job(jid, status='done')
+    store.patch_job_data(jid, removed=True, bridge=True)
+    assert svc.node_server_ids(store, pid, 'u1', {'192.0.2.1'}) == [42]          # по ноде — при любом IP
+    assert svc.node_server_ids(store, pid, 'u9', {'cz1.example.com'}) == [42]    # по домену
+    assert svc.node_server_ids(store, pid, 'u9', {'192.0.2.1'}) == []
+    store.set(f'node_srv:{pid}:u9', '7')
+    assert svc.node_server_ids(store, pid, 'u9', {'192.0.2.1'}) == [7]
+    store.save_relay({'pid': pid, 'ip': '192.0.2.1', 'server_id': 9})
+    assert svc.node_server_ids(store, pid, 'u9', {'192.0.2.1'}) == [7, 9]
