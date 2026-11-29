@@ -100,7 +100,7 @@ def test_setup_exit_switches_node_and_disables_old_hosts():
     assert prof == 'p-eg' and inbs == ['i-eg'] and squads == ['sq1'] and tls is False and node['domain'] == 'swe.example.com'
     assert ('PATCH', '/api/hosts', {'uuid': 'h-old', 'isDisabled': True}) in pl.calls
     assert ('PATCH', '/api/hosts', {'uuid': 'h-other', 'isDisabled': True}) not in pl.calls   # чужая нода того же профиля
-    assert ('PATCH', '/api/hosts', {'uuid': 'h-eg', 'sni': 'swe.example.com', 'fingerprint': 'chrome'}) in pl.calls
+    assert ('PATCH', '/api/hosts', {'uuid': 'h-eg', 'sni': 'swe.example.com', 'fingerprint': 'firefox'}) in pl.calls
     assert made['inbound'] == 'i-eg' and made['reality']['private']
 
 

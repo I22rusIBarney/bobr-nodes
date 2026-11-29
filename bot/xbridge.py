@@ -99,14 +99,14 @@ def exit_outbound(panel: engine.Panel, pnode: dict, hosts: list[dict], target_po
     stream: dict = {'network': net, 'security': sec}
     if sec == 'tls':
         stream['tlsSettings'] = {'serverName': h.get('sni') or (address if not engine.is_ip(address) else pnode['address']),
-                                 'fingerprint': 'chrome', 'alpn': ['h2', 'http/1.1']}
+                                 'fingerprint': engine.FP, 'alpn': ['h2', 'http/1.1']}
     elif sec == 'reality':
         rs = ss.get('realitySettings') or {}
         if not rs.get('privateKey'):
             raise engine.StepError('у REALITY выхода нет privateKey в профиле')
         stream['realitySettings'] = {'serverName': h.get('sni') or (rs.get('serverNames') or [''])[0],
                                      'publicKey': public_of(rs['privateKey']), 'shortId': (rs.get('shortIds') or [''])[0],
-                                     'fingerprint': 'chrome'}
+                                     'fingerprint': engine.FP}
     else:
         raise engine.StepError(f'безопасность inbound выхода — {sec}: мосту нужен TLS или REALITY')
     if net == 'xhttp' and ss.get('xhttpSettings'):
@@ -510,7 +510,7 @@ def setup_panel(panel: engine.Panel, x: dict, pnode: dict, hosts: list[dict], lo
         cur_in = next((i for i in (cfg.get('inbounds') or []) if i.get('tag') == tag), {})
         sni_now = (((cur_in.get('streamSettings') or {}).get('realitySettings') or {}).get('serverNames') or [x.get('sni') or x.get('domain')])[0]
         for hu in hosts_now:  # SNI хоста — как у REALITY (панель подставила бы адрес-IP); Final Mask — и на прежнем хосте
-            panel.call('PATCH', '/api/hosts', {'uuid': hu, 'sni': sni_now, 'fingerprint': 'chrome',
+            panel.call('PATCH', '/api/hosts', {'uuid': hu, 'sni': sni_now, 'fingerprint': engine.FP,
                                                **({'finalMask': mask} if mask else {})})
     return {'profile': prof['uuid'], 'inbound': inbound['uuid'], 'node': entry_uuid or '', 'node_created': created,
             'node_name': node['name'],
