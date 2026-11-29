@@ -417,7 +417,10 @@ def final_mask(raw):
 
 
 STEALTH_PORTS = (443, 8443, 2053, 2087, 2096, 9443)  # похожи на обычный HTTPS; 2083 — у запасного XHTTP
-FINGERPRINTS = ('chrome', 'firefox', 'safari', 'edge', 'ios', 'android')
+# TLS-отпечатки клиента (uTLS). Без chrome: в Xray это всё ещё Chrome 133, и ТСПУ ограничивает его соединения
+# (XTLS/Xray-core#7131, октябрь 2026); safari и ios по наблюдениям тоже на подозрении. FP — по умолчанию для хостов бота
+FP = 'firefox'
+FINGERPRINTS = ('firefox', 'edge')
 _RNG = random.SystemRandom()
 
 
@@ -1099,7 +1102,7 @@ class Panel:
         for addr, port, label in targets:
             body = {'inbound': {'configProfileUuid': prof['uuid'], 'configProfileInboundUuid': xin['uuid']},
                     'remark': f'{remark} {label}'[:100], 'address': addr, 'port': port, 'path': x['path'], 'sni': addr, 'host': addr,
-                    'alpn': 'h2,http/1.1', 'fingerprint': 'chrome', 'securityLayer': 'TLS', **own}
+                    'alpn': 'h2,http/1.1', 'fingerprint': FP, 'securityLayer': 'TLS', **own}
             have = next((h for h in mine if h.get('address') == addr), None)
             if have:
                 self.call('PATCH', '/api/hosts', {'uuid': have['uuid'], 'port': port, 'path': x['path'], **own})

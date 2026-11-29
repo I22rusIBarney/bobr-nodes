@@ -18,7 +18,7 @@ import socket
 import time
 import urllib.parse
 
-from .engine import StepError
+from .engine import FP, StepError
 from .names_en import to_en
 
 UA_DEFAULT = 'Happ/6.4.0'
@@ -189,14 +189,14 @@ def _stream(q: dict, default_security: str = 'none') -> dict:
     sec = g('security', default_security) or 'none'
     st: dict = {'network': net, 'security': sec}
     if sec == 'tls':
-        tls = {'serverName': g('sni') or g('peer'), 'fingerprint': g('fp') or 'chrome'}
+        tls = {'serverName': g('sni') or g('peer'), 'fingerprint': g('fp') or FP}
         if g('alpn'):
             tls['alpn'] = urllib.parse.unquote(g('alpn')).split(',')
         if g('allowInsecure') in ('1', 'true'):
             tls['allowInsecure'] = True
         st['tlsSettings'] = {k: v for k, v in tls.items() if v}
     elif sec == 'reality':
-        st['realitySettings'] = {k: v for k, v in {'serverName': g('sni'), 'fingerprint': g('fp') or 'chrome', 'publicKey': g('pbk'),
+        st['realitySettings'] = {k: v for k, v in {'serverName': g('sni'), 'fingerprint': g('fp') or FP, 'publicKey': g('pbk'),
                                                    'shortId': g('sid'), 'spiderX': g('spx')}.items() if v}
         if not st['realitySettings'].get('publicKey'):
             raise ValueError('REALITY без publicKey')

@@ -50,3 +50,14 @@ class XhttpHosts(unittest.TestCase):
         self.assertEqual(body['port'], s['xhttp_port'])
         self.assertEqual(body['xhttpExtraParams'], s['xhttp_extra'])
         self.assertEqual(body['fingerprint'], s['xhttp_fingerprint'])
+
+
+class NoChromeFingerprint(unittest.TestCase):
+    def test_no_flagged_fingerprints(self):
+        """chrome в uTLS — Chrome 133, ТСПУ ограничивает его соединения; safari/ios — тоже на подозрении."""
+        self.assertFalse({'chrome', 'safari', 'ios'} & set(engine.FINGERPRINTS))
+        self.assertEqual(engine.FP, 'firefox')
+        for _ in range(50):
+            s = engine.stealth()
+            self.assertNotIn(s['fingerprint'], ('chrome', 'safari', 'ios'))
+            self.assertNotIn(s['xhttp_fingerprint'], ('chrome', 'safari', 'ios'))

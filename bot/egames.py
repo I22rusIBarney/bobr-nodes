@@ -261,7 +261,7 @@ def setup_exit(panel: engine.Panel, pnode: dict, ip: str, domain: str, node_port
     panel.attach(node, prof, [inb], squads, node_port, log, tls=False, also=keep_on)
     for h in panel.call('GET', '/api/hosts'):
         if (h.get('inbound') or {}).get('configProfileInboundUuid') == inb['uuid'] and h.get('address') == domain:
-            panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'sni': domain, 'fingerprint': 'chrome'})
+            panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'sni': domain, 'fingerprint': engine.FP})
     for h in old_hosts:
         if not h.get('isDisabled'):
             try:
