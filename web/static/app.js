@@ -227,7 +227,6 @@ function shell(base, changed) {
         h('span', { class: 'who' }, h('b', null, name), h('span', null, 'интерфейс и тема')))),
     h('main', { class: 'main' },
       h('header', { class: 'topbar' + (window.scrollY > 4 ? ' scrolled' : '') },
-        h('span', { class: 'title-m' }, h('img', { src: '/static/logo.png', alt: 'Bobr Nodes' })),
         h('button', { type: 'button', class: 'search-btn', onclick: () => openPalette(), 'aria-label': 'Поиск и команды' }, ic('search'), h('span', { class: 'lbl' }, 'Найти ноду или действие'), h('kbd', null, '⌘K')),
         h('span', { class: 'sp' }),
         bal != null ? h('button', { type: 'button', class: 'balance', onclick: topUp, title: 'Пополнить баланс Bobr Cloud · ' + (D.wallet.account || '') }, ic('wallet'), h('span', { class: 'num' }, rubK(bal))) : null,

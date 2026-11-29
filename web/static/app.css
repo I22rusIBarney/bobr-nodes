@@ -88,8 +88,8 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .avatar { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--air-blue-soft); color: var(--air-blue); font-weight: 700; flex: none; }
 
 .main { min-width: 0; display: flex; flex-direction: column; }
-.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px; padding: calc(12px + var(--sa-top)) 28px 12px; background: color-mix(in srgb, var(--paper) 88%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid transparent; }
-.topbar.scrolled { border-bottom-color: var(--rule); }
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px; padding: calc(12px + var(--sa-top)) 28px 12px; background: transparent; border-bottom: 1px solid transparent; transition: background-color var(--t), border-color var(--t); }
+.topbar.scrolled { border-bottom-color: var(--rule); background: color-mix(in srgb, var(--paper) 80%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .search-btn { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: var(--r); border: 1px solid var(--rule); background: var(--sheet); color: var(--ink-3); cursor: pointer; text-align: left; }
 .search-btn kbd { margin-left: auto; font: 500 11px/1 var(--mono); padding: 3px 6px; border: 1px solid var(--rule); border-radius: 5px; color: var(--ink-3); }
 .topbar .sp { flex: 1; }
@@ -142,9 +142,10 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 .code { font: 600 12px/1 var(--mono); letter-spacing: .02em; color: var(--ink-2); }
 
 /* ── Фирменный приём: кайма авиаконверта — только у того, что требует внимания ── */
-.airmail { position: relative; border-radius: var(--r-l); padding: 6px; background:
-  repeating-linear-gradient(-45deg, var(--air-red) 0 11px, var(--sheet) 11px 16px, var(--air-blue) 16px 27px, var(--sheet) 27px 32px); }
-.airmail > .inner { background: var(--sheet); border-radius: 9px; }
+.airmail { position: relative; border-radius: var(--r-l); overflow: hidden; background: var(--sheet); padding-top: 4px; }
+.airmail::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px;
+  background: repeating-linear-gradient(-45deg, var(--air-red) 0 11px, transparent 11px 16px, var(--air-blue) 16px 27px, transparent 27px 32px); }
+.airmail > .inner { background: none; }
 @media (prefers-reduced-motion: no-preference) {
   .airmail.arrive { animation: arrive .5s var(--ease) both; }
   @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
@@ -418,7 +419,7 @@ textarea.inp { height: auto; padding: 10px 12px; resize: vertical; min-height: 8
   .attn-item { grid-template-columns: auto minmax(0, 1fr); }
   .attn-item .acts { grid-column: 1 / -1; justify-content: flex-start; }
   .attn-item .acts .btn { flex: 1; }
-  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; padding: 6px 6px calc(6px + var(--sa-bottom)); background: color-mix(in srgb, var(--sheet) 94%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-top: 1px solid var(--rule); }
+  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; padding: 6px 6px calc(6px + var(--sa-bottom)); background: color-mix(in srgb, var(--paper) 82%, transparent); backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); border-top: 1px solid var(--rule); }
   .tabbar button { display: grid; justify-items: center; gap: 3px; padding: 6px 0; border: 0; background: none; color: var(--ink-3); font-size: 11px; font-weight: 600; cursor: pointer; position: relative; }
   .tabbar button[aria-current="page"] { color: var(--air-blue); }
   .tabbar .cnt { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--air-red); color: #fff; font: 600 10px/16px var(--mono); }
@@ -511,8 +512,6 @@ button.stat:hover { background: var(--sheet-2); }
   .kv { grid-template-columns: 92px minmax(0, 1fr) auto; }
   .kv > * { padding: 10px 12px; }
   .kv > .v .mono { white-space: nowrap; }
-  .topbar .title-m { display: flex; align-items: center; }
-  .topbar .title-m img { width: 30px; height: 30px; border-radius: 8px; }
 }
 
 .search-btn .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -560,9 +559,9 @@ html.has-bg body { background: transparent; }
 @keyframes bulb { from { opacity: .45; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .fx-garland i { animation: none; } }
 html.has-bg :is(.page > h1, .page-h, .section-h h2, .set-g, .back) { text-shadow: 0 0 8px var(--paper), 0 0 2px var(--paper); }
-html.glass :is(.list, .sheet, .chart, .kv, .notice) { background-color: color-mix(in srgb, var(--sheet) calc((1 - var(--glass, 0)) * 100%), transparent);
+html.glass :is(.list, .sheet, .chart, .kv, .notice, .airmail) { background-color: color-mix(in srgb, var(--sheet) calc((1 - var(--glass, 0)) * 100%), transparent);
   -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2); }
-html.has-bg :is(.topbar, .tabbar, .rail) { background-color: color-mix(in srgb, var(--paper) 72%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+html.has-bg :is(.topbar.scrolled, .tabbar, .rail) { background-color: color-mix(in srgb, var(--paper) 72%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .look-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
 .look-tile { display: grid; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; text-align: left; }
 .look-tile .sw { height: 64px; border-radius: 12px; border: 2px solid var(--rule); background-size: cover; background-position: center; }
