@@ -341,6 +341,39 @@ async function retryJob(j) {
   else run().catch(e => toast('Не получилось', e.message, 'bad'));
 }
 
+/* задача упала на входе по SSH: новый пароль, пользователь, порт или IP — бот проверит вход и повторит сам */
+function jobAccess(j) {
+  const A = j.access, F = UI.jacc && UI.jacc.id === j.id ? UI.jacc : (UI.jacc = { id: j.id, ip: A.ip, user: A.user, port: String(A.port), auth: A.key === 'own' ? 'key' : 'password',
+    password: '', key_text: '', sudo_password: '', res: null });
+  const inp = (k, ph, extra = {}) => h('input', { class: 'inp' + (extra.mono === false ? '' : ' mono'), 'data-k': 'ja-' + k, value: F[k], placeholder: ph, autocomplete: 'off', spellcheck: 'false',
+    oninput: e => { F[k] = e.target.value.trim(); }, ...extra.attrs });
+  const send = e => busyBtn(e, async () => {
+    try {
+      const body = { ip: F.ip, user: F.user, port: F.port, ...(F.auth === 'key' ? { key: 'own', key_text: F.key_text } : { key: '', password: F.password }),
+        ...(F.user !== 'root' && F.sudo_password ? { sudo_password: F.sudo_password } : {}) };
+      const r = await api(`jobs/${j.id}/access`, 'POST', body);
+      F.res = r;
+      if (r.ok) { toast(r.reip ? 'Сначала смена IP' : 'Повторяю задачу', r.message); UI.jacc = null; D.job[j.id] = null; refreshSoon(); if (r.reip) go('task/' + r.reip); }
+    } catch (x) { F.res = { ok: false, message: x.message }; }
+    render();
+  });
+  const moved = F.ip && F.ip !== A.ip;
+  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' },
+    h('div', null, h('b', null, 'Вход на сервер'), h('div', { class: 'hint', style: 'margin-top:4px' },
+      'Поменяли пароль, пользователя или IP у хостера — укажите новые. Бот проверит вход и сам повторит задачу.')),
+    h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:10px' },
+      fld('IP сервера', inp('ip', '203.0.113.10', { attrs: { inputmode: 'decimal' } })), fld('Порт', inp('port', '22', { attrs: { inputmode: 'numeric' } }))),
+    moved && A.node ? h('div', { class: 'hint' }, `IP другой: сначала бот перепривяжет ноду на ${F.ip} — DNS и адрес в панели, — потом повторит эту задачу.`) : null,
+    fld('Пользователь', inp('user', 'root')),
+    seg([{ v: 'password', l: 'Пароль' }, { v: 'key', l: 'Ключ' }], F.auth, v => { F.auth = v; render(); }, 'Как входить'),
+    F.auth === 'key' ? fld('Закрытый ключ', h('textarea', { class: 'inp mono', rows: '4', 'data-k': 'ja-key', spellcheck: 'false', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----', oninput: e => { F.key_text = e.target.value; } }, F.key_text),
+      A.key === 'own' ? 'Пусто — оставить прежний ключ.' : null)
+      : fld('Пароль', inp('password', 'новый пароль', { attrs: { type: 'password' } }), 'Пусто — оставить прежний.'),
+    F.user && F.user !== 'root' ? fld('Пароль sudo', inp('sudo_password', 'если sudo спрашивает пароль', { attrs: { type: 'password' } })) : null,
+    F.res && !F.res.ok ? h('div', { class: 'err', role: 'alert' }, F.res.message) : null,
+    h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Проверить и повторить', send, 'primary', 'retry'), btn('Повторить как есть', () => retryJob(j), 's ghost')));
+}
+
 /* ── «Требует внимания» ── */
 function attention() {
   const ns = allNodes(), out = [], st = D.st;
@@ -772,7 +805,9 @@ function drawerTask(id) {
   const cur = j.stages.findIndex(s => s.code === j.stage);
   return h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': jobTitle(j) }, head,
     h('div', { class: 'drawer-body', 'data-keep': 'task' + id },
-      j.status === 'failed' ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Ошибка'), j.error), btn('Повторить', () => retryJob(j), 's primary', 'retry')) : null,
+      j.status === 'failed' ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Ошибка'), j.error),
+        j.access ? null : btn('Повторить', () => retryJob(j), 's primary', 'retry')) : null,
+      j.status === 'failed' && j.access ? jobAccess(j) : null,
       h('div', { class: 'list', style: 'margin-bottom:16px' }, j.stages.map((s, i) => {
         const x = j.status === 'done' || i < cur ? 'done' : i === cur ? (j.status === 'failed' ? 'fail' : 'now') : 'wait';
         return h('div', { class: 'li' }, h('span', { class: 'step-dot ' + x }, x === 'done' ? ic('check') : x === 'fail' ? ic('x') : i + 1),

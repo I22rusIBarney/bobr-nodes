@@ -53,6 +53,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/scripts/(?P<sid>\d+)/approve', 'script.approve', 'Одобрил скрипт установки'),
     ('DELETE', r'/api/scripts/(?P<sid>\d+)', 'script.delete', 'Удалил скрипт установки'),
     ('POST', r'/api/jobs/(?P<jid>\d+)/retry', 'job.retry', 'Повторил задачу'),
+    ('POST', r'/api/jobs/(?P<jid>\d+)/access', 'job.access', 'Указал новый доступ по SSH и повторил задачу'),
     ('POST', r'/api/checkers', 'checker.create', 'Добавил чекер'),
     ('POST', r'/api/checkers/(?P<cid>\d+)', 'checker.edit', 'Изменил чекер'),
     ('POST', r'/api/checkers/(?P<cid>\d+)/install', 'checker.install', 'Установил чекер'),

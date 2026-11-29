@@ -2148,6 +2148,24 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     lines.append(f'Bobr Cloud: {e} — удалите сервер сами')
         return J({'ok': True, 'message': 'Вход убран' + (' и сервер удалён' if any('удалён' in t for t in lines) else ''), 'log': lines})
 
+    async def ssh_check(ip: str, acc: dict) -> dict:
+        """Войти на сервер с этим доступом и проверить права root: {ok, message}."""
+        from . import sshaccess
+        node = {'ip': ip, **sshaccess.to_node(acc, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}
+
+        def check():
+            rr = engine.Remote(node, None)
+            rc, out = rr.run('id -u', 25)
+            return rc == 0 and out.strip().splitlines()[-1:] == ['0'], out
+        try:
+            good, _out = await asyncio.to_thread(check)
+            return {'ok': good, 'message': ('Вход по SSH работает, права root ' + ('через sudo' if acc['user'] != 'root' else 'есть'))
+                    if good else 'Вход есть, но прав root нет — укажите пользователя root или пароль sudo'}
+        except engine.StepError as e:
+            return {'ok': False, 'message': f'SSH: {e}'}
+        except Exception as e:  # noqa: BLE001
+            return {'ok': False, 'message': f'SSH: {type(e).__name__}: {e}'}
+
     @r.post('/api/profiles/{pid}/nodes/{uuid}/ssh')
     async def panel_node_ssh(request):
         """Сохранить доступ по SSH (пароль, свой ключ или ключ бота, можно вместе; не-root — через sudo) и проверить вход."""
@@ -2161,22 +2179,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ip = str(b.get('ip') or '')
         if new.get('key') == 'bot':
             no_foreign_bot_key(request, {'key': 'bot'}, p, (bot_jobs_by_ip(p['id']).get(ip) or {}).get('ip') or ip)
-        result = {'ok': True, 'message': 'Сохранено'}
-        if ip:
-            node = {'ip': ip, **sshaccess.to_node(new, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}
-
-            def check():
-                rr = engine.Remote(node, None)
-                rc, out = rr.run('id -u', 25)
-                return rc == 0 and out.strip().splitlines()[-1:] == ['0'], out
-            try:
-                good, out = await asyncio.to_thread(check)
-                result = {'ok': good, 'message': ('Вход по SSH работает, права root ' + ('через sudo' if new['user'] != 'root' else 'есть'))
-                          if good else 'Вход есть, но прав root нет'}
-            except engine.StepError as e:
-                result = {'ok': False, 'message': f'SSH: {e}'}
-            except Exception as e:  # noqa: BLE001
-                result = {'ok': False, 'message': f'SSH: {type(e).__name__}: {e}'}
+        result = await ssh_check(ip, new) if ip else {'ok': True, 'message': 'Сохранено'}
         store.set(f'node_ssh:{p["id"]}:{uuid}', json.dumps(new))
         return J(result)
 
@@ -2195,6 +2198,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         mode = b.get('mode')
         if mode not in ('bcloud', 'sync', 'manual'):
             raise ApiError('Неизвестный способ')
+        return J({'id': await reip_start(p, uuid, mode, str(b.get('ip') or ''), int(request['user']['id']))})
+
+    async def reip_start(p: dict, uuid: str, mode: str, new_ip: str, uid: int, then_job: int | None = None) -> int:
+        """Задача смены IP ноды; then_job — задача, которую повторить, когда нода переедет."""
         try:  # список нод — прямо из панели, не из кэша
             nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
         except engine.StepError as e:
@@ -2208,7 +2215,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Не знаю текущий IP ноды')
         new = ''
         if mode == 'manual':
-            new = str(b.get('ip') or '').strip()
+            new = new_ip.strip()
             if not engine.is_ip(new) or ':' in new:
                 raise ApiError('Новый IP: адрес IPv4, например 203.0.113.10')
             if new == old:
@@ -2234,11 +2241,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         data = {'kind': 'reip', 'mode': mode, 'node_uuid': uuid, 'name': n['name'], 'ip': old, 'old_ip': old, 'new_ip': new,
                 'domain': (doms[0] if doms else n['name']), 'domains': doms, 'flag': '🔁', 'loc_name': n['name'],
                 'spec': 'смена IP', 'ssh': ssh, 'server_id': bd.get('server_id'), 'buyer': bd.get('buyer'),
-                'deploy_job': bd.get('_job')}
-        jid = store.add_job('reip-' + uuid[:8], p['id'], int(request['user']['id']), data)
+                'deploy_job': bd.get('_job'), **({'then_job': then_job} if then_job else {})}
+        jid = store.add_job('reip-' + uuid[:8], p['id'], uid, data)
         await runner.render(jid, force=True)
         runner.start(jid)
-        return J({'id': jid})
+        return jid
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/address-domain')
     async def panel_node_address(request):
@@ -3195,6 +3202,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J({'models': ms, 'recommended': sc.Gemini.pick(ms) if ms else ''})
 
     # ── задачи ──
+    SSH_FAIL = re.compile(r'SSH|ssh|Permission denied|войти|пароль|ключ|Connection (refused|timed out|reset)|No route to host|timed out|Host key|хост-ключ', re.I)
+
     def job_view(j: dict, full: bool = False) -> dict:
         d = j['data']
         out = {'id': j['id'], 'domain': d['domain'], 'status': j['status'], 'stage': j['stage'], 'error': j['error'],
@@ -3212,6 +3221,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['report'] = d.get('report') if j['status'] == 'failed' else None
             out['report_to_admin'] = bool(d.get('report_to_admin'))
             out['survey'] = d.get('survey') or ''
+            if j['status'] == 'failed' and SSH_FAIL.search(j['error'] or ''):  # упала на входе — окно нового доступа
+                acc = (runner.ssh_of(j['profile_id'], d['node_uuid']) if d.get('node_uuid') else {}) or d.get('ssh') or {}
+                out['access'] = {'ip': (d.get('new_ip') or d.get('old_ip')) if d.get('kind') == 'reip' else d.get('ip') or '',
+                                 'user': acc.get('user') or 'root', 'port': acc.get('port') or 22, 'key': acc.get('key') or '',
+                                 'node': bool(d.get('node_uuid'))}
             path = runner.log_path(j['id'])
             if path.exists():
                 with open(path, 'rb') as f:
@@ -3254,6 +3268,47 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.update_job(j['id'], status='queued', error='')
         runner.start(j['id'])
         return J({'ok': True, 'rebuy': not j['data'].get('server_id') and j['data'].get('kind') not in SERVICE_KINDS})
+
+    @r.post('/api/jobs/{jid}/access')
+    async def job_access(request):
+        """Задача упала на входе по SSH: новый IP, порт, пользователь, пароль или ключ. Бот проверяет вход и повторяет задачу.
+        Нода сменила IP — сначала задача смены IP (DNS, адрес в панели), а за ней — эта."""
+        from . import sshaccess
+        j = job_or_404(request.match_info['jid'], request)
+        if j['status'] != 'failed':
+            raise ApiError('Новый доступ можно указать только у задачи с ошибкой')
+        p = store.profile(j['profile_id'])
+        d, b = j['data'], await body(request)
+        uuid = d.get('node_uuid') or ''
+        cur = (runner.ssh_of(p['id'], uuid) if uuid else {}) or d.get('ssh') or ({'user': 'root', 'password': d['password']} if d.get('password') else {})
+        try:
+            acc = sshaccess.clean(b, cur, runner.keydir)
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        old_ip = (d.get('new_ip') or d.get('old_ip')) if d.get('kind') == 'reip' else d.get('ip')  # куда задача заходит по SSH
+        ip = str(b.get('ip') or '').strip() or old_ip or ''
+        if not engine.is_ip(ip) or ':' in ip:
+            raise ApiError('IP сервера: адрес IPv4, например 203.0.113.10')
+        if svc.tenant_group(store, p, admins) and ip != old_ip:  # адрес задаёт пользователь: во внутреннюю сеть и на чужие серверы бота — нет
+            from .diagnose import _public
+            if not _public(ip) or svc.foreign_server(store, p['id'], ip):
+                raise ApiError('Этот IP указать нельзя')
+        no_foreign_bot_key(request, {'key': acc.get('key')}, p, ip)
+        res = await ssh_check(ip, acc)
+        if not res['ok']:
+            return J(res)
+        if uuid:
+            store.set(f'node_ssh:{p["id"]}:{uuid}', json.dumps(acc))
+        else:
+            store.patch_job_data(j['id'], ssh=acc, own=True) if d.get('own') else store.patch_job_data(j['id'], password=acc['password'] or d.get('password', ''))
+        if ip != old_ip and uuid and d.get('kind') != 'reip':  # нода переехала на другой IP: сначала перепривязка, потом повтор
+            rid = await reip_start(p, uuid, 'manual', ip, int(uid_of(request)), then_job=j['id'])
+            return J({**res, 'reip': rid, 'message': res['message'] + f'. Сначала бот перепривяжет ноду на {ip} (задача #{rid}), потом повторит эту'})
+        if ip != old_ip:
+            store.patch_job_data(j['id'], **({'new_ip': ip} if d.get('kind') == 'reip' else {'ip': ip}))
+        store.update_job(j['id'], status='queued', error='')
+        runner.start(j['id'])
+        return J({**res, 'message': res['message'] + '. Повторяю задачу'})
 
     @r.post('/api/jobs/{jid}/hide')
     async def hide(request):
