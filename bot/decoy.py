@@ -24,11 +24,16 @@ SITE = '/var/www/decoy'
 BACKUP = '/var/www/decoy.nuvrion'
 NGINX = '/opt/remnanode/nginx.conf'
 # перезапуск службы приманки. Бывает, что сокеты держит nginx, запущенный мимо systemd (установщиком при первой
-# установке): restart его не трогает, и новый nginx не может занять сокеты — «Address already in use». Тогда
-# останавливаем службу, гасим такой nginx (по конфигу приманки) и запускаем службу заново
+# установке): restart его не трогает, и новый nginx не может занять сокеты — «Address already in use». Или файлы
+# сокетов остались от nginx, который завершился, не убрав их. Тогда останавливаем службу, гасим такой nginx,
+# убираем никем не слушаемые файлы сокетов и запускаем службу заново
 RESTART = ('rs() { systemctl restart nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
            'systemctl stop nuvrion-decoy >/dev/null 2>&1; pkill -QUIT -f "nginx: master process.*/opt/remnanode/nginx.conf"; sleep 2; '
-           'pkill -KILL -f "nginx: .*process.*/opt/remnanode/nginx.conf"; sleep 1; systemctl reset-failed nuvrion-decoy >/dev/null 2>&1; '
+           'pkill -KILL -f "nginx: .*process.*/opt/remnanode/nginx.conf"; sleep 1; '
+           # файлы сокетов от nginx, который завершился, не убрав их: bind() на существующий файл — тоже «Address already in use».
+           # Удаляем, только если их никто не слушает
+           'ss -xlH 2>/dev/null | grep -q "/opt/remnanode/fallback-sockets/" || rm -f /opt/remnanode/fallback-sockets/h1.sock /opt/remnanode/fallback-sockets/h2.sock; '
+           'systemctl reset-failed nuvrion-decoy >/dev/null 2>&1; '
            'systemctl start nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
            'echo DECOY_DOWN; journalctl -u nuvrion-decoy -n 4 --no-pager -o cat 2>/dev/null | tail -4; return 1; }; ')
 
