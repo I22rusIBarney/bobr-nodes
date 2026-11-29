@@ -3510,6 +3510,25 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J({'models': ms, 'recommended': sc.Gemini.pick(ms) if ms else ''})
 
     # ── задачи ──
+    # на сервере осталось чужое (прежняя нода, nginx, занятый порт): простой повтор не поможет — нужна чистая система
+    LEFTOVER = re.compile(r'уже установлен nginx|сторонней конфигурации|address already in use|порт 443 (так и не освободился|всё ещё занят)'
+                          r'|nginx не удалился|already installed|is already in use', re.I)
+
+    def retry_kind(j: dict) -> str:
+        """Что предложить у упавшей задачи: reinstall — переустановить систему (на сервере мешает старое), retry — просто
+        повторить (сеть, apt, Bobr Cloud, DNS — пройдёт само). Переустановка возможна только у серверов Bobr Cloud."""
+        d = j['data']
+        if j['status'] != 'failed' or not d.get('server_id') or d.get('kind') in SERVICE_KINDS:
+            return 'retry'
+        tail = ''
+        path = runner.log_path(j['id'])
+        if path.exists():
+            with open(path, 'rb') as f:
+                f.seek(max(0, path.stat().st_size - 6000))
+                tail = engine.strip_ansi(f.read().decode('utf-8', 'replace'))
+        last = tail.rsplit('===== ', 1)[-1]  # только последний запуск задачи
+        return 'reinstall' if LEFTOVER.search(last) or LEFTOVER.search(j['error'] or '') else 'retry'
+
     SSH_FAIL = re.compile(r'SSH|ssh|Permission denied|войти|пароль|ключ|Connection (refused|timed out|reset)|No route to host|timed out|Host key|хост-ключ', re.I)
 
     def job_view(j: dict, full: bool = False) -> dict:
@@ -3529,6 +3548,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['report'] = d.get('report') if j['status'] == 'failed' else None
             out['report_to_admin'] = bool(d.get('report_to_admin'))
             out['survey'] = d.get('survey') or ''
+            out['retry_kind'] = retry_kind(j) if j['status'] == 'failed' else ''
+            out['can_reinstall'] = j['status'] == 'failed' and bool(d.get('server_id')) and d.get('kind') not in SERVICE_KINDS
             if j['status'] == 'failed' and SSH_FAIL.search(j['error'] or ''):  # упала на входе — окно нового доступа
                 acc = (runner.ssh_of(j['profile_id'], d['node_uuid']) if d.get('node_uuid') else {}) or d.get('ssh') or {}
                 out['access'] = {'ip': (d.get('new_ip') or d.get('old_ip')) if d.get('kind') == 'reip' else d.get('ip') or '',
@@ -3573,11 +3594,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         j = job_or_404(request.match_info['jid'], request)
         if j['status'] != 'failed':
             raise ApiError('Повторить можно только задачу с ошибкой')
-        rb, msg = j['data'].get('rebuild'), ''
-        if rb and rb.get('done') and j['data'].get('server_id'):
-            # нода заново: сервер почистили, а установщик всё равно не встал — повтор на чистой системе
-            store.patch_job_data(j['id'], rebuild={**rb, 'reinstall': True, 'wiped': False, 'done': False})
-            msg = 'Бот переустановит систему через Bobr Cloud и поставит ноду начисто'
+        b = await body(request)
+        d, msg = j['data'], ''
+        if b.get('reinstall'):  # пользователь сам выбрал «переустановить систему и повторить»
+            if not d.get('server_id') or d.get('kind') in SERVICE_KINDS:
+                raise ApiError('Переустановить систему можно только у сервера из Bobr Cloud')
+            rb = d.get('rebuild') or {'uuid': '', 'ip': ''}
+            store.patch_job_data(j['id'], rebuild={k: v for k, v in rb.items() if k not in ('reinstall_at', 'old_pw')}
+                                 | {'reinstall': True, 'wiped': False, 'done': False})
+            msg = 'Bobr Cloud переустановит систему (3–10 минут), потом бот поставит ноду начисто'
+        else:
+            msg = 'Повторяю с места остановки — сервер не трогаю'
         store.update_job(j['id'], status='queued', error='')
         runner.start(j['id'])
         return J({'ok': True, 'rebuy': not j['data'].get('server_id') and j['data'].get('kind') not in SERVICE_KINDS, 'message': msg})

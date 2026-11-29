@@ -331,13 +331,15 @@ async function setAutoRenew(n, v, input) {
   try { await api(`profiles/${n.pid}/rent/${n.rent.id}/autorenew`, 'POST', { value: v }); n.rent.auto_renew = v; toast(v ? 'Автопродление включено' : 'Автопродление выключено', n.name); }
   catch (e) { input.checked = !v; toast('Не получилось', e.message, 'bad'); }
 }
-async function retryJob(j) {
+async function retryJob(j, reinstall) {
   let full;
   try { full = await api('jobs/' + j.id); } catch (e) { return toast('Не получилось', e.message, 'bad'); }
   const rebuy = !full.server_id && (full.stages || []).some(s => s.code === 'buy');
-  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST'); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : r.message || null); D.job[j.id] = null; refreshSoon(); };
+  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST', { reinstall: !!reinstall }); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : r.message || null); D.job[j.id] = null; refreshSoon(); };
   if (rebuy) confirmAct({ title: 'Купить сервер заново?', icon: ['wallet', 'warn'], ok: 'Повторить с покупкой', cls: 'danger solid',
-    text: 'В прошлый раз сервер так и не был создан, поэтому повтор купит его снова и спишет оплату с баланса Bobr Cloud. Bobr Cloud сам возвращает деньги за несозданные серверы.', fn: run });
+    text: 'В прошлый раз сервер так и не был создан, поэтому повтор купит его снова и спишет оплату с баланса Bobr Cloud. Bobr Cloud сам возвращает деньги за несозданный сервер.', fn: run });
+  else if (reinstall) confirmAct({ title: 'Переустановить систему?', icon: ['refresh', 'warn'], ok: 'Переустановить и повторить', cls: 'danger solid',
+    text: 'Bobr Cloud сотрёт всё на сервере и поставит чистую систему (3–10 минут), потом бот поставит ноду заново. Нужно, только если установке мешает то, что осталось на сервере.', fn: run });
   else run().catch(e => toast('Не получилось', e.message, 'bad'));
 }
 
@@ -807,7 +809,9 @@ function drawerTask(id) {
   return h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': jobTitle(j) }, head,
     h('div', { class: 'drawer-body', 'data-keep': 'task' + id },
       j.status === 'failed' ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Ошибка'), j.error),
-        j.access ? null : btn('Повторить', () => retryJob(j), 's primary', 'retry')) : null,
+        j.access ? null : j.retry_kind === 'reinstall'
+          ? h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Переустановить систему и повторить', () => retryJob(j, true), 's primary', 'refresh'), btn('Просто повторить', () => retryJob(j), 's ghost'))
+          : h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null)) : null,
       j.status === 'failed' && j.access ? jobAccess(j) : null,
       h('div', { class: 'list', style: 'margin-bottom:16px' }, j.stages.map((s, i) => {
         const x = j.status === 'done' || i < cur ? 'done' : i === cur ? (j.status === 'failed' ? 'fail' : 'now') : 'wait';
