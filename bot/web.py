@@ -767,7 +767,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['warp'] = {'domains': engine.warp_rules(wp.get('domains') or '')}
         xh = b.get('xhttp')
         if isinstance(xh, dict) and xh.get('enabled'):
-            out['xhttp'] = {'port': engine.XHTTP_PORT, 'mode': engine.xhttp_mode(xh.get('mode'))}
+            out['xhttp'] = {'port': engine.XHTTP_PORT, 'mode': engine.xhttp_mode(xh.get('mode')), 'enc': bool(xh.get('enc'))}
         hy = b.get('hy2')
         if isinstance(hy, dict) and hy.get('enabled'):
             out['hy2'] = {'port': engine.HY2_PORT, 'hop': bool(hy.get('hop'))}
