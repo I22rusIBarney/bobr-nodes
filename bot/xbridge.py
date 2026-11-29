@@ -144,14 +144,20 @@ def exit_xhttp(panel: engine.Panel, pnode: dict, hosts: list[dict]) -> dict | No
     domain = next((d for d in names if d and not engine.is_ip(d) and not d.startswith(engine.CDN_PREFIX)), '')
     if not domain:
         return None
-    return {'inbound': xin, 'domain': domain, 'port': int(x['port']), 'path': x['path']}
+    enc = 'none'
+    if x.get('decryption', 'none') != 'none':  # на выходе VLESS Encryption — мосту нужна та же клиентская строка
+        enc = engine.vless_encryption(x['decryption'])
+        if not enc:
+            return None
+    return {'inbound': xin, 'domain': domain, 'port': int(x['port']), 'path': x['path'], 'encryption': enc}
 
 
 def xhttp_outbound(xh: dict, user_uuid: str) -> dict:
     """Outbound VLESS XHTTP+TLS на запасной XHTTP выхода: все подключения моста — в 1–2 соединениях (XMUX)."""
     return {'tag': OUT_TAG, 'protocol': 'vless',
             'settings': {'vnext': [{'address': xh['domain'], 'port': xh['port'],
-                                    'users': [{'id': user_uuid, 'encryption': 'none'}]}]},
+                                    'users': [{'id': user_uuid, 'encryption': xh.get('encryption') or 'none',
+                                               **({'flow': 'xtls-rprx-vision'} if (xh.get('encryption') or 'none') != 'none' else {})}]}]},
             'streamSettings': {'network': 'xhttp', 'security': 'tls',
                                'tlsSettings': {'serverName': xh['domain'], 'fingerprint': engine.FP, 'alpn': ['h2']},
                                'xhttpSettings': {'path': xh['path'], 'mode': 'auto', 'xmux': dict(BRIDGE_XMUX)}},

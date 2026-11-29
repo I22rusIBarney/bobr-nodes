@@ -45,7 +45,11 @@ WARP_DOMAINS = ['geosite:tiktok', 'domain:cloudflare.com']
 # Final Mask хоста: фрагментация TLS ClientHello на клиенте (часть операторов режет его на 443/TCP)
 FINAL_MASK = {'tcp': [{'type': 'fragment', 'settings': {'length': '10-20', 'packets': 'tlshello', 'interval': '10-20'}}]}
 # дополнения ноды: ключ, название в имени профиля, код в теге inbound
-EXTRAS = [('psiphon', 'Psiphon', 'PS'), ('warp', 'WARP', 'WP'), ('xhttp', 'XHTTP', 'XH'), ('hy2', 'Hysteria2', 'HY')]
+EXTRAS = [('psiphon', 'Psiphon', 'PS'), ('warp', 'WARP', 'WP'), ('xhttp', 'XHTTP', 'XH'), ('xenc', 'Enc', 'XE'),
+          ('hy2', 'Hysteria2', 'HY')]
+# xenc — к запасному XHTTP: VLESS Encryption (mlkem768x25519plus) + Vision. Панель сама выводит из decryption inbound'а
+# клиентский encryption и отдаёт его в подписке; flow Vision — явно в settings inbound'а (для XHTTP сама не ставит)
+VLESS_ENC_PREFIX = 'mlkem768x25519plus.native.600s.'
 # Hysteria2: свой inbound на UDP (тот же номер, что у TCP-входа, не мешает), сертификат ноды, хост — домен ноды
 HY2_PORT = 443
 HY2_PREFIX = 'HY2-'          # тег inbound: HY2-<тег основного inbound>
@@ -522,12 +526,57 @@ def _main_tls(config) -> dict | None:
 
 
 def xhttp_of(config) -> dict | None:
-    """Запасной XHTTP-inbound профиля: {'tag', 'port', 'path'} или None."""
+    """Запасной XHTTP-inbound профиля: {'tag', 'port', 'path', 'decryption', 'flow'} или None.
+    decryption — 'none' или строка VLESS Encryption (тогда flow — xtls-rprx-vision)."""
     for i in (config or {}).get('inbounds', []) if isinstance(config, dict) else []:
         if str(i.get('tag', '')).startswith(XHTTP_PREFIX):
             st = i.get('streamSettings') or {}
-            return {'tag': i['tag'], 'port': int(i.get('port') or XHTTP_PORT), 'path': (st.get('xhttpSettings') or {}).get('path') or '/'}
+            se = i.get('settings') or {}
+            return {'tag': i['tag'], 'port': int(i.get('port') or XHTTP_PORT), 'path': (st.get('xhttpSettings') or {}).get('path') or '/',
+                    'decryption': str(se.get('decryption') or 'none'), 'flow': str(se.get('flow') or '')}
     return None
+
+
+def _b64u(b: bytes) -> str:
+    import base64
+    return base64.urlsafe_b64encode(b).decode().rstrip('=')
+
+
+def vless_decryption() -> str:
+    """Новая серверная строка VLESS Encryption: mlkem768x25519plus, native, тикет 600 с, ключ X25519 (как xray vlessenc)."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+    priv = X25519PrivateKey.generate().private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    return VLESS_ENC_PREFIX + _b64u(priv)
+
+
+def vless_encryption(decryption: str) -> str | None:
+    """Клиентская строка VLESS Encryption по серверной — так же, как её выводит панель Remnawave:
+    протокол.режим.(0rtt, если тикет не 0s, иначе 1rtt).[padding].публичные ключи. None — 'none' или ключ ML-KEM
+    (его публичную часть без отдельной библиотеки не вычислить)."""
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    parts = str(decryption or '').split('.')
+    if len(parts) < 4 or parts[0] != 'mlkem768x25519plus' or parts[1] not in ('native', 'xorpub', 'random'):
+        return None
+    pad, keys = [], []
+    for part in parts[3:]:
+        try:
+            raw = base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)) if part else b''
+        except ValueError:
+            raw = b''
+        if len(raw) in (32, 64):
+            keys.append(raw)
+        elif not keys:
+            pad.append(part)
+        else:
+            return None
+    if not keys or any(len(k) != 32 for k in keys):
+        return None
+    pubs = [_b64u(X25519PrivateKey.from_private_bytes(k).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)) for k in keys]
+    rtt = '1rtt' if parts[2] == '0s' else '0rtt'
+    return '.'.join([parts[0], parts[1], rtt] + ([p for p in pad] if any(pad) else []) + pubs)
 
 
 def xhttp_mode_now(profile: dict | None, hosts: list[dict], domain: str) -> str:
@@ -542,9 +591,10 @@ def xhttp_mode_now(profile: dict | None, hosts: list[dict], domain: str) -> str:
     return 'both' if direct and cdn else 'cdn' if cdn else 'direct' if direct else 'off'
 
 
-def add_xhttp(config: dict, port: int = XHTTP_PORT) -> dict:
+def add_xhttp(config: dict, port: int = XHTTP_PORT, enc: bool = False) -> dict:
     """Копия профиля с запасным VLESS XHTTP+TLS на port: сертификат и sniffing — как у основного inbound,
-    путь — случайный (сохраняется, если XHTTP уже был: клиенты не теряют подписку)."""
+    путь — случайный (сохраняется, если XHTTP уже был: клиенты не теряют подписку).
+    enc — VLESS Encryption + Vision: ключ — прежний, если шифрование уже было."""
     cfg = json.loads(json.dumps(config))
     main = _main_tls(cfg)
     if not main:
@@ -553,8 +603,9 @@ def add_xhttp(config: dict, port: int = XHTTP_PORT) -> dict:
         raise StepError(f'XHTTP: порт {port} уже занят основным inbound')
     old = xhttp_of(cfg)
     tls = (main.get('streamSettings') or {}).get('tlsSettings') or {}
+    dec = ((old or {}).get('decryption') if (old or {}).get('decryption', 'none') != 'none' else vless_decryption()) if enc else 'none'
     ib = {'tag': XHTTP_PREFIX + main['tag'], 'port': port, 'listen': '0.0.0.0', 'protocol': 'vless',
-          'settings': {'clients': [], 'decryption': 'none'},
+          'settings': {'clients': [], 'decryption': dec, **({'flow': 'xtls-rprx-vision'} if enc else {})},
           'sniffing': json.loads(json.dumps(main.get('sniffing') or {'enabled': True, 'routeOnly': True, 'destOverride': ['http', 'tls']})),
           'streamSettings': {'network': 'xhttp', 'security': 'tls',
                              'xhttpSettings': {'path': old['path'] if old else '/' + secrets.token_hex(8), 'mode': 'auto'},
@@ -618,7 +669,9 @@ def add_hy2(config: dict, port: int = HY2_PORT, obfs: str = '') -> dict:
 def features_of(config) -> set[str]:
     """Какие дополнения уже прописаны в профиле."""
     return {k for k, f in (('psiphon', psiphon_of(config) is not None), ('warp', warp_of(config)),
-                           ('xhttp', xhttp_of(config) is not None), ('hy2', hy2_of(config) is not None)) if f}
+                           ('xhttp', xhttp_of(config) is not None),
+                           ('xenc', (xhttp_of(config) or {}).get('decryption', 'none') != 'none'),
+                           ('hy2', hy2_of(config) is not None)) if f}
 
 
 def apply_extras(config: dict, extras: dict) -> dict:
@@ -627,7 +680,7 @@ def apply_extras(config: dict, extras: dict) -> dict:
     if 'warp' in extras:
         config = add_warp(config, extras['warp']['domains'])
     if 'xhttp' in extras:
-        config = add_xhttp(config, int(extras['xhttp'].get('port') or XHTTP_PORT))
+        config = add_xhttp(config, int(extras['xhttp'].get('port') or XHTTP_PORT), 'xenc' in extras)
     if 'hy2' in extras:
         config = add_hy2(config, int(extras['hy2'].get('port') or HY2_PORT), extras['hy2'].get('obfs') or '')
     return config
@@ -646,6 +699,8 @@ def extras_problem(config, extras: dict, pname: str) -> str:
         return f'в профиле «{pname}» нет выхода {WARP_TAG} — добавьте его в панели или удалите профиль, бот создаст заново'
     if 'xhttp' in extras and not xhttp_of(config):
         return f'в профиле «{pname}» нет inbound {XHTTP_PREFIX}… — удалите профиль в панели, бот создаст заново'
+    if 'xenc' in extras and (xhttp_of(config) or {}).get('decryption', 'none') == 'none':
+        return f'в профиле «{pname}» у запасного XHTTP нет шифрования VLESS — удалите профиль в панели, бот создаст заново'
     if 'hy2' in extras and not hy2_of(config):
         return f'в профиле «{pname}» нет inbound {HY2_PREFIX}… — удалите профиль в панели, бот создаст заново'
     return ''
@@ -975,7 +1030,8 @@ class Panel:
         else:
             prof = self.call('POST', '/api/config-profiles', {'name': pname, 'config': profile_config})
             log(f'панель: общий профиль «{pname}» создан' + ''.join(
-                f', {label} для: {", ".join(extras[key]["domains"])}' for key, label, _ in EXTRAS if key in extras))
+                f', {label} для: {", ".join(extras[key]["domains"])}' for key, label, _ in EXTRAS
+                if key in extras and (extras[key] or {}).get('domains')))
         inbound = next((i for i in prof['inbounds'] if i['tag'] == tag), None)
         if not inbound:
             raise StepError(f'в профиле нет inbound {tag}')
@@ -1659,6 +1715,8 @@ def install_extras(r: 'Remote', node: dict, log) -> dict:
     if node.get('xhttp'):
         extras['xhttp'] = {'port': open_xhttp_port(r, XHTTP_PORT, log), 'mode': xhttp_mode((node['xhttp'] or {}).get('mode')
                                                                                          if isinstance(node['xhttp'], dict) else None)}
+        if isinstance(node['xhttp'], dict) and node['xhttp'].get('enc'):
+            extras['xenc'] = {}
     if node.get('hy2'):
         hy = node['hy2'] if isinstance(node['hy2'], dict) else {}
         port = open_udp_port(r, HY2_PORT, log)

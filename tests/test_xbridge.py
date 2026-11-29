@@ -386,7 +386,7 @@ def test_bridge_goes_to_exit_over_xhttp_with_few_connections():
     """Есть запасной XHTTP на выходе — вход ходит через него (домен выхода, не CDN), XMUX: до 2 соединений, без flow."""
     pl, pnode, hosts = xhttp_exit_panel()
     xh = xb.exit_xhttp(pl, pnode, hosts)
-    assert xh == {'inbound': 'inb-xh', 'domain': 'swe.example.com', 'port': 2083, 'path': '/p1'}
+    assert xh == {'inbound': 'inb-xh', 'domain': 'swe.example.com', 'port': 2083, 'path': '/p1', 'encryption': 'none'}
     log = []
     xb.setup_panel(pl, RELAY, pnode, hosts, log.append)
     out = next(p for p in pl.profiles if p['uuid'] == 'prof-bridge')['config']['outbounds'][0]
@@ -420,3 +420,17 @@ def test_pick_sni_from_neighbours():
             '203.0.113.10 shop.example.net\n')
     assert xb.pick_sni(scan, '203.0.113.50') == ['shop.example.net', 'mail-host.example.org']
     assert '203.0.113.50' not in xb.find_sni_cmd('203.0.113.50') and 'grep -vx 50' in xb.find_sni_cmd('203.0.113.50')
+
+
+def test_bridge_to_exit_with_vless_encryption():
+    """У запасного XHTTP выхода VLESS Encryption — мост берёт ту же клиентскую строку и Vision."""
+    pl, pnode, hosts = xhttp_exit_panel()
+    dec = engine.vless_decryption()
+    inb = next(i for i in pl.profiles[0]['config']['inbounds'] if i['tag'] == 'XHTTP-VLESS_TLS')
+    inb['settings'] = {'clients': [], 'decryption': dec, 'flow': 'xtls-rprx-vision'}
+    xh = xb.exit_xhttp(pl, pnode, hosts)
+    assert xh['encryption'] == engine.vless_encryption(dec)
+    user = xb.xhttp_outbound(xh, 'vless-1')['settings']['vnext'][0]['users'][0]
+    assert user == {'id': 'vless-1', 'encryption': engine.vless_encryption(dec), 'flow': 'xtls-rprx-vision'}
+    inb['settings']['decryption'] = 'mlkem768x25519plus.native.600s.' + 'A' * 86   # ключ ML-KEM — не вычислить
+    assert xb.exit_xhttp(pl, pnode, hosts) is None
