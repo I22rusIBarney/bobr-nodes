@@ -154,9 +154,12 @@ function render(soft) {
   const scrolls = {}; document.querySelectorAll('[data-keep]').forEach(e => {
     scrolls[e.dataset.keep] = { t: e.scrollTop, l: e.scrollLeft, end: e.scrollHeight - e.scrollTop - e.clientHeight < 24 }; });
   const key = keyOf(UI.base), changed = key !== UI.lastKey;
+  // раскрытые «Подробнее» и прочие <details> переживают перерисовку: иначе фоновое обновление их закрывает
+  const opened = changed ? {} : detailsState();
   UI.lastKey = key;
   $('#app').replaceChildren(shell(UI.base, changed));
   renderOverlay(r);
+  detailsRestore(opened);
   if (fk) { const e = document.querySelector(`[data-k="${fk}"]`); if (e) { e.focus({ preventScroll: true }); if (sel && e.setSelectionRange) try { e.setSelectionRange(...sel); } catch (_) { /* не текст */ } } }
   document.querySelectorAll('[data-keep]').forEach(e => {
     const v = scrolls[e.dataset.keep];
@@ -165,6 +168,16 @@ function render(soft) {
   });
   if (changed && !(r.name in OVERLAYS)) window.scrollTo(0, 0);
 }
+// ключ блока — текст его заголовка (и номер среди одинаковых): после перерисовки находим тот же блок
+function detailsKeys() {
+  const seen = {};
+  return [...document.querySelectorAll('#app details, #ov details')].map(d => {
+    const s = d.querySelector('summary'), t = ((s && s.textContent) || '').trim().slice(0, 80), n = seen[t] = (seen[t] || 0) + 1;
+    return [t + '#' + n, d];
+  });
+}
+function detailsState() { const m = {}; detailsKeys().forEach(([k, d]) => { m[k] = d.open; }); return m; }
+function detailsRestore(m) { detailsKeys().forEach(([k, d]) => { if (k in m && d.open !== m[k]) d.open = m[k]; }); }
 function parentOf(r) {
   const phone = innerWidth < 720;
   if (r.name === 'group') return r.arg.includes('/') && phone ? 'group/' + r.arg.split('/')[0] : 'groups';
