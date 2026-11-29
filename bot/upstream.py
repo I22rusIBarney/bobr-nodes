@@ -453,6 +453,8 @@ def _link(panel, src: dict, picks: list[dict], items: list[dict], log, ctx: dict
                 'xrayJsonTemplateUuid': t['uuid']}
         body['remark'] = body['remark'][:100]
         created = panel.call('POST', '/api/hosts', body)
+        if created.get('xrayJsonTemplateUuid') != t['uuid']:
+            panel.call('PATCH', '/api/hosts', {'uuid': created['uuid'], 'xrayJsonTemplateUuid': t['uuid']})  # панель не привязала шаблон
         log(f'панель: хост «{body["remark"]}» создан (шаблон «{name}»)')
         out.append({'key': it['key'], 'remark': it['remark'], 'host': created['uuid'], 'tpl': t['uuid'], 'created': True})
     return out
@@ -514,6 +516,10 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
             continue
         new = template_json(it['config'], t.get('templateJson'))
         changed = False
+        if h.get('xrayJsonTemplateUuid') != t['uuid']:  # шаблон у хоста сбросили (перенос хостов, правка в панели) — вернуть
+            panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'xrayJsonTemplateUuid': t['uuid']})
+            log(f'«{h.get("remark", "")}»: шаблон «{t.get("name", "")}» снова привязан к хосту')
+            changed = True
         if new != t.get('templateJson'):
             panel.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': new})
             changed = True
