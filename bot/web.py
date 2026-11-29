@@ -2675,7 +2675,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not picks:
             raise ApiError('Выберите хотя бы один сервер')
         try:
-            every = ups.clean_every(b.get('every') or ups.EVERY_DEFAULT)
+            every = ups.clean_every(b['every'] if b.get('every') is not None else ups.EVERY_DEFAULT)
         except ValueError as e:
             raise ApiError(str(e)) from None
         ib = b.get('inbound') or {}

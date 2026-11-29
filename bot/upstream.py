@@ -488,7 +488,7 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
     linked = {ln['key'] for ln in src.get('links') or []}
     hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
     tpls = {t['uuid']: t for t in panel.templates()}
-    res = {'updated': [], 'same': 0, 'missing': [], 'stub': [], 'gone': [], 'renamed': []}
+    res = {'updated': [], 'updated_hosts': [], 'same': 0, 'missing': [], 'stub': [], 'gone': [], 'renamed': []}
     links = []
     for ln in src.get('links') or []:
         h, t = hosts.get(ln['host']), tpls.get(ln['tpl'])
@@ -530,6 +530,7 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
             changed = True
         if changed:
             res['updated'].append(h.get('remark') or it['remark'])
+            res['updated_hosts'].append(h['uuid'])
             log(f'«{h.get("remark", "")}» ← {it["remark"]}: обновлён')
         else:
             res['same'] += 1
@@ -565,6 +566,8 @@ def clean_every(v) -> int:
         n = int(v)
     except (TypeError, ValueError):
         raise ValueError('Как часто обновлять: число минут') from None
+    if n == 0:  # только когда хост перестал открываться из России (по чекерам), без расписания
+        return 0
     if not EVERY_MIN <= n <= EVERY_MAX:
         raise ValueError(f'Как часто обновлять: от {EVERY_MIN} минут до {EVERY_MAX // 60} часов')
     return n
@@ -573,10 +576,20 @@ def clean_every(v) -> int:
 def due(src: dict, now: float | None = None) -> bool:
     if src.get('paused'):
         return False
-    return (now or time.time()) - float(src.get('last_try') or 0) >= int(src.get('every') or EVERY_DEFAULT) * 60
+    every = int(src['every']) if src.get('every') is not None else EVERY_DEFAULT
+    if every == 0:
+        return False
+    return (now or time.time()) - float(src.get('last_try') or 0) >= every * 60
 
 
 # ─────────────────────────────── обновление по расписанию ──
+
+DOWN_COOLDOWN = 10 * 60  # хост не открывается из России — перечитываем подписку не чаще раза в 10 минут
+
+
+def linked(src: dict, host_uuid: str) -> dict | None:
+    return next((ln for ln in src.get('links') or [] if ln.get('host') == host_uuid), None)
+
 
 class Upstreams:
     """Фоновое обновление подписок продавцов: раз в минуту смотрим, чья пора, и переносим свежую подписку в хосты."""
@@ -598,6 +611,48 @@ class Upstreams:
                     except Exception:  # noqa: BLE001 — одна подписка не останавливает остальные
                         logging.getLogger(__name__).exception('upstream %s', src['id'])
             await asyncio.sleep(60)
+
+    def source_of(self, pid: int, host_uuid: str) -> dict | None:
+        """Подписка, из которой обновляется этот хост."""
+        return next((x for x in self.store.upstreams(pid) if not x.get('paused') and linked(x, host_uuid)), None)
+
+    async def on_host_down(self, prof: dict, host_uuid: str, now: float | None = None) -> str:
+        """Чекеры в России не открывают хост продавца — сразу перечитать подписку (не чаще раза в 10 минут).
+        Продавец уже сменил сервер — хост обновится; нет — один раз сообщаем и ждём следующей проверки."""
+        import html
+        src = self.source_of(prof['id'], host_uuid)
+        if not src:
+            return ''
+        now = now or time.time()
+        if now - float(src.get('last_try') or 0) < DOWN_COOLDOWN:
+            return 'wait'
+        ln = linked(src, host_uuid)
+        res = await self.refresh(src['id'])
+        src = self.store.upstream(src['id']) or src
+        said = set(src.get('down_said') or [])
+        name = html.escape(ln.get('remark') or '')
+        head = f'🧾 Подписка <b>{html.escape(src.get("name") or mask_url(src["url"]))}</b> · {html.escape(prof["name"])}'
+        if res.get('ok') and host_uuid in (res.get('updated_hosts') or []):
+            if host_uuid in said:
+                said.discard(host_uuid)
+                src['down_said'] = sorted(said)
+                self.store.save_upstream(src)
+            return 'updated'
+        if host_uuid not in said:
+            said.add(host_uuid)
+            src['down_said'] = sorted(said)
+            self.store.save_upstream(src)
+            why = f'подписку прочитать не удалось: {html.escape(res.get("error") or "")}' if not res.get('ok') \
+                else 'у продавца пока прежний сервер'
+            await self.notify.emit('upstream.problem', f'{head}\n🔴 «{name}» не открывается из России. Перечитал подписку продавца — {why}. '
+                                   'Буду перечитывать каждые 10 минут, пока сервер не заработает.', prof)
+        return 'same'
+
+    def on_host_up(self, prof: dict, host_uuid: str) -> None:
+        src = self.source_of(prof['id'], host_uuid)
+        if src and host_uuid in (src.get('down_said') or []):
+            src['down_said'] = [x for x in src['down_said'] if x != host_uuid]
+            self.store.save_upstream(src)
 
     def panel(self, prof: dict):
         from . import engine
@@ -663,4 +718,4 @@ class Upstreams:
                 await self.notify.emit('upstream.problem', head + '\n' + '\n'.join(html.escape(m) for m in msgs), prof)
             if res['updated'] or res['gone']:
                 CACHE.drop(prof['id'])
-            return {'ok': True, **{k: res[k] for k in ('updated', 'same', 'missing', 'stub', 'gone', 'renamed', 'new')}, 'log': lines}
+            return {'ok': True, **{k: res[k] for k in ('updated', 'updated_hosts', 'same', 'missing', 'stub', 'gone', 'renamed', 'new')}, 'log': lines}

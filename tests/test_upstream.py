@@ -260,3 +260,31 @@ def test_sync_reattaches_lost_template_and_transfer_keeps_it():
               'hosts': [{'remark': h['remark'], 'address': h['address'], 'port': h['port'], 'profile': 'P', 'inbound': 'I'}]}
     assert engine.import_bundle(tp, bundle, [], 'copy', lambda t: None)['updated'] == 1
     assert tp.hosts[h['uuid']]['xrayJsonTemplateUuid'] == links[0]['tpl']
+
+
+def test_refresh_when_host_down_from_russia(tmp_path):
+    """Чекеры не открывают хост продавца — подписка перечитывается сразу, не чаще раза в 10 минут; без расписания — every=0."""
+    assert U.clean_every(0) == 0 and not U.due({'every': 0, 'last_try': 0})
+    assert U.due({'every': 10, 'last_try': 0})
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Моя', 'panel_url': 'https://p', 'panel_token': 't'})
+    sid = store.save_upstream({'pid': pid, 'url': 'https://s/x', 'hwid': 'h', 'every': 0,
+                               'links': [{'key': 'de', 'remark': '🇩🇪 Германия', 'host': 'h1', 'tpl': 't1'}]})
+    n = Notify()
+    ups = U.Upstreams(store, n)
+    calls = []
+
+    async def refresh(s, by_user=False):
+        calls.append(s)
+        x = store.upstream(s)
+        x['last_try'] = 1000.0
+        store.save_upstream(x)
+        return {'ok': True, 'updated': [], 'updated_hosts': calls[-1:] and (['h1'] if len(calls) > 1 else [])}
+    ups.refresh = refresh
+    prof = store.profile(pid)
+    assert asyncio.run(ups.on_host_down(prof, 'h-other', now=2000)) == ''          # чужой хост — не наша подписка
+    assert asyncio.run(ups.on_host_down(prof, 'h1', now=2000)) == 'same'           # у продавца прежний сервер — сообщили
+    assert len(n.sent) == 1 and 'не открывается из России' in n.sent[0][1]
+    assert asyncio.run(ups.on_host_down(prof, 'h1', now=1000 + 60)) == 'wait'      # через минуту — не дёргаем продавца
+    assert asyncio.run(ups.on_host_down(prof, 'h1', now=1000 + 11 * 60)) == 'updated'  # продавец сменил сервер
+    assert len(n.sent) == 1 and store.upstream(sid).get('down_said') == []
