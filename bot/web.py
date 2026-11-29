@@ -3013,12 +3013,41 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     async def own_servers(request):
         """Уже купленные серверы покупателя группы в Bobr Cloud — для установки нод без новой покупки."""
         p = profile_or_404(request.match_info['pid'], request)
-        servers = [{k: v for k, v in x.items() if k != 'root_password'} for x in await svc.own_servers(store, p)]
+        servers = [{k: v for k, v in x.items() if k != 'root_password'} for x in await free_gone(await svc.own_servers(store, p))]
         rb = await rebuild_target(p, request.query.get('rebuild') or '') if request.query.get('rebuild') else None
         for x in servers:  # нода заново на своём же сервере: он занят прежней нодой, но выбрать его можно
             if rb and rb.get('server_id') == int(x['id']) and x.get('status') == 'active':
                 x.update(ready=True, why='', used=False, rebuild=True)
         return J({'servers': servers, 'buyer': p.get('owner_label') or 'ваш аккаунт'})
+
+    async def free_gone(servers: list[dict]) -> list[dict]:
+        """Сервер числится нодой по задаче бота, а самой ноды в панели нет (установка заново не встала, ноду убрали
+        руками) — сервер снова можно занять. Панель смотрим по кэшу; не ответила — оставляем как есть."""
+        panels: dict[int, list | None] = {}
+        for x in servers:
+            nd = x.get('node')
+            if not x.get('used') or x.get('relay') or not nd or x.get('status') != 'active':
+                continue
+            if (store.job(int(nd['job'])) or {}).get('status') != 'done':
+                continue  # установка ещё идёт — ноды в панели пока и не должно быть
+            pid = int(nd['pid'])
+            if pid not in panels:
+                prof = store.profile(pid)
+                try:
+                    panels[pid] = (await cached(prof, 'nodes', stale_ok=False))[0][0] if prof else None
+                except ApiError:
+                    panels[pid] = None
+            nodes = panels[pid]
+            if nodes is None:
+                continue
+            here = any((nd.get('node_uuid') and n['uuid'] == nd['node_uuid']) or n['address'] in {nd.get('domain'), nd.get('ip')} - {''}
+                       for n in nodes)
+            if here:
+                continue
+            os_ok = any(str(x.get('os') or '').lower().startswith(o) for o in svc.OS_OK)
+            x.update(used=False, ready=os_ok, why='' if os_ok else 'нужна Ubuntu или Debian', node=None,
+                     gone=nd.get('domain') or nd.get('ip') or '')
+        return servers
 
     async def rebuild_target(p: dict, uuid: str) -> dict:
         """Сервер Bobr Cloud, на котором стоит нода, — чтобы поставить её заново (с доменом).
@@ -3227,7 +3256,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             pos += n
             if it.get('servers') is not None:  # уже купленные серверы: покупки нет
                 if own is None:
-                    own = {x['id']: x for x in await svc.own_servers(store, p)}
+                    own = {x['id']: x for x in await free_gone(await svc.own_servers(store, p))}
                 ids = [int(x) for x in it['servers'] if str(x).isdigit()]
                 if len(ids) != n or len(set(ids)) != n:
                     raise ApiError(f'Серверов выбрано {len(ids)}, доменов {n} — нужно поровну')
@@ -3544,9 +3573,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         j = job_or_404(request.match_info['jid'], request)
         if j['status'] != 'failed':
             raise ApiError('Повторить можно только задачу с ошибкой')
+        rb, msg = j['data'].get('rebuild'), ''
+        if rb and rb.get('done') and j['data'].get('server_id'):
+            # нода заново: сервер почистили, а установщик всё равно не встал — повтор на чистой системе
+            store.patch_job_data(j['id'], rebuild={**rb, 'reinstall': True, 'wiped': False, 'done': False})
+            msg = 'Бот переустановит систему через Bobr Cloud и поставит ноду начисто'
         store.update_job(j['id'], status='queued', error='')
         runner.start(j['id'])
-        return J({'ok': True, 'rebuy': not j['data'].get('server_id') and j['data'].get('kind') not in SERVICE_KINDS})
+        return J({'ok': True, 'rebuy': not j['data'].get('server_id') and j['data'].get('kind') not in SERVICE_KINDS, 'message': msg})
 
     @r.post('/api/jobs/{jid}/access')
     async def job_access(request):
