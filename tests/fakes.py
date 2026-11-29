@@ -437,6 +437,8 @@ def make_fake_remote(engine, mock_sh: str, behaviour: dict):
                 return 0, 'PORT_OK\n'
             if cmd.startswith('BOBR_XBRIDGE=sni'):  # поиск сайта-донора среди соседей: соседей нет
                 return 0, ''
+            if cmd.startswith('BOBR_DECOY=st'):  # что стоит приманкой
+                return 0, 'ST_NUV\nST_SITE {"name": "Test", "kind": "Блог"}\nST_DECOY_UP\n'
             if cmd.startswith('BOBR_DECOY=1'):  # своя страница-приманка после установщика
                 FakeRemote.decoys.append(ip)
                 return 0, 'DECOY_OK\n'

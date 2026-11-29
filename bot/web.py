@@ -1044,51 +1044,114 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.set(f'hoster:{p["id"]}:{n["address"]}', v)
         return J({'hoster': v})
 
-    @r.post('/api/profiles/{pid}/nodes/{uuid}/decoy')
-    async def panel_node_decoy(request):
-        """Своя страница-приманка ноды ({undo: true} — вернуть сайт установщика). Только для нод установщика Nuvrion."""
-        from . import decoy, sshaccess
-        p = profile_or_404(request.match_info['pid'], request)
-        uuid = request.match_info['uuid']
-        b = await body(request)
-        n = await asyncio.to_thread(node_of, p, uuid)
-        if any(j['data'].get('node_uuid') == uuid for j in store.active_jobs() if j['profile_id'] == p['id']):
-            raise ApiError('По ноде идёт задача — дождитесь её окончания')
+    def decoy_target(request, p, uuid):
+        """(узел панели, Remote, домен, ip) для работы с приманкой ноды по SSH."""
+        from . import sshaccess
+        n = node_of(p, uuid)
         bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
         dom = bd.get('domain') or ('' if engine.is_ip(n['address']) else n['address'])
-        ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else await asyncio.to_thread(resolve, n['address']))
+        ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else resolve(n['address']))
         ssh = node_ssh(p['id'], uuid, n['address'])
         if not ssh:
             raise ApiError('Нужен доступ по SSH к ноде — укажите его ниже на этой странице')
         if not dom or not ip:
             raise ApiError('Не знаю домен или IP ноды')
         rr = engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
-        lines: list[str] = []
+        return n, rr, dom, ip
 
-        def run():
-            if b.get('undo'):
-                _, out = rr.run(decoy.rollback_cmd(), 120)
-                return 'DECOY_BACK' in out, 'Вернул сайт установщика' if 'DECOY_BACK' in out else 'Нечего возвращать: своей страницы на ноде не было'
-            donor = str(b.get('donor') or '').strip().lower()
-            if donor:
-                try:
-                    donor = xb.clean_sni(donor)
-                except ValueError as e:
-                    return False, f'Донор: {e}'
-            ok = decoy.install(rr, dom, lines.append, masq=b.get('mode', 'masq') != 'static', donor=donor, ip=ip)
-            return ok, (lines[-1] if lines else '')
+    def decoy_save(pid, uuid, info):
+        """Что стоит на ноде — для страницы ноды и советника."""
+        info = {**info, 'ts': int(time.time())}
+        store.set(f'decoyinfo:{pid}:{uuid}', json.dumps(info, ensure_ascii=False))
+        if info.get('mode') in ('masq', 'static'):
+            store.set(f'decoy:{pid}:{uuid}', 'have')
+        elif info.get('mode') == 'installer':
+            store.set(f'decoy:{pid}:{uuid}', 'none')
+        advice_cache.pop(pid, None)
+
+    def decoy_info(pid, uuid):
         try:
-            ok, msg = await asyncio.to_thread(run)
-        except engine.StepError as e:
-            raise ApiError(f'SSH: {e}') from None
-        if ok:
-            store.set(f'decoy:{p["id"]}:{uuid}', 'none' if b.get('undo') else 'have')
-            advice_cache.pop(p['id'], None)
-        audit.log(store, uid_of(request), 'node.decoy', f'{n["name"]}: ' + ('вернул сайт установщика' if b.get('undo') else 'своя страница-приманка'),
-                  who=audit.who_of(request['user']))
-        if not ok and not b.get('undo'):
-            raise ApiError(msg.lstrip('⚠️ ') or 'Не получилось')
-        return J({'ok': ok, 'message': msg})
+            return json.loads(store.get(f'decoyinfo:{pid}:{uuid}') or 'null')
+        except ValueError:
+            return None
+
+    @r.get('/api/profiles/{pid}/nodes/{uuid}/decoy')
+    async def panel_node_decoy_get(request):
+        """Что сейчас стоит на ноде как страница-приманка и ход идущей установки ({?check=1} — спросить ноду)."""
+        from . import decoy
+        p = profile_or_404(request.match_info['pid'], request)
+        uuid = request.match_info['uuid']
+        run = decoy_runs.get((p['id'], uuid))
+        info = decoy_info(p['id'], uuid)
+        err = ''
+        if request.query.get('check') and not (run and run['running']):
+            try:
+                _, rr, _, _ = await asyncio.to_thread(decoy_target, request, p, uuid)
+                _, out = await asyncio.wait_for(asyncio.to_thread(rr.run, decoy.status_cmd(), 25), 40)
+                info = decoy.parse_status(out)
+                await asyncio.to_thread(decoy_save, p['id'], uuid, info)
+                info = decoy_info(p['id'], uuid)
+            except ApiError as e:
+                err = str(e)
+            except (engine.StepError, asyncio.TimeoutError, OSError) as e:
+                err = f'SSH: {e or "нода не ответила"}'
+        return J({'info': info, 'run': run, 'error': err})
+
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/decoy')
+    async def panel_node_decoy(request):
+        """Своя страница-приманка ноды ({undo: true} — вернуть сайт установщика). Только для нод установщика Nuvrion.
+        Идёт в фоне: ход и итог — в GET того же адреса."""
+        from . import decoy
+        p = profile_or_404(request.match_info['pid'], request)
+        uuid = request.match_info['uuid']
+        b = await body(request)
+        key = (p['id'], uuid)
+        if (decoy_runs.get(key) or {}).get('running'):
+            raise ApiError('Приманка на этой ноде уже ставится — дождитесь окончания')
+        if any(j['data'].get('node_uuid') == uuid for j in store.active_jobs() if j['profile_id'] == p['id']):
+            raise ApiError('По ноде идёт задача — дождитесь её окончания')
+        donor = str(b.get('donor') or '').strip().lower()
+        if donor and not b.get('undo'):
+            try:
+                donor = xb.clean_sni(donor)
+            except ValueError as e:
+                raise ApiError(f'Донор: {e}') from None
+        n, rr, dom, ip = await asyncio.to_thread(decoy_target, request, p, uuid)
+        undo = bool(b.get('undo'))
+        masq = b.get('mode', 'masq') != 'static'
+        run = {'running': True, 'log': [], 'ok': None, 'message': '', 'undo': undo, 'mode': 'masq' if masq else 'static',
+               'started': int(time.time())}
+        decoy_runs[key] = run
+        who = audit.who_of(request['user'])
+        uid = uid_of(request)
+
+        def work():
+            if undo:
+                run['log'].append('возвращаю сайт установщика…')
+                _, out = rr.run(decoy.rollback_cmd(), 120)
+                if 'DECOY_BACK' in out:
+                    return {'mode': 'installer', 'up': True}, 'Вернул сайт установщика'
+                return None, 'Нечего возвращать: своей страницы на ноде не было'
+            run['log'].append('подключаюсь к ноде…')
+            info = decoy.install(rr, dom, run['log'].append, masq=masq, donor=donor, ip=ip)
+            return info, (run['log'][-1] if run['log'] else '')
+
+        async def bg():
+            try:
+                info, msg = await asyncio.to_thread(work)
+            except engine.StepError as e:
+                info, msg = None, f'SSH: {e}'
+            except Exception as e:  # noqa: BLE001 — итог должен дойти до страницы
+                info, msg = None, f'Ошибка: {e}'
+            if info:
+                await asyncio.to_thread(decoy_save, p['id'], uuid, info)
+            run.update(running=False, ok=bool(info), message=msg.lstrip('⚠️ ') if not info else msg, finished=int(time.time()))
+            audit.log(store, uid, 'node.decoy', f'{n["name"]}: ' + ('вернул сайт установщика' if undo else
+                      'страница-приманка: ' + ('прокси на донора' if (info or {}).get('mode') == 'masq' else 'свой сайт')
+                      if info else 'приманка не поставилась'), who=who)
+        decoy_tasks.add(t := asyncio.get_running_loop().create_task(bg()))
+        t.add_done_callback(decoy_tasks.discard)
+        return J({'ok': True, 'run': run})
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/neighbors')
     async def panel_node_neighbors(request):
@@ -4508,6 +4571,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     # ── советник: что поменять, чтобы реже блокировали, — одной кнопкой ──
     advice_runs: dict[int, dict] = {}
+    decoy_runs: dict[tuple, dict] = {}     # (профиль, нода) → ход установки приманки
+    decoy_tasks: set = set()
     advice_cache: dict[int, tuple[float, list]] = {}
     advice_tasks: set = set()
 
@@ -4652,10 +4717,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         try:
                             ok = await asyncio.to_thread(decoy.install, rr, dom, lambda t, nm=n['name']: say(f'{nm}: {t}'), True, '', nip)
                         except engine.StepError as e:
-                            ok = False
+                            ok = None
                             say(f'{n["name"]}: SSH: {e}')
                         if ok:
-                            store.set(f'decoy:{p["id"]}:{nu}', 'have')
+                            await asyncio.to_thread(decoy_save, p['id'], nu, ok)
                 elif r['kind'] == 'xray':
                     for nu in r['nodes']:
                         n = nodes.get(nu)
