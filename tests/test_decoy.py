@@ -61,5 +61,5 @@ def test_install_cmd_markers():
     c = decoy.install_cmd('n1.example.org', files)
     assert c.startswith(decoy.MARK) and 'DECOY_NONUVRION' in c and '.nuvrion-managed' in c
     assert f'cp -a {decoy.SITE} {decoy.BACKUP}' in c and 'nginx -t -c /opt/remnanode/nginx.conf' in c
-    assert '/api/game/me' in c and 'DECOY_FAIL' in c and 'systemctl restart nuvrion-decoy' in c
+    assert '/api/game/me' in c and 'DECOY_FAIL' in c and 'systemctl restart nuvrion-decoy' in c and 'pkill -QUIT' in c
     assert 'DECOY_BACK' in decoy.rollback_cmd()
