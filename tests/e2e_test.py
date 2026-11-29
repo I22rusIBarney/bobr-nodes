@@ -348,7 +348,7 @@ async def main():
     await wapi('theme', 'POST', {'effect': 'auto'})
 
     out = await say('/start')
-    ok('Чтобы начать' in last(out) and 'web_app' in buttons() and 'nodes.test/admin' in buttons(), 'чат: меню с кнопкой панели, что настроить')
+    ok('Чтобы начать' in last(out) and 'web_app' in buttons() and 'nodes.test/app' in buttons(), 'чат: меню с кнопкой панели, что настроить')
     out = await tap('m:deploy')
     ok('Сначала в панели управления' in last(out), 'развёртывание из чата недоступно, пока не настроено')
 
