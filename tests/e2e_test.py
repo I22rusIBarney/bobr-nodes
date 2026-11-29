@@ -315,7 +315,8 @@ async def main():
     ok((await wapi('state', headers={'X-Init-Data': bad}))[0] == 403, 'подделанная подпись — 403')
     page = await web.get('/admin')
     ok(page.status == 200 and 'Bobr Nodes' in await page.text(), 'страница админки отдаётся')
-    ok((await web.get('/static/ui.css')).status == 200 and (await web.get('/static/../main.py')).status == 404, 'статика только своя')
+    ok((await web.get('/static/app.css')).status == 200 and (await web.get('/static/ui.css')).status == 404
+       and (await web.get('/static/../main.py')).status == 404, 'статика только своя')
     ok((await web.get('/static/fx.js')).status == 200, 'модуль оформления отдаётся')
     st, js = await wapi('state')
     ok(js['theme'] == {'bg': 'none', 'effect': 'none', 'image': '', 'glass': 0, 'hero': 'auto', 'ui': 'classic', 'mode': None}, 'оформление по умолчанию: без фона, без эффектов, поля непрозрачные, картинка по сезону, классический интерфейс, тема — как на устройстве')
@@ -347,7 +348,7 @@ async def main():
     await wapi('theme', 'POST', {'effect': 'auto'})
 
     out = await say('/start')
-    ok('Чтобы начать' in last(out) and 'web_app' in buttons() and 'nodes.test/admin' in buttons(), 'чат: меню с кнопкой панели, что настроить')
+    ok('Чтобы начать' in last(out) and 'web_app' in buttons() and 'nodes.test/app' in buttons(), 'чат: меню с кнопкой панели, что настроить')
     out = await tap('m:deploy')
     ok('Сначала в панели управления' in last(out), 'развёртывание из чата недоступно, пока не настроено')
 

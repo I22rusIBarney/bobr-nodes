@@ -139,7 +139,7 @@ function guardGroupView(pid) {
   const stat = (k, l, cls) => h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k ' + (cls || '') }, k), h('span', { class: 'l' }, l));
   const crit = (last.found || []).filter(f => f.level === 'crit').length, warn = (last.found || []).filter(f => f.level === 'warn').length;
   return [back,
-    pageH(g.name, last.at ? `Последняя проверка ${tsAgo(last.at)}` : 'Ещё не проверяли', [a.running ? guardRunning(a.running) : btn('Проверить сейчас', check, '', 'radar'), btn('Настройки', () => { UI.tabs['g' + pid] = 'guard'; go('group/' + pid); }, '', 'sliders')]),
+    pageH(g.name, last.at ? `Последняя проверка ${tsAgo(last.at)}` : 'Ещё не проверяли', [a.running ? guardRunning(a.running) : btn('Проверить сейчас', check, '', 'radar'), btn('Настройки', () => { go('group/' + pid + '/protect'); }, '', 'sliders')]),
     !a.on ? h('div', { class: 'notice', style: 'background:var(--warn-soft);margin-bottom:14px' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
       h('div', null, h('b', null, 'Страж в этой группе выключен'), 'Сам по расписанию не проверяет и не пишет. Включите в настройках группы — или проверьте разово кнопкой выше.')) : null,
     last.error ? h('div', { class: 'err', role: 'alert', style: 'margin-bottom:10px' }, 'Панель не ответила: ' + last.error) : null,

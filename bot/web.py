@@ -1,4 +1,4 @@
-"""Веб-админка (Telegram Mini App): страница /admin и JSON API /api/*.
+"""Веб-админка (Telegram Mini App): страница /app и JSON API /api/*.
 Доступ — только из Telegram: подпись initData проверяется токеном бота. Администраторы (ADMIN_IDS) видят всё;
 приглашённые пользователи — только свои группы, их задачи и мониторинг, без настроек бота (см. bot/access.py)."""
 from __future__ import annotations
@@ -27,8 +27,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'ui.css': 'text/css', 'ui.js': 'application/javascript',
-          'app.css': 'text/css', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'fx.js': 'application/javascript',
           'logo.png': 'image/png',
@@ -259,11 +258,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     # ── страницы ──
     @r.get('/')
     async def root(_):
-        raise web.HTTPFound('/admin')
+        raise web.HTTPFound('/app')
 
     @r.get('/admin')
-    async def admin_page(_):
-        return web.FileResponse(HERE / 'admin.html', headers={'Cache-Control': 'no-cache'})
+    async def admin_page(request):  # прежний адрес панели (кнопки в старых сообщениях бота) — в приложение
+        raise web.HTTPFound('/app')
 
     # файлы нового интерфейса: в app.html — с версией (по содержимому), такие кешируются навсегда и отдаются сжатыми;
     # после обновления бота версия другая — телефон заберёт новые файлы, а не покажет старые

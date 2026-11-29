@@ -229,13 +229,14 @@ function wizNamesStep(w, items) {
     h('details', { class: 'more-opts', open: UI.advOpen || null, ontoggle: e => { UI.advOpen = e.target.open; } },
       h('summary', null, 'Дополнительно', h('span', { class: 'faint', style: 'font-weight:400' }, ' — дополнения и порт, у большинства не меняются')),
       h('div', { class: 'list', style: 'margin:12px 0' },
-        switchRow('Psiphon', 'Запасной выход, когда сайты блокируют IP хостера', w.extras.psi, v => { w.extras.psi = v; }),
-        switchRow('WARP', 'Выход через Cloudflare для сервисов, которые не любят IP дата-центров', w.extras.warp, v => { w.extras.warp = v; }),
+        switchRow('Psiphon', 'Запасной выход, когда сайты блокируют IP хостера', w.extras.psi, v => { w.extras.psi = v; render(); }),
+        switchRow('WARP', 'Выход через Cloudflare для сервисов, которые не любят IP дата-центров', w.extras.warp, v => { w.extras.warp = v; render(); }),
         p.script ? null : switchRow('Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут', w.extras.xh, v => { w.extras.xh = v; render(); }),
         !p.script && w.extras.xh ? h('div', { style: 'padding:4px 0 8px' }, fld('Как подключаться к запасному XHTTP',
           seg(XH_MODES, w.extras.xhMode, v => { w.extras.xhMode = v; render(); }, 'Режим XHTTP'), xhNote(w.extras.xhMode))) : null,
         p.script ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; }),
         switchRow('Уникальные настройки', 'У каждой ноды свой порт, TLS-отпечаток, маска и параметры XHTTP — без общего шаблона', w.stealth, v => { w.stealth = v; render(); })),
+      extrasFields({ psi: w.extras.psi, warp: w.extras.warp }),
       w.stealth ? null : fld('Порт для клиентов', h('input', { class: 'inp mono', 'data-k': 'wport', style: 'max-width:160px', inputmode: 'numeric', placeholder: '443', value: w.port, oninput: e => { w.port = e.target.value.trim(); } }),
         'Пусто — 443, как у обычного HTTPS.'))];
 }
@@ -249,9 +250,16 @@ function wizHostsState(w) {
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(HKEY(w.pid)) || '{}'); } catch (e) { /* без хранилища */ }
   // extra — теги вдобавок к тегу страны («Ещё теги»); раньше был переключатель NORMAL
   const extra = saved.extra != null ? saved.extra : saved.normal === false ? '' : 'NORMAL';
-  return (w.hosts = { pid: w.pid, mode: saved.mode || 'simple', tags: saved.tags || 'NORMAL', extra, ctags: saved.ctags || {} });
+  return (w.hosts = { pid: w.pid, mode: saved.mode || 'simple', tags: saved.tags || 'NORMAL', extra, ctags: saved.ctags || {},
+    remark: saved.remark || '{flag} {country} {n}', lang: saved.lang || 'ru', place: 'end' });
 }
-function wizHostsSave(H) { try { localStorage.setItem(HKEY(H.pid), JSON.stringify({ mode: H.mode, tags: H.tags, extra: H.extra, ctags: H.ctags })); } catch (e) { /* без хранилища */ } }
+function wizHostsSave(H) { try { localStorage.setItem(HKEY(H.pid), JSON.stringify({ mode: H.mode, tags: H.tags, extra: H.extra, ctags: H.ctags, remark: H.remark, lang: H.lang })); } catch (e) { /* без хранилища */ } }
+const countryEn = l => { try { const c = (l.code || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase(); const n = new Intl.DisplayNames(['en'], { type: 'region' }).of(c); return n && n !== c ? n : l.name; } catch (e) { return l.name; } };
+function remarkPreview(H, loc) {
+  const l = L(loc);
+  return (H.remark || '').replace('{flag}', l.flag || '').replace('{country}', H.lang === 'en' ? countryEn(l) : l.name).replace('{n}', '1')
+    .replace('{name}', loc + '1').replace('{domain}', loc + '1.example.com').replace(/\s+/g, ' ').trim();
+}
 const ctagOf = (H, loc) => (H.ctags[loc] || loc).toUpperCase();
 function wizHostsBad(w, items) {  // неверные теги — текст ошибки или ''
   const H = wizHostsState(w);
@@ -276,10 +284,25 @@ function wizHosts(w, items) {
       fld('Ещё теги', tagIn(H.extra, 'NORMAL', v => { H.extra = v; }, 'wextra', true), 'Через запятую, можно пусто. Например NORMAL — чтобы нода попала и в общий авто-выбор.'),
       h('div', { class: 'hint' }, 'Хосты нод — скрытые, клиенты видят хост-балансировщик страны.')]
     : h('div', { class: 'hint' }, 'Видимые хосты без тегов — по одному на ноду.'),
+    h('div', { class: 'form', style: 'margin-top:12px' },
+      fld(H.mode === 'balancer' ? 'Название хостов нод (скрытые)' : 'Название хоста', h('input', { class: 'inp', 'data-k': 'wremark', value: H.remark, placeholder: '{flag} {country} {n}',
+        oninput: e => { H.remark = e.target.value; wizHostsSave(H); render(true); } }),
+        `Например: ${remarkPreview(H, items[0].loc)}. {flag} — флаг, {country} — страна, {n} — номер, ещё {name} и {domain}.`),
+      fld('Страна в названии', seg([{ v: 'ru', l: 'По-русски' }, { v: 'en', l: 'По-английски' }], H.lang, v => set({ lang: v }), 'Язык названия')),
+      w.meta && !w.meta.error && (w.meta.hosts || []).length ? fld('Куда в списке хостов панели', h('select', { class: 'sel', onchange: e => { H.place = e.target.value; render(); } },
+        h('option', { value: 'end', selected: H.place === 'end' }, 'В конец'), h('option', { value: 'start', selected: H.place === 'start' }, 'В начало'),
+        w.meta.hosts.map(x => h('option', { value: x.uuid, selected: H.place === x.uuid }, `После «${x.remark || x.address}»`))),
+        'Порядок хостов — порядок серверов в приложении у клиентов.') : null),
     bad ? h('div', { class: 'err', role: 'alert', style: 'margin-top:8px' }, bad) : null);
 }
 function wizHostsPayload(w, items) {
   const H = wizHostsState(w);
+  const toks = items.map(i => '#' + i.loc), ids = ((w.meta && w.meta.hosts) || []).map(x => x.uuid);
+  const order = H.place === 'end' || !ids.length ? undefined : H.place === 'start' ? [...toks, ...ids]
+    : ids.includes(H.place) ? ids.flatMap(u => u === H.place ? [u, ...toks] : [u]) : undefined;
+  return { remark: H.remark, remark_lang: H.lang, host_order: order, ...wizHostsMode(w, items, H) };
+}
+function wizHostsMode(w, items, H) {
   if (H.mode === 'normal') return { host_mode: 'normal', tags: tagList(H.tags).join(',') };
   if (H.mode === 'balancer') return { host_mode: 'balancer', tags: tagList(H.extra).join(','),
     balancer_tags: Object.fromEntries(items.map(i => [i.loc, ctagOf(H, i.loc)])), balancer_tag: items.length === 1 ? ctagOf(H, items[0].loc) : '' };
@@ -318,7 +341,7 @@ async function wizSubmit(w, items) {
   const payload = { pid: w.pid, period: w.period, port: w.port || null, squads: [...w.squads],
     items: items.map(({ loc }) => ({ location: loc, domains: w.domains[loc],
       ...(own ? { servers: (w.own || []).filter(s => w.sel.has(s.id) && s.location === loc).map(s => s.id) } : w.offer[loc] === 'custom' ? { idx: null, spec: { ...w.spec[loc] } } : { idx: w.offer[loc] }) })),
-    psiphon: w.extras.psi ? { enabled: true, region: '', domains: '' } : undefined, warp: w.extras.warp ? { enabled: true, domains: '' } : undefined,
+    ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct' } : undefined, hy2: w.extras.hy ? { enabled: true } : undefined, stealth: !!w.stealth,
     ...wizHostsPayload(w, items) };
   try { const r = await api('deploy', 'POST', payload); w.ids = r.ids; w.err = ''; toast(`Запущено: ${pl(r.ids.length, 'установка', 'установки', 'установок')}`); refreshSoon(); }
@@ -330,7 +353,7 @@ async function wizSubmitSsh(w, items) {
   const payload = { pid: w.pid, ip: x.ip.trim(), country: loc, hoster: x.hoster.trim(), user: x.user.trim() || 'root', port: x.port || 22,
     ...(x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),
-    psiphon: w.extras.psi ? { enabled: true, region: '', domains: '' } : undefined, warp: w.extras.warp ? { enabled: true, domains: '' } : undefined,
+    ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct' } : undefined, hy2: w.extras.hy ? { enabled: true } : undefined, ...wizHostsPayload(w, items) };
   try { const r = await api('deploy/own', 'POST', payload); w.ids = r.ids; w.err = ''; x.password = x.key_text = ''; toast('Установка запущена', r.domain); refreshSoon(); }
   catch (e) { w.err = e.message; }
@@ -356,25 +379,57 @@ function vGroups() {
       : empty('layers', 'Групп пока нет', 'Подключите панель Remnawave: бот проверит адрес и токен и начнёт ставить в неё ноды.', btn('Подключить панель', newGroup, 'primary', 'plus'))];
 }
 const GD = {};  // подробности группы: профиль, автоматизация
+// разделы группы — по задачам, а не по механизмам; старые названия вкладок ведут в новые разделы
+const GSEC_OLD = { conn: 'settings', clean: 'settings', guard: 'protect', plugins: 'protect', rent: 'auto' };
+const GSEC = (g, ns) => {
+  const bad = ns.filter(urgent).length, on = ns.reduce((s, n) => s + (n.online || 0), 0), rs = D.rent[g.id] || [];
+  return [
+    { id: 'nodes', l: 'Ноды', i: 'server', s: (D.nodes[g.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : 'загружаю…') + (on ? ` · ${on} онлайн` : ''), st: bad ? ['bad', `${bad} с проблемой`] : null },
+    { id: 'hosts', l: 'Хосты', i: 'route', s: 'Подписки продавцов, роутинг, перенос' },
+    { id: 'protect', l: 'Защита', i: 'shield', s: 'Торренты, сканеры, Страж подписок' },
+    { id: 'mon', l: 'Проверка и починка', i: 'radar', s: 'Проверка из России, что делать при блокировке' },
+    { id: 'auto', l: 'Автоматизация и аренда', i: 'clock', s: 'Обновление нод, нагрузка, продление серверов', st: rs.some(x => x.risk) ? ['warn', 'продление'] : null },
+    { id: 'settings', l: 'Настройки группы', i: 'sliders', s: 'Панель, домены, скрипт установки, уборка' },
+  ];
+};
+function groupNodes(g, ns) {
+  const pid = g.id, f = { status: 'all', q: '', cc: null, group: 'all', sort: UI.nf.sort };
+  return [D.nerr[pid] ? nodesErrors() : null, ns.length ? [nodesTable(filtered(ns, f), false), nodeCards(filtered(ns, f)), bulkBar()]
+    : D.nodes[pid] ? empty('server', 'В группе нет нод', 'Добавьте первые — выберите страны и тариф.', btn('Добавить ноды', () => openDeploy(pid), 'primary', 'plus')) : skeleton()];
+}
+const HOST_TOOLS = [['upstreams', 'Подписки продавцов'], ['routing', 'Роутинг'], ['transfer', 'Перенос']];
+function groupHosts(g) {
+  const t = UI.ghost || 'upstreams';
+  return [h('div', { style: 'margin-bottom:14px;max-width:820px' }, seg(HOST_TOOLS.map(([v, l]) => ({ v, l })), t, v => { UI.ghost = v; render(); }, 'Инструмент')),
+    { upstreams: setUpstreams, routing: setRouting, transfer: setTransfer }[t](g.id),
+    h('div', { class: 'list', style: 'max-width:820px;margin-top:22px' }, h('button', { type: 'button', class: 'li', onclick: () => { UI.nodesTab = 'hosts'; go('nodes'); } },
+      h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow' }, h('div', { class: 't' }, 'Какие хосты проверять из России'), h('div', { class: 's' }, 'Белые списки, балансировщики, метки')),
+      h('span', { class: 'chev' }, ic('chevR'))))];
+}
 function vGroup(arg) {
-  const pid = +arg, g = groups().find(p => p.id === pid);
+  const [pidS, sec0] = String(arg).split('/'), pid = +pidS, g = groups().find(p => p.id === pid);
   if (!g) return [pageH('Группа не найдена'), empty('layers', 'Такой группы нет', 'Возможно, её удалили или у вас нет к ней доступа.', btn('К группам', () => go('groups'), 'primary'))];
-  const tab = UI.tabs['g' + pid] || 'nodes', ns = allNodes().filter(n => n.pid === pid);
-  const TABS = [['nodes', `Ноды · ${ns.length}`], ['conn', 'Подключение'], ['mon', 'Проверка и починка'], ['auto', 'Автоматизация'], ['guard', 'Страж'], ['rent', 'Аренда'], ['plugins', 'Плагины'], ['clean', 'Уборка']];
-  const f = { status: 'all', q: '', cc: null, group: 'all', sort: UI.nf.sort };
-  const content = { nodes: () => [D.nerr[pid] ? nodesErrors() : null, ns.length ? [nodesTable(filtered(ns, f), false), nodeCards(filtered(ns, f)), bulkBar()]
-      : D.nodes[pid] ? empty('server', 'В группе нет нод', 'Добавьте первые — выберите страны и тариф.', btn('Добавить ноды', () => openDeploy(pid), 'primary', 'plus')) : skeleton()],
-    conn: () => groupConn(g), mon: () => groupMon(g), auto: () => groupAuto(g), guard: () => groupGuard(g), rent: () => groupRent(g), plugins: () => groupPlugins(g), clean: () => groupCleanup(g) }[tab]();
+  const ns = allNodes().filter(n => n.pid === pid), mobile = innerWidth < 720, secs = GSEC(g, ns);
+  const sec = secs.some(x => x.id === (GSEC_OLD[sec0] || sec0)) ? (GSEC_OLD[sec0] || sec0) : (mobile ? '' : 'nodes');
   D.prel = D.prel || {};
   if (!D.prel[pid]) { D.prel[pid] = { loading: true }; api(`profiles/${pid}/panel-release`).then(r => { D.prel[pid] = r; }, () => { D.prel[pid] = {}; }).then(() => render(true)); }
   const PR = D.prel[pid];
-  return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'),
-    pageH(g.name, `${(g.panel_url || '').replace(/^https?:\/\//, '')}` + (PR.current ? ` · панель ${PR.current}` : '') + ` · ${pl(ns.length, 'нода', 'ноды', 'нод')}`
-      + (ns.some(n => n.online != null) ? ` · ${ns.reduce((s, n) => s + (n.online || 0), 0)} онлайн` : '') + (g.created_by_label ? ` · ${g.created_by_label}` : ''),
-      [PR.behind ? btn(`Есть панель ${PR.latest}`, () => panelRelease(pid), 's', 'up', { style: 'color:var(--warn);border-color:var(--warn)' }) : null,
-        btn('Ноды в эту группу', () => openDeploy(pid), '', 'plus')]),
-    h('div', { class: 'tabs page-tabs', role: 'tablist' }, TABS.map(([v, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(v === tab), onclick: () => { UI.tabs['g' + pid] = v; render(); } }, l))),
-    content];
+  const head = pageH(g.name, `${(g.panel_url || '').replace(/^https?:\/\//, '')}` + (PR.current ? ` · панель ${PR.current}` : '') + (g.created_by_label ? ` · ${g.created_by_label}` : ''),
+    [PR.behind ? btn(`Есть панель ${PR.latest}`, () => panelRelease(pid), 's', 'up', { style: 'color:var(--warn);border-color:var(--warn)' }) : null,
+      btn('Ноды в эту группу', () => openDeploy(pid), '', 'plus')]);
+  const item = x => h('button', { type: 'button', class: 'li', 'aria-current': x.id === sec ? 'page' : null, onclick: () => go(`group/${pid}/${x.id}`) },
+    h('div', { class: 'ic-tile' }, ic(x.i)), h('div', { class: 'grow' }, h('div', { class: 't' }, x.l), h('div', { class: 's' }, x.s)),
+    x.st ? h('span', { class: 'st ' + x.st[0] }, x.st[1]) : null, h('span', { class: 'chev show-m' }, ic('chevR')));
+  const nav = h('div', { class: 'list set-nav', style: 'margin-bottom:14px' }, secs.map(item));
+  if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, nav];
+  const S_ = secs.find(x => x.id === sec);
+  const content = { nodes: () => groupNodes(g, ns), hosts: () => groupHosts(g), mon: () => groupMon(g),
+    protect: () => [groupPlugins(g), groupGuard(g)],
+    auto: () => [groupAuto(g), section('Аренда серверов', groupRent(g))],
+    settings: () => [groupConn(g), section('Уборка', groupCleanup(g))] }[sec]();
+  return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]
+    : [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head,
+      h('div', { class: 'set-grid' }, h('div', { class: 'set-nav-wrap' }, nav), h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
 }
 function loadFields() { if (!D.fields) { D.fields = { loading: true }; api('fields').then(r => { D.fields = r; }).catch(e => { D.fields = { error: e.message }; }).then(() => render(true)); } return D.fields; }
 /* форма группы: поля и подсказки — с сервера (/api/fields), как в классическом интерфейсе */
@@ -394,7 +449,8 @@ function groupConn(g) {
   if (!st.prof || !F.profile) return h('div', { class: 'sk', style: 'height:300px' });
   const p = st.prof, locked = p.locked || [];
   const save = e => busyBtn(e, async () => {
-    try { const r = await api('profiles/' + g.id, 'PUT', { ...Object.fromEntries(MAIN_KEYS.concat(MORE_KEYS).filter(k => k in st.val).map(k => [k, st.val[k]])), ...(st.script !== undefined ? { script_id: st.script } : {}) }); st.check = r.check; toast(r.check.ok ? 'Сохранено, панель отвечает' : 'Сохранено, но панель не ответила', r.check.message, r.check.ok ? 'ok' : 'bad'); delete GD[g.id].prof; refreshSoon(); }
+    try { const r = await api('profiles/' + g.id, 'PUT', { ...Object.fromEntries(MAIN_KEYS.concat(MORE_KEYS).filter(k => k in st.val).map(k => [k, st.val[k]])), ...(st.script !== undefined ? { script_id: st.script } : {}), ...(st.tc !== undefined ? { traffic_control: st.tc } : {}),
+      ...(st.pprof !== undefined ? { panel_profile_uuid: st.pprof, panel_inbounds: [...(st.pinb || [])] } : {}) }); st.check = r.check; toast(r.check.ok ? 'Сохранено, панель отвечает' : 'Сохранено, но панель не ответила', r.check.message, r.check.ok ? 'ok' : 'bad'); delete GD[g.id].prof; refreshSoon(); }
     catch (x) { st.check = { ok: false, message: x.message }; }
     render();
   });
@@ -402,7 +458,8 @@ function groupConn(g) {
   return h('div', { style: 'max-width:680px' },
     h('div', { class: 'sheet form', style: 'padding:18px;margin-bottom:16px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MAIN_KEYS),
       h('details', { class: 'more-opts' }, h('summary', null, 'Ещё настройки', h('span', { class: 'faint', style: 'font-weight:400' }, ' — шаблон имён, сквады, Cloudflare, клиент Bobr Cloud')),
-        h('div', { class: 'form', style: 'margin-top:12px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MORE_KEYS))),
+        h('div', { class: 'form', style: 'margin-top:12px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MORE_KEYS),
+          h('div', { class: 'list' }, switchRow('Traffic Control', 'Фильтрация сканеров на новых нодах группы', st.tc !== undefined ? st.tc : p.traffic_control !== false, v => { st.tc = v; render(); })))),
       st.check ? h('div', { class: 'notice' + (st.check.ok ? ' ok' : ''), role: 'status', style: 'margin:0' }, h('span', { class: 'i' }, ic(st.check.ok ? 'check' : 'alert')),
         h('div', { class: 'grow' }, h('b', null, st.check.ok ? 'Панель отвечает' : 'Не получилось'), st.check.message)) : null,
       h('div', { class: 'chips' }, btn('Проверить подключение', check, '', 'refresh'), btn('Сохранить', save, 'primary'))),
@@ -421,8 +478,20 @@ function groupScript(g, st) {  // чем бот ставит ноды в это�
   const chosen = list.find(s => s.id === cur);
   return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' }, fld('Скрипт установки', h('select', { class: 'sel', value: String(cur || ''), style: 'max-width:420px',
       onchange: e => { st.script = e.target.value ? +e.target.value : null; render(); } }, h('option', { value: '' }, 'Встроенный установщик'), list.map(s => h('option', { value: String(s.id) }, s.title))),
-    chosen && chosen.profile_mode && chosen.profile_mode !== 'file' ? 'Этот скрипт не создаёт профиль Xray сам — профиль и inbound выберите в классическом интерфейсе (карточка группы).' : 'Сохраните, чтобы применить. Уже поставленные ноды не меняются.'),
-    chosen && chosen.profile_mode && chosen.profile_mode !== 'file' ? h('div', null, btn('Открыть в классическом', () => classic('group:' + g.id), 's', 'ext')) : null);
+    chosen && chosen.profile_mode && chosen.profile_mode !== 'file' ? 'Скрипт не создаёт профиль Xray сам: ноды получат профиль панели ниже, хосты — по отмеченным inbound (без отметок — первый).' : 'Сохраните, чтобы применить. Уже поставленные ноды не меняются.'),
+    chosen && chosen.profile_mode && chosen.profile_mode !== 'file' ? scriptProfile(g, st) : null);
+}
+function scriptProfile(g, st) {  // профиль и inbound'ы панели для скрипта без своего профиля
+  const key = 'pm' + g.id, M = GD[key];
+  if (!M) { GD[key] = { loading: true }; api(`profiles/${g.id}/panel`).then(r => { GD[key] = r; }).catch(e => { GD[key] = { error: e.message }; }).then(() => render(true)); }
+  if (!M || M.loading) return h('div', { class: 'sk', style: 'height:90px' });
+  if (M.error) return h('div', { class: 'err' }, 'Панель недоступна: ' + M.error);
+  const cur = st.pprof !== undefined ? st.pprof : (st.prof.panel_profile_uuid || ''), inb = st.pinb || (st.pinb = new Set(st.prof.panel_inbounds || []));
+  const pr = (M.profiles || []).find(x => x.uuid === cur);
+  return [fld('Профиль панели', h('select', { class: 'sel', onchange: e => { st.pprof = e.target.value; st.pinb = new Set(); render(); } },
+      h('option', { value: '', selected: !cur }, '— выберите —'), (M.profiles || []).map(x => h('option', { value: x.uuid, selected: x.uuid === cur }, x.name)))),
+    pr ? h('div', { class: 'list' }, pr.inbounds.map(i => switchRow(i.tag, [i.type, i.security, i.port].filter(Boolean).join(', '), inb.has(i.uuid),
+      v => { if (st.pprof === undefined) st.pprof = cur; v ? inb.add(i.uuid) : inb.delete(i.uuid); render(); }))) : null];
 }
 function newGroup() {
   const F = loadFields();
@@ -463,12 +532,14 @@ function groupRent(g) {
 
 /* ═════════ Задачи ═════════ */
 function vActivity() {
-  const f = UI.af || 'all', js = D.jobs;
+  const f = UI.af || 'all', gs = groups(), gf = UI.ag || 'all', js = D.jobs.filter(j => gf === 'all' || j.profile_id === +gf);
   const list = js.filter(j => f === 'all' || (f === 'run' ? !['done', 'failed'].includes(j.status) : j.status === f));
   const n = s => js.filter(j => s === 'run' ? !['done', 'failed'].includes(j.status) : j.status === s).length;
   return [pageH('Задачи', 'Установки, обновления, смена IP и починка — последние 60'),
     h('div', { class: 'toolbar' }, seg([{ v: 'all', l: 'Все', n: js.length }, { v: 'run', l: 'Идут', n: n('run') }, { v: 'failed', l: 'Ошибки', n: n('failed') }, { v: 'done', l: 'Готово', n: n('done') }],
-      f, v => { UI.af = v; render(); }, 'Фильтр')),
+      f, v => { UI.af = v; render(); }, 'Фильтр'),
+      gs.length > 1 ? h('select', { class: 'sel', 'aria-label': 'Группа', style: 'max-width:220px', onchange: e => { UI.ag = e.target.value; render(); } },
+        h('option', { value: 'all', selected: gf === 'all' }, 'Все группы'), gs.map(p => h('option', { value: String(p.id), selected: gf === String(p.id) }, p.name))) : null),
     list.length ? h('div', { class: 'list' }, list.map(taskRow)) : empty('activity', f === 'failed' ? 'Ошибок нет' : 'Пусто', f === 'failed' ? 'Так и должно быть.' : 'Здесь появятся установки и обновления.')];
 }
 
@@ -478,7 +549,7 @@ const SETTINGS = () => [
   { g: 'Основное', id: 'notifications', l: 'Уведомления', i: 'bell', s: 'Что присылать в Telegram' },
   { g: 'Основное', id: 'summary', l: 'Утренняя сводка', i: 'clock', s: 'Итог по всем группам раз в день' },
   { g: 'Основное', id: 'checkers', l: 'Чекеры в России', i: 'radar', s: 'Кто проверяет ноды' },
-  { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Светлая, тёмная, классический вид' },
+  { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Тема, фон, эффекты' },
   { g: 'Пользователи и деньги', id: 'users', l: 'Пользователи', i: 'users', s: 'Приглашения и доступ', admin: 1 },
   { g: 'Пользователи и деньги', id: 'tariff', l: 'Подписка для пользователей', i: 'wallet', s: 'Цена, период, бесплатный срок', admin: 1 },
   { g: 'Пользователи и деньги', id: 'reports', l: 'Отзывы и ошибки', i: 'alert', s: 'Обращения пользователей и сбои задач', admin: 1 },
@@ -488,13 +559,13 @@ const SETTINGS = () => [
   { g: 'Сервер бота', id: 'backup', l: 'Резервные копии', i: 'box', s: 'Пароль, расписание, восстановление', admin: 1 },
   { g: 'Сервер бота', id: 'health', l: 'Нагрузка и защита', i: 'shield', s: 'Ресурсы VPS, входы по SSH', admin: 1 },
   { g: 'Сервер бота', id: 'audit', l: 'Журнал действий', i: 'activity', s: 'Кто, когда и что поменял', admin: 1 },
-  { g: 'Инструменты', id: 'scripts', l: 'Мои скрипты', i: 'code', s: 'Свои установщики с GitHub', admin: 1 },
-  { g: 'Инструменты', id: 'transfer', l: 'Перенос хостов', i: 'layers', s: 'Между панелями или из файла' },
-  { g: 'Инструменты', id: 'routing', l: 'Роутинг хостов', i: 'layers', s: 'Новые Xray JSON для хостов: файлы или архив' },
-  { g: 'Инструменты', id: 'upstreams', l: 'Подписки продавцов', i: 'route', s: 'Серверы продавца — хостами, с автообновлением' },
-  { g: 'Инструменты', id: 'migrate', l: 'Переезд бота', i: 'server', s: 'На другой сервер со всеми данными', admin: 1 },
+  { g: 'Сервер бота', id: 'scripts', l: 'Мои скрипты установки', i: 'code', s: 'Свои установщики нод с GitHub', admin: 1 },
+  { g: 'Сервер бота', id: 'migrate', l: 'Переезд бота', i: 'truck', s: 'На другой сервер со всеми данными', admin: 1 },
 ].filter(s => (!s.admin || isAdmin()) && (!s.member || !isAdmin()) && (!s.billing || (D.st.billing && D.st.billing.on)));
+// инструменты хостов переехали в группу: старые ссылки ведут туда
+const HOST_SET = { transfer: 1, routing: 1, upstreams: 1 };
 function vSettings(sec) {
+  if (HOST_SET[sec] && groups().length) { const pid = (UI.up || UI.rt || UI.tx || {}).pid || groups()[0].id; UI.ghost = sec; setTimeout(() => go(`group/${pid}/hosts`)); return skeleton(); }
   const list = SETTINGS(), mobile = innerWidth < 720;
   if (sec && !list.some(s => s.id === sec)) sec = '';
   const cur = sec || (mobile ? '' : list[0].id);

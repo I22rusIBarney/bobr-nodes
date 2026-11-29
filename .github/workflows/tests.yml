@@ -34,13 +34,7 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt -r _deps/bobr-cloud/requirements.txt -c constraints.txt
       - name: Синтаксис админки и установщика
         run: |
-          python - <<'PY'
-          import re, pathlib
-          s = pathlib.Path("web/admin.html").read_text()
-          pathlib.Path("/tmp/admin.js").write_text(max(re.findall(r"<script>(.*?)</script>", s, re.S), key=len))
-          PY
-          node --check /tmp/admin.js
-          node --check web/static/ui.js
+          for f in web/static/*.js; do node --check "$f"; done
           bash -n install.sh
           shellcheck -S error install.sh tests/mock_installer.sh
       - name: bnodes harden и security не обрываются молча

@@ -9,10 +9,11 @@ function txMeta(T, pid, key) {
   api('profiles/' + pid + '/panel').then(m => { if (T[key + 'Pid'] === pid) { T[key] = m; if (key === 'dstMeta') T.squads = new Set(m.default_squads); render(true); } })
     .catch(e => { if (T[key + 'Pid'] === pid) { T[key] = { error: e.message, hosts: [], squads: [] }; render(true); } });
 }
-function setTransfer() {
+function setTransfer(pid) {
   const gs = groups();
   if (!gs.length) return empty('layers', 'Групп нет', 'Перенос работает между панелями ваших групп.');
-  const T = UI.tx || (UI.tx = { src: gs[0].id, dst: (gs[1] || gs[0]).id, hosts: new Set(), squads: new Set(), mode: 'copy', json: '', tname: '', filter: '' });
+  if (pid && UI.tx && UI.tx.ctx !== pid) UI.tx = null;  // открыли из другой группы — начать с её хостов
+  const T = UI.tx || (UI.tx = { ctx: pid, src: pid || gs[0].id, dst: (gs.find(p => p.id !== (pid || gs[0].id)) || gs[0]).id, hosts: new Set(), squads: new Set(), mode: 'copy', json: '', tname: '', filter: '' });
   txMeta(T, T.src, 'srcMeta'); txMeta(T, T.dst, 'dstMeta');
   let parsed = null; try { parsed = JSON.parse(T.json); } catch (e) { /* ещё не JSON */ }
   const kind = parsed && parsed.kind === 'bobr-nodes/hosts' ? 'bundle' : parsed && typeof parsed === 'object' ? 'template' : null;
@@ -89,10 +90,11 @@ function rtAssign(R, hosts) {  // файлам без ручного выбор�
   R.files.forEach(f => { if (!R.manual[f.id] && f.suggest && !taken.has(f.suggest)) { R.map[f.id] = f.suggest; taken.add(f.suggest); } });
   R.files.forEach(f => { if (R.manual[f.id] || R.map[f.id]) return; const h0 = free.find(x => !taken.has(x.uuid)); if (h0) { R.map[f.id] = h0.uuid; taken.add(h0.uuid); } });
 }
-function setRouting() {
+function setRouting(pid) {
   const gs = groups();
   if (!gs.length) return empty('layers', 'Групп нет', 'Роутинг обновляется у хостов в панелях ваших групп.');
-  const R = UI.rt || (UI.rt = { pid: gs[0].id, files: [], map: {}, manual: {}, sel: new Set(), filter: '', result: null });
+  if (pid && UI.rt && UI.rt.pid !== pid) UI.rt = null;
+  const R = UI.rt || (UI.rt = { pid: pid || gs[0].id, files: [], map: {}, manual: {}, sel: new Set(), filter: '', result: null });
   txMeta(R, R.pid, 'meta');
   if (R.undoPid !== R.pid) { R.undoPid = R.pid; R.undo = undefined; api('hosts/templates/undo?pid=' + R.pid).then(x => { R.undo = x.undo; render(true); }).catch(() => { R.undo = null; }); }
   const M = R.meta, hosts = M && !M.error ? M.hosts.filter(x => x.template) : [];
@@ -125,8 +127,9 @@ function setRouting() {
   const q = R.filter.trim().toLowerCase(), shown = hosts.filter(x => !q || [x.remark, x.address, x.profile, x.template].join(' ').toLowerCase().includes(q));
   const r = R.result;
   return h('div', { style: 'max-width:820px' },
-    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Для хостов, у которых меняется только роутинг: прислали новые Xray JSON — отметьте хосты и загрузите файлы или архив. Бот разложит файлы по хостам и заменит содержимое их шаблонов; хост, профиль и адрес остаются как есть.'),
-    gs.length > 1 ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(R.pid === p.id),
+    intro('Прислали новые Xray JSON — отметьте хосты и загрузите файлы или архив.',
+      'Бот разложит файлы по хостам: сначала по совпадению главного сервера, остальные — по порядку. Заменится только содержимое шаблонов; хост, профиль и адрес остаются как есть. Прежний роутинг можно вернуть одной кнопкой.'),
+    gs.length > 1 && !pid ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(R.pid === p.id),
       onclick: () => { if (R.pid !== p.id) { UI.rt = { pid: p.id, files: [], map: {}, manual: {}, sel: new Set(), filter: '', result: null }; } render(); } }, p.name)))) : null,
     R.undo ? h('div', { class: 'notice info', style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic('refresh')),
       h('div', { class: 'grow' }, h('b', null, 'Последнее обновление роутинга'), `${dt(R.undo.at)}${R.undo.who ? ', ' + R.undo.who : ''}: ${R.undo.templates.join(', ')}.`),
@@ -374,10 +377,11 @@ function upCard(U, x, hosts) {
       btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')),
     here ? upForm(U, U.meta) : null);
 }
-function setUpstreams() {
+function setUpstreams(pid) {
   const gs = groups();
   if (!gs.length) return empty('route', 'Групп нет', 'Подписка продавца добавляет хосты в панель одной из ваших групп.');
-  const U = UI.up || (UI.up = { pid: gs[0].id, form: null, result: null });
+  if (pid && UI.up && UI.up.pid !== pid) UI.up = null;
+  const U = UI.up || (UI.up = { pid: pid || gs[0].id, form: null, result: null });
   upLoad(U); txMeta(U, U.pid, 'meta');
   const M = U.meta, hosts = M && !M.error ? M.hosts : [], L = U.list, r = U.result;
   const startForm = () => {
@@ -387,8 +391,9 @@ function setUpstreams() {
     U.result = null; render();
   };
   return h('div', { style: 'max-width:820px;min-width:0;overflow-wrap:anywhere' },
-    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Серверы продавца — хостами в вашей панели, без ручной загрузки JSON. Бот читает подписку как приложение Happ с вашим HWID — продавец видит вас как своего клиента и считает ваш трафик. По расписанию бот перечитывает подписку: продавец сменил сервер после бана — у хоста новый адрес и конфиг, клиенты получат их при следующем обновлении своей подписки.'),
-    gs.length > 1 ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(U.pid === p.id),
+    intro('Серверы из подписки продавца — хостами в вашей панели, с автообновлением.',
+      'Бот читает подписку как приложение Happ с вашим HWID — продавец видит вас как своего клиента и считает ваш трафик. По расписанию бот перечитывает подписку: продавец сменил сервер после бана — у хоста новый адрес и конфиг, клиенты получат их при следующем обновлении своей подписки. Названия хостов бот при обновлениях не трогает.'),
+    gs.length > 1 && !pid ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(U.pid === p.id),
       onclick: () => { if (U.pid !== p.id) UI.up = { pid: p.id, form: null, result: null }; render(); } }, p.name)))) : null,
     r ? h('div', { class: 'notice' + (r.ok ? ' ok' : ''), style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic(r.ok ? 'check' : 'alert')),
       h('div', { class: 'grow' }, h('b', null, r.ok ? 'Готово' : 'Не всё получилось'),
