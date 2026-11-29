@@ -356,25 +356,57 @@ function vGroups() {
       : empty('layers', 'Групп пока нет', 'Подключите панель Remnawave: бот проверит адрес и токен и начнёт ставить в неё ноды.', btn('Подключить панель', newGroup, 'primary', 'plus'))];
 }
 const GD = {};  // подробности группы: профиль, автоматизация
+// разделы группы — по задачам, а не по механизмам; старые названия вкладок ведут в новые разделы
+const GSEC_OLD = { conn: 'settings', clean: 'settings', guard: 'protect', plugins: 'protect', rent: 'auto' };
+const GSEC = (g, ns) => {
+  const bad = ns.filter(urgent).length, on = ns.reduce((s, n) => s + (n.online || 0), 0), rs = D.rent[g.id] || [];
+  return [
+    { id: 'nodes', l: 'Ноды', i: 'server', s: (D.nodes[g.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : 'загружаю…') + (on ? ` · ${on} онлайн` : ''), st: bad ? ['bad', `${bad} с проблемой`] : null },
+    { id: 'hosts', l: 'Хосты', i: 'route', s: 'Подписки продавцов, роутинг, перенос' },
+    { id: 'protect', l: 'Защита', i: 'shield', s: 'Торренты, сканеры, Страж подписок' },
+    { id: 'mon', l: 'Проверка и починка', i: 'radar', s: 'Проверка из России, что делать при блокировке' },
+    { id: 'auto', l: 'Автоматизация и аренда', i: 'clock', s: 'Обновление нод, нагрузка, продление серверов', st: rs.some(x => x.risk) ? ['warn', 'продление'] : null },
+    { id: 'settings', l: 'Настройки группы', i: 'sliders', s: 'Панель, домены, скрипт установки, уборка' },
+  ];
+};
+function groupNodes(g, ns) {
+  const pid = g.id, f = { status: 'all', q: '', cc: null, group: 'all', sort: UI.nf.sort };
+  return [D.nerr[pid] ? nodesErrors() : null, ns.length ? [nodesTable(filtered(ns, f), false), nodeCards(filtered(ns, f)), bulkBar()]
+    : D.nodes[pid] ? empty('server', 'В группе нет нод', 'Добавьте первые — выберите страны и тариф.', btn('Добавить ноды', () => openDeploy(pid), 'primary', 'plus')) : skeleton()];
+}
+const HOST_TOOLS = [['upstreams', 'Подписки продавцов'], ['routing', 'Роутинг'], ['transfer', 'Перенос']];
+function groupHosts(g) {
+  const t = UI.ghost || 'upstreams';
+  return [h('div', { style: 'margin-bottom:14px;max-width:820px' }, seg(HOST_TOOLS.map(([v, l]) => ({ v, l })), t, v => { UI.ghost = v; render(); }, 'Инструмент')),
+    { upstreams: setUpstreams, routing: setRouting, transfer: setTransfer }[t](g.id),
+    h('div', { class: 'list', style: 'max-width:820px;margin-top:22px' }, h('button', { type: 'button', class: 'li', onclick: () => { UI.nodesTab = 'hosts'; go('nodes'); } },
+      h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow' }, h('div', { class: 't' }, 'Какие хосты проверять из России'), h('div', { class: 's' }, 'Белые списки, балансировщики, метки')),
+      h('span', { class: 'chev' }, ic('chevR'))))];
+}
 function vGroup(arg) {
-  const pid = +arg, g = groups().find(p => p.id === pid);
+  const [pidS, sec0] = String(arg).split('/'), pid = +pidS, g = groups().find(p => p.id === pid);
   if (!g) return [pageH('Группа не найдена'), empty('layers', 'Такой группы нет', 'Возможно, её удалили или у вас нет к ней доступа.', btn('К группам', () => go('groups'), 'primary'))];
-  const tab = UI.tabs['g' + pid] || 'nodes', ns = allNodes().filter(n => n.pid === pid);
-  const TABS = [['nodes', `Ноды · ${ns.length}`], ['conn', 'Подключение'], ['mon', 'Проверка и починка'], ['auto', 'Автоматизация'], ['guard', 'Страж'], ['rent', 'Аренда'], ['plugins', 'Плагины'], ['clean', 'Уборка']];
-  const f = { status: 'all', q: '', cc: null, group: 'all', sort: UI.nf.sort };
-  const content = { nodes: () => [D.nerr[pid] ? nodesErrors() : null, ns.length ? [nodesTable(filtered(ns, f), false), nodeCards(filtered(ns, f)), bulkBar()]
-      : D.nodes[pid] ? empty('server', 'В группе нет нод', 'Добавьте первые — выберите страны и тариф.', btn('Добавить ноды', () => openDeploy(pid), 'primary', 'plus')) : skeleton()],
-    conn: () => groupConn(g), mon: () => groupMon(g), auto: () => groupAuto(g), guard: () => groupGuard(g), rent: () => groupRent(g), plugins: () => groupPlugins(g), clean: () => groupCleanup(g) }[tab]();
+  const ns = allNodes().filter(n => n.pid === pid), mobile = innerWidth < 720, secs = GSEC(g, ns);
+  const sec = secs.some(x => x.id === (GSEC_OLD[sec0] || sec0)) ? (GSEC_OLD[sec0] || sec0) : (mobile ? '' : 'nodes');
   D.prel = D.prel || {};
   if (!D.prel[pid]) { D.prel[pid] = { loading: true }; api(`profiles/${pid}/panel-release`).then(r => { D.prel[pid] = r; }, () => { D.prel[pid] = {}; }).then(() => render(true)); }
   const PR = D.prel[pid];
-  return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'),
-    pageH(g.name, `${(g.panel_url || '').replace(/^https?:\/\//, '')}` + (PR.current ? ` · панель ${PR.current}` : '') + ` · ${pl(ns.length, 'нода', 'ноды', 'нод')}`
-      + (ns.some(n => n.online != null) ? ` · ${ns.reduce((s, n) => s + (n.online || 0), 0)} онлайн` : '') + (g.created_by_label ? ` · ${g.created_by_label}` : ''),
-      [PR.behind ? btn(`Есть панель ${PR.latest}`, () => panelRelease(pid), 's', 'up', { style: 'color:var(--warn);border-color:var(--warn)' }) : null,
-        btn('Ноды в эту группу', () => openDeploy(pid), '', 'plus')]),
-    h('div', { class: 'tabs page-tabs', role: 'tablist' }, TABS.map(([v, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(v === tab), onclick: () => { UI.tabs['g' + pid] = v; render(); } }, l))),
-    content];
+  const head = pageH(g.name, `${(g.panel_url || '').replace(/^https?:\/\//, '')}` + (PR.current ? ` · панель ${PR.current}` : '') + (g.created_by_label ? ` · ${g.created_by_label}` : ''),
+    [PR.behind ? btn(`Есть панель ${PR.latest}`, () => panelRelease(pid), 's', 'up', { style: 'color:var(--warn);border-color:var(--warn)' }) : null,
+      btn('Ноды в эту группу', () => openDeploy(pid), '', 'plus')]);
+  const item = x => h('button', { type: 'button', class: 'li', 'aria-current': x.id === sec ? 'page' : null, onclick: () => go(`group/${pid}/${x.id}`) },
+    h('div', { class: 'ic-tile' }, ic(x.i)), h('div', { class: 'grow' }, h('div', { class: 't' }, x.l), h('div', { class: 's' }, x.s)),
+    x.st ? h('span', { class: 'st ' + x.st[0] }, x.st[1]) : null, h('span', { class: 'chev show-m' }, ic('chevR')));
+  const nav = h('div', { class: 'list set-nav', style: 'margin-bottom:14px' }, secs.map(item));
+  if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, nav];
+  const S_ = secs.find(x => x.id === sec);
+  const content = { nodes: () => groupNodes(g, ns), hosts: () => groupHosts(g), mon: () => groupMon(g),
+    protect: () => [groupPlugins(g), section('Страж подписок', groupGuard(g))],
+    auto: () => [groupAuto(g), section('Аренда серверов', groupRent(g))],
+    settings: () => [groupConn(g), section('Уборка', groupCleanup(g))] }[sec]();
+  return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]
+    : [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head,
+      h('div', { class: 'set-grid' }, h('div', { class: 'set-nav-wrap' }, nav), h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
 }
 function loadFields() { if (!D.fields) { D.fields = { loading: true }; api('fields').then(r => { D.fields = r; }).catch(e => { D.fields = { error: e.message }; }).then(() => render(true)); } return D.fields; }
 /* форма группы: поля и подсказки — с сервера (/api/fields), как в классическом интерфейсе */
@@ -478,7 +510,7 @@ const SETTINGS = () => [
   { g: 'Основное', id: 'notifications', l: 'Уведомления', i: 'bell', s: 'Что присылать в Telegram' },
   { g: 'Основное', id: 'summary', l: 'Утренняя сводка', i: 'clock', s: 'Итог по всем группам раз в день' },
   { g: 'Основное', id: 'checkers', l: 'Чекеры в России', i: 'radar', s: 'Кто проверяет ноды' },
-  { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Светлая, тёмная, классический вид' },
+  { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Тема, фон, эффекты' },
   { g: 'Пользователи и деньги', id: 'users', l: 'Пользователи', i: 'users', s: 'Приглашения и доступ', admin: 1 },
   { g: 'Пользователи и деньги', id: 'tariff', l: 'Подписка для пользователей', i: 'wallet', s: 'Цена, период, бесплатный срок', admin: 1 },
   { g: 'Пользователи и деньги', id: 'reports', l: 'Отзывы и ошибки', i: 'alert', s: 'Обращения пользователей и сбои задач', admin: 1 },
@@ -488,13 +520,13 @@ const SETTINGS = () => [
   { g: 'Сервер бота', id: 'backup', l: 'Резервные копии', i: 'box', s: 'Пароль, расписание, восстановление', admin: 1 },
   { g: 'Сервер бота', id: 'health', l: 'Нагрузка и защита', i: 'shield', s: 'Ресурсы VPS, входы по SSH', admin: 1 },
   { g: 'Сервер бота', id: 'audit', l: 'Журнал действий', i: 'activity', s: 'Кто, когда и что поменял', admin: 1 },
-  { g: 'Инструменты', id: 'scripts', l: 'Мои скрипты', i: 'code', s: 'Свои установщики с GitHub', admin: 1 },
-  { g: 'Инструменты', id: 'transfer', l: 'Перенос хостов', i: 'layers', s: 'Между панелями или из файла' },
-  { g: 'Инструменты', id: 'routing', l: 'Роутинг хостов', i: 'layers', s: 'Новые Xray JSON для хостов: файлы или архив' },
-  { g: 'Инструменты', id: 'upstreams', l: 'Подписки продавцов', i: 'route', s: 'Серверы продавца — хостами, с автообновлением' },
-  { g: 'Инструменты', id: 'migrate', l: 'Переезд бота', i: 'server', s: 'На другой сервер со всеми данными', admin: 1 },
+  { g: 'Сервер бота', id: 'scripts', l: 'Мои скрипты установки', i: 'code', s: 'Свои установщики нод с GitHub', admin: 1 },
+  { g: 'Сервер бота', id: 'migrate', l: 'Переезд бота', i: 'truck', s: 'На другой сервер со всеми данными', admin: 1 },
 ].filter(s => (!s.admin || isAdmin()) && (!s.member || !isAdmin()) && (!s.billing || (D.st.billing && D.st.billing.on)));
+// инструменты хостов переехали в группу: старые ссылки ведут туда
+const HOST_SET = { transfer: 1, routing: 1, upstreams: 1 };
 function vSettings(sec) {
+  if (HOST_SET[sec] && groups().length) { const pid = (UI.up || UI.rt || UI.tx || {}).pid || groups()[0].id; UI.ghost = sec; setTimeout(() => go(`group/${pid}/hosts`)); return skeleton(); }
   const list = SETTINGS(), mobile = innerWidth < 720;
   if (sec && !list.some(s => s.id === sec)) sec = '';
   const cur = sec || (mobile ? '' : list[0].id);

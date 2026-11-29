@@ -169,12 +169,12 @@ function render(soft) {
 }
 function parentOf(r) {
   const phone = innerWidth < 720;
-  if (r.name === 'group') return 'groups';
+  if (r.name === 'group') return r.arg.includes('/') && phone ? 'group/' + r.arg.split('/')[0] : 'groups';
   if (r.name === 'script') return 'settings/scripts';
   if (r.name === 'report') return 'settings/reports';
   if (r.name === 'guard' && r.arg) return r.arg.includes('/') ? 'guard/' + r.arg.split('/')[0] : 'guard';  // карточка → группа → раздел
   if (r.name === 'settings' && r.arg) return phone ? 'settings' : null;
-  if (phone && ['groups', 'settings', 'guard', 'stats'].includes(r.name)) return 'more';  // на телефоне группы и настройки открываются из «Ещё»
+  if (phone && ['activity', 'settings', 'guard', 'stats'].includes(r.name)) return 'more';  // на телефоне задачи, статистика и настройки — из «Ещё»
   return null;
 }
 function renderOverlay(r) {
@@ -239,8 +239,8 @@ function shell(base, changed) {
     h('nav', { class: 'tabbar', 'aria-label': 'Разделы' },
       tabBtn(NAV[0], cur), tabBtn(NAV[1], cur),
       h('button', { type: 'button', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, h('span', { class: 'add' }, ic('plus'))),
-      tabBtn(NAV[3], cur),
-      tabBtn({ id: 'more', l: 'Ещё', i: 'grid' }, ['groups', 'settings', 'stats', 'guard'].includes(cur) ? 'more' : cur)));
+      tabBtn(NAV[2], cur),
+      tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV[3].cnt }, ['activity', 'settings', 'stats', 'guard'].includes(cur) ? 'more' : cur)));
 }
 function tabBtn(x, cur) {
   const c = x.cnt && x.cnt();
@@ -811,11 +811,10 @@ function vMore() {
   const row = (i, t, s, fn) => h('button', { type: 'button', class: 'li', onclick: fn }, h('div', { class: 'ic-tile' }, ic(i)),
     h('div', { class: 'grow' }, h('div', { class: 't' }, t), h('div', { class: 's' }, s)), h('span', { class: 'chev' }, ic('chevR')));
   return [pageH('Ещё'), h('div', { class: 'list' },
+    row('activity', 'Задачи', 'установки, обновления, починка — ход и итог', () => go('activity')),
     row('chart', 'Статистика', 'блокировки, хостеры, разбор нейросетью, расходы', () => go('stats')),
-    row('shield', 'Страж подписок', 'кто раздаёт или перепродаёт подписку', () => go('guard')),
-    row('layers', 'Группы', `${groups().length} · панели, мониторинг, автоматизация`, () => go('groups')),
-    row('sliders', 'Настройки', 'подключения, уведомления, пользователи', () => go('settings')),
-    row('contrast', 'Интерфейс и тема', 'светлая, тёмная, классический вид', () => go('settings/look')))];
+    row('shield', 'Страж подписок', 'кто раздаёт или перепродаёт подписку — по всем группам', () => go('guard')),
+    row('sliders', 'Настройки', 'уведомления, пользователи, сервер бота, тема', () => go('settings')))];
 }
 
 /* ── Колокольчик ── */
@@ -848,9 +847,11 @@ function openPalette() {
     notifications: 'телеграм оповещения тихие часы', checkers: 'чекер россия мониторинг проверка', health: 'ssh безопасность нагрузка ресурсы vps', audit: 'лог журнал история кто',
     scripts: 'установщик github скрипт', transfer: 'перенести хосты панель', routing: 'xray json шаблон архив zip', upstreams: 'подписка продавец happ hwid хосты автообновление', migrate: 'перенос сервер переезд',
     users: 'приглашение доступ инвайт', tariff: 'цена подписка оплата', look: 'тема тёмная светлая классический' };
-  const GTABS = [['conn', 'Подключение', 'панель токен домен сквады'], ['mon', 'Проверка и починка', 'мониторинг подписка чекеры починка замена'], ['auto', 'Автоматизация', 'автообновление нагрузка докупка'],
-    ['rent', 'Аренда', 'продление сервер оплата'], ['plugins', 'Плагины', 'torrent blocker'], ['clean', 'Уборка', 'удалить лишнее серверы']];
-  const tabGo = (pid, t) => () => { UI.tabs['g' + pid] = t; go('group/' + pid); };
+  const GTABS = [['nodes', 'Ноды', 'список нод'], ['upstreams', 'Хосты: подписки продавцов', 'подписка продавец happ hwid'], ['routing', 'Хосты: роутинг', 'xray json шаблон архив zip'],
+    ['transfer', 'Хосты: перенос', 'перенести хосты панель'], ['protect', 'Защита', 'torrent blocker торренты вебхук сканеры ingress egress фильтр страж'],
+    ['mon', 'Проверка и починка', 'мониторинг подписка чекеры починка замена'], ['auto', 'Автоматизация и аренда', 'автообновление нагрузка докупка продление сервер оплата'],
+    ['settings', 'Настройки группы', 'панель токен домен сквады скрипт удалить лишнее уборка']];
+  const tabGo = (pid, t) => () => { if (HOST_SET[t]) { UI.ghost = t; t = 'hosts'; } go(`group/${pid}/${t}`); };
   groups().forEach(p => loadHosts(p.id));  // хосты — для поиска; пока печатают, успеют загрузиться
   const hostCmds = () => groups().flatMap(p => ((D.hw || {})[p.id] || {}).hosts || []).slice(0, 500).map(x => ({ g: 'Хосты', l: x.remark || x.address,
     s: x.address + (x.port ? ':' + x.port : ''), i: 'radar', fn: () => { UI.nodesTab = 'hosts'; UI.hq = x.remark || x.address; go('nodes'); }, q: [x.remark, x.address, ...(x.tags || [])].join(' ') }));
