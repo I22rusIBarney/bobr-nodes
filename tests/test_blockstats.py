@@ -47,3 +47,27 @@ def test_costs_by_kind(tmp_path):
     assert c['total_kop'] == 127000
     assert {k['kind']: (k['kop'], k['n']) for k in c['kinds']} == {'new': (28000, 1), 'replace': (28000, 1), 'scale': (56000, 1), 'reip': (15000, 1)}
     assert store.jobs_since([pid + 1], 0) == [] and store.jobs_since([], 0) == []
+
+
+def test_flapping_is_one_episode_and_removed_nodes_count():
+    """Мигания одной ноды (бан снят и снова через минуты) — одна блокировка; убранная нода считается до удаления;
+    пустые поля блокировки — из ноды."""
+    now = 100 * DAY
+    a = {'location': 'de', 'config': 'x', 'born': now - 60 * DAY, 'holder': 'FLAP', 'addrs': ['a.example', '1.1.1.1'],
+         'port': 443, 'fp': 'firefox'}
+    b = {**a, 'holder': 'CALM', 'addrs': ['b.example'], 'died': now - 30 * DAY}       # убрана месяц назад
+    t0 = now - 5 * DAY
+    flap = [{'addr': 'a.example', 'start': t0 + i * 3600, 'end': t0 + i * 3600 + 900, 'cause': 'ru_block', 'fix': '', 'neigh': 'single'}
+            for i in range(10)]                                                       # 10 раз по 15 минут подряд
+    later = [{'addr': 'a.example', 'start': now - DAY, 'end': now - DAY + 600, 'cause': 'ru_block', 'fix': 'mask'}]
+    gone = [{'addr': 'b.example', 'start': now - 40 * DAY, 'end': now - 39 * DAY, 'cause': 'ru_block', 'fix': 'removed'}]
+    eps = bs.episodes(flap + later + gone)
+    assert [e['n'] for e in eps] == [1, 10, 1]
+    s = bs.summarize(flap + later + gone, [a, b], now, 90)
+    h = {r['label']: r for r in s['hosters']}                                         # holder блокировки — из ноды
+    assert (h['FLAP']['blocks'], h['FLAP']['episodes'], h['FLAP']['flaps'], h['FLAP']['blocked_nodes']) == (11, 2, 9, 1)
+    assert h['FLAP']['rate'] == 1.0                                                   # 2 эпизода за 2 мес, а не 11
+    assert h['CALM']['months'] == 1.0 and h['CALM']['episodes'] == 1                  # 60 дней жизни минус 30 после удаления
+    assert {r['label'] for r in s['ports']} == {'порт 443'} and s['ports'][0]['episodes'] == 3
+    assert s['total'] == 12 and s['total_episodes'] == 3 and s['flapping'] == 1 and s['neighbors'] == {'single': 1}
+    assert h['FLAP']['hours'] == 4.7      # медиана эпизодов: мигание 9,25 ч (от первой до последней записи) и 10 минут

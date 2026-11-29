@@ -142,6 +142,14 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 пачки блокировок в одной сети за сутки, проверки соседей по /24 из России (subnet — соседей режут тоже, single — только ноду)
 и последние блокировки со снимком ноды (пользователи онлайн, возраст).
 
+Как считано: блокировка — это ЭПИЗОД. Если IP после бана «мигает» (то открывается из России, то нет), записи одной ноды
+с перерывом меньше 6 часов склеены в один эпизод: episodes — эпизоды, flaps — лишние мигания внутри них, n у эпизода —
+сколько раз нода мигнула. rate — эпизоды на ноду в месяц. blocked_nodes — сколько разных нод блокировали. Убранные ноды
+учтены до момента удаления. Не путай мигания с частотой банов: много миганий у одной ноды — это одна блокировка, причём
+короткие (минуты) мигания могут быть и сбоем маршрута до хостера, а не баном ТСПУ — так и оценивай.
+Разрез с одной-двумя нодами — не закономерность: если признак (порт, отпечаток, Hysteria2) совпадает с хостером
+у всех нод разреза, их влияние не разделить — скажи это прямо.
+
 Найди, что сильнее всего связано с блокировками. Правила:
 - Опирайся только на данные. Мало наблюдений (меньше ~5 блокировок или меньше месяца нод в разрезе) — так и скажи, не выдумывай.
 - Отличай корреляцию от причины; оценивай уверенность: high / medium / low.
@@ -154,12 +162,15 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 
 def ai_data(stats: dict, recent: list[dict]) -> dict:
     """Сжатые данные для нейросети: таблицы без лишних полей и до 40 последних блокировок."""
-    keep = ('label', 'nodes', 'months', 'blocks', 'rate', 'life_days', 'hours')
+    from .blockstats import episodes
+    keep = ('label', 'nodes', 'months', 'episodes', 'flaps', 'blocked_nodes', 'rate', 'life_days', 'hours')
     tables = {k: [{f: r.get(f) for f in keep} for r in v[:15]] for k, v in stats.items() if isinstance(v, list) and k != 'clusters'}
-    return {'days': stats.get('days'), 'total_blocks': stats.get('total'), 'tables': tables,
+    return {'days': stats.get('days'), 'total_episodes': stats.get('total_episodes'), 'total_records': stats.get('total'),
+            'flapping_episodes': stats.get('flapping'), 'tables': tables,
             'clusters': stats.get('clusters', [])[:15], 'neighbors': stats.get('neighbors', {}),
             'recent': [{k: b.get(k) for k in ('start', 'name', 'holder', 'asn', 'net24', 'location', 'config', 'port', 'fp',
-                                             'stealth', 'users', 'born', 'cause', 'neigh', 'hy2', 'end', 'fix')} for b in recent[-40:]]}
+                                             'stealth', 'users', 'born', 'cause', 'neigh', 'hy2', 'end', 'fix', 'n')}
+                       for b in episodes(recent)[-40:]]}
 
 
 def ai_input(stats: dict, recent: list[dict], question: str = '') -> str:
@@ -170,15 +181,16 @@ def ai_input(stats: dict, recent: list[dict], question: str = '') -> str:
 def export(store, ps: list[dict], days: int) -> dict:
     """Всё для разбора вручную: полная история блокировок (все поля), сводные таблицы, ровно те данные и инструкция,
     что уходят нейросети, и её последний ответ. Время — unix-секунды; сеть нод — из кэша."""
+    from . import blockstats as bs
     from . import selfupdate as su
     res, blocks, missing = collect(store, ps, days)
     try:
         ai_last = json.loads(store.get('banlab_ai') or 'null')
     except ValueError:
         ai_last = None
-    return {'format': 'bobr-nodes/blocks-export', 'version': 1, 'bot_version': su.current(),
+    return {'format': 'bobr-nodes/blocks-export', 'version': 2, 'bot_version': su.current(),
             'generated_at': int(time.time()), 'days': days, 'groups': [{'id': p['id'], 'name': p.get('name') or ''} for p in ps],
-            'stats': res, 'blocks': blocks, 'nodes_without_network_info': missing,
+            'stats': res, 'episodes': bs.episodes(blocks), 'blocks': blocks, 'nodes_without_network_info': missing,
             'ai': {'system_prompt': AI_SYSTEM, 'input': ai_data(res, blocks), 'last_answer': ai_last}}
 
 
@@ -194,32 +206,43 @@ def ai_clean(raw: dict) -> dict:
 
 def collect(store, ps: list[dict], days: int) -> tuple[dict, list[dict], list[str]]:
     """Статистика блокировок групп ps за days дней: (итоги, блокировки, IP нод без данных о сети в кэше).
-    Ноды — купленные ботом; порт и отпечаток — с их хостов из кэша панели."""
+    Ноды — купленные ботом, и убранные тоже (до момента, когда их убрали: иначе их блокировки считаются,
+    а время работы — нет, и частота завышена). Порт и отпечаток — с хостов из кэша панели, иначе из последней блокировки."""
     from . import blockstats as bs
     from . import services as svc
     from .pcache import CACHE
     now = time.time()
+    since = now - days * 86400
     nodes: dict[tuple, dict] = {}
     missing = []
+    blocks = store.blocks(since, [p['id'] for p in ps])
+    snap: dict[tuple, dict] = {}  # последняя блокировка ноды: порт и отпечаток, если хоста уже нет
+    for b in blocks:
+        snap[(b['pid'], b['addr'])] = snap.get((b['pid'], b['addr']), {}) | {k: b.get(k) for k in ('port', 'fp') if b.get(k) not in (None, '')}
     for p in ps:
         hosts = sorted(CACHE.peek(p, 'hosts') or [], key=lambda x: bool(x.get('isHidden')))
         for j in store.done_jobs(p['id']):
             d = j['data']
-            if not d.get('ip') or d.get('kind') in svc.SERVICE_KINDS or d.get('removed'):
+            if not d.get('ip') or d.get('kind') in svc.SERVICE_KINDS:
+                continue
+            died = d.get('removed_at') if d.get('removed') else None
+            if d.get('removed') and (not died or died < since):  # убрана давно или неизвестно когда
                 continue
             info = cached_info(store, d['ip'], fetch=False)
             if info is None and is_public(d['ip']):
                 missing.append(d['ip'])
             names = {d['ip'], d.get('domain')} - {None, ''}
             h = next((x for x in hosts if x.get('address') in names), {})
-            nodes[(p['id'], d['ip'])] = {
+            if not h:
+                h = next((snap[(p['id'], a)] for a in names if (p['id'], a) in snap), {})
+                h = {'port': h.get('port'), 'fingerprint': h.get('fp')}
+            nodes[(p['id'], d['ip'])] = {'addrs': sorted(names), 'died': died,
                 'location': d.get('location') or '', 'loc_name': d.get('loc_name') or '', 'flag': d.get('flag') or '',
                 'config': svc.config_label(store, d), 'born': j['updated_at'],
                 'hoster': store.get(f'hoster:{p["id"]}:{d.get("domain") or d["ip"]}'),
                 'asn': (info or {}).get('asn') or None, 'holder': (info or {}).get('holder') or '', 'net24': net24(d['ip']) or None,
                 'port': h.get('port'), 'fp': h.get('fingerprint') or None, 'stealth': int(bool((d.get('host') or {}).get('stealth'))),
                 'hy2': int(bool(d.get('hy2')))}
-    blocks = store.blocks(now - days * 86400, [p['id'] for p in ps])
     return bs.summarize(blocks, list(nodes.values()), now, days), blocks, list(dict.fromkeys(missing))
 
 
@@ -231,7 +254,7 @@ async def ai_report(store, gemini, ps: list[dict], days: int = 90, question: str
             await asyncio.to_thread(cached_info, store, ip)
         res, blocks, _ = await asyncio.to_thread(collect, store, ps, days)
     raw = await gemini.ask(AI_SYSTEM, [{'role': 'user', 'text': ai_input(res, blocks, question)}])
-    out = {**ai_clean(raw), 'ts': int(time.time()), 'question': question[:1000], 'blocks': res['total']}
+    out = {**ai_clean(raw), 'ts': int(time.time()), 'question': question[:1000], 'blocks': res.get('total_episodes', res['total'])}
     store.set('banlab_ai', json.dumps(out, ensure_ascii=False))
     return out
 
