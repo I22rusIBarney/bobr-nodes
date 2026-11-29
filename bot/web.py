@@ -787,17 +787,73 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if p is None or ip not in svc.bot_key_ips(store, p['id']):
             raise ApiError('Ключ бота подходит только для серверов, которые бот сам купил или поставил в ваших группах. Укажите пароль или свой ключ.')
 
-    def ssh_view(pid: int, uuid: str, ip: str) -> dict:
+    def ssh_view(pid: int, uuid: str, ip: str, why: str = '') -> dict:
         from . import sshaccess
         saved = runner.ssh_of(pid, uuid)
         if saved:
+            if saved.get('from') == 'bcloud':
+                return {**sshaccess.view(saved), 'source': 'bcloud', 'summary': f'root, пароль из Bobr Cloud (сервер #{saved.get("server_id")})'}
             return {**sshaccess.view(saved), 'source': 'saved', 'summary': sshaccess.describe(saved)}
         if bot_jobs_by_ip(pid).get(ip):  # нода куплена ботом: root-пароль известен из задачи покупки
             return {**sshaccess.view({'user': 'root', 'password': 'x'}), 'source': 'bot', 'summary': 'root, пароль из покупки'}
-        return {**sshaccess.view({}), 'source': '', 'summary': 'не указан'}
+        old = svc.ssh_from_history(store, pid, ip)
+        if old:
+            return {**sshaccess.view(old), 'source': 'history', 'summary': sshaccess.describe(old) + ' — с тех пор, когда сервер был мостом или нодой бота'}
+        return {**sshaccess.view({}), 'source': '', 'summary': 'не указан', 'why': why}
 
     def node_ssh(pid: int, uuid: str, ip: str) -> dict:
         return svc.node_ssh(store, runner, pid, uuid, ip)
+
+    bc_srv_cache: dict[int, tuple[float, list]] = {}  # аккаунт Bobr Cloud → его серверы (на минуту)
+    bc_ssh_seen: dict[tuple, tuple[float, str]] = {}  # (группа, нода) → (когда искали, почему не нашли)
+
+    async def ssh_auto(p: dict, n: dict, ip: str = '', force: bool = False) -> tuple[dict, str]:
+        """Доступ к ноде; нет его — пароль root из Bobr Cloud по IP сервера (сохраняется у ноды).
+        (доступ, почему не нашёлся) — причину показываем на странице ноды."""
+        ssh = node_ssh(p['id'], n['uuid'], n['address'])
+        if ssh:
+            return ssh, ''
+        if not (store.get('bcloud_url') and store.get('bcloud_token')):
+            return {}, 'Bobr Cloud не подключён — доступ взять неоткуда'
+        key = (p['id'], n['uuid'])
+        seen = bc_ssh_seen.get(key)
+        if seen and not force and time.time() - seen[0] < 300:
+            return {}, seen[1]
+        if not ip:
+            bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+            ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else await asyncio.to_thread(resolve, n['address']))
+        if not ip:
+            bc_ssh_seen[key] = (time.time(), why := f'не узнал IP ноды ({n["address"]} не резолвится)')
+            return {}, why
+        accounts = [buyer_of(store, p)]
+        if not svc.tenant_group(store, p, admins) and store.get('bcloud_tg_id'):
+            accounts.append(int(store.get('bcloud_tg_id')))   # группа администратора: и его общий аккаунт
+        tried, errs = 0, []
+        for acc in dict.fromkeys(a for a in accounts if a):
+            try:
+                c = bc_srv_cache.get(acc)
+                if c and time.time() - c[0] < 60:
+                    srvs = c[1]
+                else:
+                    srvs = await asyncio.wait_for(bcloud_from(store, acc).servers(), 10)
+                    bc_srv_cache[acc] = (time.time(), srvs)
+            except Exception as e:  # noqa: BLE001 — Bobr Cloud не ответил: страница ноды всё равно открывается
+                errs.append(f'аккаунт {acc}: {e or "не ответил"}')
+                continue
+            tried += len(srvs)
+            srv = next((x for x in srvs if x.get('ip') == ip), None)
+            if srv and srv.get('root_password'):
+                ssh = {'user': 'root', 'port': 22, 'password': srv['root_password'], 'key': '', 'from': 'bcloud',
+                       'server_id': int(srv['id'])}
+                store.set(f'node_ssh:{p["id"]}:{n["uuid"]}', json.dumps(ssh))
+                bc_ssh_seen.pop(key, None)
+                logging.getLogger(__name__).info('ssh for %s taken from Bobr Cloud server #%s', n['name'], srv['id'])
+                return ssh, ''
+            if srv:
+                errs.append(f'сервер #{srv["id"]} с IP {ip} есть, но Bobr Cloud не отдал его пароль')
+        why = '; '.join(errs) or f'в Bobr Cloud нет сервера с IP {ip} (просмотрено {tried})'
+        bc_ssh_seen[key] = (time.time(), why)
+        return {}, why
 
     async def cached(p: dict, *what: str, stale_ok: bool = True) -> tuple[list, bool]:
         """Данные панели из кэша (см. pcache): [данные по каждому what], устарело ли хоть что-то."""
@@ -991,8 +1047,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
         ip0 = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else '')
         try:  # хосты ноды (DNS), Bobr Cloud и сеть ноды (RIPEstat) — одновременно
-            (hosts, ip, dom), bc, net = await asyncio.gather(asyncio.to_thread(own_hosts), bcloud_info(),
-                                                             node_net(p['id'], n['address'], ip0))
+            (hosts, ip, dom), bc, net, (_, ssh_why) = await asyncio.gather(asyncio.to_thread(own_hosts), bcloud_info(),
+                                                                            node_net(p['id'], n['address'], ip0),
+                                                                            ssh_auto(p, n, ip0, bool(request.query.get('fresh'))))
         except engine.StepError as e:
             raise ApiError(f'Панель: {e}') from None
         return J({'uuid': n['uuid'], 'name': n['name'], 'address': n['address'], 'connected': bool(n.get('isConnected')),
@@ -1005,7 +1062,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                              'port': h.get('port'), 'final_mask': bool(h.get('finalMask')), 'hidden': bool(h.get('isHidden'))}
                             for h in hosts],
                   'ip': ip, 'domain': dom, 'address_is_ip': engine.is_ip(n['address']), 'bcloud': bc,
-                  'ssh': ssh_view(p['id'], uuid, n['address']), 'bot_key': runner.bot_key()[1],
+                  'ssh': ssh_view(p['id'], uuid, n['address'], ssh_why), 'bot_key': runner.bot_key()[1],
                   'relays': [relay_view(x) for x in store.relays() if x['pid'] == p['id'] and x['node_uuid'] == uuid],
                   'version': up.node_version(n), 'xray': up.xray_version(n),
                   'relay_port': rl.target_port_of(hosts),
@@ -1053,7 +1110,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else resolve(n['address']))
         ssh = node_ssh(p['id'], uuid, n['address'])
         if not ssh:
-            raise ApiError('Нужен доступ по SSH к ноде — укажите его ниже на этой странице')
+            why = (bc_ssh_seen.get((p['id'], uuid)) or (0, ''))[1]
+            raise ApiError('Нужен доступ по SSH к ноде — укажите его ниже на этой странице' + (f' (из Bobr Cloud не взял: {why})' if why else ''))
         if not dom or not ip:
             raise ApiError('Не знаю домен или IP ноды')
         rr = engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
@@ -1086,6 +1144,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         err = ''
         if request.query.get('check') and not (run and run['running']):
             try:
+                await ssh_auto(p, await asyncio.to_thread(node_of, p, uuid))
                 _, rr, _, _ = await asyncio.to_thread(decoy_target, request, p, uuid)
                 _, out = await asyncio.wait_for(asyncio.to_thread(rr.run, decoy.status_cmd(), 25), 40)
                 info = decoy.parse_status(out)
@@ -1116,6 +1175,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 donor = xb.clean_sni(donor)
             except ValueError as e:
                 raise ApiError(f'Донор: {e}') from None
+        await ssh_auto(p, await asyncio.to_thread(node_of, p, uuid))
         n, rr, dom, ip = await asyncio.to_thread(decoy_target, request, p, uuid)
         undo = bool(b.get('undo'))
         masq = b.get('mode', 'masq') != 'static'
@@ -4652,6 +4712,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             key = f'decoy:{p["id"]}:{n["uuid"]}'
             if store.get(key) in ('have', 'other'):
                 return None
+            await ssh_auto(p, n)
             rr = await asyncio.to_thread(node_remote, p, n)
             if rr is None:
                 return None
@@ -4709,6 +4770,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     bots = bot_jobs_by_ip(p['id'])
                     for nu in r['nodes']:
                         n = nodes.get(nu)
+                        if n:
+                            await ssh_auto(p, n)
                         rr = n and await asyncio.to_thread(node_remote, p, n)
                         if not rr:
                             continue
