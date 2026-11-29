@@ -4190,7 +4190,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if presets is None or pid_ not in presets:
             raise ApiError('Нет такого пресета')
         mem = plug_mem(p['id'])
-        fresh = await asyncio.to_thread(plugins.fetch_preset, pid_) if kind == 'ingress' and on else None
+        fresh = await asyncio.to_thread(plugins.fetch_preset, pid_, None, svc.own_ips(store)) if kind == 'ingress' and on else None
 
         def run(pl):
             st = plugins.apply_preset(pl, mem, kind, pid_, on, fresh)

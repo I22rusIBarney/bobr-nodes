@@ -34,6 +34,8 @@ INGRESS_PRESETS = {
                                                         'onyphe', 'zoomeye', 'leakix', 'rapid7', 'internetmeasurementresearch')]},
     'fofa': {'title': 'FOFA и Quake', 'sub': 'китайские поисковики устройств',
              'urls': [_GH + 'fofa_v4.txt', _GH + 'quake_v4.txt']},
+    'gov': {'title': 'Госсети РФ', 'sub': 'подсети госорганов и РКН (AS_Network_List) — оттуда проверяют ноды',
+            'urls': ['https://raw.githubusercontent.com/C24Be/AS_Network_List/main/blacklists_iptables/blacklist-v4.ipset']},
 }
 # Исходящие: 169.254.0.0/16 не блокируем — у облаков там DNS и метаданные, нода осталась бы без DNS.
 EGRESS_PRESETS = {
@@ -227,8 +229,9 @@ def clean_ports(raw) -> list[int]:
     return sorted(set(out))
 
 
-def fetch_preset(pid: str, client: httpx.Client | None = None) -> list[str]:
-    """Свежий список подсетей пресета входящих. Пустой файл или ошибка любого из списков — PluginError."""
+def fetch_preset(pid: str, client: httpx.Client | None = None, keep=()) -> list[str]:
+    """Свежий список подсетей пресета входящих. Пустой файл или ошибка любого из списков — PluginError.
+    keep — свои адреса (чекеры, входы мостов, панель): подсети, в которые они попадают, не блокируем."""
     pre = INGRESS_PRESETS.get(pid)
     if not pre:
         raise PluginError('нет такого пресета')
@@ -241,13 +244,18 @@ def fetch_preset(pid: str, client: httpx.Client | None = None) -> list[str]:
                 r.raise_for_status()
             except httpx.HTTPError as e:
                 raise PluginError(f'список {url.rsplit("/", 1)[-1]} не скачался: {e}') from e
-            got = [x.strip() for x in r.text.splitlines() if CIDR4.match(x.strip())]
+            # строка — подсеть или «add <набор> <подсеть>» (файл для ipset restore)
+            got = [t for t in (ln.split()[-1] if ln.split() and not ln.lstrip().startswith('#') else '' for ln in r.text.splitlines()) if CIDR4.match(t)]
             if not got:
                 raise PluginError(f'список {url.rsplit("/", 1)[-1]} пуст')
             out += got
     finally:
         if client is None:
             c.close()
+    import ipaddress
+    mine = [ipaddress.ip_address(a) for a in keep if engine.is_ip(a) and ':' not in a]
+    if mine:
+        out = [x for x in out if not any(a in ipaddress.ip_network(x, strict=False) for a in mine)]
     return sorted(set(out))
 
 
