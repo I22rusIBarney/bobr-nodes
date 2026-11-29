@@ -96,3 +96,27 @@ def test_site_text_reads_naturally():
     for seed in range(30):
         html = decoy.site('n1.example.org', str(seed))['index.html'].decode()
         assert 'working on' not in html and ' is a small ' in html or 'Founded in' in html or 'we have been a' in html
+
+
+def test_parse_status():
+    assert decoy.parse_status('') == {'mode': 'other', 'up': False}
+    assert decoy.parse_status('ST_NUV\nST_DECOY_UP\n') == {'mode': 'installer', 'up': True}
+    st = decoy.parse_status('ST_NUV\nST_SITE {"name": "Сад", "kind": "Блог"}\n')
+    assert st == {'mode': 'static', 'name': 'Сад', 'kind': 'Блог', 'up': False}
+    m = decoy.parse_status('ST_NUV\nST_PROXIED\nST_MASQ_UP\nST_DONOR www.example.org\n'
+                           'ST_SITE {"name": "Сад", "kind": "Блог"}\nST_DECOY_UP\n')
+    assert m['mode'] == 'masq' and m['donor'] == 'www.example.org' and m['masq_up'] and m['up']
+    # конфиг прокси остался, но nginx на него не смотрит — значит свой сайт
+    assert decoy.parse_status('ST_NUV\nST_DONOR a.b\nST_SITE {"name": "X"}\n')['mode'] == 'static'
+    assert decoy.parse_status('ST_NUV\nST_SITE broken{\n')['mode'] == 'installer'
+
+
+def test_status_cmd_reads_donor():
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    d = Path(tempfile.mkdtemp())
+    (d / 'nginx.conf').write_text('server {\n  set $donor "shop.example.com";\n}\n')
+    cmd = decoy.status_cmd().replace(decoy.MASQ_DIR, str(d))
+    out = subprocess.run(['bash', '-c', cmd], capture_output=True, text=True).stdout
+    assert 'ST_DONOR shop.example.com' in out

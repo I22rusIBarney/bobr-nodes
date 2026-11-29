@@ -365,9 +365,40 @@ def rollback_cmd() -> str:
             f'systemctl daemon-reload; true; }} && echo DECOY_BACK')
 
 
-def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = '', ip: str = '') -> bool:
+def status_cmd() -> str:
+    """Что сейчас на ноде: прокси (донор из конфига bobr-masq), свой сайт (.bobr-decoy) или сайт установщика."""
+    return (f'{MARK}=st; [ -f /opt/remnanode/.nuvrion-managed ] && echo ST_NUV; '
+            f'grep -q {MASQ_SOCK} {NGINX} 2>/dev/null && echo ST_PROXIED; '
+            f'systemctl is-active --quiet {MASQ_UNIT} 2>/dev/null && echo ST_MASQ_UP; '
+            f'sed -n \'s/.*set $donor "\\([^"]*\\)".*/ST_DONOR \\1/p\' {MASQ_DIR}/nginx.conf 2>/dev/null; '
+            f'[ -f {SITE}/.bobr-decoy ] && {{ printf "ST_SITE "; head -c 300 {SITE}/.bobr-decoy; echo; }}; '
+            f'systemctl is-active --quiet nuvrion-decoy 2>/dev/null && echo ST_DECOY_UP; true')
+
+
+def parse_status(out: str) -> dict:
+    """{'mode': masq | static | installer | other, 'donor', 'name', 'kind', 'up'} по выводу status_cmd."""
+    out = engine.strip_ansi(out or '')
+    if 'ST_NUV' not in out:
+        return {'mode': 'other', 'up': False}
+    site_meta = {}
+    m = next((ln[8:] for ln in out.splitlines() if ln.startswith('ST_SITE ')), '')
+    try:
+        site_meta = json.loads(m) if m else {}
+    except ValueError:
+        site_meta = {}
+    donor = next((ln.split(' ', 1)[1].strip() for ln in out.splitlines() if ln.startswith('ST_DONOR ')), '')
+    up = 'ST_DECOY_UP' in out
+    if 'ST_PROXIED' in out and donor:
+        return {'mode': 'masq', 'donor': donor, 'masq_up': 'ST_MASQ_UP' in out, 'name': site_meta.get('name', ''), 'up': up}
+    if site_meta:
+        return {'mode': 'static', 'name': site_meta.get('name', ''), 'kind': site_meta.get('kind', ''), 'up': up}
+    return {'mode': 'installer', 'up': up}
+
+
+def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = '', ip: str = '') -> dict | None:
     """Приманка на ноде: masq — прокси на сайт-донор (donor или найденный среди соседей по ip), не нашёлся или не
-    открылся — свой статический сайт. False — не установщик Nuvrion или не вышло (тогда всё как было)."""
+    открылся — свой статический сайт. Итог — {'mode', 'donor', 'name', 'kind', 'up'}; None — не установщик Nuvrion
+    или не вышло (тогда всё как было)."""
     files = site(domain)
     meta = json.loads(files['.bobr-decoy'])
     if masq and not donor and ip:
@@ -385,7 +416,8 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
     if 'DECOY_OK' in out:
         log(f'страница-приманка: прокси на {donor} (если он не ответит — свой сайт «{meta["name"]}»)' if masq and donor else
             f'страница-приманка: свой сайт — «{meta["name"]}» ({meta["kind"].lower()}), игровой API установщика закрыт снаружи')
-        return True
+        return ({'mode': 'masq', 'donor': donor, 'masq_up': True, 'name': meta['name'], 'up': True} if masq and donor
+                else {'mode': 'static', 'name': meta['name'], 'kind': meta['kind'], 'up': True})
     if 'DECOY_NONUVRION' in out:
         log('страница-приманка: нода поставлена не установщиком Nuvrion — не трогаю')
     elif 'DECOY_DOWN' in out:
@@ -395,4 +427,4 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
         log(f'⚠️ прокси на {donor} не заработал (донор не ответил 200 через прокси) — оставлена прежняя страница')
     else:
         log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {out.strip()[-300:]}')
-    return False
+    return None
