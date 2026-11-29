@@ -133,3 +133,19 @@ def test_weekly_ai_watch(tmp_path):
         await t
         assert ran == [1] and m.ai_watch(now=30 * DAY + 3600) is None    # повтор не раньше чем через сутки
     asyncio.run(go())
+
+
+def test_export_has_everything_for_manual_review(tmp_path):
+    """Выгрузка: полная история блокировок, сводка, данные и инструкция для нейросети, её последний ответ."""
+    import json as _json
+    import time as _time
+    from bot import banlab
+    from bot.store import Store
+    store = Store(tmp_path / 'db.sqlite')
+    store.set('banlab_ai', _json.dumps({'summary': 's', 'findings': [], 'actions': [], 'need_data': [], 'ts': 1, 'blocks': 0}))
+    out = banlab.export(store, [], 30)
+    assert out['format'] == 'bobr-nodes/blocks-export' and out['days'] == 30 and isinstance(out['blocks'], list)
+    assert out['ai']['system_prompt'] == banlab.AI_SYSTEM and out['ai']['last_answer']['summary'] == 's'
+    assert set(out['ai']['input']) >= {'tables', 'recent', 'clusters', 'neighbors'} and 'total' in out['stats']
+    _json.dumps(out, default=str)
+    assert abs(out['generated_at'] - _time.time()) < 5

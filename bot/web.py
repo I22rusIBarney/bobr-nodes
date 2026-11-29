@@ -109,6 +109,7 @@ ADMIN_ONLY = [
     (r'.*', r'/api/backup(/.*)?'),
     (r'.*', r'/api/audit'),
     (r'POST', r'/api/stats/ask'),  # нейросеть — на ключе администратора
+    (r'POST', r'/api/stats/export'),  # все группы и ответ нейросети
     (r'POST', r'/api/profiles/\d+/guard/users/[^/]+/ai'),
     (r'POST', r'/api/profiles/\d+/guard/night'),
 ]
@@ -4422,6 +4423,31 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except sc.ScriptError as e:
             raise ApiError(str(e)) from None
         return J(out)
+
+    @r.post('/api/stats/export')
+    async def stats_export(request):
+        """Статистика блокировок и разбор нейросети одним JSON-файлом — бот присылает его в личку нажавшему."""
+        import httpx
+        from . import banlab
+        b = await body(request)
+        days = max(7, min(365, int(b['days']))) if str(b.get('days') or '').isdigit() else 90
+        data = await asyncio.to_thread(banlab.export, store, store.profiles(), days)
+        raw = json.dumps(data, ensure_ascii=False, indent=1, default=str).encode()
+        name = time.strftime('blocks-%Y%m%d-%H%M.json')
+        caption = (f'📊 Статистика блокировок за {days} дн.: {data["stats"].get("total", 0)} блокировок, '
+                   f'{len(data["blocks"])} записей' + (', с последним разбором нейросети' if data['ai']['last_answer'] else ''))
+        try:
+            async with httpx.AsyncClient(timeout=60) as c:
+                r_ = await c.post(f'https://api.telegram.org/bot{bot_token}/sendDocument',
+                                  data={'chat_id': str(uid_of(request)), 'caption': caption},
+                                  files={'document': (name, raw, 'application/json')})
+            ok = r_.json().get('ok')
+        except (httpx.HTTPError, ValueError):
+            ok = False
+        if not ok:
+            raise ApiError('Telegram не принял файл — откройте личку с ботом (/start) и попробуйте ещё раз', 502)
+        audit.log(store, uid_of(request), 'stats.export', f'Выгрузил статистику блокировок за {days} дн.', who=audit.who_of(request['user']))
+        return J({'ok': True, 'file': name, 'bytes': len(raw)})
 
     @r.get('/api/stats/costs')
     async def stats_costs(request):
