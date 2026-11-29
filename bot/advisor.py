@@ -1,0 +1,121 @@
+"""Советник: что поменять в группе, чтобы ноды реже блокировали, — и всё это одной кнопкой.
+
+Здесь только разбор (чистые функции): что найдено и какие шаги нужны. Выполняет шаги web.py — по порядку:
+отпечатки хостов (панель) → свои страницы-приманки (SSH) → Xray на нодах (задачи по одной) → мосты из России
+(XHTTP на выходе задачей, потом пересборка профиля моста в панели).
+"""
+from __future__ import annotations
+
+import re
+
+from . import engine
+from . import xbridge as xb
+
+FLAGGED_FP = ('chrome', 'safari', 'ios')   # uTLS-отпечатки на подозрении у ТСПУ (Chrome 133 — подтверждено)
+XRAY_MIN = 'v26.10.21'                     # с этой версии — XHTTP с ограничением соединений и свежие отпечатки
+ORDER = ('fp', 'decoy', 'xray', 'bridge')
+
+
+def semver(v: str) -> tuple[int, int, int] | None:
+    m = re.search(r'(\d+)\.(\d+)\.(\d+)', str(v or ''))
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def xray_old(v: str) -> bool:
+    s = semver(v)
+    return s is not None and s < semver(XRAY_MIN)
+
+
+def xray_target(releases: list[dict]) -> str:
+    """Версия Xray для обновления: самый свежий не тестовый релиз не ниже XRAY_MIN ('' — такого нет)."""
+    ok = [r['tag'] for r in releases if not r.get('pre') and semver(r.get('tag')) and semver(r['tag']) >= semver(XRAY_MIN)]
+    return max(ok, key=semver) if ok else ''
+
+
+def _outbound(profile: dict | None) -> dict:
+    return next((o for o in ((profile or {}).get('config') or {}).get('outbounds', []) if o.get('tag') == xb.OUT_TAG), {})
+
+
+def exit_has_xhttp(pnode: dict | None, profiles: dict[str, dict]) -> bool:
+    """На ноде-выходе включён запасной XHTTP (без шифрования или с ключом X25519 — его мост умеет)."""
+    cp = (pnode or {}).get('configProfile') or {}
+    prof = profiles.get(cp.get('activeConfigProfileUuid'))
+    x = engine.xhttp_of((prof or {}).get('config'))
+    if not prof or not x:
+        return False
+    xin = next((i['uuid'] for i in prof.get('inbounds', []) if i['tag'] == x['tag']), None)
+    if not xin or xin not in engine.active_inbounds(pnode):
+        return False
+    return x.get('decryption', 'none') == 'none' or engine.vless_encryption(x['decryption']) is not None
+
+
+def bridge_recs(relays: list[dict], nodes: dict[str, dict], profiles: dict[str, dict], ssh_ok: set[str]) -> list[dict]:
+    """Мосты со входом в России, которые ходят на выход не через XHTTP (или по Shadowsocks — его ТСПУ узнаёт)."""
+    out = []
+    for x in relays:
+        if x.get('mode') not in xb.ROUTED or not x.get('made') or x.get('status') not in ('ok', 'warn') or not xb.is_ru(x):
+            continue
+        ob = _outbound(profiles.get((x['made'] or {}).get('profile')))
+        net = (ob.get('streamSettings') or {}).get('network') or ''
+        if ob.get('protocol') == 'vless' and net == 'xhttp':
+            continue
+        pnode = nodes.get(x['node_uuid'])
+        if not pnode:
+            continue
+        need_exit = not exit_has_xhttp(pnode, profiles)
+        why = ('Shadowsocks до выхода ТСПУ узнаёт' if ob.get('protocol') == 'shadowsocks'
+               else 'каждое подключение через мост — отдельное TLS-соединение с выходом, а частые рукопожатия ТСПУ замораживает')
+        name = x.get('remark') or x.get('node_name') or x['ip']
+        out.append({'id': f'bridge:{x["id"]}', 'kind': 'bridge', 'rid': x['id'], 'exit': x['node_uuid'], 'need_exit': need_exit,
+                    'title': f'Мост «{name}»: на выход через XHTTP',
+                    'why': f'Вход в России, а {why}. Будет: ' + ('на выходе «' + pnode.get('name', '') + '» включится запасной XHTTP, потом ' if need_exit else '')
+                           + 'мост пойдёт на выход одним-двумя соединениями. Подписку клиентам обновлять не нужно.',
+                    'blocked': 'нет доступа по SSH к ноде-выходу — укажите его на её странице' if need_exit and x['node_uuid'] not in ssh_ok else ''})
+    return out
+
+
+def fp_rec(hosts: list[dict], mine: set[str], hy2_inbounds: set[str]) -> dict | None:
+    """Хосты нод бота с отпечатком chrome/safari/ios (хосты продавцов и Hysteria2 — не трогаем)."""
+    bad = [h for h in hosts if h.get('uuid') in mine and (h.get('fingerprint') or '') in FLAGGED_FP
+           and (h.get('inbound') or {}).get('configProfileInboundUuid') not in hy2_inbounds]
+    if not bad:
+        return None
+    return {'id': 'fp', 'kind': 'fp', 'hosts': [h['uuid'] for h in bad],
+            'title': f'TLS-отпечаток firefox на {len(bad)} {_pl(len(bad), "хосте", "хостах", "хостах")}',
+            'why': 'Сейчас стоит ' + ', '.join(sorted({h["fingerprint"] for h in bad})) + ': chrome в клиентах на Xray — устаревший Chrome 133, '
+                   'ТСПУ ограничивает его соединения; safari и ios тоже на подозрении. Клиенты подхватят с обновлением подписки.',
+            'names': [h.get('remark') or h.get('address') or '' for h in bad][:20], 'blocked': ''}
+
+
+def decoy_rec(cands: list[dict]) -> dict | None:
+    """Ноды установщика Nuvrion с общей страницей «PokéHabitat»."""
+    if not cands:
+        return None
+    return {'id': 'decoy', 'kind': 'decoy', 'nodes': [c['uuid'] for c in cands],
+            'title': f'Своя страница-приманка на {len(cands)} {_pl(len(cands), "ноде", "нодах", "нодах")}',
+            'why': 'Без ключа эти ноды показывают один и тот же сайт установщика — по нему их легко связать между собой. '
+                   'У каждой будет свой небольшой сайт, служебный API установщика закроется снаружи. Клиенты ничего не заметят.',
+            'names': [c['name'] for c in cands][:20], 'blocked': ''}
+
+
+def xray_rec(nodes: list[dict], target: str) -> dict | None:
+    """Ноды бота (с доступом по SSH) с Xray старше XRAY_MIN."""
+    if not nodes:
+        return None
+    return {'id': 'xray', 'kind': 'xray', 'nodes': [n['uuid'] for n in nodes], 'target': target,
+            'title': f'Xray {target or "посвежее"} на {len(nodes)} {_pl(len(nodes), "ноде", "нодах", "нодах")}',
+            'why': f'Сейчас Xray старше {XRAY_MIN}: в новых версиях — XHTTP с ограничением соединений и отпечатки без Chrome 133. '
+                   'Ноды обновляются по одной; каждая перезапустится на несколько секунд, а если не выйдет на связь — бот вернёт прежнюю версию. '
+                   'Пользователям стоит обновить Happ.',
+            'names': [n['name'] for n in nodes][:20], 'blocked': '' if target else 'GitHub не ответил — не знаю, какую версию ставить'}
+
+
+def sort_recs(recs: list[dict]) -> list[dict]:
+    return sorted((r for r in recs if r), key=lambda r: ORDER.index(r['kind']))
+
+
+def _pl(n: int, one: str, few: str, many: str) -> str:
+    n = abs(n) % 100
+    if 10 < n < 20:
+        return many
+    return one if n % 10 == 1 else few if 1 < n % 10 < 5 else many

@@ -279,3 +279,48 @@ function vHosts() {
     }),
   ];
 }
+
+/* ═════════ Рекомендации: что поменять, чтобы реже блокировали, — одной кнопкой ═════════ */
+const ADV_TTL = 600e3;
+function loadAdvice(pid, force) {
+  const A = D.advice = D.advice || {}, cur = A[pid];
+  if (!force && cur && (cur.loading || Date.now() - cur.at < (cur.run && cur.run.running ? 4e3 : ADV_TTL))) return;
+  A[pid] = { ...(cur || {}), loading: true, at: Date.now() };
+  api(`profiles/${pid}/advice` + (force ? '?force=1' : '')).then(r => { A[pid] = { ...r, at: Date.now() }; }, e => { A[pid] = { err: e.message, at: Date.now() }; })
+    .then(() => {
+      render(true);
+      if (A[pid].run && A[pid].run.running) setTimeout(() => { if (D.advice[pid] && D.advice[pid].run && D.advice[pid].run.running) loadAdvice(pid); }, 4000);
+    });
+}
+function adviceSection(gs) {
+  gs.forEach(p => loadAdvice(p.id));
+  const A = D.advice || {};
+  const rows = gs.map(p => ({ p, a: A[p.id] || {} })).filter(({ a }) => (a.recs && a.recs.length) || (a.run && (a.run.running || (a.run.log || []).length)));
+  if (!rows.length) return null;
+  const apply = (pid, ids) => e => busyBtn(e, async () => {
+    try { const r = await api(`profiles/${pid}/advice/apply`, 'POST', { ids }); D.advice[pid] = { ...D.advice[pid], run: r.run, at: 0 }; loadAdvice(pid); toast('Применяю', 'Ход — в этой карточке, можно закрыть страницу'); }
+    catch (x) { toast('Не получилось', x.message, 'bad'); }
+  });
+  return h('section', { class: 'section' },
+    h('div', { class: 'section-h' }, h('h2', null, 'Рекомендации'), h('span', { class: 'faint', style: 'font-size:13px' }, 'чтобы реже блокировали')),
+    rows.map(({ p, a }) => {
+      const run = a.run || {}, recs = a.recs || [], ready = recs.filter(r => !r.blocked);
+      return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px;display:grid;gap:12px' },
+        gs.length > 1 ? h('b', null, p.name) : null,
+        recs.map(r => h('div', { class: 'li', style: 'align-items:flex-start' },
+          h('div', { class: 'ic-tile' }, ic(r.kind === 'bridge' ? 'route' : r.kind === 'xray' ? 'up' : r.kind === 'decoy' ? 'globe' : 'key')),
+          h('div', { class: 'grow', style: 'min-width:0' },
+            h('div', { class: 't', style: 'white-space:normal' }, r.title, (run.done || []).includes(r.id) ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'сделано') : null),
+            h('div', { class: 's', style: 'white-space:normal' }, r.why),
+            r.names && r.names.length ? h('div', { class: 's', style: 'white-space:normal;color:var(--ink-3)' }, r.names.join(', ')) : null,
+            r.blocked ? h('div', { class: 's', style: 'white-space:normal;color:var(--warn)' }, 'Не получится: ' + r.blocked) : null),
+          !run.running && !r.blocked && recs.length > 1 ? btn('Только это', apply(p.id, [r.id]), 's ghost', null, { style: 'flex:none' }) : null)),
+        run.running ? h('div', { class: 'notice', style: 'margin:0' }, h('span', { class: 'i' }, ic('refresh')), h('div', null, h('b', null, 'Применяю' + (run.step ? ': ' + run.step : '')),
+          'Ноды обновляются по одной, клиенты переподключатся за несколько секунд.')) : null,
+        (run.log || []).length ? h('details', { open: run.running || null }, h('summary', null, run.running ? 'Журнал' : 'Журнал последнего применения'),
+          h('pre', { class: 'mono', style: 'white-space:pre-wrap;font-size:12px;margin:8px 0 0;max-height:260px;overflow:auto' }, run.log.slice(-60).join('\n'))) : null,
+        h('div', { class: 'chips' },
+          !run.running && ready.length ? btn(ready.length > 1 ? 'Применить всё' : 'Применить', apply(p.id, ready.map(r => r.id)), 's primary', 'zap') : null,
+          !run.running ? btn('Проверить заново', () => loadAdvice(p.id, true), 's', 'refresh') : null));
+    }));
+}

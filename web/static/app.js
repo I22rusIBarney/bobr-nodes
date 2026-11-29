@@ -489,6 +489,7 @@ function vOverview() {
             h('div', { class: 'muted' }, loadingNodes ? 'Загружаю свежие данные с панелей групп.' : hiddenN ? 'Остальные уведомления вы скрыли — они вернутся, если проблема не уйдёт за сутки.'
               : 'Ноды на связи и проходят из России. Если что-то случится, бот напишет в Telegram.'))),
       showHidden),
+    adviceSection(gs.filter(p => D.nodes[p.id])),
     h('div', { class: 'grid2' },
       h('div', null,
         h('section', { class: 'section' },

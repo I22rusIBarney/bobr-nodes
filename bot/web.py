@@ -1075,6 +1075,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             ok, msg = await asyncio.to_thread(run)
         except engine.StepError as e:
             raise ApiError(f'SSH: {e}') from None
+        if ok:
+            store.set(f'decoy:{p["id"]}:{uuid}', 'none' if b.get('undo') else 'have')
+            advice_cache.pop(p['id'], None)
         audit.log(store, uid_of(request), 'node.decoy', f'{n["name"]}: ' + ('вернул сайт установщика' if b.get('undo') else 'своя страница-приманка'),
                   who=audit.who_of(request['user']))
         if not ok and not b.get('undo'):
@@ -1574,6 +1577,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 if o['ip'] == ip and o['id'] != x['id'] and o.get('ssh') != x['ssh']:
                     store.save_relay({**o, 'ssh': x['ssh']})
             x['log'] = (store.relay(x['id']) or {}).get('log') or []
+            if x.get('mode') in xb.ROUTED and not x.get('country'):  # свой сервер: страна входа — по IP
+                from . import banlab
+                x['country'] = await asyncio.to_thread(banlab.country_of, store, ip)
             store.save_relay({**x, 'status': 'installing', 'error': '', 'stage': 'ssh'})
             if x.get('server_id') and (x.get('ssh') or {}).get('user', 'root') == 'root':
                 pw = await bcloud_password(p, ip, x['server_id'])
@@ -4493,6 +4499,235 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Telegram не принял файл — откройте личку с ботом (/start) и попробуйте ещё раз', 502)
         audit.log(store, uid_of(request), 'stats.export', f'Выгрузил статистику блокировок за {days} дн.', who=audit.who_of(request['user']))
         return J({'ok': True, 'file': name, 'bytes': len(raw)})
+
+    # ── советник: что поменять, чтобы реже блокировали, — одной кнопкой ──
+    advice_runs: dict[int, dict] = {}
+    advice_cache: dict[int, tuple[float, list]] = {}
+    advice_tasks: set = set()
+
+    def node_remote(p: dict, n: dict) -> engine.Remote | None:
+        """SSH к ноде из панели (доступ — сохранённый у ноды), None — доступа нет."""
+        from . import sshaccess
+        ssh = node_ssh(p['id'], n['uuid'], n['address'])
+        if not ssh:
+            return None
+        bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+        ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else resolve(n['address']))
+        return engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
+
+    async def wait_job(jid: int, timeout: float = 2700) -> dict:
+        """Дождаться, пока задача выйдет из очереди и работы: её запись в конце."""
+        from .store import ACTIVE
+        end = time.time() + timeout
+        while time.time() < end:
+            j = store.job(jid) or {}
+            if j.get('status') not in ACTIVE:
+                return j
+            await asyncio.sleep(5)
+        return store.job(jid) or {}
+
+    def bridge_resetup(x: dict, p: dict, log) -> dict:
+        """Пересобрать профиль моста в панели (сервер входа не трогаем): выход — как сейчас лучше всего."""
+        pl, n, hosts, _nip, _dom = node_ctx(p, x['node_uuid'])
+        base = xb.vision_base(relay_remote(x), x['domain']) if x['mode'] == 'vision' else None
+        hop = 'vless' if xb.is_ru(x) else (x.get('hop') or 'vless')
+        with engine.PANEL_LOCK:
+            if hop == 'vless' and (x['made'] or {}).get('ss'):
+                xb.remove_ss_exit(pl, x['made']['ss'], log)
+            made = xb.setup_panel(pl, {**x, 'hop': hop, **({'base_cfg': base} if base else {})}, n, hosts, log)
+        made.pop('reality', None)
+        made.pop('sni', None)
+        x.update(hop=hop, made=made, hosts=made['hosts'])
+        store.save_relay(x)
+        PC.drop(p['id'])
+        return made
+
+    async def advice_scan(p: dict) -> list[dict]:
+        """Рекомендации группы: мосты из России, отпечатки хостов, страницы-приманки, Xray на нодах."""
+        from . import advisor, banlab
+        pl = panel_of(p)
+
+        def panel_data():
+            return (pl.call('GET', '/api/nodes'), pl.call('GET', '/api/hosts'),
+                    pl.call('GET', '/api/config-profiles')['configProfiles'])
+        try:
+            nodes, hosts, profs = await asyncio.to_thread(panel_data)
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+        byu, profiles = {n['uuid']: n for n in nodes}, {x['uuid']: x for x in profs}
+        bots = bot_jobs_by_ip(p['id'])
+        mine = [n for n in nodes if n['address'] in bots]
+        ssh_ok = {n['uuid'] for n in nodes if node_ssh(p['id'], n['uuid'], n['address'])}
+        relays = [x for x in store.relays() if x['pid'] == p['id']]
+        for x in relays:  # страна входа — по IP, если бот её не знает (свой сервер, а не купленный)
+            if x.get('mode') in xb.ROUTED and not x.get('country') and x.get('ip'):
+                cc = await asyncio.to_thread(banlab.country_of, store, x['ip'])
+                if cc:
+                    x['country'] = cc
+                    store.save_relay({**(store.relay(x['id']) or x), 'country': cc})
+        recs = advisor.bridge_recs(relays, byu, profiles, ssh_ok)
+
+        def my_hosts():
+            out = set()
+            for n in mine:
+                bd = bots[n['address']]
+                dom, ip = bd.get('domain'), bd.get('ip')
+                out |= {h['uuid'] for h in pl.node_hosts(n, {dom} if dom else set(), {ip} if ip else set(), hosts=hosts)}
+            return out
+        hy2 = {i['uuid'] for pr in profs for i in pr.get('inbounds', []) if str(i.get('tag', '')).startswith(engine.HY2_PREFIX)}
+        recs.append(advisor.fp_rec(hosts, await asyncio.to_thread(my_hosts), hy2))
+
+        async def probe(n):  # своя страница уже стоит? установщик Nuvrion? (ответ запоминается)
+            key = f'decoy:{p["id"]}:{n["uuid"]}'
+            if store.get(key) in ('have', 'other'):
+                return None
+            rr = await asyncio.to_thread(node_remote, p, n)
+            if rr is None:
+                return None
+            try:
+                _, out = await asyncio.wait_for(asyncio.to_thread(
+                    rr.run, 'test -f /var/www/decoy/.bobr-decoy && echo HAVE; test -f /opt/remnanode/.nuvrion-managed && echo NUV; true', 25), 40)
+            except (engine.StepError, asyncio.TimeoutError, OSError):
+                return None
+            state = 'have' if 'HAVE' in out else 'none' if 'NUV' in out else 'other'
+            if state != 'none':
+                store.set(key, state)
+            return n if state == 'none' else None
+        sem = asyncio.Semaphore(6)
+
+        async def limited(n):
+            async with sem:
+                return await probe(n)
+        cand = [n for n in mine if n['uuid'] in ssh_ok and not bots[n['address']].get('script_id')]
+        found = [n for n in await asyncio.gather(*(limited(n) for n in cand)) if n]
+        recs.append(advisor.decoy_rec([{'uuid': n['uuid'], 'name': n['name']} for n in found]))
+        old = [n for n in mine if n['uuid'] in ssh_ok and advisor.xray_old(up.xray_version(n))]
+        target = ''
+        if old:
+            try:
+                target = advisor.xray_target(await asyncio.to_thread(up.xray_releases))
+            except (OSError, ValueError):
+                target = ''
+        recs.append(advisor.xray_rec([{'uuid': n['uuid'], 'name': n['name']} for n in old], target))
+        return advisor.sort_recs(recs)
+
+    async def advice_apply(p: dict, ids: list[str], uid: int) -> None:
+        """Выполнить рекомендации по порядку; ход — в advice_runs[pid]['log']."""
+        from . import decoy
+        st = advice_runs[p['id']]
+
+        def say(t: str) -> None:
+            st['log'] = (st['log'] + [time.strftime('%H:%M:%S ') + t])[-300:]
+        try:
+            recs = [r for r in await advice_scan(p) if r['id'] in ids]
+            if not recs:
+                say('нечего применять — всё уже сделано')
+            for r in recs:
+                if r['blocked']:
+                    say(f'пропускаю «{r["title"]}»: {r["blocked"]}')
+                    continue
+                st['step'] = r['title']
+                say(f'▶ {r["title"]}')
+                pl = panel_of(p)
+                nodes = {n['uuid']: n for n in await asyncio.to_thread(lambda: pl.call('GET', '/api/nodes'))}
+                if r['kind'] == 'fp':
+                    for hu in r['hosts']:
+                        await asyncio.to_thread(pl.call, 'PATCH', '/api/hosts', {'uuid': hu, 'fingerprint': engine.FP})
+                    say(f'отпечаток {engine.FP} на {len(r["hosts"])} хостах')
+                elif r['kind'] == 'decoy':
+                    bots = bot_jobs_by_ip(p['id'])
+                    for nu in r['nodes']:
+                        n = nodes.get(nu)
+                        rr = n and await asyncio.to_thread(node_remote, p, n)
+                        if not rr:
+                            continue
+                        dom = (bots.get(n['address']) or {}).get('domain') or n['address']
+                        try:
+                            ok = await asyncio.to_thread(decoy.install, rr, dom, lambda t, nm=n['name']: say(f'{nm}: {t}'))
+                        except engine.StepError as e:
+                            ok = False
+                            say(f'{n["name"]}: SSH: {e}')
+                        if ok:
+                            store.set(f'decoy:{p["id"]}:{nu}', 'have')
+                elif r['kind'] == 'xray':
+                    for nu in r['nodes']:
+                        n = nodes.get(nu)
+                        if not n or any(j['data'].get('node_uuid') == nu for j in store.active_jobs() if j['profile_id'] == p['id']):
+                            say(f'{(n or {}).get("name", nu)}: по ноде идёт задача — пропускаю')
+                            continue
+                        try:
+                            jid = await svc.start_upgrade(store, runner, p, n, 'latest', uid, xray=r['target'])
+                        except ValueError as e:
+                            say(f'{n["name"]}: {e}')
+                            continue
+                        say(f'{n["name"]}: ставлю Xray {r["target"]} (задача #{jid})')
+                        j = await wait_job(jid)
+                        say(f'{n["name"]}: ' + ('готово' if j.get('status') == 'done' else f'не вышло — {j.get("error") or j.get("status")}, оставлена прежняя версия'))
+                elif r['kind'] == 'bridge':
+                    x = store.relay(r['rid'])
+                    if not x:
+                        continue
+                    if r['need_exit']:
+                        n = nodes.get(r['exit'])
+                        try:
+                            jid = await node_apply(p, n, ({'xhttp': {'port': engine.XHTTP_PORT, 'mode': 'direct', 'enc': False}}, '', None, False), uid)
+                        except ApiError as e:
+                            say(f'выход «{n["name"]}»: {e} — мост не трогаю')
+                            continue
+                        say(f'выход «{n["name"]}»: включаю запасной XHTTP (задача #{jid})')
+                        j = await wait_job(jid)
+                        if j.get('status') != 'done':
+                            say(f'выход «{n["name"]}»: не вышло — {j.get("error") or j.get("status")}; мост не трогаю')
+                            continue
+                    lines: list[str] = []
+                    try:
+                        await asyncio.to_thread(bridge_resetup, x, p, lines.append)
+                        say(f'мост «{x.get("remark") or x["ip"]}»: профиль пересобран — ' + (lines[-1] if lines else 'готово'))
+                    except (engine.StepError, ApiError) as e:
+                        say(f'мост «{x.get("remark") or x["ip"]}»: {e}')
+                st['done'].append(r['id'])
+            say('всё применено')
+        except Exception as e:  # noqa: BLE001 — показать в карточке, а не потерять в логах
+            logging.getLogger(__name__).exception('advice %s', p['id'])
+            say(f'ошибка: {e}')
+        finally:
+            st.update(running=False, step='', finished=int(time.time()))
+            advice_cache.pop(p['id'], None)
+
+    @r.get('/api/profiles/{pid}/advice')
+    async def advice_get(request):
+        """Рекомендации группы (кэш 10 минут, ?force=1 — заново) и ход последнего применения."""
+        p = profile_or_404(request.match_info['pid'], request)
+        run = advice_runs.get(p['id'])
+        hit = advice_cache.get(p['id'])
+        if (run or {}).get('running'):
+            recs = hit[1] if hit else []
+        elif hit and time.time() - hit[0] < 600 and not request.query.get('force'):
+            recs = hit[1]
+        else:
+            recs = await advice_scan(p)
+            advice_cache[p['id']] = (time.time(), recs)
+        return J({'recs': recs, 'run': run})
+
+    @r.post('/api/profiles/{pid}/advice/apply')
+    async def advice_post(request):
+        """Применить рекомендации ({ids: [...]}, пусто — все) по порядку в фоне."""
+        p = profile_or_404(request.match_info['pid'], request)
+        if (advice_runs.get(p['id']) or {}).get('running'):
+            raise ApiError('Уже применяю — дождитесь окончания')
+        b = await body(request)
+        ids = [i for i in (b.get('ids') or []) if isinstance(i, str)]
+        if not ids:
+            hit = advice_cache.get(p['id'])
+            ids = [x['id'] for x in (hit[1] if hit else await advice_scan(p)) if not x['blocked']]
+        if not ids:
+            raise ApiError('Нечего применять')
+        advice_runs[p['id']] = {'running': True, 'log': [], 'done': [], 'step': '', 'ids': ids, 'started': int(time.time())}
+        audit.log(store, uid_of(request), 'advice.apply', 'Применил рекомендации: ' + ', '.join(ids), who=audit.who_of(request['user']))
+        t = asyncio.get_running_loop().create_task(advice_apply(p, ids, uid_of(request)))
+        advice_tasks.add(t)
+        t.add_done_callback(advice_tasks.discard)
+        return J({'ok': True, 'run': advice_runs[p['id']]})
 
     @r.get('/api/stats/costs')
     async def stats_costs(request):
