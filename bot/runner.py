@@ -453,14 +453,26 @@ class Runner:
                 if bc is None or not sid:
                     raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}), а переустановить систему можно только у серверов из Bobr Cloud')
                 await say((f'прежнюю ноду убрать не вышло ({why}) — ' if why else '') + 'переустанавливаю систему через Bobr Cloud, обычно 3–10 минут')
-                old_pw = d.get('password') or ''
-                await bc.reinstall(int(sid), d.get('os') or '')
-                started, end = time.monotonic(), time.monotonic() + 25 * 60
+                old_pw = rb.get('old_pw', d.get('password') or '')
+                if not rb.get('reinstall_at'):  # запрос — один раз: после перезапуска бота только ждём
+                    rb = {**rb, 'reinstall_at': int(time.time()), 'old_pw': old_pw}
+                    d = self.store.patch_job_data(jid, rebuild=rb)
+                    try:
+                        await bc.reinstall(int(sid), d.get('os') or '')
+                    except BcloudUnavailable:  # Astra отвечает на переустановку до пары минут — она, скорее всего, уже идёт
+                        await say('Bobr Cloud долго отвечает — переустановка, скорее всего, уже идёт, жду её')
+                    except BcloudError:
+                        d = self.store.patch_job_data(jid, rebuild={k: v for k, v in rb.items() if k not in ('reinstall_at', 'old_pw')})
+                        raise
+                else:
+                    await say('переустановка системы уже запущена — жду, пока Bobr Cloud её закончит')
+                started = time.monotonic() - max(0, time.time() - rb['reinstall_at'])
+                end = started + 30 * 60
                 await asyncio.sleep(self.poll_every)
                 while True:
                     try:
                         srv = await bc.server(int(sid), sync=True)
-                    except BcloudError:
+                    except BcloudError:  # в том числе «недоступен»: Bobr Cloud перезапускается — ждём дальше
                         srv = {}
                     pw = srv.get('root_password') or ''
                     ready = srv.get('status') == 'active' and srv.get('ip') and pw and not srv.get('reinstalling')
@@ -469,7 +481,7 @@ class Runner:
                     if srv.get('status') in ('deleted', 'failed', 'error'):
                         raise Fail(f'переустановка системы в Bobr Cloud не удалась (статус {srv["status"]})')
                     if time.monotonic() > end:
-                        raise Fail('система переустанавливается дольше 25 минут — проверьте сервер в Bobr Cloud и нажмите «Повторить»')
+                        raise Fail('система переустанавливается дольше 30 минут — проверьте сервер в Bobr Cloud и нажмите «Повторить»')
                     await asyncio.sleep(self.poll_every)
                 engine.forget_host(self.known_hosts(), srv['ip'])
                 d = self.store.patch_job_data(jid, ip=srv['ip'], password=pw)
@@ -478,8 +490,11 @@ class Runner:
                 await asyncio.to_thread(engine.wait_ssh, r, lambda t: None)
             else:
                 await say('прежняя нода с сервера убрана (её файлы — в /opt/remnanode.bridge-<время>)')
-            d = self.store.patch_job_data(jid, rebuild={**rb, 'wiped': True})
+            d = self.store.patch_job_data(jid, rebuild={**{k: v for k, v in rb.items() if k not in ('reinstall_at', 'old_pw')},
+                                                        'wiped': True, 'reinstall': False})
         rb = d['rebuild']
+        if not rb.get('uuid'):  # обычная установка, которой просто переустановили систему: прежней ноды в панели нет
+            return self.store.patch_job_data(jid, rebuild={**rb, 'done': True})
         pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
         try:
             await asyncio.to_thread(engine.remove_node, pconf, rb.get('ip') or '', '', lambda t: None, rb['uuid'],

@@ -63,3 +63,20 @@ def test_wipe_fails_reinstalls_os(tmp_path, monkeypatch):
     calls['cmds'].clear()
     asyncio.run(runner._rebuild(jid, {**d, 'rebuild': {**d['rebuild'], 'done': False}}, store.profile(pid), bc))
     assert not calls['cmds'] and len(bc.reinstalls) == 1
+
+
+def test_reinstall_requested_once(tmp_path, monkeypatch):
+    """Бот перезапустился во время переустановки: второй раз систему не сносит, только ждёт."""
+    store, runner, pid, jid, calls = setup(tmp_path, monkeypatch, 'CONVERT_OK\n')
+    bc = FakeBc()
+    d = store.patch_job_data(jid, rebuild={'uuid': 'old-uuid', 'ip': '10.0.0.7', 'reinstall': True, 'reinstall_at': int(__import__('time').time()), 'old_pw': 'old'})
+    d = asyncio.run(runner._rebuild(jid, d, store.profile(pid), bc))
+    assert bc.reinstalls == [] and d['password'] == 'new' and not calls['cmds']
+
+
+def test_plain_install_reinstall_keeps_panel(tmp_path, monkeypatch):
+    """У обычной установки (без прежней ноды) переустановка системы не трогает панель."""
+    store, runner, pid, jid, calls = setup(tmp_path, monkeypatch, 'CONVERT_OK\n')
+    d = store.patch_job_data(jid, rebuild={'uuid': '', 'ip': '', 'reinstall': True})
+    d = asyncio.run(runner._rebuild(jid, d, store.profile(pid), FakeBc()))
+    assert calls['removed'] == [] and d['rebuild']['done']

@@ -1536,14 +1536,16 @@ FREE_APT = (
     'busy || { echo APT_FREE 0; exit 0; }; '
     'pgrep -x unattended-upgr >/dev/null && echo APT_UU; '
     'systemctl stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; pkill -TERM -x unattended-upgr 2>/dev/null; '
-    'i=0; while [ $i -lt 300 ]; do busy || { echo APT_FREE $i; exit 0; }; sleep 5; i=$((i+5)); done; echo APT_BUSY'
+    # на слабом свежем сервере первые обновления идут и 15–20 минут: ждём до 20, раз в минуту снова просим остановиться
+    'i=0; while [ $i -lt 1200 ]; do busy || { echo APT_FREE $i; exit 0; }; sleep 5; i=$((i+5)); '
+    '[ $((i % 60)) -eq 0 ] && pkill -TERM -x unattended-upgr 2>/dev/null; done; echo APT_BUSY'
 )
 
 
 def free_apt(r, log) -> None:
-    """Перед установкой: дождаться, пока система не занята apt/dpkg (не дольше 5 минут, дальше — как есть)."""
+    """Перед установкой: дождаться, пока система не занята apt/dpkg (не дольше 20 минут, дальше — как есть)."""
     try:
-        _, out = r.run(FREE_APT, 360)
+        _, out = r.run(FREE_APT, 1300)
     except StepError as e:
         log(f'не проверил занятость apt: {e}')
         return
