@@ -201,7 +201,11 @@ function hostState(x) {
   return { cls: 'ok', t: `проходит у ${m.data} из ${m.data}${best}` };
 }
 function vHosts() {
-  const gs = groups(), q = (UI.hq || '').toLowerCase();
+  // хосты — одной группы за раз: панелей может быть много, а читать все сразу долго
+  const all = groups(), q = (UI.hq || '').toLowerCase();
+  if (!UI.hg || !all.some(p => p.id === UI.hg)) { let v = 0; try { v = +localStorage.getItem('bn:hosts-group') || 0; } catch (e) { /* без памяти */ }
+    UI.hg = (all.find(p => p.id === v) || all[0] || {}).id; }
+  const gs = all.filter(p => p.id === UI.hg);
   gs.forEach(p => loadHosts(p.id));
   const setWatch = async (p, x, on, el) => {
     el.disabled = true;
@@ -234,6 +238,8 @@ function vHosts() {
   return [
     pageH('Ноды', 'Хосты панели: какие проверять из России отдельно'),
     nodesTabs(),
+    all.length > 1 ? h('div', { class: 'chips', style: 'margin-bottom:12px' }, all.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(p.id === UI.hg),
+      onclick: () => { UI.hg = p.id; try { localStorage.setItem('bn:hosts-group', String(p.id)); } catch (e) { /* без памяти */ } render(); } }, p.name))) : null,
     h('div', { class: 'toolbar' }, h('label', { class: 'field-s' }, ic('search'), h('span', { class: 'sr' }, 'Поиск'),
       h('input', { 'data-k': 'hq', placeholder: 'Название или адрес хоста', value: UI.hq || '', oninput: e => { UI.hq = e.target.value; render(); } }))),
     h('div', { class: 'muted', style: 'margin-bottom:16px' }, 'Включённые хосты чекеры проверяют отдельно, и бот сообщит, если хост перестанет проходить. По умолчанию это хосты без нод (например, обход белых списков). Входы нод видны и на карточках нод; балансировщики и их можно включить здесь.'),

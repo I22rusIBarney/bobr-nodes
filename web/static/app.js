@@ -932,8 +932,8 @@ function openPalette() {
     ['settings', 'Настройки группы', 'панель токен домен сквады скрипт удалить лишнее уборка']];
   const tabGo = (pid, t) => () => { if (HOST_SET[t]) { UI.ghost = t; t = 'hosts'; } go(`group/${pid}/${t}`); };
   groups().forEach(p => loadHosts(p.id));  // хосты — для поиска; пока печатают, успеют загрузиться
-  const hostCmds = () => groups().flatMap(p => ((D.hw || {})[p.id] || {}).hosts || []).slice(0, 500).map(x => ({ g: 'Хосты', l: x.remark || x.address,
-    s: x.address + (x.port ? ':' + x.port : ''), i: 'radar', fn: () => { UI.nodesTab = 'hosts'; UI.hq = x.remark || x.address; go('nodes'); }, q: [x.remark, x.address, ...(x.tags || [])].join(' ') }));
+  const hostCmds = () => groups().flatMap(p => (((D.hw || {})[p.id] || {}).hosts || []).map(x => [p, x])).slice(0, 500).map(([p, x]) => ({ g: 'Хосты', l: x.remark || x.address,
+    s: x.address + (x.port ? ':' + x.port : '') + ' · ' + p.name, i: 'radar', fn: () => { UI.nodesTab = 'hosts'; UI.hg = p.id; UI.hq = x.remark || x.address; go('nodes'); }, q: [x.remark, x.address, p.name, ...(x.tags || [])].join(' ') }));
   const cmds = [
     ...NAV.map(x => ({ g: 'Разделы', l: x.l, i: x.i, fn: () => go(x.id) })),
     { g: 'Действия', l: 'Добавить ноды', i: 'plus', fn: () => openDeploy(), q: 'купить установить новая нода' },
