@@ -168,6 +168,7 @@ class Monitor:
         self.store, self.runner, self.bot, self.admins = store, runner, bot, admins
         self.public_url = ''  # для кнопки «Выбрать и подтвердить» (ставит main.py)
         self.access = access  # кому писать о группе: её пользователю и/или администраторам
+        self.upstreams = None  # подписки продавцов: их хост не открывается — перечитать подписку (ставит main.py)
         self.notify = Notifier(store, bot, access, admins)
         self.every = every
         self.results: dict[int, list[dict] | None] = {}  # последний опрос каждого чекера
@@ -550,6 +551,14 @@ class Monitor:
             if v['data'] == 0:  # ни один исправный чекер ноду не видит — нет данных, ничего не решаем
                 self.store.set_mon(key, st)
                 continue
+            if v['kind'] == 'host' and self.upstreams is not None:  # хост из подписки продавца: не открывается — сразу перечитать её
+                try:
+                    if down:
+                        await self.upstreams.on_host_down(prof, v['uuid'])
+                    else:
+                        self.upstreams.on_host_up(prof, v['uuid'])
+                except Exception:  # noqa: BLE001 — продавец не должен ломать мониторинг
+                    log.exception('upstream on_host_down')
             if not down:
                 if st.get('status') in ('down', 'repairing', 'gave_up', 'ignored', 'confirm'):
                     await self.recovered(prof, st)
@@ -620,6 +629,8 @@ class Monitor:
         text = f'🔴 {self.head(prof, st)}\n{why}.'
         if st.get('kind', 'node') == 'node':  # что случилось — полный диагноз, как на странице ноды
             text += await self.diagnose_into(prof, st)
+        if st.get('kind') == 'host' and self.upstreams is not None and self.upstreams.source_of(prof['id'], st.get('uuid') or ''):
+            return  # сервер из подписки продавца — о нём сообщает сама подписка, когда перечитает её
         if st.get('kind') == 'host':  # свой сервер с xray.json: починить его бот не может — только сообщает
             if st.get('total'):
                 text += f'\nИз {st["total"]} выходов хоста не прошёл ни один.'

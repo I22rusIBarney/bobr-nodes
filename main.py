@@ -118,6 +118,7 @@ async def main():
     pilot_task = asyncio.create_task(autopilot.run())
     from bot.upstream import Upstreams
     upstreams = Upstreams(store, autopilot.notify, admins)
+    monitor.upstreams = upstreams  # хост продавца не открывается из России — сразу перечитать его подписку
     ups_task = asyncio.create_task(upstreams.run())  # подписки продавцов → хосты панели по расписанию
     from bot.tbhook import TorrentHooks
     tbhooks = TorrentHooks(store, autopilot.notify, admins)

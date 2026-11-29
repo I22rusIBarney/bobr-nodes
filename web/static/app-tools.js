@@ -173,8 +173,8 @@ function setRouting(pid) {
 /* ═════════ Подписки продавцов ═════════ */
 // бот читает подписку продавца как Happ (ваш HWID — продавец видит вас как своё устройство) и держит в актуальном
 // состоянии хосты панели: продавец сменил сервер — у ваших хостов новый адрес и конфиг при следующем обновлении
-const UP_EVERY = [10, 15, 30, 60, 120, 360, 720, 1440];
-const upEvery = m => m < 60 ? `${m} мин` : m % 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : m === 1440 ? 'раз в сутки' : `${m / 60} ч`;
+const UP_EVERY = [0, 10, 15, 30, 60, 120, 360, 720, 1440];
+const upEvery = m => m === 0 ? 'только когда сервер не открывается' : m < 60 ? `${m} мин` : m % 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : m === 1440 ? 'раз в сутки' : `${m / 60} ч`;
 const upGb = b => b >= 1024 ** 4 ? (b / 1024 ** 4).toFixed(2) + ' ТБ' : (b / 1024 ** 3).toFixed(b >= 10 * 1024 ** 3 ? 0 : 1) + ' ГБ';
 function upInfo(i) {
   if (!i) return '';
@@ -292,8 +292,8 @@ function upForm(U, M) {
         needIb ? fld('Начало названия хостов', h('input', { class: 'inp', value: F.prefix, placeholder: 'например 🛒 — можно пусто', oninput: e => { F.prefix = e.target.value; }, onchange: () => render() }),
           'Добавится к названиям новых хостов, которые вы не меняли.') : null,
         fld('Название подписки', h('input', { class: 'inp', value: F.name, placeholder: 'например Продавец Иван', oninput: e => { F.name = e.target.value; } })),
-        fld('Как часто обновлять', h('select', { class: 'sel', style: 'max-width:220px', onchange: e => { F.every = +e.target.value; } }, UP_EVERY.map(m => h('option', { value: m, selected: F.every === m }, upEvery(m)))),
-          'Продавец меняет серверы после банов — чем чаще, тем быстрее у ваших клиентов новый адрес.')],
+        fld('Как часто обновлять', h('select', { class: 'sel', style: 'max-width:340px', onchange: e => { F.every = +e.target.value; } }, UP_EVERY.map(m => h('option', { value: m, selected: F.every === m }, upEvery(m)))),
+          'Кроме расписания бот перечитывает подписку сразу, как только чекеры в России перестают открывать сервер продавца. «Только когда сервер не открывается» — без расписания.')],
       h('div', { class: 'chips' }, btn(picks.length ? `${F.id ? 'Добавить' : 'Подключить'}: ${pl(picks.length, 'сервер', 'сервера', 'серверов')}` : 'Выберите серверы', submit, 'primary', null,
         { disabled: !picks.length || (!F.id && needIb && !F.inbound) }), btn('Отмена', () => { U.form = null; render(); }, 's ghost'))] : null);
 }
@@ -350,7 +350,7 @@ function upCard(U, x, hosts) {
   return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px;min-width:0;overflow-wrap:anywhere' },
     h('div', { style: 'display:flex;gap:10px;align-items:flex-start' },
       h('div', { class: 'grow', style: 'min-width:0;flex:1' }, h('b', null, x.name || x.url), h('div', { class: 's faint mono', style: 'font-size:12px;word-break:break-all' }, x.url + ' · HWID ' + x.hwid),
-        h('div', { class: 's', style: 'margin-top:4px' }, [x.paused ? 'на паузе' : 'каждые ' + upEvery(x.every), x.last_ok ? 'прочитана ' + ago(x.last_ok * 1000) : 'ещё не читалась', upInfo(x.info)].filter(Boolean).join(' · '))),
+        h('div', { class: 's', style: 'margin-top:4px' }, [x.paused ? 'на паузе' : x.every === 0 ? 'обновляется, когда сервер не открывается из России' : 'каждые ' + upEvery(x.every) + ' и при недоступности из России', x.last_ok ? 'прочитана ' + ago(x.last_ok * 1000) : 'ещё не читалась', upInfo(x.info)].filter(Boolean).join(' · '))),
       h('span', { class: 'st ' + (x.error ? 'bad' : x.paused ? 'warn' : 'ok') }, x.error ? 'ошибка' : x.paused ? 'пауза' : pl(x.links.length, 'хост', 'хоста', 'хостов'))),
     x.error ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не читается'), x.error, ' Хосты не тронуты.')) : null,
     NEW.length && !here ? h('div', { class: 'notice info', style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('plus')),
