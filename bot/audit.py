@@ -65,6 +65,8 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/profiles/(?P<pid>\d+)/auto', 'auto', 'Изменил автоматизацию'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/plugins', 'plugins', 'Изменил плагин нод'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/plugins/preset', 'plugins', 'Применил пресет плагина'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/torrent-hook', 'plugins.hook', 'Настроил вебхук Torrent Blocker'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/torrent-hook/test', 'plugins.hook_test', 'Проверил вебхук Torrent Blocker'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/plugins/unblock', 'plugins.unblock', 'Разбанил IP в Torrent Blocker'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/cleanup/servers/(?P<sid>\d+)', 'server.delete', 'Удалил сервер в Bobr Cloud'),
     ('POST', r'/api/selfupdate/now', 'update', 'Обновил бота'),
