@@ -15,7 +15,7 @@ function openDeploy(pid) {
     actions: [{ l: 'Отмена' }, { l: 'Открыть настройки', cls: 'primary', fn: c => { c(); go('settings/connections'); } }] });
   const p = parse();
   UI.wiz = { step: 0, pid: pid || (p.name === 'group' && +p.arg) || groups()[0].id, src: noBc ? 'ssh' : 'buy', locs: [], offer: {}, count: {}, period: '1m', sel: new Set(),
-    domains: {}, err: '', extras: { psi: false, warp: false, xh: false, xhMode: 'direct', hy: false, hyHop: true }, port: '', ids: null,
+    domains: {}, err: '', extras: { psi: false, warp: false, xh: false, xhMode: 'direct', hy: false, hyHop: false }, port: '', ids: null,
     ssh: { ip: '', cc: '', other: '', hoster: '', user: 'root', port: '22', auth: 'password', password: '', key_text: '' } };
   wizLoad(); go('deploy');
 }
