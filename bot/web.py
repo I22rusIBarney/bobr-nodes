@@ -477,6 +477,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 'traffic_control': p.get('traffic_control', True), 'owner_label': p.get('owner_label', ''),
                 'name_pattern': p.get('name_pattern') or naming.DEFAULT_PATTERN,
                 'script': ((store.script(p['script_id']) or {}).get('recipe') or {}).get('title') if p.get('script_id') else '',
+                'script_id': p.get('script_id'),
                 'script_profile': ((((store.script(p['script_id']) or {}).get('recipe') or {}).get('profile') or {}).get('mode')
                                    if p.get('script_id') else None),
                 'panel_profile_uuid': p.get('panel_profile_uuid') or '',
@@ -691,6 +692,26 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         name = u.get('first_name') or ''
         prof['owner_label'] = (f'@{u["username"]}' if u.get('username') else name or str(u['tg_id']))
         return prof
+
+    def pick_script(p: dict, b: dict) -> tuple[object, int | None]:
+        """Установщик этой установки: (что передать в задачу, какой скрипт выйдет). 'group' — как в группе,
+        None — встроенный, id — утверждённый скрипт; чужой скрипт группе — только со своим профилем в файле
+        (профиль и inbound'ы панели задаются в настройках группы под её скрипт)."""
+        sid = b.get('script_id', 'group')
+        if sid == 'group':
+            return 'group', p.get('script_id')
+        if sid in (None, '', 0, 'builtin'):
+            return None, None
+        try:
+            s = store.script(int(sid))
+        except (TypeError, ValueError):
+            s = None
+        if not s or s.get('status') != 'approved' or not s.get('recipe'):
+            raise ApiError('Скрипт установки: выберите утверждённый скрипт из «Моих скриптов»')
+        mode = ((s['recipe'].get('profile') or {}).get('mode'))
+        if s['id'] != p.get('script_id') and mode and mode != 'file':
+            raise ApiError('Этот скрипт ставит ноду в профиль, заданный в настройках группы, — выберите его там')
+        return s['id'], s['id']
 
     async def with_script(prof: dict, data: dict) -> dict:
         """Скрипт установки группы: встроенный Nuvrion (пусто) или утверждённый из «Моих скриптов»;
@@ -3184,8 +3205,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(str(e)) from None
         if not (acc.get('password') or acc.get('key')):
             raise ApiError('Укажите пароль или ключ для входа по SSH')
-        if (extras.get('xhttp') or extras.get('hy2')) and p.get('script_id'):
-            raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — у группы свой скрипт')
+        script, script_eff = pick_script(p, b)
+        if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
+            raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
         squads = b.get('squads')
         if squads is not None and (not isinstance(squads, list) or not squads or not all(isinstance(x, str) for x in squads)):
             raise ApiError('Выберите хотя бы один сквад — без него пользователи не увидят новую ноду')
@@ -3209,7 +3231,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             store.set(f'hoster:{p["id"]}:{doms[0]}', hoster)
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
                                     squads, str(b.get('remark') or '')[:100], host, 'en' if b.get('remark_lang') == 'en' else 'ru',
-                                    extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster})
+                                    extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script)
         return J({'ids': ids, 'domain': doms[0]})
 
     @r.post('/api/deploy')
@@ -3226,8 +3248,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             port = engine.public_port(b.get('port'), int(p.get('node_port') or 2222))
         except engine.StepError as e:
             raise ApiError(str(e)) from None
-        if (extras.get('xhttp') or extras.get('hy2')) and p.get('script_id'):
-            raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — у группы свой скрипт')
+        script, script_eff = pick_script(p, b)
+        if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
+            raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
         if extras.get('xhttp') and port == engine.XHTTP_PORT and not b.get('stealth'):
             raise ApiError(f'Порт {engine.XHTTP_PORT} занят запасным XHTTP — выберите другой порт для клиентов')
         period = str(b.get('period') or '1m')
@@ -3328,7 +3351,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 if rebuild and servers and int(servers[0]['id']) == rebuild['server_id'] else None
             ids += await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], cat, loc, idx, period, doms,
                                          squads, str(b.get('remark') or '')[:100], host,
-                                         'en' if b.get('remark_lang') == 'en' else 'ru', places, extras, custom, servers, note=note)
+                                         'en' if b.get('remark_lang') == 'en' else 'ru', places, extras, custom, servers, note=note,
+                                         script_id=script)
         return J({'ids': ids})
 
     # ── мои скрипты ──

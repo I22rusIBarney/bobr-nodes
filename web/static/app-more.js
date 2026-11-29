@@ -41,9 +41,34 @@ function openRebuild(n) {
       } }] });
   }).catch(x => toast('Не получилось', x.message, 'bad'));
 }
+/* установщик этой установки: как в группе (по умолчанию), встроенный или другой утверждённый скрипт */
+function wizScript(w) {
+  const p = G(w.pid) || {};
+  if (w.script === undefined) return { id: p.script_id || null, title: p.script || 'встроенный установщик', group: true };
+  if (!w.script) return { id: null, title: 'встроенный установщик' };
+  const s = (Array.isArray(D.scrList) ? D.scrList : []).find(x => x.id === w.script);
+  return { id: w.script, title: s ? s.title : 'скрипт #' + w.script };
+}
+const wizScriptOut = w => ({ script_id: w.script === undefined ? 'group' : (w.script || null) });
+function wizScriptField(w) {
+  if (!D.scrList) { D.scrList = { loading: true }; api('scripts').then(r => { D.scrList = r.scripts || []; }).catch(() => { D.scrList = []; }).then(() => render(true)); }
+  const p = G(w.pid) || {}, list = (Array.isArray(D.scrList) ? D.scrList : []).filter(x => x.status === 'approved' && x.has_recipe
+    && (x.id === p.script_id || !x.profile_mode || x.profile_mode === 'file'));
+  const v = w.script === undefined ? 'group' : w.script ? String(w.script) : 'builtin';
+  const cur = wizScript(w);
+  return fld('Установщик', h('select', { class: 'sel', value: v, style: 'max-width:360px', onchange: e => {
+      const x = e.target.value; w.script = x === 'group' ? undefined : x === 'builtin' ? null : +x;
+      if (wizScript(w).id) Object.assign(w.extras, { xh: false, xhEnc: false, hy: false, hyHop: false });
+      render(); } },
+    h('option', { value: 'group' }, 'Как в группе — ' + (p.script || 'встроенный')),
+    h('option', { value: 'builtin' }, 'Встроенный установщик (Nuvrion)'),
+    list.filter(x => x.id !== p.script_id).map(x => h('option', { value: String(x.id) }, x.title))),
+    cur.id ? 'Свой скрипт: запасной XHTTP, шифрование XHTTP и Hysteria2 недоступны — их ставит только встроенный установщик.'
+      : 'Встроенный: VLESS REALITY, страница-приманка, по желанию — запасной XHTTP с шифрованием и Hysteria2 (в «Дополнительно»).');
+}
 function wizLoad() {
   const w = UI.wiz, pid = w.pid;
-  Object.assign(w, { cat: null, catErr: '', zones: null, zone: '', own: null, ownErr: '', locs: [], offer: {}, spec: {}, cq: {}, count: {}, sel: new Set(), domains: {} });
+  Object.assign(w, { script: undefined, cat: null, catErr: '', zones: null, zone: '', own: null, ownErr: '', locs: [], offer: {}, spec: {}, cq: {}, count: {}, sel: new Set(), domains: {} });
   api('catalog?pid=' + pid).then(r => { if (w.pid === pid) { w.cat = r; w.period = (r.periods[0] || {}).code || '1m'; } }).catch(e => { w.catErr = e.message; }).then(() => render(true));
   api(`profiles/${pid}/zones`).then(r => { if (w.pid === pid) { w.zones = r; w.zone = r.default || ''; } }).catch(e => { w.zones = { zones: [], error: e.message }; }).then(() => render(true));
   // сквады панели: обязательны — без них пользователи не увидят новые ноды; по умолчанию — сквады группы
@@ -179,7 +204,7 @@ function wizWhere(w) {
       : h('div', { class: 'chips' }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
         onclick: () => { w.locs = w.locs.includes(l.code) ? w.locs.filter(x => x !== l.code) : [...w.locs, l.code]; render(); } },
         l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name, l.offers.length ? h('span', { class: 's' }, 'от ' + rubK(minPrice(l))) : null)))) : null,
-    p.script ? h('div', { class: 'muted' }, `Скрипт установки группы: ${p.script}.`) : null];
+    h('div', { class: 'block' }, wizScriptField(w))];
 }
 /* свой сервер: IP, страна (как в Bobr Cloud или любой код), хостер и доступ по SSH */
 function wizSsh(w, cat) {
@@ -264,12 +289,12 @@ function wizNamesStep(w, items) {
       h('div', { class: 'list', style: 'margin:12px 0' },
         switchRow('Psiphon', 'Запасной выход, когда сайты блокируют IP хостера', w.extras.psi, v => { w.extras.psi = v; render(); }),
         switchRow('WARP', 'Выход через Cloudflare для сервисов, которые не любят IP дата-центров', w.extras.warp, v => { w.extras.warp = v; render(); }),
-        p.script ? null : switchRow('Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут', w.extras.xh, v => { w.extras.xh = v; render(); }),
-        !p.script && w.extras.xh ? h('div', { style: 'padding:4px 0 8px' }, fld('Как подключаться к запасному XHTTP',
+        wizScript(w).id ? null : switchRow('Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут', w.extras.xh, v => { w.extras.xh = v; render(); }),
+        !wizScript(w).id && w.extras.xh ? h('div', { style: 'padding:4px 0 8px' }, fld('Как подключаться к запасному XHTTP',
           seg(XH_MODES, w.extras.xhMode, v => { w.extras.xhMode = v; render(); }, 'Режим XHTTP'), xhNote(w.extras.xhMode))) : null,
-        !p.script && w.extras.xh ? switchRow('Шифрование XHTTP', 'Эксперимент. Запасной XHTTP — с VLESS Encryption и Vision: внутри соединения не видно ни TLS сайта, ни размеров пакетов. Нужны свежие приложения на Xray от 25.9 (Happ, v2rayN, v2rayNG) — старые к этому хосту не подключатся', w.extras.xhEnc, v => { w.extras.xhEnc = v; render(); }) : null,
-        p.script ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443 с обфускацией Salamander. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; render(); }),
-        !p.script && w.extras.hy ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = v; render(); }) : null,
+        !wizScript(w).id && w.extras.xh ? switchRow('Шифрование XHTTP', 'Эксперимент. Запасной XHTTP — с VLESS Encryption и Vision: внутри соединения не видно ни TLS сайта, ни размеров пакетов. Нужны свежие приложения на Xray от 25.9 (Happ, v2rayN, v2rayNG) — старые к этому хосту не подключатся', w.extras.xhEnc, v => { w.extras.xhEnc = v; render(); }) : null,
+        wizScript(w).id ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443 с обфускацией Salamander. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; render(); }),
+        !wizScript(w).id && w.extras.hy ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = v; render(); }) : null,
         switchRow('Уникальные настройки', 'У каждой ноды свой порт, TLS-отпечаток, маска и параметры XHTTP — без общего шаблона', w.stealth, v => { w.stealth = v; render(); })),
       extrasFields({ psi: w.extras.psi, warp: w.extras.warp }),
       w.stealth ? null : fld('Порт для клиентов', h('input', { class: 'inp mono', 'data-k': 'wport', style: 'max-width:160px', inputmode: 'numeric', placeholder: '443', value: w.port, oninput: e => { w.port = e.target.value.trim(); } }),
@@ -354,6 +379,7 @@ function wizReview(w, items, cost) {
       : own ? 'Покупки нет: нода ставится поверх системы сервера.' : `Деньги спишутся с баланса: ${w.cat.buyer}. Если что-то пойдёт не так, повтор не купит сервер второй раз.`),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
       row(h('span', null, 'Группа ', h('b', null, G(w.pid).name)), ''),
+      row('Установщик', wizScript(w).title, 'faint'),
       items.map(({ loc, n }) => { const o = !own && wizOffer(w, loc);
         return row(h('span', null, L(loc).flag ? h('span', { class: 'flag' }, L(loc).flag) : null, ` ${L(loc).name} × ${n}` + (o ? ` · ${o.cpu} vCPU, ${o.ram} ГБ · ${per.months} мес` : '')),
           o ? rubK(periodPrice(o.price_kop, per.months, per.pct) * n) : 'свой сервер', o ? '' : 'faint'); }),
@@ -378,7 +404,7 @@ async function wizSubmit(w, items) {
       ...(own ? { servers: (w.own || []).filter(s => w.sel.has(s.id) && s.location === loc).map(s => s.id) } : w.offer[loc] === 'custom' ? { idx: null, spec: { ...w.spec[loc] } } : { idx: w.offer[loc] }) })),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct', enc: !!w.extras.xhEnc } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, stealth: !!w.stealth,
-    ...wizHostsPayload(w, items), ...(w.rebuild ? { rebuild: { uuid: w.rebuild.uuid, reinstall: !!w.rebuild.reinstall } } : {}) };
+    ...wizHostsPayload(w, items), ...wizScriptOut(w), ...(w.rebuild ? { rebuild: { uuid: w.rebuild.uuid, reinstall: !!w.rebuild.reinstall } } : {}) };
   try { const r = await api('deploy', 'POST', payload); w.ids = r.ids; w.err = ''; toast(`Запущено: ${pl(r.ids.length, 'установка', 'установки', 'установок')}`); refreshSoon(); }
   catch (e) { w.err = e.message; }
   render();
@@ -390,6 +416,7 @@ async function wizSubmitSsh(w, items) {
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct', enc: !!w.extras.xhEnc } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, ...wizHostsPayload(w, items) };
+  Object.assign(payload, wizScriptOut(w));
   try { const r = await api('deploy/own', 'POST', payload); w.ids = r.ids; w.err = ''; x.password = x.key_text = ''; toast('Установка запущена', r.domain); refreshSoon(); }
   catch (e) { w.err = e.message; }
   render();
