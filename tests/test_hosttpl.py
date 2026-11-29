@@ -82,10 +82,12 @@ class Panel:
 def test_apply_keeps_panel_settings_and_undo():
     p, log = Panel(), []
     res, backup = ht.apply(p, [('h6', '1.json', cfg('m1', 'a', 7)), ('h7', '2.json', cfg('m2', 'b'))], log.append)
-    assert res == {'updated': 1, 'same': 1}                                   # второй уже такой же — не трогаем
+    # второй шаблон с тем же конфигом получает пустой injectHosts — иначе панель добавила бы свой второй «proxy»
+    assert res == {'updated': 2, 'same': 0} and p.tpls['t7']['templateJson']['remnawave'] == {'injectHosts': []}
+    assert ht.apply(p, [('h7', '2.json', cfg('m2', 'b'))], log.append)[0] == {'updated': 0, 'same': 1}   # повтор — уже такой же
     assert p.tpls['t6']['templateJson']['remnawave'] == {'injectHosts': [1]}    # служебное панели сохранилось
     assert len(p.tpls['t6']['templateJson']['routing']['rules']) == 7
-    assert [b['name'] for b in backup] == ['Arenda6']
+    assert [b['name'] for b in backup] == ['Arenda6', 'Arenda7']
     ht.restore(p, backup, log.append)
     assert len(p.tpls['t6']['templateJson']['routing']['rules']) == 1
 
