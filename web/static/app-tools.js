@@ -263,7 +263,7 @@ function upForm(U, M) {
         : await api('upstreams', 'POST', { pid: U.pid, ...upConn(F), name: F.name, every: F.every, squads: [...F.squads], prefix: F.prefix, inbound: { profile, inbound }, picks,
           ignored: F.prev.items.filter(i => !i.stub && !i.linked && F.picks[i.key] === undefined).map(i => i.key) });
       U.result = r; haptic(r.ok ? 'ok' : 'bad');
-      if (r.upstream) { U.form = null; U.listPid = null; }
+      if (r.upstream) { U.form = null; U.listPid = null; U.metaPid = null; }
       else F.err = (r.errors || []).join('\n') || r.error || 'Не получилось';
     } catch (x) { F.err = x.message; }
     b.classList.remove('busy'); render();
@@ -298,7 +298,7 @@ function upCard(U, x, hosts) {
   const H = u => (hosts.find(o => o.uuid === u) || {}).remark;
   const L = x.last || {};
   const act = (path, method, body, done) => async e => { const b = e.currentTarget; b.classList.add('busy');
-    try { const r = await api(path, method, body); U.result = r; if (done) done(r); U.listPid = null; } catch (er) { toast('Не получилось', er.message, 'bad'); }
+    try { const r = await api(path, method, body); U.result = r; if (done) done(r); U.listPid = null; U.metaPid = null; } catch (er) { toast('Не получилось', er.message, 'bad'); }
     b.classList.remove('busy'); render(); };
   const settings = () => {
     const S = { every: x.every, hwid: x.hwid, ua: x.ua || '', os: x.os || '', os_ver: x.os_ver || '', model: x.model || '', url: '', name: x.name || '', id: x.id };

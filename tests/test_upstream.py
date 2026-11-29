@@ -233,3 +233,30 @@ def test_link_with_own_names_and_rename():
     # обновление из подписки название не возвращает
     U.sync(pl, src, items, lambda t: None)
     assert pl.hosts['hm']['remark'] == 'Netherlands' and new['remark'] == '🇩🇪 Germany'
+
+
+def test_sync_reattaches_lost_template_and_transfer_keeps_it():
+    """Хост из подписки потерял шаблон (перенос хостов без шаблона, правка в панели) — обновление привязывает его снова."""
+    pl = Panel()
+    items = U.items_of([cfg('🇨🇭 Швейцария-1', '1.2.3.4')])
+    links, _ = U.link_items(pl, SRC, [{'key': items[0]['key'], 'host': ''}], items, lambda t: None)
+    h = pl.hosts[links[0]['host']]
+    assert h['xrayJsonTemplateUuid'] == links[0]['tpl']
+    h['xrayJsonTemplateUuid'] = None
+    log = []
+    res = U.sync(pl, {**SRC, 'links': links}, items, log.append)
+    assert h['xrayJsonTemplateUuid'] == links[0]['tpl'] and res['updated'] and any('снова привязан' in t for t in log)
+    # перенос хоста с тем же названием и адресом, у которого шаблона нет, — шаблон совпавшего хоста не стирается
+    from bot import engine
+    pcfg = {'inbounds': [{'tag': 'I', 'port': 443}]}
+
+    class TP(Panel):
+        def call(self, method, path, body=None):
+            if (method, path) == ('GET', '/api/config-profiles'):
+                return {'configProfiles': [{'uuid': 'p1', 'name': 'P', 'config': pcfg, 'inbounds': [{'uuid': 'i1', 'tag': 'I'}]}]}
+            return super().call(method, path, body)
+    tp = TP([dict(h)])
+    bundle = {'kind': engine.BUNDLE_KIND, 'version': 1, 'templates': [], 'profiles': [{'name': 'P', 'config': pcfg}],
+              'hosts': [{'remark': h['remark'], 'address': h['address'], 'port': h['port'], 'profile': 'P', 'inbound': 'I'}]}
+    assert engine.import_bundle(tp, bundle, [], 'copy', lambda t: None)['updated'] == 1
+    assert tp.hosts[h['uuid']]['xrayJsonTemplateUuid'] == links[0]['tpl']

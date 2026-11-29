@@ -2381,7 +2381,10 @@ def import_bundle(panel: 'Panel', bundle, squads: list[str], template_mode: str,
         used_inbounds.add(ib['uuid'])
         body = {k: h[k] for k in HOST_FIELDS if h.get(k) is not None}
         body['inbound'] = {'configProfileUuid': prof['uuid'], 'configProfileInboundUuid': ib['uuid']}
-        body['xrayJsonTemplateUuid'] = tmap_t.get(h['template']) if h.get('template') else None
+        if h.get('template') and tmap_t.get(h['template']):
+            body['xrayJsonTemplateUuid'] = tmap_t[h['template']]
+        else:  # у переносимого хоста шаблона нет — свой шаблон у совпавшего хоста (например, из подписки продавца) не стираем
+            body.pop('xrayJsonTemplateUuid', None)
         same = next((x for x in existing if x.get('remark') == h['remark'] and x.get('address') == h.get('address')
                      and x.get('port') == h.get('port')), None)
         if same:
