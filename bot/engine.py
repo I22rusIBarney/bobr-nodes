@@ -184,6 +184,20 @@ class Cloudflare:
         """Серверы имён зоны домена в Cloudflare (вида xxx.ns.cloudflare.com)."""
         return list(self.call('GET', f'/zones/{self.zone_for(domain)}').get('name_servers') or [])
 
+    def names_for_ip(self, ip: str, zones: list[str] | None = None, bot_only: bool = False) -> list[str]:
+        """Имена, у которых A-запись уже указывает на ip, во всех зонах аккаунта (или в zones).
+        bot_only — только записи, которые создал бот (с его пометкой)."""
+        out = []
+        for z in zones if zones is not None else self.zone_names():
+            try:
+                res = self.call('GET', f'/zones/{self.zone_for(z)}/dns_records?' +
+                                urllib.parse.urlencode({'type': 'A', 'content': ip, 'per_page': 100}))
+            except StepError:
+                continue
+            out += [r['name'] for r in res if r.get('type') == 'A' and r.get('content') == ip
+                    and (not bot_only or r.get('comment') == 'nv-deploy')]
+        return sorted(set(out), key=lambda n: (n.count('.'), n))
+
     def records(self, domain: str) -> list[dict]:
         zid = self.zone_for(domain)
         return self.call('GET', f'/zones/{zid}/dns_records?' + urllib.parse.urlencode({'name': domain}))
