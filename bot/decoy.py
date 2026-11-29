@@ -68,8 +68,11 @@ PALETTES = [('#1f3a3d', '#e9f1ef', '#c8553d'), ('#2b2d42', '#f4f1ea', '#d68c45')
             ('#2f2f2f', '#faf7f2', '#b5838d'), ('#14213d', '#f5f5f0', '#e09f3e')]
 FONTS = ['Georgia, "Times New Roman", serif', '"Helvetica Neue", Arial, sans-serif', 'Palatino, "Book Antiqua", serif',
          'Verdana, Geneva, sans-serif', '"Trebuchet MS", Tahoma, sans-serif']
-OPENERS = ['We are a small team in {city} working on {thing} since {year}.', 'Founded in {year}, we help people around {city} with {thing}.',
-           'Our {thing} work started in a shared workshop in {city} back in {year}.']
+OPENERS = ['{name} is a small {noun} in {city}, open since {year}.', 'Founded in {year}, {name} is a {noun} based in {city}.',
+           'Since {year} we have been a {noun} in {city} — the same small team, the same address.']
+NOUNS = {'Interiors': 'interior design studio', 'Cycles': 'bicycle repair workshop', 'Studio': 'photography studio',
+         'Translations': 'translation agency', 'Bakery': 'neighbourhood bakery', 'Gardens': 'landscaping company',
+         'Ceramics': 'ceramics workshop', 'Bookkeeping': 'bookkeeping office', 'Tuning': 'piano workshop', 'Print': 'print shop'}
 LINES = ['Every project starts with a conversation about what you actually need.', 'We keep our prices clear and our schedule honest.',
          'Most of our clients find us through friends and neighbours.', 'We prefer doing a few things well to doing everything quickly.',
          'You can always drop by during opening hours — no appointment needed for a quick question.',
@@ -117,14 +120,14 @@ def site(domain: str, seed: str | None = None) -> dict[str, bytes]:
     svc_items = ''.join(f'<li><h3>{e(s)}</h3><p>{e(_p(rng, words, 1))}</p></li>' for s in services)
     files = {
         'index.html': page(f'{name} — {kind}, {city}',
-                           f'<section class="hero"><h1>{e(name)}</h1><p>{e(rng.choice(OPENERS).format(city=city, thing=kind.lower(), year=year))}</p>'
+                           f'<section class="hero"><h1>{e(name)}</h1><p>{e(rng.choice(OPENERS).format(name=name, noun=NOUNS[short], city=city, year=year))}</p>'
                            f'<a class="btn" href="/contact/">{rng.choice(["Get in touch", "Ask a question", "Book a visit"])}</a></section>'
                            f'<section><h2>{e(nav[1][1])}</h2><ul class="cards">{svc_items}</ul></section>'
                            f'<section><h2>{e(nav[3][1])}</h2><ul>' + ''.join(f'<li><a href="/journal/{s}/">{e(t)}</a> <small>{d}</small></li>'
                                                                               for s, t, d, _ in posts) + '</ul></section>'),
         'services/index.html': page(f'{nav[1][1]} — {name}', f'<h1>{e(nav[1][1])}</h1><ul class="cards">{svc_items}</ul>'
                                     f'<p>{e(_p(rng, words, 2))}</p>'),
-        'about/index.html': page(f'About — {name}', f'<h1>About {e(name)}</h1><p>{e(rng.choice(OPENERS).format(city=city, thing=kind.lower(), year=year))}</p>'
+        'about/index.html': page(f'About — {name}', f'<h1>About {e(name)}</h1><p>{e(rng.choice(OPENERS).format(name=name, noun=NOUNS[short], city=city, year=year))}</p>'
                                  f'<p>{e(_p(rng, words, 3))}</p><p>{e(_p(rng, words, 2))}</p>'),
         'journal/index.html': page(f'{nav[3][1]} — {name}', f'<h1>{e(nav[3][1])}</h1><ul>' +
                                    ''.join(f'<li><a href="/journal/{s}/">{e(t)}</a> <small>{d}</small></li>' for s, t, d, _ in posts) + '</ul>'),
@@ -162,7 +165,7 @@ def pack(files: dict[str, bytes]) -> str:
 
 
 # закрыть игровой API установщика снаружи: блок `location ^~ /api/game/ { … }` (с вложенным if) → 404
-PATCH_NGINX = r'''
+PATCH_NGINX = r"""
 import re, sys
 p = sys.argv[1]
 s = open(p, encoding='utf-8').read()
@@ -176,51 +179,220 @@ while i != -1:
     s = s[:i] + 'location ^~ /api/game/ { return 404; }' + s[k + 1:]
     i = s.find('location ^~ /api/game/ {', i + 10)
 open(p, 'w', encoding='utf-8').write(s)
-'''
+"""
+
+# ───────── прокси на сайт-донор (masquerade) ─────────
+# Служба приманки установщика (nuvrion-decoy) ходит только через unix-сокеты — так её проверяет installer.sh --check,
+# менять это нельзя. Поэтому к донору ходит отдельный маленький nginx (служба bobr-masq) с доступом в сеть: приманка
+# отдаёт ему запросы через сокет, он — донору, ответ донора возвращается как есть. Донор недоступен — приманка
+# отдаёт запасной статический сайт (у проверки установщика по-прежнему 200).
+MASQ_DIR = '/etc/bobr-masq'
+MASQ_SOCK = '/run/bobr-masq/masq.sock'
+MASQ_UNIT = 'bobr-masq'
+
+MASQ_SERVICE = """[Unit]
+Description=Bobr Nodes: decoy masquerade proxy
+After=network-online.target
+Wants=network-online.target
+Before=nuvrion-decoy.service
+
+[Service]
+Type=forking
+PIDFile=/run/bobr-masq/nginx.pid
+RuntimeDirectory=bobr-masq
+RuntimeDirectoryMode=0755
+ExecStartPre=/usr/sbin/nginx -t -q -c /etc/bobr-masq/nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/bobr-masq/nginx.conf
+ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/bobr-masq/masq.sock ] && break; sleep 0.2; done; chmod 0666 /run/bobr-masq/masq.sock'
+ExecReload=/bin/kill -HUP $MAINPID
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/bobr-masq /var/log/nginx
+
+[Install]
+WantedBy=multi-user.target
+"""
 
 
-def install_cmd(domain: str, files: dict[str, bytes]) -> str:
-    """Команда для ноды: сохранить исходные сайт и nginx.conf (один раз), положить новый сайт, закрыть игровой API,
-    проверить nginx и ответ на сокете — иначе вернуть как было. Итог — DECOY_OK / DECOY_NONUVRION / DECOY_FAIL."""
+def masq_conf(donor: str) -> str:
+    """nginx службы bobr-masq: всё, что пришло на сокет, — донору по HTTPS (SNI и Host — донора), ответ — как есть.
+    Ссылки и переадресации донора ведут на сам донор: вход, загрузки и прочее работают у него."""
+    return f"""user www-data;
+worker_processes 1;
+pid /run/bobr-masq/nginx.pid;
+error_log /var/log/nginx/bobr-masq.log warn;
+events {{ worker_connections 512; }}
+http {{
+    access_log off;
+    server_tokens off;
+    resolver 1.1.1.1 8.8.8.8 valid=300s ipv6=off;
+    resolver_timeout 5s;
+    client_body_temp_path /run/bobr-masq/body;
+    proxy_temp_path /run/bobr-masq/proxy;
+    fastcgi_temp_path /run/bobr-masq/fastcgi;
+    uwsgi_temp_path /run/bobr-masq/uwsgi;
+    scgi_temp_path /run/bobr-masq/scgi;
+    client_max_body_size 16m;
+    server {{
+        listen unix:{MASQ_SOCK};
+        location / {{
+            set $donor "{donor}";
+            proxy_pass https://$donor;
+            proxy_http_version 1.1;
+            proxy_set_header Host $donor;
+            proxy_set_header Connection "";
+            proxy_ssl_server_name on;
+            proxy_ssl_name $donor;
+            proxy_redirect off;
+            proxy_connect_timeout 5s;
+            proxy_read_timeout 30s;
+        }}
+    }}
+}}
+"""
+
+
+# конфиг приманки установщика в режиме прокси: шапка (pid, временные каталоги) и сокеты h1/h2 — из исходного,
+# каждый запрос — в bobr-masq, не ответил — запасной статический сайт
+MASQ_NGINX = r"""
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+i = s.find('\n    server {')
+if i < 0:
+    sys.exit(3)
+head = s[:i]
+listens = re.findall(r'listen\s+unix:[^;]+;', s)
+if not listens:
+    sys.exit(4)
+h2on = 'http2 on;' in s
+body = (
+    '        root /var/www/decoy;\n'
+    '        index index.html;\n'
+    '        client_max_body_size 16m;\n'
+    '        location / {\n'
+    '            proxy_pass http://unix:/run/bobr-masq/masq.sock;\n'
+    '            proxy_http_version 1.1;\n'
+    '            proxy_set_header Connection "";\n'
+    '            proxy_set_header Host $host;\n'
+    '            proxy_intercept_errors on;\n'
+    '            error_page 502 503 504 = @static;\n'
+    '            proxy_connect_timeout 3s;\n'
+    '            proxy_read_timeout 30s;\n'
+    '        }\n'
+    '        location @static { try_files $uri $uri/ /index.html; }\n'
+    '        location = /.bobr-decoy { deny all; }\n')
+out = head.rstrip() + '\n'
+for l in listens:
+    out += '    server {\n        ' + l + '\n' + ('        http2 on;\n' if h2on and 'h2.sock' in l else '') + body + '    }\n'
+open(p, 'w', encoding='utf-8').write(out + '}\n')
+"""
+
+# сайт-донор: открывается с ноды, главная — 200 (её проверяет installer.sh --check через приманку)
+DONOR_200 = ('for n in "$@"; do c=$(curl -s -o /dev/null -w "%{http_code}" --max-time 8 "https://$n/"); '
+             '[ "$c" = 200 ] && echo "OK200 $n"; done; exit 0')
+
+
+def find_donor(r: engine.Remote, ip: str, log) -> str:
+    """Донор для прокси-приманки: сосед ноды по /24 с TLS 1.3, HTTP/2, сертификатом на имя и главной 200."""
+    from . import xbridge as xb
+    log(f'ищу сайт-донор среди соседей ноды ({".".join(ip.split(".")[:3])}.0/24, до минуты)')
+    _, out = r.run(xb.find_sni_cmd(ip), 240)
+    names = xb.pick_sni(engine.strip_ansi(out), ip)[:8]
+    if names:
+        _, ok = r.run(xb.check_sni_cmd(names), 120)
+        names = [n for n in names if f'OK {n}' in engine.strip_ansi(ok)]
+    if names:
+        _, ok = r.run(f'{MARK}=donor; bash -c {shlex.quote(DONOR_200)} _ ' + ' '.join(shlex.quote(n) for n in names), 120)
+        names = [n for n in names if f'OK200 {n}' in engine.strip_ansi(ok)]
+    if not names:
+        log('подходящего соседа не нашлось — будет свой статический сайт')
+        return ''
+    log(f'сайт-донор: {names[0]}')
+    return names[0]
+
+
+def check_donor_cmd(donor: str) -> str:
+    return f'{MARK}=donor; bash -c {shlex.quote(DONOR_200)} _ {shlex.quote(donor)}'
+
+
+def install_cmd(domain: str, files: dict[str, bytes], donor: str = '') -> str:
+    """Команда для ноды. Исходные сайт и nginx.conf сохраняются один раз; каждый раз начинаем с исходного конфига.
+    donor — прокси на этот сайт (служба bobr-masq), статический сайт — запасной; без donor — только свой сайт,
+    игровой API закрыт. Проверка ответа на сокете приманки; не вышло — всё как было. DECOY_OK / NONUVRION / FAIL."""
     q = shlex.quote
     marker = q(json.loads(files['.bobr-decoy'])['name'])
-    return (
-        f'{MARK}=1; set -u; {RESTART}[ -f /opt/remnanode/.nuvrion-managed ] && [ -d {SITE} ] && [ -f {NGINX} ] || {{ echo DECOY_NONUVRION; exit 0; }}; '
-        f'[ -d {BACKUP} ] || cp -a {SITE} {BACKUP}; [ -f {NGINX}.nuvrion ] || cp -a {NGINX} {NGINX}.nuvrion; '
-        f'T=$(mktemp -d) && echo {q(pack(files))} | base64 -d | tar -xz -C "$T" && '
-        f'cp -a {NGINX} "$T.conf" && rm -rf "$T.site" && cp -a {SITE} "$T.site" && find {SITE} -mindepth 1 -delete && '
-        f'cp -a "$T"/. {SITE}/ && rm -rf "$T" && '
-        f'chown -R root:root {SITE} && find {SITE} -type d -exec chmod 755 {{}} + && find {SITE} -type f -exec chmod 644 {{}} + && '
-        f'python3 -c {q(PATCH_NGINX)} {NGINX} && nginx -t -c {NGINX} >/dev/null 2>&1 && rs && '
-        f'curl -s --unix-socket /opt/remnanode/fallback-sockets/h1.sock http://localhost/ | grep -qF {marker} && '
-        f'[ "$(curl -s -o /dev/null -w "%{{http_code}}" --unix-socket /opt/remnanode/fallback-sockets/h1.sock http://localhost/api/game/me)" = 404 ] '
-        f'&& {{ rm -rf "$T.conf" "$T.site"; echo DECOY_OK; exit 0; }}; '
-        f'echo DECOY_FAIL; [ -f "$T.conf" ] && cp -a "$T.conf" {NGINX}; '
-        f'if [ -d "$T.site" ]; then find {SITE} -mindepth 1 -delete; cp -a "$T.site"/. {SITE}/; fi; '
-        f'rm -rf "$T" "$T.conf" "$T.site"; rs; exit 0')
+    h1 = '/opt/remnanode/fallback-sockets/h1.sock'
+
+    def code(sock: str, path: str = '/') -> str:
+        return f'"$(curl -s -o /dev/null -w "%{{http_code}}" --max-time 20 --unix-socket {sock} http://localhost{path})"'
+    head = (f'{MARK}=1; set -u; {RESTART}[ -f /opt/remnanode/.nuvrion-managed ] && [ -d {SITE} ] && [ -f {NGINX} ] || {{ echo DECOY_NONUVRION; exit 0; }}; '
+            f'[ -d {BACKUP} ] || cp -a {SITE} {BACKUP}; [ -f {NGINX}.nuvrion ] || cp -a {NGINX} {NGINX}.nuvrion; '
+            f'T=$(mktemp -d) && echo {q(pack(files))} | base64 -d | tar -xz -C "$T" && '
+            f'cp -a {NGINX} "$T.conf" && rm -rf "$T.site" && cp -a {SITE} "$T.site" && find {SITE} -mindepth 1 -delete && '
+            f'cp -a "$T"/. {SITE}/ && rm -rf "$T" && '
+            f'chown -R root:root {SITE} && find {SITE} -type d -exec chmod 755 {{}} + && find {SITE} -type f -exec chmod 644 {{}} + && '
+            f'cp -a {NGINX}.nuvrion {NGINX} && ')
+    masq_off = (f'systemctl disable --now {MASQ_UNIT} >/dev/null 2>&1; rm -f /etc/systemd/system/{MASQ_UNIT}.service; '
+                f'rm -rf {MASQ_DIR}; systemctl daemon-reload')
+    if donor:
+        mid = (f'rm -f "$T.masq"; [ -f {MASQ_DIR}/nginx.conf ] && cp -a {MASQ_DIR}/nginx.conf "$T.masq"; '
+               f'mkdir -p {MASQ_DIR} && echo {q(base64.b64encode(masq_conf(donor).encode()).decode())} | base64 -d > {MASQ_DIR}/nginx.conf && '
+               f'echo {q(base64.b64encode(MASQ_SERVICE.encode()).decode())} | base64 -d > /etc/systemd/system/{MASQ_UNIT}.service && '
+               f'systemctl daemon-reload && systemctl enable {MASQ_UNIT} >/dev/null 2>&1 && systemctl restart {MASQ_UNIT} && sleep 1 && '
+               f'{{ [ {code(MASQ_SOCK)} = 200 ] || {{ echo DECOY_DONOR; false; }}; }} && '
+               f'python3 -c {q(MASQ_NGINX)} {NGINX} && nginx -t -c {NGINX} >/dev/null 2>&1 && rs && '
+               f'[ {code(h1)} = 200 ] ')
+    else:
+        mid = (f'{{ {masq_off}; true; }} && python3 -c {q(PATCH_NGINX)} {NGINX} && nginx -t -c {NGINX} >/dev/null 2>&1 && rs && '
+               f'curl -s --unix-socket {h1} http://localhost/ | grep -qF {marker} && [ {code(h1, "/api/game/me")} = 404 ] ')
+    tail = (f'&& {{ rm -rf "$T.conf" "$T.site" "$T.masq"; echo DECOY_OK; exit 0; }}; '
+            f'echo DECOY_FAIL; [ -f "$T.conf" ] && cp -a "$T.conf" {NGINX}; '
+            f'if [ -d "$T.site" ]; then find {SITE} -mindepth 1 -delete; cp -a "$T.site"/. {SITE}/; fi; '
+            + (f'if grep -q {MASQ_SOCK} {NGINX} 2>/dev/null && [ -f "$T.masq" ]; then cp -a "$T.masq" {MASQ_DIR}/nginx.conf; '
+               f'systemctl restart {MASQ_UNIT} >/dev/null 2>&1; elif ! grep -q {MASQ_SOCK} {NGINX} 2>/dev/null; then {masq_off}; fi; ' if donor else '')
+            + 'rm -rf "$T" "$T.conf" "$T.site" "$T.masq"; rs; exit 0')
+    return head + mid + tail
 
 
 def rollback_cmd() -> str:
-    """Вернуть сайт и nginx.conf установщика."""
+    """Вернуть сайт и nginx.conf установщика, убрать прокси на донора."""
     return (f'{MARK}=0; {RESTART}[ -d {BACKUP} ] && [ -f {NGINX}.nuvrion ] || {{ echo DECOY_NOBACKUP; exit 0; }}; '
-            f'find {SITE} -mindepth 1 -delete && cp -a {BACKUP}/. {SITE}/ && cp -a {NGINX}.nuvrion {NGINX} && '
-            f'rs && echo DECOY_BACK')
+            f'find {SITE} -mindepth 1 -delete && cp -a {BACKUP}/. {SITE}/ && cp -a {NGINX}.nuvrion {NGINX} && rs && '
+            f'{{ systemctl disable --now {MASQ_UNIT} >/dev/null 2>&1; rm -f /etc/systemd/system/{MASQ_UNIT}.service; rm -rf {MASQ_DIR}; '
+            f'systemctl daemon-reload; true; }} && echo DECOY_BACK')
 
 
-def install(r: engine.Remote, domain: str, log) -> bool:
-    """Своя страница-приманка на ноде. False — не установщик Nuvrion или не вышло (тогда всё возвращено как было)."""
+def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = '', ip: str = '') -> bool:
+    """Приманка на ноде: masq — прокси на сайт-донор (donor или найденный среди соседей по ip), не нашёлся или не
+    открылся — свой статический сайт. False — не установщик Nuvrion или не вышло (тогда всё как было)."""
     files = site(domain)
     meta = json.loads(files['.bobr-decoy'])
-    _, out = r.run(install_cmd(domain, files), 180)
-    out = engine.strip_ansi(out)
+    if masq and not donor and ip:
+        try:
+            donor = find_donor(r, ip, log)
+        except engine.StepError as e:
+            log(f'поиск донора: {e} — будет свой статический сайт')
+            donor = ''
+    elif masq and donor:
+        _, ok = r.run(check_donor_cmd(donor), 60)
+        if f'OK200 {donor}' not in engine.strip_ansi(ok):
+            log(f'⚠️ {donor} с ноды не открывается или главная не 200 — будет свой статический сайт')
+            donor = ''
+    out = engine.strip_ansi(r.run(install_cmd(domain, files, donor if masq else ''), 240)[1])
     if 'DECOY_OK' in out:
-        log(f'страница-приманка: своя — «{meta["name"]}» ({meta["kind"].lower()}), игровой API установщика закрыт снаружи')
+        log(f'страница-приманка: прокси на {donor} (если он не ответит — свой сайт «{meta["name"]}»)' if masq and donor else
+            f'страница-приманка: свой сайт — «{meta["name"]}» ({meta["kind"].lower()}), игровой API установщика закрыт снаружи')
         return True
     if 'DECOY_NONUVRION' in out:
         log('страница-приманка: нода поставлена не установщиком Nuvrion — не трогаю')
     elif 'DECOY_DOWN' in out:
         log('⚠️ страница-приманка не поставилась, и служба приманки (nginx) не поднялась даже с прежним сайтом: '
             + out.split('DECOY_DOWN', 1)[1].strip()[-300:] + ' — проверьте: systemctl status nuvrion-decoy')
+    elif 'DECOY_DONOR' in out:
+        log(f'⚠️ прокси на {donor} не заработал (донор не ответил 200 через прокси) — оставлена прежняя страница')
     else:
         log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {out.strip()[-300:]}')
     return False
