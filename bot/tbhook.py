@@ -119,6 +119,18 @@ def send(cfg: dict, body: dict, public_only: bool) -> None:
                         + (' — проверьте адрес и секрет' if r.status_code in (401, 403, 404) else ''))
 
 
+def panel_user_by_tg(panel, tg: str) -> str:
+    """Имя пользователя в панели по Telegram ID ('' — не нашли)."""
+    r = panel.call('GET', f'/api/users/by-telegram-id/{tg}')
+    if isinstance(r, dict):
+        r = r.get('response', r)
+        r = r if isinstance(r, list) else r.get('users', [r])
+    for u in r or []:
+        if isinstance(u, dict) and u.get('username'):
+            return str(u['username'])
+    return ''
+
+
 def reports(panel) -> list[dict]:
     r = panel.call('GET', f'/api/node-plugins/torrent-blocker?start=0&size={PAGE}') or {}
     return r.get('records') or []

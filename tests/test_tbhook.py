@@ -104,3 +104,12 @@ def test_send_error_shows_bot_answer(monkeypatch):
     with pytest.raises(StepError) as e:
         T.send({'url': 'https://bot.example.com/hook'}, {}, False)
     assert 'бот ответил 400' in str(e.value) and 'user_id' in str(e.value)
+
+
+def test_panel_user_by_tg():
+    class P:
+        def __init__(self, r): self.r = r
+        def call(self, m, path): assert path == '/api/users/by-telegram-id/304403447'; return self.r
+    assert T.panel_user_by_tg(P([{'username': '1_304403447'}]), '304403447') == '1_304403447'
+    assert T.panel_user_by_tg(P({'response': [{'username': 'u'}]}), '304403447') == 'u'
+    assert T.panel_user_by_tg(P([]), '304403447') == ''
