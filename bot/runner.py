@@ -762,7 +762,7 @@ class Runner:
                         'host': d.get('host'), 'squads': d.get('squads'), 'place': d.get('place'),
                         'psiphon': d.get('psiphon'), 'warp': d.get('warp'), 'xhttp': d.get('xhttp'), 'hy2': d.get('hy2'),
                         'traffic_control': prof.get('traffic_control', True), 'known_hosts': self.known_hosts(),
-                        'own_uuids': [d['node_uuid']] if d.get('node_uuid') else []}
+                        'own_uuids': [d['node_uuid']] if d.get('node_uuid') else [], 'ip_blocked': bool(d.get('ip_blocked'))}
                 pconf = {**prof, 'cf_token': cf_token_of(self.store, prof),
                          'ssh_pubkey': self.pubkeys(prof)}
                 fn = self.deploy

@@ -50,3 +50,24 @@ def test_hy2_profile_and_install():
     cmd = xenc.install_cmd('swe1.example.com', 'S', 2222, ['1.2.3.4'], False, hy2=True, email='a@b.c')
     assert subprocess.run(['bash', '-n', '-c', cmd]).returncode == 0
     assert 'certbot certonly' in cmd and '443/udp' in cmd and 'openssl req' not in cmd and '443/tcp' not in cmd
+
+
+class FakePanel:
+    def __init__(self):
+        self.patches = []
+
+    def call(self, method, path, body=None):
+        if method == 'GET':
+            return [{'uuid': 'hd', 'remark': 'SE', 'inbound': {'configProfileInboundUuid': 'D'}},
+                    {'uuid': 'hc', 'remark': 'SE ☁️', 'inbound': {'configProfileInboundUuid': 'C'}}]
+        self.patches.append(body)
+
+
+def test_tune_hosts_balancer_and_blocked():
+    p = FakePanel()
+    xenc.tune_hosts(p, {'host': {'mode': 'balancer', 'tags': ['SE', 'NORMAL']}, 'ip_blocked': True}, 'D', 'C', lambda t: None)
+    assert {'uuid': 'hc', 'isHidden': True, 'tags': ['SE', 'NORMAL']} in p.patches
+    assert {'uuid': 'hd', 'isHidden': True, 'tags': []} in p.patches
+    p = FakePanel()
+    xenc.tune_hosts(p, {'host': {'mode': 'simple'}}, 'D', 'C', lambda t: None)
+    assert p.patches == []
