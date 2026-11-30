@@ -118,8 +118,35 @@ def _balancer(cfg: dict) -> dict | None:
     return bs[0] if bs else None
 
 
-def merge(base_yaml: str, xray_configs: list[dict]) -> tuple[str, list[str]]:
-    """YAML mihomo от панели + серверы из Xray JSON-подписки. (YAML, что пропущено)."""
+def _skipped(name, skip: str) -> bool:
+    """Имя совпало с любым словом из списка «общий автовыбор» (как у проверки нод)."""
+    n = str(name or '').lower()
+    return bool(n) and any(w.strip().lower() in n for w in (skip or '').split(',') if w.strip())
+
+
+def _drop(proxies: list, groups: list, skip: str) -> tuple[list, list]:
+    """Убрать из конфига общий автовыбор пользователя (по имени) и все ссылки на него; пустые группы — тоже."""
+    gone = {x.get('name') for x in proxies + groups if _skipped(x.get('name'), skip)}
+    if not gone:
+        return proxies, groups
+    proxies = [p for p in proxies if p.get('name') not in gone]
+    groups = [g for g in groups if g.get('name') not in gone]
+    while True:
+        for g in groups:
+            if isinstance(g.get('proxies'), list):
+                g['proxies'] = [n for n in g['proxies'] if n not in gone]
+        empty = {g['name'] for g in groups if 'proxies' in g and not g['proxies']
+                 and not (g.get('include-all') or g.get('include-all-proxies') or g.get('use') or g.get('filter'))}
+        if not empty:
+            return proxies, groups
+        gone |= empty
+        groups = [g for g in groups if g.get('name') not in empty]
+
+
+def merge(base_yaml: str, xray_configs: list[dict], skip: str = '') -> tuple[str, list[str]]:
+    """YAML mihomo от панели + серверы из Xray JSON-подписки. (YAML, что пропущено).
+    skip — слова из имён общего автовыбора пользователя: такие группы в конфиг не попадают.
+    Группы-балансировщики стран скрыты (hidden): внутри них выбирается сервер с наименьшим пингом."""
     base = yaml.safe_load(base_yaml or '') or {}
     if not isinstance(base, dict):
         base = {}
@@ -133,7 +160,7 @@ def merge(base_yaml: str, xray_configs: list[dict]) -> tuple[str, list[str]]:
             continue
         remark = str(cfg.get('remarks') or '').strip()
         obs = [o for o in cfg.get('outbounds') or [] if o.get('protocol') in PROXY]
-        if not remark or not obs:
+        if not remark or not obs or _skipped(remark, skip):
             continue
         bal = _balancer(cfg)
         if len(obs) == 1 and not bal:
@@ -166,7 +193,7 @@ def merge(base_yaml: str, xray_configs: list[dict]) -> tuple[str, list[str]]:
         proxies = [p for p in proxies if p.get('name') != remark]  # хост-балансировщик в YAML панели — один сервер
         strat = ((bal or {}).get('strategy') or {}).get('type')
         grp = {'name': remark, 'type': 'fallback' if strat == 'fallback' else 'url-test', 'url': TEST_URL,
-               'interval': 300, **({} if strat == 'fallback' else {'tolerance': 150}), 'proxies': members}
+               'interval': 300, **({} if strat == 'fallback' else {'tolerance': 150}), 'hidden': True, 'proxies': members}
         gi = next((i for i, g in enumerate(groups) if g.get('name') == remark), None)
         if gi is None:
             groups.append(grp)
@@ -181,6 +208,7 @@ def merge(base_yaml: str, xray_configs: list[dict]) -> tuple[str, list[str]]:
             sel['proxies'] = list(sel.get('proxies') or []) + [n for n in added_top if n not in (sel.get('proxies') or [])]
         elif not groups:
             groups.append({'name': 'PROXY', 'type': 'select', 'proxies': added_top})
+    proxies, groups = _drop(proxies, groups, skip)
     base['proxies'] = proxies
     base['proxy-groups'] = groups
     if 'rules' not in base:

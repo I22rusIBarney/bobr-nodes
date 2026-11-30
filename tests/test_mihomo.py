@@ -67,3 +67,23 @@ def test_hysteria2_salamander():
                              'hysteriaSettings': {'auth': 'PASS'}, 'finalmask': {'udp': [{'type': 'salamander', 'settings': {'password': 'OB'}}]}}}
     p = mihomo.outbound_to_proxy(ob, 'HY')
     assert p['type'] == 'hysteria2' and p['password'] == 'PASS' and p['obfs'] == 'salamander' and p['obfs-password'] == 'OB'
+
+
+def test_country_groups_hidden_and_urltest():
+    cfg = yaml.safe_load(mihomo.merge(BASE, CONFIGS)[0])
+    g = {x['name']: x for x in cfg['proxy-groups']}['🇳🇱 Netherlands']
+    assert g['hidden'] is True and g['type'] == 'url-test'  # скрыта в клиенте, внутри — меньший пинг
+
+
+def test_skip_general_autoselect():
+    base = BASE.replace('⚡️ Авто', '⚡️ АВТО-ВЫБОР')
+    cfg = yaml.safe_load(mihomo.merge(base, CONFIGS, 'АВТО-ВЫБОР, NORMAL')[0])
+    names = [g['name'] for g in cfg['proxy-groups']]
+    assert '⚡️ АВТО-ВЫБОР' not in names and '⚡️ АВТО-ВЫБОР' not in cfg['proxy-groups'][0]['proxies']
+    assert '🇳🇱 Netherlands' in cfg['proxy-groups'][0]['proxies']
+    # хост-балансировщик продавца/общий с таким именем из Xray JSON тоже не превращается в группу
+    auto = {'remarks': '🇪🇺 АВТО-ВЫБОР', 'outbounds': [vless('a', '5.5.5.5'), vless('b', '6.6.6.6')],
+            'routing': {'balancers': [{'tag': 'B', 'selector': [''], 'strategy': {'type': 'leastPing'}}]}}
+    cfg = yaml.safe_load(mihomo.merge(BASE, CONFIGS + [auto], 'АВТО-ВЫБОР')[0])
+    assert not any('АВТО-ВЫБОР' in g['name'] for g in cfg['proxy-groups'])
+    assert not any('5.5.5.5' == p.get('server') for p in cfg['proxies'])

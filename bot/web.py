@@ -5404,7 +5404,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             doc = None
         if not isinstance(doc, dict) or not ({'proxies', 'proxy-groups', 'rules'} & set(doc)):
             text = ''  # панель отдала не YAML mihomo (нет шаблона Mihomo) — соберём конфиг сами
-        out, skipped = mh.merge(text, configs if kind == 'json' else [])
+        from . import monitor as mon
+        out, skipped = mh.merge(text, configs if kind == 'json' else [], mon.settings_of(store.profile(int(pid)))['mon_skip'])
         if skipped:
             out = '# не перенесено в mihomo: ' + '; '.join(skipped)[:900] + '\n' + out
         hdrs = {k: v for k, v in h1.items() if k.lower() in ('subscription-userinfo', 'profile-update-interval', 'profile-title')}
