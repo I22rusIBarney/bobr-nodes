@@ -3198,8 +3198,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         p = profile_or_404(b.get('pid', 0), request)
         warns: list[str] = []
         targets = b.get('targets') if isinstance(b.get('targets'), dict) else None  # имя → IP сервера, если он уже известен
-        return J({'domains': await svc.check_domains(store, p, b.get('domains') or '', int(b.get('count') or 0), warns, targets),
-                  'warnings': warns})
+        doms = await svc.check_domains(store, p, b.get('domains') or '', int(b.get('count') or 0), warns, targets)
+        try:  # имя ноды в панели уже занято — новая получит суффикс, предупреждаем заранее
+            nodes = (await cached(p, 'nodes'))[0][0]
+            taken = {n.get('name') for n in nodes}
+            for dm in doms:
+                nm = naming.node_name(dm)[:30]
+                if nm in taken and not any(n.get('address') in (dm, (targets or {}).get(dm)) for n in nodes if n.get('name') == nm):
+                    warns.append(f'в панели уже есть нода «{nm}» — новая будет «{engine.free_node_name(nm, taken)}»')
+        except ApiError:
+            pass
+        return J({'domains': doms, 'warnings': warns})
 
     ipcheck_cache: dict[str, tuple[float, dict]] = {}
 
