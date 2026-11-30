@@ -64,7 +64,7 @@ def view(cfg: dict) -> dict:
     return {'on': bool(cfg.get('url')) and not cfg.get('paused'), 'set': bool(cfg.get('url')), 'url': mask(cfg.get('url', '')),
             'header': (cfg.get('header') or [''])[0], 'who': cfg.get('who') or 'username', 'paused': bool(cfg.get('paused')),
             'sent': cfg.get('sent', 0), 'last_ok': cfg.get('last_ok'), 'last_err': cfg.get('last_err', ''),
-            'err_at': cfg.get('err_at')}
+            'err_at': cfg.get('err_at'), 'replay': cfg.get('replay')}
 
 
 def _rfc3339(v) -> str:
@@ -180,8 +180,8 @@ def panel_user_by_name(panel, name: str) -> dict:
     return found[0] if found else {}
 
 
-def reports(panel) -> list[dict]:
-    r = panel.call('GET', f'/api/node-plugins/torrent-blocker?start=0&size={PAGE}') or {}
+def reports(panel, size: int = PAGE) -> list[dict]:
+    r = panel.call('GET', f'/api/node-plugins/torrent-blocker?start=0&size={size}') or {}
     return r.get('records') or []
 
 
@@ -252,6 +252,42 @@ class TorrentHooks:
                 if was_bad:
                     await self.notify.emit('torrent.hook', f'✅ Вебхук Torrent Blocker группы «{prof.get("name", "")}» снова доходит до бота.', prof, tg=False)
             return {'sent': sent}
+
+    async def replay(self, pid: int, limit: int = 20, dry: bool = False) -> dict:
+        """Разовая отправка прошлых срабатываний (самые свежие, по возрастанию): проверить, что вебхук и бот работают.
+        dry — только посчитать. Курсор обычной отправки не трогаем. Итог кладём в настройки, чтобы он был виден на странице."""
+        limit = max(1, min(int(limit or 20), 200))
+        lock = self.locks.setdefault(pid, asyncio.Lock())
+        async with lock:
+            prof = self.store.profile(pid)
+            cfg = load(self.store, pid)
+            if not prof or not cfg.get('url'):
+                raise StepError('Сначала сохраните адрес вебхука')
+            panel = self.panel(prof)
+            recs = await asyncio.to_thread(reports, panel, limit)
+            recs = sorted((r for r in recs if isinstance(r, dict) and isinstance(r.get('id'), int)), key=lambda r: r['id'])[-limit:]
+            who = cfg.get('who') or 'username'
+            names = {payload(r, who)['username'] for r in recs}
+            if dry:
+                return {'records': len(recs), 'clients': len(names)}
+            sent, errs, pub = 0, [], self.public_only(prof)
+            for rec in recs:
+                body = payload(rec, who)
+                try:
+                    if who == 'rid' and body['username'] and not body['username'].isdigit():
+                        r = await self._rid(panel, pid, body['username'])
+                        body['username'] = r if r.isdigit() else (rid_of({}, ((rec.get('report') or {}).get('xrayReport') or {}).get('email')) or r)
+                    await asyncio.to_thread(send, cfg, body, pub)
+                    sent += 1
+                except StepError as e:
+                    errs.append(f'{body["username"]}: {e}')
+                await asyncio.sleep(0.3)          # не заваливаем бот
+            res = {'at': time.time(), 'records': len(recs), 'clients': len(names), 'sent': sent, 'failed': len(errs), 'errors': errs[:5]}
+            cur = load(self.store, pid)
+            if cur.get('url') == cfg.get('url'):
+                cur['replay'] = res
+                self.store.set(key(pid), json.dumps(cur))
+            return res
 
     async def _rid(self, panel, pid: int, name: str) -> str:
         """Числовой номер клиента по имени в панели (любого вида: 1_304403447, BOBR_1002442774). Не нашли — имя как есть."""

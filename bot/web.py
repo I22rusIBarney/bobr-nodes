@@ -4367,6 +4367,19 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return J({'ok': False, 'error': msg})
         return J({'ok': True, 'note': f'Бот принял срабатывание для {who}: он должен написать клиенту.' if who else 'Бот принял запрос.'})
 
+    @r.post('/api/profiles/{pid}/torrent-hook/replay')
+    async def tbh_replay(request):
+        """Разослать прошлые срабатывания через вебхук (проверка работы); dry — только сколько их и скольким клиентам."""
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        if tbhooks is None:
+            raise ApiError('Вебхуки Torrent Blocker не запущены')
+        try:
+            res = await tbhooks.replay(p['id'], int(b.get('limit') or 20), bool(b.get('dry')))
+        except (engine.StepError, ValueError) as e:
+            raise ApiError(str(e)) from None
+        return J(res)
+
     def tbhook_panel(p):
         return engine.Panel(p['panel_url'], p['panel_token'], p.get('panel_cookie', ''), p.get('panel_headers'))
 

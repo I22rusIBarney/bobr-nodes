@@ -252,6 +252,7 @@ function tbHook(g) {
       h('div', { class: 'hint', style: 'margin-top:4px' }, 'Бот сообщит клиенту о блокировке сам. Срабатывания уходят в формате xray-torrent-blocker: username, ip, server, action, duration, timestamp — примерно через полминуты.')), state),
     W.set ? h('div', { class: 's muted', style: 'overflow-wrap:anywhere' }, [W.url, W.sent ? 'отправлено ' + W.sent : 'пока ничего не отправлено', W.last_ok ? 'последнее ' + ago(W.last_ok * 1000) : ''].filter(Boolean).join(' · ')) : null,
     W.last_err ? h('div', { class: 'err' }, W.last_err + '. Бот повторяет отправку сам.') : null,
+    W.replay ? h('div', { class: 's muted' }, `Последняя рассылка прошлых: ${W.replay.sent} из ${W.replay.records}, клиентов ${W.replay.clients}` + (W.replay.failed ? `, ошибок ${W.replay.failed}: ${(W.replay.errors || [])[0] || ''}` : '') + (W.replay.at ? ' · ' + ago(W.replay.at * 1000) : '')) : null,
     F.open ? [
       fld('Webhook URL', h('input', { class: 'inp mono', 'data-k': 'tbhurl', value: F.url, placeholder: W.set ? 'пусто — оставить прежний' : 'https://bot.example.com/api/webhook/…', autocomplete: 'off', spellcheck: 'false',
         oninput: e => { F.url = e.target.value.trim(); } }), 'Скопируйте из настроек Torrent Blocker в админке вашего бота. Адрес — это доступ: бот хранит его у себя и целиком не показывает.'),
@@ -264,7 +265,11 @@ function tbHook(g) {
       : h('div', { class: 'chips', style: 'margin:0;padding:0' },
         btn('Проверить', test, 's', 'zap'),
         h('input', { class: 'inp mono', style: 'max-width:170px', placeholder: 'Telegram ID или имя', value: F.tu || '', autocomplete: 'off', oninput: e => { F.tu = e.target.value.trim(); } }),
-        btn('Срабатывание клиенту', e => { e.currentTarget.dataset.u = '1'; return test(e); }, 's', 'zap'), btn('Изменить', () => { F.open = true; render(); }, 's', 'sliders'),
+        btn('Срабатывание клиенту', e => { e.currentTarget.dataset.u = '1'; return test(e); }, 's', 'zap'),
+        btn('Разослать прошлые', async () => { let c; try { c = await api(`profiles/${g.id}/torrent-hook/replay`, 'POST', { limit: 20, dry: true }); } catch (x) { return toast('Не получилось', x.message, 'bad'); }
+          if (!c.records) return toast('Прошлых срабатываний нет', 'В панели пока нет записей Torrent Blocker', 'bad');
+          confirmAct({ title: 'Разослать прошлые срабатывания?', icon: ['zap', 'warn'], ok: 'Разослать', text: `Последние ${c.records} срабатываний (клиентов: ${c.clients}) уйдут в ваш бот так, как будто они только что произошли. Клиенты получат уведомления о блокировке.`,
+            fn: async () => { const r = await api(`profiles/${g.id}/torrent-hook/replay`, 'POST', { limit: 20 }); W.replay = r; r.failed ? toast('Дошло не всё', `${r.sent} из ${r.records}. ${r.errors[0] || ''}`, 'bad') : toast('Разослано', `${r.sent} из ${r.records}, клиентов: ${r.clients}`); render(); } }); }, 's', 'zap'), btn('Изменить', () => { F.open = true; render(); }, 's', 'sliders'),
         btn(W.paused ? 'Включить' : 'Пауза', e => save({ paused: !W.paused }, W.paused ? 'Вебхук включён' : 'Вебхук на паузе', e), 's'),
         btn('Убрать', () => confirmAct({ title: 'Убрать вебхук?', icon: ['trash', 'warn'], ok: 'Убрать', text: 'Бот перестанет отправлять срабатывания Torrent Blocker в ваш VPN-бот.',
           fn: async () => { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', { off: true }) }; render(); toast('Вебхук убран'); } }), 's danger')));
