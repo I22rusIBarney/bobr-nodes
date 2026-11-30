@@ -4337,7 +4337,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not cfg.get('url'):
             raise ApiError('Сначала сохраните адрес вебхука')
         who = str((await body(request)).get('user') or '').strip()[:100]
-        if who.isdigit():
+        if who.isdigit() and cfg.get('who') != 'tgid':   # режим «Telegram ID»: число и так то, что нужно боту
             try:
                 found = await asyncio.to_thread(tbhook.panel_user_by_tg, tbhook_panel(p), who)
             except engine.StepError as e:
