@@ -794,6 +794,24 @@ def host_reach(hosts: list[dict], templates: list[dict]) -> dict[str, list[str] 
     return out
 
 
+def balancer_base(xray: list[dict]) -> dict | None:
+    """Шаблон, который копируем под страну: балансировщик по общему тегу NORMAL (эталон), иначе — любой
+    с одной группой инжекта, иначе — любой балансировщик."""
+    bal = [t for t in xray if balancer_tag_of(t.get('templateJson'))]
+    one = [t for t in bal if len(((t.get('templateJson') or {}).get('remnawave') or {}).get('injectHosts') or []) == 1]
+    return (next((t for t in one if balancer_tag_of(t['templateJson']) == 'NORMAL'), None)
+            or next(iter(one), None) or next(iter(bal), None))
+
+
+def balancer_broken(tj) -> bool:
+    """Две группы инжекта с одним префиксом — у клиента «duplicate outbound tag»."""
+    try:
+        prefixes = [e.get('tagPrefix') for e in tj['remnawave']['injectHosts']]
+    except (KeyError, TypeError):
+        return False
+    return len(prefixes) != len(set(prefixes))
+
+
 def make_balancer_template(base: dict, tag: str) -> dict:
     """Копия шаблона-балансировщика под другой тег: injectHosts ^TAG$ с префиксом tag, селекторы балансиров и наблюдателя."""
     tag = tag.upper()
@@ -805,15 +823,22 @@ def make_balancer_template(base: dict, tag: str) -> dict:
         raise StepError('выбранный шаблон не похож на балансировщик: нет remnawave.injectHosts')
     old = [e.get('tagPrefix') for e in inject if e.get('tagPrefix')]
     new = tag.lower()
-    for e in inject:
-        e['selector'] = {'type': 'tagRegex', 'pattern': f'^{tag}$'}
-        e['tagPrefix'] = new
-        e.setdefault('selectFrom', 'ALL')
+    # одна группа инжекта: две группы с одним тегом и префиксом дают клиенту одинаковые теги outbound'ов
+    # («duplicate outbound tag» — клиент не запускается)
+    e = inject[0]
+    e['selector'] = {'type': 'tagRegex', 'pattern': f'^{tag}$'}
+    e['tagPrefix'] = new
+    e.setdefault('selectFrom', 'ALL')
+    t['remnawave']['injectHosts'] = [e]
 
     def swap(lst):
         if not isinstance(lst, list):
             return [new]
-        out = [new if x in old else x for x in lst]
+        out = []
+        for x in lst:
+            x = new if x in old else x
+            if x not in out:
+                out.append(x)
         return out if new in out else [new]
     for b in ((t.get('routing') or {}).get('balancers') or []):
         b['selector'] = swap(b.get('selector'))
@@ -1012,11 +1037,18 @@ class Panel:
         tpls = self.templates()
         xray = [t for t in tpls if t.get('templateType') == 'XRAY_JSON']
         tpl = next((t for t in xray if balancer_tag_of(t.get('templateJson')) == tag), None)
-        if tpl:
+        if tpl and balancer_broken(tpl.get('templateJson')):  # собран прошлой версией бота: две одинаковые группы
+            base = next((t for t in xray if t['uuid'] == base_uuid), None) if base_uuid else None
+            base = base or balancer_base([t for t in xray if t['uuid'] != tpl['uuid']])
+            if base:
+                tpl = self.call('PATCH', '/api/subscription-templates', {'uuid': tpl['uuid'],
+                                                                          'templateJson': make_balancer_template(base['templateJson'], tag)})
+                log(f'панель: шаблон «{tpl.get("name", tag)}» пересобран из «{base["name"]}» — была ошибка duplicate outbound tag')
+        elif tpl:
             log(f'панель: шаблон балансировщика для {tag} уже есть — «{tpl["name"]}»')
         else:
             base = next((t for t in xray if t['uuid'] == base_uuid), None) if base_uuid else None
-            base = base or next((t for t in xray if balancer_tag_of(t.get('templateJson'))), None)
+            base = base or balancer_base(xray)
             if not base:
                 raise StepError('в панели нет Xray-шаблона с балансировщиком (remnawave.injectHosts), чтобы скопировать его')
             body = make_balancer_template(base['templateJson'], tag)
