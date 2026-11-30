@@ -114,7 +114,9 @@ def send(cfg: dict, body: dict, public_only: bool) -> None:
     except httpx.HTTPError as e:
         raise StepError(f'бот не отвечает: {e}') from None
     if not 200 <= r.status_code < 300:
-        raise StepError(f'бот ответил {r.status_code}' + (' — проверьте адрес и секрет' if r.status_code in (401, 403, 404) else ''))
+        why = ' '.join((r.text or '').split())[:200]  # что именно не понравилось боту (400/422 обычно объясняют поле)
+        raise StepError(f'бот ответил {r.status_code}' + (f': {why}' if why else '')
+                        + (' — проверьте адрес и секрет' if r.status_code in (401, 403, 404) else ''))
 
 
 def reports(panel) -> list[dict]:

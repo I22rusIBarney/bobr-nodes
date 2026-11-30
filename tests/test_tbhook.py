@@ -94,3 +94,13 @@ def test_tick_keeps_settings_changed_meanwhile(tmp_path, monkeypatch):
     monkeypatch.setattr(T, 'send', lambda *a: None)
     asyncio.run(T.TorrentHooks(store, Notify()).tick(pid))
     assert T.load(store, pid) == {}
+
+
+def test_send_error_shows_bot_answer(monkeypatch):
+    import httpx
+    import pytest
+    resp = httpx.Response(400, text='{"detail": "field required: user_id"}')
+    monkeypatch.setattr(httpx, 'post', lambda *a, **k: resp)
+    with pytest.raises(StepError) as e:
+        T.send({'url': 'https://bot.example.com/hook'}, {}, False)
+    assert 'бот ответил 400' in str(e.value) and 'user_id' in str(e.value)
