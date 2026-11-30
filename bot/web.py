@@ -4337,15 +4337,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not cfg.get('url'):
             raise ApiError('Сначала сохраните адрес вебхука')
         who = str((await body(request)).get('user') or '').strip()[:100]
-        if who.isdigit() and cfg.get('who') != 'tgid':   # режим «Telegram ID»: число и так то, что нужно боту
+        mode = cfg.get('who') or 'username'
+        if who.isdigit() and mode != 'tgid':
             try:
-                found = await asyncio.to_thread(tbhook.panel_user_by_tg, tbhook_panel(p), who)
+                u = await asyncio.to_thread(tbhook.panel_user_by_tg, tbhook_panel(p), who)
             except engine.StepError as e:
                 raise ApiError(f'Панель: {e}') from None
-            if not found:
+            if not u:
                 raise ApiError(f'В панели нет пользователя с Telegram ID {who}')
-            who = found
-        if who and cfg.get('who') == 'tgid':
+            who = (tbhook.rid_of(u) or u['username']) if mode in ('rid', 'email') else u['username']
+        elif who and mode == 'tgid':
             who = tbhook.tg_id(who)
         body_ = {'username': who or 'bobr-nodes-test', 'ip': '192.0.2.1', 'server': 'test', 'action': 'block', 'duration': 1,
                  'timestamp': tbhook._rfc3339(None)}
