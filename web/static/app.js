@@ -331,15 +331,17 @@ async function setAutoRenew(n, v, input) {
   try { await api(`profiles/${n.pid}/rent/${n.rent.id}/autorenew`, 'POST', { value: v }); n.rent.auto_renew = v; toast(v ? 'Автопродление включено' : 'Автопродление выключено', n.name); }
   catch (e) { input.checked = !v; toast('Не получилось', e.message, 'bad'); }
 }
-async function retryJob(j, reinstall) {
+async function retryJob(j, reinstall, force) {
   let full;
   try { full = await api('jobs/' + j.id); } catch (e) { return toast('Не получилось', e.message, 'bad'); }
   const rebuy = !full.server_id && (full.stages || []).some(s => s.code === 'buy');
-  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST', { reinstall: !!reinstall }); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : r.message || null); D.job[j.id] = null; refreshSoon(); };
+  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST', { reinstall: !!reinstall, force: !!force }); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : r.message || null); D.job[j.id] = null; refreshSoon(); };
   if (rebuy) confirmAct({ title: 'Купить сервер заново?', icon: ['wallet', 'warn'], ok: 'Повторить с покупкой', cls: 'danger solid',
     text: 'В прошлый раз сервер так и не был создан, поэтому повтор купит его снова и спишет оплату с баланса Bobr Cloud. Bobr Cloud сам возвращает деньги за несозданный сервер.', fn: run });
   else if (reinstall) confirmAct({ title: 'Переустановить систему?', icon: ['refresh', 'warn'], ok: 'Переустановить и повторить', cls: 'danger solid',
     text: 'Bobr Cloud сотрёт всё на сервере и поставит чистую систему (3–10 минут), потом бот поставит ноду заново. Нужно, только если установке мешает то, что осталось на сервере.', fn: run });
+  else if (force) confirmAct({ title: 'Ставить на заблокированный IP?', icon: ['alert', 'warn'], ok: 'Ставить всё равно',
+    text: 'Из России напрямую к этому IP не подключиться. Имеет смысл, если у ноды будет хост через Cloudflare CDN (установщик «XHTTP + VLESS Encryption») или вы скоро смените IP у хостера.', fn: run });
   else run().catch(e => toast('Не получилось', e.message, 'bad'));
 }
 
@@ -808,10 +810,13 @@ function drawerTask(id) {
   const cur = j.stages.findIndex(s => s.code === j.stage);
   return h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': jobTitle(j) }, head,
     h('div', { class: 'drawer-body', 'data-keep': 'task' + id },
-      j.status === 'failed' ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Ошибка'), j.error),
-        j.access ? null : j.retry_kind === 'reinstall'
-          ? h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Переустановить систему и повторить', () => retryJob(j, true), 's primary', 'refresh'), btn('Просто повторить', () => retryJob(j), 's ghost'))
-          : h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null,
+      j.status === 'failed' ? h('div', { class: 'notice', style: 'flex-wrap:wrap' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px;white-space:normal;overflow-wrap:anywhere' }, h('b', null, 'Ошибка'), j.error),
+        j.access ? null : j.ip_blocked
+          ? h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'),
+              btn('Ставить всё равно', () => retryJob(j, false, true), 's ghost'), j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)
+          : j.retry_kind === 'reinstall'
+          ? h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Переустановить систему и повторить', () => retryJob(j, true), 's primary', 'refresh'), btn('Просто повторить', () => retryJob(j), 's ghost'))
+          : h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null,
             j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)) : null,
       j.status === 'failed' && j.access ? jobAccess(j) : null,
       h('div', { class: 'list', style: 'margin-bottom:16px' }, j.stages.map((s, i) => {

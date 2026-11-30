@@ -534,6 +534,11 @@ class Runner:
         res = await self._ip_blocked(jid, d['ip'], prof)
         if not res:
             return self.store.patch_job_data(jid, ip_checked=d['ip'])
+        if d.get('installer') == 'xenc':  # у этой ноды есть хост через Cloudflare CDN: ему блок IP не мешает
+            self.last[jid] = (f'⚠️ IP {d["ip"]} уже заблокирован в России — прямой хост там работать не будет, '
+                              'а через Cloudflare CDN — будет. Ставлю')
+            await self.render(jid)
+            return self.store.patch_job_data(jid, ip_checked=d['ip'], ip_blocked=True)
         if settings_of(prof)['mon_precheck'] == 'reip' and d.get('server_id') and bc is not None and not d.get('precheck_reip'):
             old = d['ip']
             d = self.store.patch_job_data(jid, precheck_reip=True)  # до запроса: повтор не спишет деньги второй раз
@@ -736,9 +741,11 @@ class Runner:
                     except BcloudError as e:  # имя в bcloud — удобство, не повод останавливать установку
                         log.info('rename %s: %s', jid, e)
 
+            # IP проверяем до переустановки: заблокирован — прежнюю ноду не трогаем
+            d = await self._precheck(jid, d, prof, bc)
             if d.get('rebuild') and not d['rebuild'].get('done'):
                 d = await self._rebuild(jid, d, prof, bc)
-            d = await self._precheck(jid, d, prof, bc)
+                d = await self._precheck(jid, d, prof, bc)  # переустановка системы могла сменить IP
             self.last[jid] = 'ждём свободный слот установки'
             await self.render(jid)
             async with self.sem():
