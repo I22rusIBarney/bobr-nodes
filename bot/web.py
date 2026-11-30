@@ -4344,10 +4344,18 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             except engine.StepError as e:
                 raise ApiError(f'Панель: {e}') from None
             if not u:
-                raise ApiError(f'В панели нет пользователя с Telegram ID {who}')
+                raise ApiError(f'В панели не нашёл клиента с Telegram ID {who}. Введите его имя в панели (например 1_{who})')
             who = (tbhook.rid_of(u) or u['username']) if mode in ('rid', 'email') else u['username']
         elif who and mode == 'tgid':
             who = tbhook.tg_id(who)
+        elif who and mode in ('rid', 'email'):   # ввели имя клиента в панели — ему нужен числовой номер
+            try:
+                u = await asyncio.to_thread(tbhook.panel_user_by_name, tbhook_panel(p), who)
+            except engine.StepError as e:
+                raise ApiError(f'Панель: {e}') from None
+            if not u:
+                raise ApiError(f'В панели нет клиента с именем {who}')
+            who = tbhook.rid_of(u) or who
         body_ = {'username': who or 'bobr-nodes-test', 'ip': '192.0.2.1', 'server': 'test', 'action': 'block', 'duration': 1,
                  'timestamp': tbhook._rfc3339(None)}
         try:
