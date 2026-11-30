@@ -58,7 +58,8 @@ class FakePanel:
 
     def call(self, method, path, body=None):
         if method == 'GET':
-            return [{'uuid': 'hd', 'remark': 'SE', 'inbound': {'configProfileInboundUuid': 'D'}},
+            return [{'uuid': 'hb', 'remark': 'SE', 'xrayJsonTemplateUuid': 'T', 'inbound': {'configProfileInboundUuid': 'D'}},
+                    {'uuid': 'hd', 'remark': 'SE', 'inbound': {'configProfileInboundUuid': 'D'}},
                     {'uuid': 'hc', 'remark': 'SE ☁️', 'inbound': {'configProfileInboundUuid': 'C'}}]
         self.patches.append(body)
 
@@ -68,6 +69,7 @@ def test_tune_hosts_balancer_and_blocked():
     xenc.tune_hosts(p, {'host': {'mode': 'balancer', 'tags': ['SE', 'NORMAL']}, 'ip_blocked': True}, 'D', 'C', lambda t: None)
     assert {'uuid': 'hc', 'isHidden': True, 'tags': ['SE', 'NORMAL']} in p.patches
     assert {'uuid': 'hd', 'isHidden': True, 'tags': []} in p.patches
+    assert not any(x.get('uuid') == 'hb' for x in p.patches)  # хост-балансировщик остаётся видимым
     p = FakePanel()
     xenc.tune_hosts(p, {'host': {'mode': 'simple'}}, 'D', 'C', lambda t: None)
     assert p.patches == []

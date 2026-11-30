@@ -202,6 +202,8 @@ def tune_hosts(panel: engine.Panel, node: dict, direct_uuid: str, cdn_uuid: str 
     tags = [t for t in (opts.get('tags') or []) if re.fullmatch(r'[A-Z0-9_:]{1,36}', t)]
     hidden = bool(opts.get('hidden', opts.get('mode') == 'balancer'))
     for h in panel.call('GET', '/api/hosts'):
+        if h.get('xrayJsonTemplateUuid'):  # хост-балансировщик страны: он и есть то, что видят клиенты — не трогаем
+            continue
         iu = str(((h.get('inbound') or {}).get('configProfileInboundUuid')) or '')
         if cdn_uuid and iu == cdn_uuid and (hidden or tags):
             panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], **({'isHidden': True} if hidden else {}), **({'tags': tags} if tags else {})})
