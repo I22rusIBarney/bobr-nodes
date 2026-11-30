@@ -1112,7 +1112,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             except asyncio.TimeoutError:
                 info = None
         return {**{k: (info or {}).get(k, '') for k in ('asn', 'holder', 'prefix')}, 'net24': banlab.net24(ip or ''),
-                'hoster': store.get(f'hoster:{pid}:{addr}'), 'neigh': json.loads(store.get(f'neigh:{ip}') or 'null') if ip else None}
+                'hoster': store.get(f'hoster:{pid}:{addr}'), 'hoster_url': store.get(f'hosterurl:{pid}:{addr}') or '', 'neigh': json.loads(store.get(f'neigh:{ip}') or 'null') if ip else None}
 
     def node_of(p: dict, uuid: str) -> dict:
         n = next((x for x in PC.peek(p, 'nodes') or [] if x['uuid'] == uuid), None)
@@ -1127,9 +1127,27 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Подпись хостера ноды для статистики блокировок (пусто — по владельцу сети)."""
         p = profile_or_404(request.match_info['pid'], request)
         n = await asyncio.to_thread(node_of, p, request.match_info['uuid'])
-        v = re.sub(r'\s+', ' ', str((await body(request)).get('hoster') or '')).strip()[:60]
-        store.set(f'hoster:{p["id"]}:{n["address"]}', v)
-        return J({'hoster': v})
+        b = await body(request)
+        out = {}
+        if 'hoster' in b:
+            out['hoster'] = re.sub(r'\s+', ' ', str(b.get('hoster') or '')).strip()[:60]
+            store.set(f'hoster:{p["id"]}:{n["address"]}', out['hoster'])
+        if 'url' in b:  # кабинет хостера: оттуда переустанавливают систему сервера (нода не из Bobr Cloud)
+            out['url'] = hoster_url(b.get('url'))
+            store.set(f'hosterurl:{p["id"]}:{n["address"]}', out['url'])
+        return J(out)
+
+    def hoster_url(v) -> str:
+        v = str(v or '').strip()
+        if not v:
+            return ''
+        if not re.match(r'^https?://', v):
+            v = 'https://' + v
+        from urllib.parse import urlsplit
+        u = urlsplit(v)
+        if u.scheme != 'https' or not u.hostname or '.' not in u.hostname or len(v) > 300:
+            raise ApiError('Ссылка на кабинет хостера: адрес сайта, например https://my.aeza.net')
+        return v
 
     def decoy_target(request, p, uuid):
         """(узел панели, Remote, домен, ip) для работы с приманкой ноды по SSH."""
@@ -3093,7 +3111,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 return {'why': 'не узнал IP ноды — укажите его в мастере как «свой сервер»'}
             return {'own': True, 'ip': ip, 'address': n['address'], 'node': n['name'],
                     'country': (n.get('countryCode') or '').lower(), 'has_ssh': bool(node_ssh(p['id'], uuid, n['address'])),
-                    'hoster': store.get(f'hoster:{p["id"]}:{n["address"]}') or ''}
+                    'hoster': store.get(f'hoster:{p["id"]}:{n["address"]}') or '',
+                    'hoster_url': store.get(f'hosterurl:{p["id"]}:{n["address"]}') or ''}
         if srv.get('status') != 'active':
             return {'why': f'сервер в Bobr Cloud сейчас {srv.get("status")}'}
         return {'server_id': int(srv['id']), 'name': srv.get('name') or '', 'location': srv.get('location'), 'ip': srv.get('ip'),
@@ -3605,6 +3624,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['survey'] = d.get('survey') or ''
             out['retry_kind'] = retry_kind(j) if j['status'] == 'failed' else ''
             out['can_reinstall'] = j['status'] == 'failed' and bool(d.get('server_id')) and d.get('kind') not in SERVICE_KINDS
+            rb = d.get('rebuild') or {}
+            if rb.get('own') and j['status'] == 'failed':  # свой сервер: переустановка системы — в кабинете хостера
+                out['hoster_url'] = store.get(f'hosterurl:{j["profile_id"]}:{rb.get("ip") or d.get("ip")}') or ''
             if j['status'] == 'failed' and SSH_FAIL.search(j['error'] or ''):  # упала на входе — окно нового доступа
                 acc = (runner.ssh_of(j['profile_id'], d['node_uuid']) if d.get('node_uuid') else {}) or d.get('ssh') or {}
                 out['access'] = {'ip': (d.get('new_ip') or d.get('old_ip')) if d.get('kind') == 'reip' else d.get('ip') or '',

@@ -269,3 +269,8 @@ applyTheme();
 /* короткое пояснение экрана; подробности — по нажатию, чтобы до первого действия не листать */
 const intro = (short, more) => h('div', { style: 'margin:0 0 14px' }, h('p', { class: 'muted', style: 'margin:0' }, short),
   more ? h('details', { class: 'more-opts', style: 'margin-top:6px' }, h('summary', null, 'Как это работает'), h('p', { class: 'muted', style: 'margin:8px 0 0' }, more)) : null);
+
+/* внешняя ссылка: в Telegram — встроенным браузером, иначе — новой вкладкой */
+function openExternal(url) {
+  try { (typeof tg !== 'undefined' && tg && tg.openLink) ? tg.openLink(url) : window.open(url, '_blank', 'noopener'); } catch (_) { location.href = url; }
+}

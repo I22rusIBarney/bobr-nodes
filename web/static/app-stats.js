@@ -186,6 +186,11 @@ function nodeNet(n, d) {
       x.holder ? h('span', { class: 'faint', style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis' }, x.holder) : null)),
     kv('Хостер', h('input', { class: 'inp', style: 'width:100%;max-width:220px', placeholder: x.holder ? x.holder.split(' ')[0] : 'например, Aeza', value: x.hoster || '', 'aria-label': 'Хостер',
       onchange: e => saveHoster(e.target.value.trim()) })),
+    d.bcloud ? null : kv('Кабинет', h('span', { style: 'display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap' },
+      h('input', { class: 'inp mono', style: 'flex:1;min-width:0;max-width:260px', placeholder: 'https://… — панель хостера', value: x.hoster_url || '', 'aria-label': 'Кабинет хостера',
+        onchange: async e => { try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/hoster`, 'POST', { url: e.target.value.trim() }); x.hoster_url = r.url; e.target.value = r.url;
+          toast('Сохранено', r.url ? 'Ссылка на кабинет хостера' : 'Ссылка убрана'); } catch (er) { toast('Не сохранилось', er.message, 'bad'); } } }),
+      x.hoster_url ? btn('Открыть', () => openExternal(x.hoster_url), 's ghost') : null)),
     kv('Соседи', h('span', { style: 'display:grid;gap:8px;justify-items:start;min-width:0' },
       h('span', { style: 'white-space:normal' }, nb ? `${NEIGH[nb.kind] || nb.kind}` + (nb.checked ? ` (недоступны ${nb.blocked} из ${nb.checked})` : '') + ' · ' + ago(nb.ts * 1000)
         : h('span', { class: 'faint' }, 'по /24 не проверялись')),
