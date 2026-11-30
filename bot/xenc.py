@@ -187,6 +187,24 @@ def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ip
     log('remnawave/node запущен')
 
 
+def tune_hosts(panel: engine.Panel, node: dict, direct_uuid: str, cdn_uuid: str | None, log) -> None:
+    """Хост через CDN — как прямой: скрытый и с тегами, если хосты ноды уходят в балансировщик или общий тег.
+    IP уже заблокирован в России — прямой хост скрыт и без тегов: толку от него нет, а балансировщик его не возьмёт."""
+    opts = node.get('host') or {}
+    tags = [t for t in (opts.get('tags') or []) if re.fullmatch(r'[A-Z0-9_:]{1,36}', t)]
+    hidden = bool(opts.get('hidden', opts.get('mode') == 'balancer'))
+    for h in panel.call('GET', '/api/hosts'):
+        iu = str(((h.get('inbound') or {}).get('configProfileInboundUuid')) or '')
+        if cdn_uuid and iu == cdn_uuid and (hidden or tags):
+            panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], **({'isHidden': True} if hidden else {}), **({'tags': tags} if tags else {})})
+            log(f'панель: хост «{h.get("remark", "")}» — ' + ', '.join(x for x in ('скрытый' if hidden else '',
+                                                                               f'теги {", ".join(tags)}' if tags else '') if x))
+        elif iu == direct_uuid and node.get('ip_blocked') and cdn_uuid:
+            panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'isHidden': True, 'tags': []})
+            log(f'панель: прямой хост «{h.get("remark", "")}» скрыт — IP заблокирован в России, клиенты идут через ☁️. '
+                'Когда IP разблокируют, сделайте его видимым (и верните теги, если хосты в балансировщике)')
+
+
 def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, check_every: int = 10) -> str:
     """Установка ноды «только XHTTP + VLESS Encryption» (см. описание модуля)."""
     from . import xbridge as xb
@@ -251,6 +269,7 @@ def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, c
                                     cf, log, mode='cdn')
             except engine.StepError as e:  # CDN — второй путь: без него нода всё равно работает напрямую
                 log(f'⚠️ хост через CDN не создан: {e}')
+        tune_hosts(panel, node, d_in['uuid'], (c_in or {}).get('uuid'), log)
 
     stage('check')
     for attempt in range(check_tries):

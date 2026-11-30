@@ -383,7 +383,12 @@ function wizHosts(w, items) {
   const bad = wizHostsBad(w, items);
   const tagIn = (val, ph, on, k, wide) => h('input', { class: 'inp mono', 'data-k': k, value: val, placeholder: ph, spellcheck: 'false', style: `max-width:${wide ? 320 : 160}px;text-transform:uppercase`,
     oninput: e => { on(e.target.value.toUpperCase()); wizHostsSave(H); } });
+  const two = wizScript(w).xenc && !wizScript(w).hy2;  // у ноды будет два хоста: напрямую и ☁️
   return h('div', { class: 'block' }, h('h4', null, 'Хосты в панели'),
+    two && H.mode !== 'balancer' ? h('div', { class: 'notice', style: 'margin:0 0 10px;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('layers')),
+      h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, 'У ноды будет два хоста — напрямую и ☁️'),
+        'Удобно завернуть их в балансировщик страны: клиенты видят один хост, а приложение само выбирает рабочий путь. Если IP уже заблокирован, прямой хост бот скроет.'),
+      btn('По стране', () => set({ mode: 'balancer' }), 's primary')) : null,
     h('div', { class: 'seg-row', style: 'margin-bottom:10px' }, seg([{ v: 'simple', l: 'Обычные' }, { v: 'normal', l: 'Общий тег' }, { v: 'balancer', l: 'По стране' }], H.mode, v => set({ mode: v }), 'Хосты')),
     H.mode === 'normal' ? fld('Теги хостов', tagIn(H.tags, 'NORMAL', v => { H.tags = v; }, 'wtags', true),
       'Через запятую. Видимые хосты с этими тегами подхватят ваши балансировщики (например, авто-выбор по NORMAL).')
