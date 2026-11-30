@@ -71,3 +71,11 @@ def test_tune_hosts_balancer_and_blocked():
     p = FakePanel()
     xenc.tune_hosts(p, {'host': {'mode': 'simple'}}, 'D', 'C', lambda t: None)
     assert p.patches == []
+
+
+def test_free_node_name():
+    assert engine.free_node_name('nl1', {'de1'}) == 'nl1'
+    assert engine.free_node_name('nl1', {'nl1'}) == 'nl1-2'
+    assert engine.free_node_name('nl1', {'nl1', 'nl1-2'}) == 'nl1-3'
+    long = 'x' * 30
+    assert len(engine.free_node_name(long, {long})) <= 30

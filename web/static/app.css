@@ -598,3 +598,5 @@ details.adv + details.adv { border-top: 1px solid var(--line, rgba(255,255,255,.
 .wiz-in .sel, .wiz-in .inp, .wiz-in textarea { max-width: 100%; }
 /* iOS увеличивает страницу при фокусе на поле меньше 16px — из-за этого и «плавает» */
 @media (pointer: coarse) { .inp, .sel, textarea.inp, .name-in { font-size: 16px; } }
+/* журнал: длинные строки без пробелов (линии установщика, ключи) переносятся, вбок не прокручивается */
+.log, pre.mono { overflow-wrap: anywhere; word-break: break-word; overflow-x: hidden; }

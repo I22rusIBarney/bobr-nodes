@@ -871,6 +871,18 @@ def safe_addresses(items) -> None:
             x['address'] = ''
 
 
+def free_node_name(name: str, taken: set) -> str:
+    """Имя ноды для панели (до 30 символов), которого там ещё нет: nl1 → nl1-2 → nl1-3 …"""
+    base = name[:30]
+    if base not in taken:
+        return base
+    for i in range(2, 100):
+        cand = f'{name[:30 - len(str(i)) - 1]}-{i}'
+        if cand not in taken:
+            return cand
+    return f'{name[:21]}-{secrets.token_hex(4)}'
+
+
 class Panel:
     def __init__(self, url: str, token: str, cookie: str = '', extra_headers: dict | None = None):
         self.url = url.rstrip('/')
@@ -1334,10 +1346,13 @@ class Panel:
         else:
             cc = (node.get('country') or '').upper()
             # адрес ноды — домен: при смене IP (бан адреса) достаточно поменять A-запись
-            body = {'name': node['name'][:30], 'address': node.get('domain') or node['ip'], 'port': node_port,
+            name = free_node_name(node['name'], {n.get('name') for n in nodes})
+            if name != node['name'][:30]:
+                log(f'панель: имя «{node["name"]}» уже занято другой нодой — новая будет «{name}»')
+            body = {'name': name, 'address': node.get('domain') or node['ip'], 'port': node_port,
                     'countryCode': cc if re.fullmatch(r'[A-Z]{2}', cc) else 'XX', 'configProfile': cp}
             created = self.call('POST', '/api/nodes', body)
-            log(f'панель: нода «{node["name"]}» создана')
+            log(f'панель: нода «{name}» создана')
             if isinstance(created, dict) and created.get('uuid'):  # блокировка торрентов и фильтры — как у остальных нод
                 plugins.adopt(self, created['uuid'], nodes, log)
                 node['panel_uuid'], node['panel_created'] = created['uuid'], True
