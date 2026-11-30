@@ -317,3 +317,32 @@ function setSummary() {
     S.on ? h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:12px' }, fld('Время', hourSel(S.hour, x => save({ hour: x })))) : null,
     btn('Прислать сейчас', e => busyBtn(e, async () => { try { const r = await api('summary/now', 'POST', {}); toast('Отправлено', r.message); } catch (x) { toast('Не получилось', x.message, 'bad'); } }), '', 'bell'));
 }
+
+// Подписка для mihomo (SSClash, Clash Verge, FlClash): бот склеивает YAML панели с балансировщиками и хостами продавцов.
+function groupMihomo(pid) {
+  D.mh = D.mh || {};
+  const M = UI.mh || (UI.mh = { url: '', name: '' });
+  if (!D.mh[pid]) { D.mh[pid] = { loading: true }; api(`profiles/${pid}/mihomo`).then(r => { D.mh[pid] = r; }, e => { D.mh[pid] = { error: e.message || String(e) }; }).then(() => render(true)); }
+  const L = D.mh[pid];
+  const reload = () => { delete D.mh[pid]; render(); };
+  const sheet = (...k) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px;max-width:820px' }, ...k);
+  const make = e => busyBtn(e, async () => {
+    if (!/^https?:\/\//.test(M.url.trim())) return toast('Вставьте ссылку на подписку', 'Ссылка вида https://…/sub/…', 'info');
+    const r = await api(`profiles/${pid}/mihomo`, 'POST', { url: M.url.trim(), name: M.name.trim() });
+    M.url = ''; M.name = '';
+    await copy(r.url, 'Ссылка для mihomo');
+    reload();
+  });
+  const list = L.loading ? sk(80) : L.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не получилось'), L.error))
+    : (L.links || []).length ? h('div', { class: 'list', style: 'max-width:820px' }, L.links.map(x => h('div', { class: 'li' },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, x.name || 'Подписка'), h('div', { class: 's', style: 'overflow-wrap:anywhere' }, x.url)),
+      btn('Скопировать', () => copy(x.url, 'Ссылка для mihomo'), 's'),
+      btn('Убрать', () => confirmAct({ title: 'Убрать ссылку?', icon: ['trash', 'bad'], ok: 'Убрать', cls: 'danger solid', text: 'Клиенты с этой ссылкой перестанут обновляться.',
+        fn: async () => { await api(`profiles/${pid}/mihomo/${encodeURIComponent(x.token)}`, 'DELETE'); reload(); } }), 's'))))
+      : h('div', { class: 'muted', style: 'max-width:820px' }, 'Ссылок пока нет.');
+  return [sheet(
+    h('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Mihomo не понимает балансировщики из Xray-шаблонов и не видит хосты продавцов. Бот берёт вашу подписку, добавляет их как группы url-test и отдаёт готовый YAML. Ссылку вставьте в SSClash, Clash Verge или FlClash.'),
+    fld('Ваша ссылка на подписку', h('input', { class: 'inp mono', 'data-k': 'mhurl', value: M.url, placeholder: 'https://sub.example.com/…', oninput: e => { M.url = e.target.value; } })),
+    fld('Название', h('input', { class: 'inp', 'data-k': 'mhname', value: M.name, placeholder: 'например Роутер', oninput: e => { M.name = e.target.value; } }), 'Чтобы отличать ссылки друг от друга'),
+    h('div', null, btn('Сделать ссылку для mihomo', make, 'primary'))), list];
+}
