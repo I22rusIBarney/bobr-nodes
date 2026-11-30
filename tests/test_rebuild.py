@@ -80,3 +80,22 @@ def test_plain_install_reinstall_keeps_panel(tmp_path, monkeypatch):
     d = store.patch_job_data(jid, rebuild={'uuid': '', 'ip': '', 'reinstall': True})
     d = asyncio.run(runner._rebuild(jid, d, store.profile(pid), FakeBc()))
     assert calls['removed'] == [] and d['rebuild']['done']
+
+
+def test_own_server_wipe_fails_then_fresh(tmp_path, monkeypatch):
+    """Свой сервер: почистить не вышло — бот просит переустановить у хостера; на повторе ставит на чистый."""
+    import pytest
+    from bot.runner import Fail
+    store, runner, pid, jid, calls = setup(tmp_path, monkeypatch, 'CONVERT_BUSY\n')
+    monkeypatch.setattr(engine, 'forget_host', lambda kh, ip, port=22: calls.setdefault('forgot', []).append(ip))
+    d = store.patch_job_data(jid, own=True, server_id=None, ssh={'user': 'root', 'password': 'pw', 'key': ''},
+                             rebuild={'uuid': 'old-uuid', 'ip': '10.0.0.7', 'own': True})
+    with pytest.raises(Fail) as e:
+        asyncio.run(runner._rebuild(jid, d, store.profile(pid), None))
+    assert 'у хостера' in str(e.value)
+    d = store.job(jid)['data']
+    assert d['rebuild']['fresh'] and not d['rebuild'].get('done')
+    calls['cmds'].clear()
+    d = asyncio.run(runner._rebuild(jid, d, store.profile(pid), None))
+    assert not calls['cmds'] and calls['forgot'] == ['10.0.0.7'] and calls['removed'] == [('10.0.0.7', 'old-uuid')]
+    assert d['rebuild']['done']
