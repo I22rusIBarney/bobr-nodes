@@ -541,11 +541,11 @@ function groupNodes(g, ns) {
   return [D.nerr[pid] ? nodesErrors() : null, ns.length ? [nodesTable(filtered(ns, f), false), nodeCards(filtered(ns, f)), bulkBar()]
     : D.nodes[pid] ? empty('server', 'В группе нет нод', 'Добавьте первые — выберите страны и тариф.', btn('Добавить ноды', () => openDeploy(pid), 'primary', 'plus')) : skeleton()];
 }
-const HOST_TOOLS = [['upstreams', 'Подписки продавцов'], ['routing', 'Роутинг'], ['transfer', 'Перенос']];
+const HOST_TOOLS = [['upstreams', 'Подписки продавцов'], ['routing', 'Роутинг'], ['transfer', 'Перенос'], ['mihomo', 'Для mihomo']];
 function groupHosts(g) {
   const t = UI.ghost || 'upstreams';
   return [h('div', { style: 'margin-bottom:14px;max-width:820px' }, seg(HOST_TOOLS.map(([v, l]) => ({ v, l })), t, v => { UI.ghost = v; render(); }, 'Инструмент')),
-    { upstreams: setUpstreams, routing: setRouting, transfer: setTransfer }[t](g.id),
+    { upstreams: setUpstreams, routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id),
     h('div', { class: 'list', style: 'max-width:820px;margin-top:22px' }, h('button', { type: 'button', class: 'li', onclick: () => { UI.nodesTab = 'hosts'; go('nodes'); } },
       h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow' }, h('div', { class: 't' }, 'Какие хосты проверять из России'), h('div', { class: 's' }, 'Белые списки, балансировщики, метки')),
       h('span', { class: 'chev' }, ic('chevR'))))];

@@ -5311,5 +5311,100 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.delete_user(u['tg_id'])
         return J({'ok': True})
 
+    # ── подписка для mihomo: Xray JSON панели (с нодами за балансировщиками и хостами продавцов) → конфиг mihomo ──
+    mh_cache: dict[str, tuple[float, bytes, dict]] = {}
+
+    def mh_links(pid: int) -> list[dict]:
+        try:
+            return json.loads(store.get(f'mihomo:{pid}') or '[]')
+        except ValueError:
+            return []
+
+    def mh_url(tok: str) -> str:
+        return (public_url or '').rstrip('/') + f'/mh/{tok}'
+
+    @r.get('/api/profiles/{pid}/mihomo')
+    async def mihomo_list(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        return J({'links': [{'token': x['token'], 'name': x.get('name', ''), 'url': mh_url(x['token']),
+                             'sub': x['url'][:40] + '…'} for x in mh_links(p['id'])]})
+
+    @r.post('/api/profiles/{pid}/mihomo')
+    async def mihomo_add(request):
+        """Ссылка подписки для mihomo: по ней бот отдаёт конфиг mihomo, собранный из подписки пользователя панели."""
+        from . import checker as ck
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        try:
+            url = ck.check_sub_url(str(b.get('url') or ''))
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        if not url:
+            raise ApiError('Вставьте ссылку подписки пользователя из панели')
+        if not public_url:
+            raise ApiError('У бота не задан публичный адрес (PUBLIC_URL) — ссылку для mihomo не на чем выдать')
+        links = mh_links(p['id'])
+        tok = secrets.token_urlsafe(18)
+        links.append({'token': tok, 'url': url, 'name': re.sub(r'\s+', ' ', str(b.get('name') or '')).strip()[:40]})
+        store.set(f'mihomo:{p["id"]}', json.dumps(links[-50:]))
+        store.set(f'mihomotok:{tok}', str(p['id']))
+        return J({'token': tok, 'url': mh_url(tok)})
+
+    @r.delete('/api/profiles/{pid}/mihomo/{tok}')
+    async def mihomo_del(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        tok = request.match_info['tok']
+        store.set(f'mihomo:{p["id"]}', json.dumps([x for x in mh_links(p['id']) if x['token'] != tok]))
+        store.set(f'mihomotok:{tok}', '')
+        mh_cache.pop(tok, None)
+        return J({'ok': True})
+
+    @r.get('/mh/{tok}')
+    async def mihomo_sub(request):
+        """Публичная ссылка для mihomo-клиента (SSClash, Clash Verge, FlClash). Без входа: знает только тот, кому её дали."""
+        from . import mihomo as mh
+        from . import upstream as ups
+        tok = request.match_info['tok']
+        pid = store.get(f'mihomotok:{tok}') or ''
+        link = next((x for x in mh_links(int(pid)) if x['token'] == tok), None) if pid.isdigit() else None
+        if not link:
+            raise web.HTTPNotFound()
+        c = mh_cache.get(tok)
+        if c and time.time() - c[0] < 60:
+            return web.Response(body=c[1], headers=c[2], content_type='text/yaml', charset='utf-8')
+        hwid = request.headers.get('x-hwid') or f'bobr-mihomo-{tok[:10]}'
+
+        public_only = svc.tenant_group(store, store.profile(int(pid)), admins)  # ссылку задал пользователь — только наружу
+
+        def get(ua: str) -> tuple[int, bytes, dict]:
+            return ups._get(link['url'], {'User-Agent': ua, 'Accept': '*/*', 'x-hwid': hwid}, public_only)
+        try:
+            (c1, yml, h1), (c2, js, _) = await asyncio.gather(asyncio.to_thread(get, request.headers.get('User-Agent') or 'mihomo/1.19'),
+                                                             asyncio.to_thread(get, ups.UA_DEFAULT))
+        except engine.StepError as e:
+            return web.Response(status=502, text=f'# панель не отдала подписку: {e}\n')
+        if c1 >= 400 or c2 >= 400:
+            return web.Response(status=502, text=f'# панель ответила {c1}/{c2}\n')
+        try:
+            kind, configs = ups.parse_body(js)
+        except Exception:  # noqa: BLE001
+            kind, configs = '', []
+        text = yml.decode('utf-8', 'replace')
+        try:
+            import yaml as _yaml
+            doc = _yaml.safe_load(text)
+        except Exception:  # noqa: BLE001
+            doc = None
+        if not isinstance(doc, dict) or not ({'proxies', 'proxy-groups', 'rules'} & set(doc)):
+            text = ''  # панель отдала не YAML mihomo (нет шаблона Mihomo) — соберём конфиг сами
+        out, skipped = mh.merge(text, configs if kind == 'json' else [])
+        if skipped:
+            out = '# не перенесено в mihomo: ' + '; '.join(skipped)[:900] + '\n' + out
+        hdrs = {k: v for k, v in h1.items() if k.lower() in ('subscription-userinfo', 'profile-update-interval', 'profile-title')}
+        hdrs.setdefault('profile-update-interval', '1')
+        body_ = out.encode()
+        mh_cache[tok] = (time.time(), body_, hdrs)
+        return web.Response(body=body_, headers=hdrs, content_type='text/yaml', charset='utf-8')
+
     app.add_routes(r)
     return app
