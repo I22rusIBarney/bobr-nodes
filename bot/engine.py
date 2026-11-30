@@ -63,6 +63,7 @@ EXTRA_PREFIXES = ('XHTTP-', HY2_PREFIX)  # inbound'ы дополнений: на
 XHTTP_PORT = 2083
 XHTTP_PREFIX = 'XHTTP-'      # тег inbound: XHTTP-<тег основного inbound>
 CDN_PREFIX = 'cdn-'
+CDN_MARK = '☁️'  # подпись хоста через Cloudflare CDN в подписке
 CF_RULE = 'Bobr Nodes XHTTP'
 XHTTP_MODES = {'both': 'напрямую и через CDN', 'direct': 'только напрямую', 'cdn': 'только через CDN'}
 # XMUX клиента для хостов XHTTP: всё — в одном-двух соединениях. Частые TLS-рукопожатия к одному серверу ТСПУ
@@ -1160,7 +1161,7 @@ class Panel:
             if cf.xhttp_rules(cdn, x['port'], log):
                 cdn_port = 443
         targets = ([(domain, int(opts.get('xhttp_port') or x['port']), 'XHTTP')] if mode in ('direct', 'both') else []) + \
-            ([(cdn, cdn_port, 'CDN')] if want_cdn else [])
+            ([(cdn, cdn_port, CDN_MARK)] if want_cdn else [])
         hosts = self.call('GET', '/api/hosts')
         mine = [h for h in hosts if str(((h.get('inbound') or {}).get('configProfileInboundUuid')) or '') == xin['uuid']]
         keep = {a for a, _, _ in targets}
@@ -1180,6 +1181,9 @@ class Panel:
                     'alpn': 'h2,http/1.1', 'fingerprint': FP, 'securityLayer': 'TLS', **own}
             have = next((h for h in mine if h.get('address') == addr), None)
             if have:
+                rem = have.get('remark') or ''
+                if label == CDN_MARK and rem.endswith(' CDN'):  # прежняя подпись хоста через CDN — на облачко
+                    own = {**own, 'remark': (rem[:-4] + ' ' + CDN_MARK)[:100]}
                 self.call('PATCH', '/api/hosts', {'uuid': have['uuid'], 'port': port, 'path': x['path'], **own})
                 log(f'панель: хост «{have.get("remark", addr)}» обновлён ({addr}:{port})')
             else:
