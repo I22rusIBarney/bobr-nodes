@@ -702,6 +702,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return 'group', p.get('script_id')
         if sid == 'xenc':  # «только XHTTP + VLESS Encryption» — встроенный, без установщика Nuvrion
             return 'xenc', None
+        if sid == 'hy2':  # «только Hysteria2 + Salamander» — встроенный, без установщика Nuvrion
+            return 'hy2', None
         if sid in (None, '', 0, 'builtin'):
             return None, None
         try:
@@ -3247,10 +3249,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
             raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
         xenc_note = {}
-        if script == 'xenc':
+        if script in ('xenc', 'hy2'):
             if any(extras.values()) or b.get('stealth'):
-                raise ApiError('Нода «XHTTP + VLESS Encryption» ставится без дополнений — выключите их в «Дополнительно»')
-            script, xenc_note = None, {'installer': 'xenc'}
+                raise ApiError('Этот установщик ставит ноду без дополнений — выключите их в «Дополнительно»')
+            script, xenc_note = None, {'installer': script}
         squads = b.get('squads')
         if squads is not None and (not isinstance(squads, list) or not squads or not all(isinstance(x, str) for x in squads)):
             raise ApiError('Выберите хотя бы один сквад — без него пользователи не увидят новую ноду')
@@ -3296,10 +3298,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
             raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
         xenc_note = {}
-        if script == 'xenc':
+        if script in ('xenc', 'hy2'):
             if any(extras.values()) or b.get('stealth'):
-                raise ApiError('Нода «XHTTP + VLESS Encryption» ставится без дополнений — выключите их в «Дополнительно»')
-            script, xenc_note = None, {'installer': 'xenc'}
+                raise ApiError('Этот установщик ставит ноду без дополнений — выключите их в «Дополнительно»')
+            script, xenc_note = None, {'installer': script}
         if extras.get('xhttp') and port == engine.XHTTP_PORT and not b.get('stealth'):
             raise ApiError(f'Порт {engine.XHTTP_PORT} занят запасным XHTTP — выберите другой порт для клиентов')
         period = str(b.get('period') or '1m')

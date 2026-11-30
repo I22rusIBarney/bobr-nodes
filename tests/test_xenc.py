@@ -38,3 +38,15 @@ def test_net_tune_writes_sysctl(tmp_path):
     conf = (tmp_path / '90-bobr-net.conf').read_text()
     assert 'tcp_congestion_control = bbr' in conf and 'default_qdisc = fq' in conf and 'tcp_fastopen = 3' in conf
     assert 'NET_TUNE' not in xenc.install_cmd('a.example.com', 'S', 2222, [], True) and '90-bobr-net.conf' in xenc.install_cmd('a.example.com', 'S', 2222, [], True)
+
+
+def test_hy2_profile_and_install():
+    cfg = xenc.hy2_profile('swe1', 'swe1.example.com', 'OBFS')
+    assert len(cfg['inbounds']) == 1
+    x = engine.hy2_of(cfg)
+    assert x and x['obfs'] == 'OBFS' and x['port'] == engine.HY2_PORT
+    certs = cfg['inbounds'][0]['streamSettings']['tlsSettings']['certificates']
+    assert certs[0]['certificateFile'] == '/etc/letsencrypt/live/swe1.example.com/fullchain.pem'
+    cmd = xenc.install_cmd('swe1.example.com', 'S', 2222, ['1.2.3.4'], False, hy2=True, email='a@b.c')
+    assert subprocess.run(['bash', '-n', '-c', cmd]).returncode == 0
+    assert 'certbot certonly' in cmd and '443/udp' in cmd and 'openssl req' not in cmd and '443/tcp' not in cmd
