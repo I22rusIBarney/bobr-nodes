@@ -4345,6 +4345,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if not found:
                 raise ApiError(f'В панели нет пользователя с Telegram ID {who}')
             who = found
+        if who and cfg.get('who') == 'tgid':
+            who = tbhook.tg_id(who)
         body_ = {'username': who or 'bobr-nodes-test', 'ip': '192.0.2.1', 'server': 'test', 'action': 'block', 'duration': 1,
                  'timestamp': tbhook._rfc3339(None)}
         try:
