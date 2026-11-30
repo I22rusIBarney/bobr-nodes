@@ -439,12 +439,22 @@ class Runner:
                 lf.write(f'\n### {time.strftime("%H:%M:%S")} {text}\n')
             await self.render(jid)
 
+        if rb.get('fresh') and not rb.get('wiped'):  # свой сервер: систему переустановили у хостера — он чистый
+            engine.forget_host(self.known_hosts(), d['ip'])  # у новой системы новый ключ SSH
+            await say('система переустановлена у хостера — ставлю ноду на чистый сервер')
+            d = self.store.patch_job_data(jid, rebuild={**rb, 'wiped': True})
+            rb = d['rebuild']
         if not rb.get('wiped'):
             why = ''
             if not rb.get('reinstall'):  # пользователь мог сразу попросить чистую систему
                 await say('убираю прежнюю ноду с сервера')
-                r = engine.Remote({'ip': d['ip'], 'ssh_user': 'root', 'ssh_password': d['password'],
-                                   'known_hosts': self.known_hosts()}, None)
+                if d.get('own'):  # свой сервер: доступ, который указали в мастере
+                    from . import services, sshaccess
+                    acc = services.guard_bot_key(self.store, prof, d.get('ssh') or {}, d['ip'], self.admins)
+                    login = sshaccess.to_node(acc, self.bot_key()[0])
+                else:
+                    login = {'ssh_user': 'root', 'ssh_password': d['password']}
+                r = engine.Remote({'ip': d['ip'], **login, 'known_hosts': self.known_hosts()}, None)
                 cmd = rl.convert_cmd('').replace('set +e; ', 'set +e; ' + self.WIPE_EXTRA, 1)
                 try:
                     _, out = await asyncio.to_thread(r.run, cmd, 300)
@@ -455,7 +465,13 @@ class Runner:
                     why = f'SSH: {e}'
             if rb.get('reinstall') or why:
                 if bc is None or not sid:
-                    raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}), а переустановить систему можно только у серверов из Bobr Cloud')
+                    if why.startswith('SSH'):
+                        raise Fail(f'не удалось войти на сервер по SSH ({why}) — укажите новый доступ ниже, бот повторит сам')
+                    # свой сервер: переустановить систему может только хостер — дальше бот ставит на чистую
+                    self.store.patch_job_data(jid, rebuild={**rb, 'fresh': True})
+                    raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}). Переустановите систему у хостера '
+                               '(Ubuntu 24.04 или Debian 12) и нажмите «Повторить» — бот поставит ноду на чистый сервер; '
+                               'если хостер выдал новый пароль, укажите его ниже')
                 await say((f'прежнюю ноду убрать не вышло ({why}) — ' if why else '') + 'переустанавливаю систему через Bobr Cloud, обычно 3–10 минут')
                 old_pw = rb.get('old_pw', d.get('password') or '')
                 if not rb.get('reinstall_at'):  # запрос — один раз: после перезапуска бота только ждём

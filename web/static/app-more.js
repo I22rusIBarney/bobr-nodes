@@ -19,9 +19,31 @@ function openDeploy(pid) {
     ssh: { ip: '', cc: '', other: '', hoster: '', user: 'root', port: '22', auth: 'password', password: '', key_text: '' } };
   wizLoad(); go('deploy');
 }
+/* нода заново на сервере другого хостера: бот чистит сервер сам по SSH или ставит на систему, которую переустановили у хостера */
+function openRebuildOwn(n, t) {
+  const st = { fresh: false }, box = h('div', { class: 'form' });
+  const draw = () => box.replaceChildren(
+    h('p', { class: 'muted', style: 'margin:0' }, `Сервер ${t.ip} не из Bobr Cloud — систему на нём бот переустановить не может, но поставит ноду заново с доменом, как новую: `
+      + 'установщик, домен, сквады и дополнения выберете в мастере. Прежняя нода уйдёт из панели. Пока ставится — 5–15 минут — нода не работает.'),
+    fld('Сервер', seg([{ v: false, l: 'Почистит бот' }, { v: true, l: 'Переустановлю у хостера' }], st.fresh, v => { st.fresh = v; draw(); }, 'Сервер'),
+      st.fresh ? 'Переустановите систему у хостера (Ubuntu 24.04 или Debian 12), дождитесь, пока сервер включится, и нажмите «Дальше». Если хостер выдал новый пароль — укажите его в мастере.'
+        : 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — подскажет переустановить систему у хостера и продолжит, когда она будет готова.'));
+  draw();
+  modal({ title: `Поставить ${n.name} заново?`, icon: ['refresh', 'run'], body: box,
+    actions: [{ l: 'Отмена' }, { l: 'Дальше', cls: 'primary', fn: c => {
+      c(); openDeploy(n.pid);
+      const w = UI.wiz;
+      if (!w) return;
+      w.src = 'ssh';
+      Object.assign(w.ssh, { ip: t.ip, cc: t.country || '', hoster: t.hoster || '', auth: t.has_ssh && !st.fresh ? 'saved' : 'password' });
+      w.rebuild = { uuid: n.uuid, own: true, fresh: st.fresh, hasSsh: !!t.has_ssh, from: n.name };
+      render();
+    } }] });
+}
 /* нода заново на своём же сервере Bobr Cloud — с доменом, как новая */
 function openRebuild(n) {
   api(`profiles/${n.pid}/nodes/${n.uuid}/rebuild`).then(t => {
+    if (t.own) return openRebuildOwn(n, t);
     if (!t.server_id) return toast('Поставить заново не получится', t.why || '', 'bad');
     const st = { reinstall: false }, box = h('div', { class: 'form' });
     const draw = () => box.replaceChildren(
@@ -97,7 +119,7 @@ function closeWizard() {
 }
 const L = code => ((UI.wiz.cat && UI.wiz.cat.locations) || []).find(l => l.code === code) || { code, name: code, flag: '', offers: [] };
 const sshCC = w => (w.ssh.cc === 'other' ? w.ssh.other : w.ssh.cc).trim().toLowerCase();
-const sshReady = w => /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) && /^[a-z]{2}$/.test(sshCC(w)) && !!(w.ssh.auth === 'key' ? w.ssh.key_text.trim() : w.ssh.password);
+const sshReady = w => /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) && /^[a-z]{2}$/.test(sshCC(w)) && (w.ssh.auth === 'saved' || !!(w.ssh.auth === 'key' ? w.ssh.key_text.trim() : w.ssh.password));
 function wizItems(w) {  // [{loc, n}] — сколько нод в какой локации
   if (w.src === 'ssh') return sshCC(w) ? [{ loc: sshCC(w), n: 1 }] : [];
   if (w.src === 'own') { const by = {}; (w.own || []).filter(s => w.sel.has(s.id)).forEach(s => { by[s.location] = (by[s.location] || 0) + 1; }); return Object.entries(by).map(([loc, n]) => ({ loc, n })); }
@@ -175,7 +197,8 @@ function wizard() {
     h('div', { class: 'wiz-body', 'data-keep': 'wiz' + w.step }, h('div', { class: 'wiz-in' },
       w.rebuild && !w.ids ? h('div', { class: 'notice', style: 'margin:0 0 14px' }, h('span', { class: 'i' }, ic('refresh')),
         h('div', null, h('b', null, `Нода ${w.rebuild.from} — заново на своём сервере`),
-          (w.rebuild.reinstall ? 'Bobr Cloud переустановит систему' : 'Бот уберёт прежнюю ноду с сервера (не выйдет — переустановит систему)')
+          (w.rebuild.own ? (w.rebuild.fresh ? 'Систему вы переустановили у хостера — бот поставит ноду на чистый сервер' : 'Бот уберёт прежнюю ноду с сервера по SSH (не выйдет — подскажет переустановить систему у хостера)')
+            : w.rebuild.reinstall ? 'Bobr Cloud переустановит систему' : 'Бот уберёт прежнюю ноду с сервера (не выйдет — переустановит систему)')
           + ', прежняя нода уйдёт из панели, новая встанет с доменом.')) : null,
       body,
       w.err ? h('div', { class: 'notice', role: 'alert', style: 'margin-top:16px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не получилось'), w.err)) : null)),
@@ -224,8 +247,9 @@ function wizSsh(w, cat) {
       x.cc === 'other' ? inp('other', 'Код страны, например DE', { maxlength: 2, style: 'margin-top:8px;max-width:160px;text-transform:uppercase' }) : 'Для флага, имени хоста и статистики по странам.'),
     fld('Хостер', inp('hoster', 'например, Aeza'), 'Необязательно: подпись для статистики блокировок по хостерам.'),
     h('div', { style: 'display:grid;grid-template-columns:1fr 110px;gap:12px' }, fld('Пользователь', inp('user', 'root')), fld('SSH-порт', inp('port', '22', { mono: true, inputmode: 'numeric' }))),
-    fld('Вход', seg([{ v: 'password', l: 'Пароль' }, { v: 'key', l: 'Ключ' }], x.auth, v => { x.auth = v; render(); }, 'Вход')),
-    x.auth === 'key' ? fld('Закрытый ключ', h('textarea', { class: 'inp mono', rows: 4, 'data-k': 'ssh-key', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----', oninput: set('key_text', true) }, x.key_text))
+    fld('Вход', seg([...(w.rebuild && w.rebuild.hasSsh ? [{ v: 'saved', l: 'Как раньше' }] : []), { v: 'password', l: 'Пароль' }, { v: 'key', l: 'Ключ' }], x.auth, v => { x.auth = v; render(); }, 'Вход'),
+      x.auth === 'saved' ? 'Бот зайдёт с доступом, который у него уже есть для этой ноды. Не подойдёт — спросит новый.' : null),
+    x.auth === 'saved' ? null : x.auth === 'key' ? fld('Закрытый ключ', h('textarea', { class: 'inp mono', rows: 4, 'data-k': 'ssh-key', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----', oninput: set('key_text', true) }, x.key_text))
       : fld('Пароль', h('input', { class: 'inp', type: 'password', 'data-k': 'ssh-pw', autocomplete: 'off', value: x.password, oninput: set('password', true) }),
         x.user && x.user !== 'root' ? 'Пользователь не root — бот будет работать через sudo.' : null)));
 }
@@ -417,7 +441,8 @@ async function wizSubmit(w, items) {
 async function wizSubmitSsh(w, items) {
   const x = w.ssh, loc = items[0].loc;
   const payload = { pid: w.pid, ip: x.ip.trim(), country: loc, hoster: x.hoster.trim(), user: x.user.trim() || 'root', port: x.port || 22,
-    ...(x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
+    ...(x.auth === 'saved' ? { use_saved: true } : x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
+    ...(w.rebuild && w.rebuild.own ? { rebuild: { uuid: w.rebuild.uuid, mode: w.rebuild.fresh ? 'fresh' : 'wipe' } } : {}),
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct', enc: !!w.extras.xhEnc } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, ...wizHostsPayload(w, items) };

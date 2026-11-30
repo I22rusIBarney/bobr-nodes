@@ -3088,8 +3088,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except Exception as e:  # noqa: BLE001
             return {'why': f'Bobr Cloud: {e}'}
         srv = next((x for i in ids for x in srvs if int(x['id']) == i), None) or next((x for x in srvs if ip and x.get('ip') == ip), None)
-        if not srv:
-            return {'why': 'сервер ноды не нашёлся в Bobr Cloud у покупателя группы — переустановить её может только тот, кто её ставил'}
+        if not srv:  # сервер у другого хостера (или ставили не через бота): заново — по SSH, как «свой сервер»
+            if not ip or not engine.is_ip(ip):
+                return {'why': 'не узнал IP ноды — укажите его в мастере как «свой сервер»'}
+            return {'own': True, 'ip': ip, 'address': n['address'], 'node': n['name'],
+                    'country': (n.get('countryCode') or '').lower(), 'has_ssh': bool(node_ssh(p['id'], uuid, n['address'])),
+                    'hoster': store.get(f'hoster:{p["id"]}:{n["address"]}') or ''}
         if srv.get('status') != 'active':
             return {'why': f'сервер в Bobr Cloud сейчас {srv.get("status")}'}
         return {'server_id': int(srv['id']), 'name': srv.get('name') or '', 'location': srv.get('location'), 'ip': srv.get('ip'),
@@ -3189,7 +3193,20 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import banlab
         if not banlab.is_public(ip):
             raise ApiError('Это внутренний адрес — нужен публичный IPv4 сервера')
-        if ip in {d.get('ip') for d in bot_jobs_by_ip(p['id']).values()}:
+        rebuild, saved_acc = None, None
+        if isinstance(b.get('rebuild'), dict) and b['rebuild'].get('uuid'):  # нода заново на этом же сервере
+            t = await rebuild_target(p, str(b['rebuild']['uuid']))
+            if not t.get('own'):
+                raise ApiError(t.get('why') or 'Это сервер Bobr Cloud — ставьте заново через «Уже купленные»')
+            rebuild = {'uuid': str(b['rebuild']['uuid']), 'ip': t['ip'] if engine.is_ip(t['address']) else '',
+                       'own': True, 'fresh': b['rebuild'].get('mode') == 'fresh', 'from': t['node']}
+            if b.get('use_saved'):  # доступ, с которым бот уже заходил на эту ноду
+                saved = node_ssh(p['id'], rebuild['uuid'], t['address'])
+                if not saved:
+                    raise ApiError('Сохранённого доступа к ноде нет — укажите пароль или ключ')
+                saved_acc = saved
+                b = {k: v for k, v in b.items() if k not in ('user', 'port', 'key', 'password', 'key_text', 'sudo_password')}
+        if not rebuild and ip in {d.get('ip') for d in bot_jobs_by_ip(p['id']).values()}:
             raise ApiError('На этом IP уже стоит нода бота в этой группе')
         if any(j['status'] in ACTIVE and j['data'].get('ip') == ip for j in store.active_jobs()):
             raise ApiError('По этому IP уже идёт установка')
@@ -3199,7 +3216,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         hoster = re.sub(r'\s+', ' ', str(b.get('hoster') or '')).strip()[:60]
         no_foreign_bot_key(request, b, p, ip)
         try:
-            acc = sshaccess.clean(b, None, runner.keydir)  # port здесь — SSH-порт; порт для клиентов — port_client
+            acc = sshaccess.clean(b, saved_acc, runner.keydir)  # port здесь — SSH-порт; порт для клиентов — port_client
             extras = parse_extras(b)
             mask = engine.final_mask(b.get('final_mask_json') or None) if b.get('final_mask') else None
             port = engine.public_port(b.get('port_client'), int(p.get('node_port') or 2222))
@@ -3239,7 +3256,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
                                     squads, str(b.get('remark') or '')[:100], host, 'en' if b.get('remark_lang') == 'en' else 'ru',
                                     extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script,
-                                    note=xenc_note or None)
+                                    note={**xenc_note, **({'rebuild': rebuild} if rebuild else {})} or None)
         return J({'ids': ids, 'domain': doms[0]})
 
     @r.post('/api/deploy')
@@ -3675,6 +3692,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if not _public(ip) or svc.foreign_server(store, p['id'], ip):
                 raise ApiError('Этот IP указать нельзя')
         no_foreign_bot_key(request, {'key': acc.get('key')}, p, ip)
+        if (d.get('rebuild') or {}).get('fresh') and not (d.get('rebuild') or {}).get('wiped'):
+            engine.forget_host(runner.known_hosts(), ip)  # систему переустановили у хостера — у сервера новый ключ SSH
         res = await ssh_check(ip, acc)
         if not res['ok']:
             return J(res)
