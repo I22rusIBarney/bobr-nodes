@@ -100,7 +100,7 @@ def payload(rec: dict, who: str = 'username') -> dict:
     if who == 'email' and xr.get('email'):
         name = xr['email']
     elif who == 'rid':
-        name = rid_of(rec.get('user') or {}, xr.get('email')) or name
+        name = rid_of(rec.get('user') or {}) or name   # нет номера в отчёте — дальше его спросит панель по имени
     elif who == 'tgid':
         name = tg_id(name, (rec.get('user') or {}).get('telegramId'))
     return {'username': str(name), 'ip': str(act.get('ip') or ''), 'server': str((rec.get('node') or {}).get('name') or ''),
@@ -191,6 +191,7 @@ class TorrentHooks:
     def __init__(self, store, notify, admins=()):
         self.store, self.notify, self.admins = store, notify, set(admins)
         self.locks: dict[int, asyncio.Lock] = {}
+        self.rids: dict[tuple[int, str], str] = {}   # имя клиента в панели → числовой номер (не спрашивать панель каждый раз)
 
     def panel(self, prof: dict):
         from . import engine
@@ -231,9 +232,14 @@ class TorrentHooks:
                 self._save(pid, cfg)
                 return {'sent': 0}
             sent, pub = 0, self.public_only(prof)
+            panel = self.panel(prof)
             for rec in new:
                 try:
-                    await asyncio.to_thread(send, cfg, payload(rec, cfg.get('who') or 'username'), pub)
+                    body = payload(rec, cfg.get('who') or 'username')
+                    if cfg.get('who') == 'rid' and not body['username'].isdigit() and body['username']:
+                        r = await self._rid(panel, pid, body['username'])   # в отчёте нет номера — спросим панель по имени
+                        body['username'] = r if r.isdigit() else (rid_of({}, ((rec.get('report') or {}).get('xrayReport') or {}).get('email')) or r)
+                    await asyncio.to_thread(send, cfg, body, pub)
                 except StepError as e:
                     # не прошло — курсор стоит на последнем отправленном, повторим со следующей проверкой
                     return await self._fail(prof, cfg, str(e), sent)
@@ -246,6 +252,17 @@ class TorrentHooks:
                 if was_bad:
                     await self.notify.emit('torrent.hook', f'✅ Вебхук Torrent Blocker группы «{prof.get("name", "")}» снова доходит до бота.', prof, tg=False)
             return {'sent': sent}
+
+    async def _rid(self, panel, pid: int, name: str) -> str:
+        """Числовой номер клиента по имени в панели (любого вида: 1_304403447, BOBR_1002442774). Не нашли — имя как есть."""
+        k = (pid, name)
+        if k not in self.rids:
+            u = await asyncio.to_thread(panel_user_by_name, panel, name)
+            r = rid_of(u)
+            if not r:
+                return name
+            self.rids[k] = r
+        return self.rids[k]
 
     async def _fail(self, prof: dict, cfg: dict, err: str, sent: int = 0) -> dict:
         cfg.update(last_err=err, err_at=time.time(), sent=cfg.get('sent', 0) + sent)

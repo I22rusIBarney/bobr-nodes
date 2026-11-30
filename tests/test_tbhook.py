@@ -128,7 +128,7 @@ def test_rid_mode():
     rec = {'user': {'username': '1_304403447', 'id': 260}, 'node': {'name': 'n'}, 'report': {'xrayReport': {'email': '999'}}}
     assert T.payload(rec, 'rid')['username'] == '260'
     rec['user'] = {'username': '1_304403447'}
-    assert T.payload(rec, 'rid')['username'] == '999' and T.rid_of({'tId': 5, 'id': 7}) == '5' and T.rid_of({}) == ''
+    assert T.payload(rec, 'rid')['username'] == '1_304403447' and T.rid_of({'tId': 5, 'id': 7}) == '5' and T.rid_of({}) == ''
 
 
 def test_panel_user_scan_fallback_and_by_name():
@@ -144,3 +144,17 @@ def test_panel_user_scan_fallback_and_by_name():
     assert T.panel_user_by_tg(P(), '304403447')['id'] == 7
     assert T.panel_user_by_tg(P(), '999') == {}
     assert T.panel_user_by_name(P(), '1_304403447')['id'] == 7 and T.panel_user_by_name(P(), 'zz') == {}
+
+
+def test_tick_rid_resolves_number_by_panel_name(tmp_path, monkeypatch):
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Моя', 'panel_url': 'https://p', 'panel_token': 't'})
+    store.set(T.key(pid), json.dumps({'url': 'https://bot.example.com/h', 'who': 'rid', 'cursor': 1}))
+    recs = [rec(1), rec(2, user='BOBR_1002442774'), rec(3, user='1_304403447'), rec(4, user='1_304403447'), rec(5, user='ghost', email='77')]
+    monkeypatch.setattr(T, 'reports', lambda pl: list(recs))
+    asked, out = [], []
+    ids = {'BOBR_1002442774': {'username': 'BOBR_1002442774', 'id': 260}, '1_304403447': {'username': '1_304403447', 'id': 1}}
+    monkeypatch.setattr(T, 'panel_user_by_name', lambda pl, n: asked.append(n) or ids.get(n, {}))
+    monkeypatch.setattr(T, 'send', lambda cfg, body, pub: out.append(body['username']))
+    asyncio.run(T.TorrentHooks(store, Notify()).tick(pid))
+    assert out == ['260', '1', '1', '77'] and asked == ['BOBR_1002442774', '1_304403447', 'ghost']   # номер спрашиваем один раз на клиента
