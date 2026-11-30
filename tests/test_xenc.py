@@ -79,3 +79,18 @@ def test_free_node_name():
     assert engine.free_node_name('nl1', {'nl1', 'nl1-2'}) == 'nl1-3'
     long = 'x' * 30
     assert len(engine.free_node_name(long, {long})) <= 30
+
+
+def test_installed_check_command():
+    class R:
+        def __init__(self, out):
+            self.out, self.cmds = out, []
+
+        def run(self, cmd, timeout=0):
+            self.cmds.append(cmd)
+            return 0, self.out
+    r = R('XE_HAVE\n')
+    assert xenc.installed(r) and '{{.Names}}' in r.cmds[0] and xenc.MARK in r.cmds[0]
+    assert subprocess.run(['bash', '-n', '-c', r.cmds[0]]).returncode == 0
+    r = R('')
+    assert not xenc.installed(r, hy2=True, domain='a.example.com') and 'letsencrypt/live/a.example.com' in r.cmds[0]

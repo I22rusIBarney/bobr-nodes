@@ -160,6 +160,14 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
         '{ echo XE_DOWN; docker logs --tail 8 remnanode 2>&1; }')
 
 
+def installed(r: engine.Remote, hy2: bool = False, domain: str = '') -> bool:
+    """Повтор задачи: нода этого установщика уже стоит и работает — ставить заново не нужно."""
+    cert = f' && [ -s /etc/letsencrypt/live/{shlex.quote(domain)}/fullchain.pem ]' if hy2 else ''
+    _, out = r.run(f'grep -q {MARK} {NODE_DIR}/docker-compose.yml 2>/dev/null && '
+                   f'docker ps --format "{{{{.Names}}}} {{{{.Status}}}}" | grep -q "^remnanode Up"{cert} && echo XE_HAVE; true', 60)
+    return 'XE_HAVE' in engine.strip_ansi(out)
+
+
 def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ips: list[str], cdn: bool, log,
             hy2: bool = False, email: str = '') -> None:
     log(('ставлю ноду Hysteria2: Docker, сертификат Let\'s Encrypt' if hy2 else 'ставлю ноду XHTTP + VLESS Encryption: Docker')
@@ -227,15 +235,25 @@ def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, c
     engine.add_keys(r, prof.get('ssh_pubkey') or '', log)
 
     stage('install')
-    sni = node.get('sni') or xb.find_sni(r, node['ip'], log) or xb.SNI_SUGGEST[0]
-    install(r, node['domain'], secret, node_port, prof['outgoing_ips'].split(), cdn, log)
+    direct_tag, cdn_tag = tags(node['name'])
+    prev = next((p for p in panel.call('GET', '/api/config-profiles')['configProfiles'] if p['name'] == profile_name(node['name'])), None)
+    prev_in = next((i for i in ((prev or {}).get('config') or {}).get('inbounds', []) if i.get('tag') == direct_tag), {})
+    prev_sni = ((((prev_in.get('streamSettings') or {}).get('realitySettings') or {}).get('serverNames')) or [''])[0]
+    if node.get('sni') or prev_sni:  # повтор: SNI — прежний, соседей заново не ищем
+        sni = node.get('sni') or prev_sni
+        log(f'SNI для REALITY: {sni} (как в прошлый раз)')
+    else:
+        sni = xb.find_sni(r, node['ip'], log) or xb.SNI_SUGGEST[0]
+    if installed(r):
+        log('нода на сервере уже стоит и работает — установку пропускаю, продолжаю с панели')
+    else:
+        install(r, node['domain'], secret, node_port, prof['outgoing_ips'].split(), cdn, log)
 
     stage('panel')
     # свой порт и Final Mask относятся к TCP-ноде установщика; здесь хосты ставит сам модуль
     node = {**node, 'host': {k: v for k, v in (node.get('host') or {}).items() if k not in ('port', 'final_mask', 'stealth')}}
     squads = list(node['squads']) if node.get('squads') is not None else \
         [x for x in re.split(r'[\s,]+', prof.get('squads') or '') if x]
-    direct_tag, cdn_tag = tags(node['name'])
     with engine.PANEL_LOCK:
         pname = profile_name(node['name'])
         profiles = panel.call('GET', '/api/config-profiles')['configProfiles']
@@ -302,7 +320,10 @@ def deploy_hy2(node: dict, prof: dict, logfile, log, stage, check_tries: int = 1
     engine.add_keys(r, prof.get('ssh_pubkey') or '', log)
 
     stage('install')
-    install(r, node['domain'], secret, node_port, prof['outgoing_ips'].split(), False, log, hy2=True, email=prof.get('email', ''))
+    if installed(r, hy2=True, domain=node['domain']):
+        log('нода и сертификат на сервере уже есть — установку пропускаю, продолжаю с панели')
+    else:
+        install(r, node['domain'], secret, node_port, prof['outgoing_ips'].split(), False, log, hy2=True, email=prof.get('email', ''))
 
     stage('panel')
     node = {**node, 'host': {'mode': 'simple'}}  # хост Hysteria2 ставит hy2_publish
