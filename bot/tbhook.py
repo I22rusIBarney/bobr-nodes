@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from .engine import StepError
 
 EVERY = 30          # секунд между проверками панели
 PAGE = 50           # срабатываний за один запрос
-WHO = ('username', 'email')   # что передать как username: имя пользователя в панели или email из Xray
+WHO = ('username', 'email', 'tgid')   # что передать как username: имя в панели, email из Xray или Telegram ID
 log = logging.getLogger(__name__)
 
 
@@ -75,6 +76,14 @@ def _rfc3339(v) -> str:
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def tg_id(name: str, tg=None) -> str:
+    """Telegram ID клиента: поле панели, иначе число после «_» в имени вида «1_304403447», иначе имя как есть."""
+    if tg:
+        return str(tg)
+    m = re.fullmatch(r'(?:.*_)?(\d{5,})', name or '')
+    return m.group(1) if m else (name or '')
+
+
 def payload(rec: dict, who: str = 'username') -> dict:
     """Срабатывание из панели → вебхук как у xray-torrent-blocker. duration — в минутах, как там."""
     rep = rec.get('report') or {}
@@ -82,6 +91,8 @@ def payload(rec: dict, who: str = 'username') -> dict:
     name = (rec.get('user') or {}).get('username') or ''
     if who == 'email' and xr.get('email'):
         name = xr['email']
+    elif who == 'tgid':
+        name = tg_id(name, (rec.get('user') or {}).get('telegramId'))
     return {'username': str(name), 'ip': str(act.get('ip') or ''), 'server': str((rec.get('node') or {}).get('name') or ''),
             'action': 'block', 'duration': max(1, round(int(act.get('blockDuration') or 0) / 60)),
             'timestamp': _rfc3339(act.get('processedAt') or rec.get('createdAt'))}

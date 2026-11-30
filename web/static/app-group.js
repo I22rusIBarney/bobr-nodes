@@ -257,8 +257,8 @@ function tbHook(g) {
         oninput: e => { F.url = e.target.value.trim(); } }), 'Скопируйте из настроек Torrent Blocker в админке вашего бота. Адрес — это доступ: бот хранит его у себя и целиком не показывает.'),
       fld('Заголовок авторизации', h('input', { class: 'inp mono', value: F.header, placeholder: 'можно пусто, например Authorization: Bearer токен', autocomplete: 'off', spellcheck: 'false',
         oninput: e => { F.header = e.target.value; } }), 'Нужен, только если ваш бот просит заголовок; обычно секрет уже в адресе.'),
-      fld('Что передавать как username', seg([{ v: 'username', l: 'Имя в панели' }, { v: 'email', l: 'Email из Xray' }], W.who, v => { W.who = v; render(); }, 'username'),
-        'Как ваш бот находит клиента. Обычно — имя пользователя в панели Remnawave.'),
+      fld('Что передавать как username', seg([{ v: 'username', l: 'Имя в панели' }, { v: 'email', l: 'Email из Xray' }, { v: 'tgid', l: 'Telegram ID' }], W.who, v => { W.who = v; render(); }, 'username'),
+        'Как ваш бот находит клиента. Обычно — имя пользователя в панели Remnawave; «Telegram ID» — если бот ждёт только число (из поля Telegram ID клиента или из имени вида 1_304403447).'),
       h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить', e => save({ ...(F.url ? { url: F.url } : {}), header: F.header, who: W.who }, 'Вебхук сохранён', e), 'primary', null, { disabled: !W.set && !F.url }),
         W.set ? btn('Отмена', () => { F.open = false; render(); }, 's ghost') : null)]
       : h('div', { class: 'chips', style: 'margin:0;padding:0' },
