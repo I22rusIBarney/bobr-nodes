@@ -158,3 +158,29 @@ def test_tick_rid_resolves_number_by_panel_name(tmp_path, monkeypatch):
     monkeypatch.setattr(T, 'send', lambda cfg, body, pub: out.append(body['username']))
     asyncio.run(T.TorrentHooks(store, Notify()).tick(pid))
     assert out == ['260', '1', '1', '77'] and asked == ['BOBR_1002442774', '1_304403447', 'ghost']   # номер спрашиваем один раз на клиента
+
+
+def test_replay_sends_past_reports_and_reports_status(tmp_path, monkeypatch):
+    import pytest
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Моя', 'panel_url': 'https://p', 'panel_token': 't'})
+    store.set(T.key(pid), json.dumps({'url': 'https://bot.example.com/h', 'who': 'username', 'cursor': 9}))
+    recs = [rec(i, user=f'u{i % 2}') for i in range(1, 6)]
+    monkeypatch.setattr(T, 'reports', lambda pl, size=50: list(recs))
+    out = []
+
+    def send(cfg, body, pub):
+        if body['username'] == 'u0':
+            raise StepError('бот ответил 400: invalid username format')
+        out.append(body['username'])
+    monkeypatch.setattr(T, 'send', send)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(T.asyncio, 'sleep', lambda s: real_sleep(0))
+    h = T.TorrentHooks(store, Notify())
+    assert asyncio.run(h.replay(pid, 20, dry=True)) == {'records': 5, 'clients': 2} and out == []
+    r = asyncio.run(h.replay(pid, 3))
+    assert r['records'] == 3 and r['sent'] + r['failed'] == 3 and r['failed'] >= 1 and 'invalid username' in r['errors'][0]
+    v = T.view(T.load(store, pid))
+    assert v['replay']['records'] == 3 and T.load(store, pid)['cursor'] == 9        # курсор обычной отправки не тронут
+    with pytest.raises(StepError):
+        asyncio.run(T.TorrentHooks(store, Notify()).replay(store.save_profile({'name': 'Без'}), 5))
