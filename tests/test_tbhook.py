@@ -129,3 +129,18 @@ def test_rid_mode():
     assert T.payload(rec, 'rid')['username'] == '260'
     rec['user'] = {'username': '1_304403447'}
     assert T.payload(rec, 'rid')['username'] == '999' and T.rid_of({'tId': 5, 'id': 7}) == '5' and T.rid_of({}) == ''
+
+
+def test_panel_user_scan_fallback_and_by_name():
+    class P:
+        def call(self, m, path):
+            if path.startswith('/api/users/tg/') or path.startswith('/api/users/by-telegram-id/'):
+                raise StepError('HTTP 404')
+            if path.startswith('/api/users?'):
+                return {'users': [{'username': 'a', 'id': 1, 'telegramId': 5}, {'username': '1_304403447', 'id': 7, 'telegramId': 304403447}]}
+            if path == '/api/users/by-username/1_304403447':
+                return {'response': {'username': '1_304403447', 'id': 7}}
+            raise StepError('HTTP 404')
+    assert T.panel_user_by_tg(P(), '304403447')['id'] == 7
+    assert T.panel_user_by_tg(P(), '999') == {}
+    assert T.panel_user_by_name(P(), '1_304403447')['id'] == 7 and T.panel_user_by_name(P(), 'zz') == {}

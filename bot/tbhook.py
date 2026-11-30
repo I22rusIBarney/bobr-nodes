@@ -140,23 +140,44 @@ def send(cfg: dict, body: dict, public_only: bool) -> None:
                         + (' — проверьте адрес и секрет' if r.status_code in (401, 403, 404) else ''))
 
 
+def _users(r) -> list:
+    if isinstance(r, dict):
+        r = r.get('response', r)
+        r = r if isinstance(r, list) else r.get('users', [r])
+    return [u for u in (r or []) if isinstance(u, dict) and u.get('username')]
+
+
 def panel_user_by_tg(panel, tg: str) -> dict:
-    """Клиент панели по Telegram ID ({} — не нашли). Адрес зависит от версии панели: пробуем оба."""
-    last = None
+    """Клиент панели по Telegram ID ({} — не нашли). Адрес зависит от версии панели: пробуем оба,
+    а если ни одного нет — перебираем список клиентов и ищем telegramId."""
     for path in (f'/api/users/tg/{tg}', f'/api/users/by-telegram-id/{tg}'):
         try:
-            r = panel.call('GET', path)
-        except StepError as e:
-            last = e
+            found = _users(panel.call('GET', path))
+        except StepError:
             continue
-        if isinstance(r, dict):
-            r = r.get('response', r)
-            r = r if isinstance(r, list) else r.get('users', [r])
-        for u in r or []:
-            if isinstance(u, dict) and u.get('username'):
-                return u
+        if found:
+            return found[0]
         return {}
-    raise last or StepError('панель не ответила')
+    size, start = 250, 0
+    for _ in range(40):
+        r = panel.call('GET', f'/api/users?size={size}&start={start}') or {}
+        us = _users(r)
+        for u in us:
+            if str(u.get('telegramId') or '') == str(tg):
+                return u
+        if len(us) < size:
+            return {}
+        start += size
+    return {}
+
+
+def panel_user_by_name(panel, name: str) -> dict:
+    """Клиент панели по имени ({} — не нашли)."""
+    try:
+        found = _users(panel.call('GET', '/api/users/by-username/' + urllib.parse.quote(name, safe='')))
+    except StepError:
+        return {}
+    return found[0] if found else {}
 
 
 def reports(panel) -> list[dict]:
