@@ -3178,7 +3178,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     continue
                 for name in cf.names_for_ip(ip, zones, bot_only=tenant):
                     name = naming.norm_domain(name)
-                    if name in zones or name in exclude or name in out.values():
+                    if name in zones or name in exclude or name in out.values() or name.startswith(engine.CDN_PREFIX):
                         continue  # сам домен зоны (сайт) и уже выбранные не берём
                     if name in used and (bot_jobs_by_ip(p['id']).get(name) or {}).get('ip') != ip:
                         continue
@@ -3624,6 +3624,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['survey'] = d.get('survey') or ''
             out['retry_kind'] = retry_kind(j) if j['status'] == 'failed' else ''
             out['can_reinstall'] = j['status'] == 'failed' and bool(d.get('server_id')) and d.get('kind') not in SERVICE_KINDS
+            out['ip_blocked'] = j['status'] == 'failed' and 'уже заблокирован в России' in (j['error'] or '') and bool(d.get('ip'))
             rb = d.get('rebuild') or {}
             if rb.get('own') and j['status'] == 'failed':  # свой сервер: переустановка системы — в кабинете хостера
                 out['hoster_url'] = store.get(f'hosterurl:{j["profile_id"]}:{rb.get("ip") or d.get("ip")}') or ''
@@ -3676,7 +3677,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except ApiError:
             b = {}
         d, msg = j['data'], ''
-        if b.get('reinstall'):  # пользователь сам выбрал «переустановить систему и повторить»
+        if b.get('force') and d.get('ip'):  # IP заблокирован в России, а ставить всё равно (например, ради CDN)
+            store.patch_job_data(j['id'], ip_checked=d['ip'], ip_blocked=True)
+            msg = 'Ставлю, хотя IP заблокирован в России'
+        elif b.get('reinstall'):  # пользователь сам выбрал «переустановить систему и повторить»
             if not d.get('server_id') or d.get('kind') in SERVICE_KINDS:
                 raise ApiError('Переустановить систему можно только у сервера из Bobr Cloud')
             rb = d.get('rebuild') or {'uuid': '', 'ip': ''}

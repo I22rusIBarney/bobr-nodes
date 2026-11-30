@@ -426,7 +426,7 @@ function wizReview(w, items, cost) {
       : own ? 'Покупки нет: нода ставится поверх системы сервера.' : `Деньги спишутся с баланса: ${w.cat.buyer}. Если что-то пойдёт не так, повтор не купит сервер второй раз.`),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
       row(h('span', null, 'Группа ', h('b', null, G(w.pid).name)), ''),
-      row('Установщик', wizScript(w).title, 'faint'),
+      h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, 'Установщик', h('div', { class: 'faint', style: 'font-size:13px;white-space:normal' }, wizScript(w).title))),
       items.map(({ loc, n }) => { const o = !own && wizOffer(w, loc);
         return row(h('span', null, L(loc).flag ? h('span', { class: 'flag' }, L(loc).flag) : null, ` ${L(loc).name} × ${n}` + (o ? ` · ${o.cpu} vCPU, ${o.ram} ГБ · ${per.months} мес` : '')),
           o ? rubK(periodPrice(o.price_kop, per.months, per.pct) * n) : 'свой сервер', o ? '' : 'faint'); }),
