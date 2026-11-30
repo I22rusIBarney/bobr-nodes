@@ -52,6 +52,14 @@ def cached_info(store, ip: str, fetch: bool = True) -> dict | None:
     return info
 
 
+def lookup_cc(ip: str, get=None) -> str:
+    """Страна IP (ISO, «RU») по RIPEstat (MaxMind GeoLite) без кэша; '' — в базе нет. Сетевая ошибка — исключение."""
+    get = get or (lambda url, params: httpx.get(url, params=params, timeout=15).json())
+    data = get(f'{RIPE}/maxmind-geo-lite/data.json', {'resource': ip, 'sourceapp': 'bobr-nodes'}).get('data') or {}
+    locs = [loc for r in data.get('located_resources') or [] for loc in r.get('locations') or []]
+    return str((max(locs, key=lambda x: x.get('covered_percentage') or 0) if locs else {}).get('country') or '').upper()[:2]
+
+
 def country_of(store, ip: str, get=None) -> str:
     """Страна IP (ISO, «RU») по RIPEstat (MaxMind GeoLite), кэш на 30 дней; '' — не узнали."""
     if not ip or not is_public(ip):
@@ -63,11 +71,8 @@ def country_of(store, ip: str, get=None) -> str:
         hit = None
     if hit and time.time() - hit.get('ts', 0) < INFO_TTL:
         return hit.get('cc', '')
-    get = get or (lambda url, params: httpx.get(url, params=params, timeout=15).json())
     try:
-        data = get(f'{RIPE}/maxmind-geo-lite/data.json', {'resource': ip, 'sourceapp': 'bobr-nodes'}).get('data') or {}
-        locs = [loc for r in data.get('located_resources') or [] for loc in r.get('locations') or []]
-        cc = str((max(locs, key=lambda x: x.get('covered_percentage') or 0) if locs else {}).get('country') or '').upper()[:2]
+        cc = lookup_cc(ip, get)
     except (httpx.HTTPError, ValueError, AttributeError, TypeError):
         return (hit or {}).get('cc', '')
     store.set(key, json.dumps({'cc': cc, 'ts': int(time.time())}))

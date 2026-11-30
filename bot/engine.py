@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import json
 import os
 import random
@@ -1782,6 +1783,54 @@ def setup_port(r: 'Remote', public: int, target: int, log, proto: str = 'tcp') -
     log(f'порт {public}{"/udp" if proto == "udp" else ""} переадресован на {target} (служба {unit})')
 
 
+IPV6_OFF_FILE = '/etc/sysctl.d/99-bnodes-no-ipv6.conf'
+
+
+def server_ipv6(r: 'Remote') -> list[str]:
+    """Публичные (глобальные) IPv6 сервера; ULA и link-local не в счёт."""
+    _, out = r.run("BOBR_IPV6=ls ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1; true")
+    res = []
+    for line in out.split():
+        try:
+            a = ipaddress.ip_address(line.strip())
+        except ValueError:
+            continue
+        if a.version == 6 and a.is_global:
+            res.append(str(a))
+    return res
+
+
+def ipv6_guard(r: 'Remote', log, country: Callable[[str], str] | None = None) -> bool:
+    """Если IPv6 сервера по геобазам — Россия (так бывает у выданных адресов), отключает IPv6 на сервере: иначе
+    клиенты и сервисы, идущие по IPv6, видят сервер «российским». Не удалось узнать страну — IPv6 не трогаем.
+    Возвращает True, если IPv6 отключён."""
+    from . import banlab
+    country = country or banlab.lookup_cc
+    addrs = server_ipv6(r)
+    if not addrs:
+        return False
+    ru = []
+    for a in addrs:
+        try:
+            cc = country(a)
+        except Exception as e:  # noqa: BLE001 — геобаза недоступна: сервер из-за этого ставить не бросаем
+            log(f'IPv6 {a}: страну узнать не вышло ({e}) — оставляю как есть')
+            continue
+        log(f'IPv6 {a}: страна {cc or "не определена"}')
+        if cc == 'RU':
+            ru.append(a)
+    if not ru:
+        return False
+    body = 'net.ipv6.conf.all.disable_ipv6 = 1\nnet.ipv6.conf.default.disable_ipv6 = 1\n'
+    _, out = r.run(f'BOBR_IPV6=off printf "{body}" > {IPV6_OFF_FILE} && sysctl -q -p {IPV6_OFF_FILE} >/dev/null; '
+                   "ip -6 -o addr show scope global | grep -q . && echo V6_LEFT || echo V6_OFF; true")
+    if 'V6_OFF' not in out:
+        log(f'[!] IPv6 {", ".join(ru)} определяется как Россия, но отключить его не удалось: {strip_ansi(out).strip()[-200:]}')
+        return False
+    log(f'IPv6 {", ".join(ru)} определяется как Россия — IPv6 на сервере отключён ({IPV6_OFF_FILE})')
+    return True
+
+
 def add_keys(r: 'Remote', keys: str, log) -> None:
     for key in [k.strip().replace("'", '') for k in (keys or '').splitlines() if k.strip()]:
         r.run("umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; "
@@ -1895,6 +1944,8 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
     r = Remote(node, logfile)
     wait_ssh(r, log)
     add_keys(r, prof.get('ssh_pubkey') or '', log)
+    if prof.get('ipv6_guard', True):
+        ipv6_guard(r, log)
     _, out = r.run('test -f /opt/remnanode/.installation-complete && echo NV_DONE; '
                    'test -e /opt/remnanode && echo NV_EXISTS; '
                    'test -f /opt/remnanode/.nuvrion-managed && echo NV_MANAGED; true')
@@ -2057,6 +2108,8 @@ def deploy_recipe(node: dict, prof: dict, logfile, log: Callable[[str], None], s
     r = Remote(node, logfile)
     wait_ssh(r, log)
     add_keys(r, prof.get('ssh_pubkey') or '', log)
+    if prof.get('ipv6_guard', True):
+        ipv6_guard(r, log)
 
     stage('install')
     existing = panel.node_state(node['ip'], node.get('domain', ''))
@@ -2358,6 +2411,8 @@ def reip(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: Cal
     stage('ssh')
     r = Remote({**node, 'ip': new}, logfile)
     wait_ssh(r, log, timeout=900)
+    if prof.get('ipv6_guard', True):
+        ipv6_guard(r, log)
 
     stage('panel')
     addr = pnode['address'] if (not is_ip(pnode['address']) and pnode['address'] in changed) else (changed[0] if changed else new)
