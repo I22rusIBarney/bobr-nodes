@@ -160,6 +160,8 @@ class Runner:
             from . import xenc
             deploy_xenc = xenc.deploy
         self.deploy_xenc = deploy_xenc  # нода «только XHTTP + VLESS Encryption» без установщика Nuvrion
+        from . import xenc as _xenc
+        self.deploy_hy2 = _xenc.deploy_hy2  # нода «только Hysteria2 + Salamander»
         self.update_node = update_node
         self.upgrade_node = upgrade_node
         self.reip = reip
@@ -767,6 +769,8 @@ class Runner:
                 sid = d.get('script_id', prof.get('script_id'))
                 if d.get('installer') == 'xenc':
                     fn = self.deploy_xenc
+                elif d.get('installer') == 'hy2':
+                    fn = self.deploy_hy2
                 elif sid:
                     script = self.store.script(int(sid))
                     if not script or script.get('status') != 'approved' or not script.get('recipe'):

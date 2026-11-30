@@ -65,6 +65,21 @@ def profile_config(name: str, sni: str, private_key: str, short_id: str, dec: st
                                   {'type': 'field', 'protocol': ['bittorrent'], 'outboundTag': 'BLOCK'}]}}
 
 
+def hy2_profile(name: str, domain: str, obfs: str) -> dict:
+    """Профиль «только Hysteria2»: UDP 443, сертификат Let's Encrypt домена ноды, Salamander."""
+    slug = re.sub(r'[^A-Za-z0-9_-]', '-', name)[:40]
+    base = {'inbounds': [{'tag': 'SOLO-' + slug, 'streamSettings': {'security': 'tls', 'tlsSettings': {'certificates': [
+        {'certificateFile': f'/etc/letsencrypt/live/{domain}/fullchain.pem', 'keyFile': f'/etc/letsencrypt/live/{domain}/privkey.pem'}]}}}]}
+    cfg = engine.add_hy2(base, engine.HY2_PORT, obfs)
+    cfg['inbounds'] = [i for i in cfg['inbounds'] if str(i.get('tag', '')).startswith(engine.HY2_PREFIX)]
+    return {'log': {'loglevel': 'warning'},
+            'dns': {'queryStrategy': 'UseIPv4', 'servers': [{'address': 'https://dns.google/dns-query', 'skipFallback': False}]},
+            'inbounds': cfg['inbounds'],
+            'outbounds': [{'tag': 'DIRECT', 'protocol': 'freedom'}, {'tag': 'BLOCK', 'protocol': 'blackhole'}],
+            'routing': {'rules': [{'type': 'field', 'ip': ['geoip:private'], 'outboundTag': 'BLOCK'},
+                                  {'type': 'field', 'protocol': ['bittorrent'], 'outboundTag': 'BLOCK'}]}}
+
+
 def compose_text(secret: str, node_port: int, image: str = 'remnawave/node:latest') -> str:
     return f'''# {MARK}
 services:
@@ -91,15 +106,28 @@ services:
     volumes:
       - /var/log/remnanode:/var/log/remnanode
       - {CERT_DIR}:{CERT_DIR}:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
 '''
 
 
 def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], cdn: bool,
-                image: str = 'remnawave/node:latest') -> str:
-    """Docker и remnawave/node; для CDN — самоподписанный сертификат. Чужую ноду в /opt/remnanode откладывает в сторону."""
+                image: str = 'remnawave/node:latest', hy2: bool = False, email: str = '') -> str:
+    """Docker и remnawave/node; для CDN — самоподписанный сертификат, для Hysteria2 — Let's Encrypt на домен ноды
+    (через порт 80, продление — таймером certbot, после него нода перезапускается). Чужую ноду в /opt/remnanode
+    откладывает в сторону."""
     b64 = lambda t: base64.b64encode(t.encode()).decode()  # noqa: E731
     ips = ' '.join(shlex.quote(i) for i in panel_ips if engine.is_ip(i))
-    ports = [443] + ([CDN_PORT] if cdn else [])
+    ports = [] if hy2 else [443] + ([CDN_PORT] if cdn else [])
+    d = shlex.quote(domain)
+    hook = '#!/bin/sh\ndocker restart remnanode >/dev/null 2>&1 || true\n'
+    le = ('apt-get install -y -qq certbot >/dev/null 2>&1; '
+          'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow 80/tcp comment bobr-xenc >/dev/null; fi; '
+          f'if [ ! -s /etc/letsencrypt/live/{d}/fullchain.pem ]; then '
+          f'certbot certonly --standalone --non-interactive --agree-tos '
+          + (f'-m {shlex.quote(email)} ' if email else '--register-unsafely-without-email ') +
+          f'-d {d} --preferred-challenges http >/tmp/xe-certbot.log 2>&1 || {{ echo XE_LEFAIL; tail -5 /tmp/xe-certbot.log; exit 0; }}; fi; '
+          f'mkdir -p /etc/letsencrypt/renewal-hooks/deploy && echo {b64(hook)} | base64 -d > /etc/letsencrypt/renewal-hooks/deploy/bobr-xenc.sh '
+          '&& chmod +x /etc/letsencrypt/renewal-hooks/deploy/bobr-xenc.sh; ') if hy2 else ''
     cn = shlex.quote('/CN=' + (domain or 'localhost'))
     return (
         f': {MARK}; set +e; export DEBIAN_FRONTEND=noninteractive; '
@@ -114,7 +142,7 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
         'apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1; fi; '
         'command -v docker >/dev/null || { echo XE_NODOCKER; exit 0; }; systemctl enable --now docker >/dev/null 2>&1; '
         'docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin docker-compose-v2 >/dev/null 2>&1; '
-        + engine.NET_TUNE +
+        + engine.NET_TUNE + le +
         f'mkdir -p {CERT_DIR} /var/log/remnanode; '
         + (f'[ -s {CERT_DIR}/cert.pem ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 '
            f'-subj {cn} -keyout {CERT_DIR}/key.pem -out {CERT_DIR}/cert.pem >/dev/null 2>&1 || {{ echo XE_CERTFAIL; exit 0; }}; '
@@ -122,7 +150,8 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
         f'mkdir -p {NODE_DIR} && cd {NODE_DIR} && echo {b64(compose_text(secret, node_port, image))} | base64 -d > docker-compose.yml '
         '&& chmod 600 docker-compose.yml; '
         'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then '
-        + ''.join(f'ufw allow {p}/tcp comment bobr-xenc >/dev/null; ' for p in ports) +
+        + ''.join(f'ufw allow {p}/tcp comment bobr-xenc >/dev/null; ' for p in ports)
+        + (f'ufw allow {engine.HY2_PORT}/udp comment bobr-xenc >/dev/null; ' if hy2 else '') +
         (f'for ip in {ips}; do ufw allow from "$ip" to any port {int(node_port)} proto tcp comment bobr-xenc >/dev/null; done; '
          if ips else f'ufw allow {int(node_port)}/tcp comment bobr-xenc >/dev/null; ') + 'fi; '
         'timeout 600 docker compose pull -q >/dev/null 2>&1; docker compose up -d >/dev/null 2>&1 || '
@@ -131,9 +160,11 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
         '{ echo XE_DOWN; docker logs --tail 8 remnanode 2>&1; }')
 
 
-def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ips: list[str], cdn: bool, log) -> None:
-    log('ставлю ноду XHTTP + VLESS Encryption: Docker и remnawave/node' + (', сертификат для CDN' if cdn else '') + ' (до 5 минут)')
-    rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn), 1200)
+def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ips: list[str], cdn: bool, log,
+            hy2: bool = False, email: str = '') -> None:
+    log(('ставлю ноду Hysteria2: Docker, сертификат Let\'s Encrypt' if hy2 else 'ставлю ноду XHTTP + VLESS Encryption: Docker')
+        + ' и remnawave/node' + (', сертификат для CDN' if cdn and not hy2 else '') + ' (до 5 минут)')
+    rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn and not hy2, hy2=hy2, email=email), 1200)
     out = engine.strip_ansi(out)
     if 'NET_BBR' in out:
         log('сеть сервера настроена: BBR + fq, буферы TCP/UDP по памяти, TCP Fast Open')
@@ -144,6 +175,9 @@ def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ip
                                'поставьте ноду заново с переустановкой системы')
     if 'XE_NODOCKER' in out:
         raise engine.StepError('не удалось поставить Docker')
+    if 'XE_LEFAIL' in out:
+        raise engine.StepError("Let's Encrypt не выдал сертификат (нужен открытый порт 80 и A-запись домена на этот сервер): "
+                               + out.split('XE_LEFAIL', 1)[1].strip()[-300:])
     if 'XE_CERTFAIL' in out:
         raise engine.StepError('не удалось сделать сертификат для CDN (openssl)')
     if 'XE_UPFAIL' in out or 'XE_DOWN' in out:
@@ -217,6 +251,60 @@ def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, c
                                     cf, log, mode='cdn')
             except engine.StepError as e:  # CDN — второй путь: без него нода всё равно работает напрямую
                 log(f'⚠️ хост через CDN не создан: {e}')
+
+    stage('check')
+    for attempt in range(check_tries):
+        st = panel.node_state(node['ip'], node.get('domain', '')) or {}
+        if st.get('isConnected'):
+            log('нода подключилась к панели ✓')
+            return 'готово'
+        log(f'жду подключения ноды к панели ({attempt + 1}/{check_tries})' +
+            (f': {st["lastStatusMessage"]}' if st.get('lastStatusMessage') else ''))
+        time.sleep(check_every)
+    raise engine.StepError('нода установлена, но к панели так и не подключилась — проверьте порт API и фаервол')
+
+
+def deploy_hy2(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, check_every: int = 10) -> str:
+    """Нода «только Hysteria2 + Salamander»: Docker, сертификат Let's Encrypt и remnawave/node — без Nuvrion и TCP-входа."""
+    panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+    secret = panel.secret_key()
+    node_port = int(prof.get('node_port') or 2222)
+    if not prof.get('cf_token'):
+        raise engine.StepError('нужен токен Cloudflare: сертификату Hysteria2 нужна A-запись домена ноды')
+    cf = engine.Cloudflare(prof['cf_token'])
+    if not prof.get('skip_dns'):
+        stage('dns')
+        cf.upsert_a(node['domain'], node['ip'], log)
+        engine.wait_dns(node['domain'], node['ip'], log, cf=cf)
+
+    stage('ssh')
+    r = engine.Remote(node, logfile)
+    engine.wait_ssh(r, log)
+    engine.add_keys(r, prof.get('ssh_pubkey') or '', log)
+
+    stage('install')
+    install(r, node['domain'], secret, node_port, prof['outgoing_ips'].split(), False, log, hy2=True, email=prof.get('email', ''))
+
+    stage('panel')
+    node = {**node, 'host': {'mode': 'simple'}}  # хост Hysteria2 ставит hy2_publish
+    squads = list(node['squads']) if node.get('squads') is not None else \
+        [x for x in re.split(r'[\s,]+', prof.get('squads') or '') if x]
+    with engine.PANEL_LOCK:
+        pname = re.sub(r'[^A-Za-z0-9_ -]', '-', f'HY {node["name"]}')[:30]
+        profiles = panel.call('GET', '/api/config-profiles')['configProfiles']
+        have = next((p for p in profiles if p['name'] == pname), None)
+        obfs = (engine.hy2_of((have or {}).get('config')) or {}).get('obfs') or secrets.token_hex(16)  # повтор — прежний пароль
+        cfg = hy2_profile(node['name'], node['domain'], obfs)
+        if have:
+            panel.call('PATCH', '/api/config-profiles', {'uuid': have['uuid'], 'config': cfg})
+            log(f'панель: профиль «{pname}» обновлён')
+        else:
+            panel.call('POST', '/api/config-profiles', {'name': pname, 'config': cfg})
+            log(f'панель: профиль «{pname}» создан (Hysteria2 + Salamander на UDP {engine.HY2_PORT})')
+        pr = next(p for p in panel.call('GET', '/api/config-profiles')['configProfiles'] if p['name'] == pname)
+        hin = [i for i in pr['inbounds'] if str(i['tag']).startswith(engine.HY2_PREFIX)]
+        panel.attach(node, pr, [], squads, node_port, log, tls=False, also=hin)
+        panel.hy2_publish({**pr, 'config': cfg}, node['domain'], node.get('remark') or node['name'], None, log)
 
     stage('check')
     for attempt in range(check_tries):

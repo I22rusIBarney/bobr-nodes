@@ -86,6 +86,7 @@ function wizScript(w) {
   const p = G(w.pid) || {};
   if (w.script === undefined) return { id: p.script_id || null, title: p.script || 'встроенный установщик', group: true };
   if (w.script === 'xenc') return { id: null, xenc: true, title: 'XHTTP + VLESS Encryption (без Nuvrion)' };
+  if (w.script === 'hy2') return { id: null, xenc: true, hy2: true, title: 'Hysteria2 + Salamander (без Nuvrion)' };
   if (!w.script) return { id: null, title: 'встроенный установщик' };
   const s = (Array.isArray(D.scrList) ? D.scrList : []).find(x => x.id === w.script);
   return { id: w.script, title: s ? s.title : 'скрипт #' + w.script };
@@ -95,18 +96,21 @@ function wizScriptField(w) {
   if (!D.scrList) { D.scrList = { loading: true }; api('scripts').then(r => { D.scrList = r.scripts || []; }).catch(() => { D.scrList = []; }).then(() => render(true)); }
   const p = G(w.pid) || {}, list = (Array.isArray(D.scrList) ? D.scrList : []).filter(x => x.status === 'approved' && x.has_recipe
     && (x.id === p.script_id || !x.profile_mode || x.profile_mode === 'file'));
-  const v = w.script === undefined ? 'group' : w.script ? String(w.script) : 'builtin';  // 'xenc' — строкой
+  const v = w.script === undefined ? (p.script_id ? String(p.script_id) : 'builtin') : w.script ? String(w.script) : 'builtin';  // 'xenc', 'hy2' — строкой
+  const mark = id => (p.script_id || null) === id ? ' — как в группе' : '';
   const cur = wizScript(w);
   return fld('Установщик', h('select', { class: 'sel', value: v, style: 'max-width:360px', onchange: e => {
-      const x = e.target.value; w.script = x === 'group' ? undefined : x === 'builtin' ? null : x === 'xenc' ? 'xenc' : +x;
+      const x = e.target.value; w.script = x === 'builtin' ? null : x === 'xenc' || x === 'hy2' ? x : +x;
       if (wizScript(w).id) Object.assign(w.extras, { xh: false, xhEnc: false, hy: false, hyHop: false });
       if (wizScript(w).xenc) { Object.assign(w.extras, { psi: false, warp: false, xh: false, xhEnc: false, hy: false, hyHop: false }); w.stealth = false; w.port = ''; }
       render(); } },
-    h('option', { value: 'group' }, 'Как в группе — ' + (p.script || 'встроенный')),
-    h('option', { value: 'builtin' }, 'Встроенный установщик (Nuvrion)'),
+    h('option', { value: 'builtin' }, 'Встроенный (Nuvrion): REALITY, по желанию XHTTP и Hysteria2' + mark(null)),
     h('option', { value: 'xenc' }, 'Только XHTTP + VLESS Encryption (без Nuvrion)'),
-    list.filter(x => x.id !== p.script_id).map(x => h('option', { value: String(x.id) }, x.title))),
-    cur.xenc ? 'На сервере — только Docker и нода. Напрямую: XHTTP через REALITY под сайт соседа по подсети (без ключа видно его настоящий сайт). '
+    h('option', { value: 'hy2' }, 'Только Hysteria2 + Salamander (без Nuvrion)'),
+    list.map(x => h('option', { value: String(x.id) }, x.title + mark(x.id)))),
+    cur.hy2 ? 'На сервере — только Docker, сертификат Let\'s Encrypt и нода. Один хост: Hysteria2 на UDP 443 с обфускацией Salamander — для DPI это случайные байты, а не QUIC. '
+      + 'Быстрый, но на сетях, где режут UDP, не подключится — держите рядом ноду на TCP. Дополнения не ставятся.'
+      : cur.xenc ? 'На сервере — только Docker и нода. Напрямую: XHTTP через REALITY под сайт соседа по подсети (без ключа видно его настоящий сайт). '
       + 'Через Cloudflare CDN: второй хост, IP ноды скрыт. Оба — с VLESS Encryption: нужны свежие приложения (Happ, v2rayN, v2rayNG на Xray от 25.9). Дополнения не ставятся.'
       : cur.id ? 'Свой скрипт: запасной XHTTP, шифрование XHTTP и Hysteria2 недоступны — их ставит только встроенный установщик.'
       : 'Встроенный: VLESS REALITY, страница-приманка, по желанию — запасной XHTTP с шифрованием и Hysteria2 (в «Дополнительно»).');
