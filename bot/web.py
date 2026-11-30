@@ -4356,7 +4356,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if not u:
                 raise ApiError(f'В панели нет клиента с именем {who}')
             who = tbhook.rid_of(u) or who
-        body_ = {'username': who or 'bobr-nodes-test', 'ip': '192.0.2.1', 'server': 'test', 'action': 'block', 'duration': 1,
+        body_ = {'username': who or 'bobr-nodes-test', 'ip': '46.61.242.213', 'server': 'Hy2 (can.altaiy.online)', 'action': 'block',
+                 'duration': 60,
                  'timestamp': tbhook._rfc3339(None)}
         try:
             await asyncio.to_thread(tbhook.send, cfg, body_, svc.tenant_group(store, p, admins))
