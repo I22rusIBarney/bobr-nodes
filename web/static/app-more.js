@@ -21,16 +21,34 @@ function openDeploy(pid) {
 }
 /* нода заново на сервере другого хостера: бот чистит сервер сам по SSH или ставит на систему, которую переустановили у хостера */
 function openRebuildOwn(n, t) {
-  const st = { fresh: false }, box = h('div', { class: 'form' });
-  const draw = () => box.replaceChildren(
-    h('p', { class: 'muted', style: 'margin:0' }, `Сервер ${t.ip} не из Bobr Cloud — систему на нём бот переустановить не может, но поставит ноду заново с доменом, как новую: `
-      + 'установщик, домен, сквады и дополнения выберете в мастере. Прежняя нода уйдёт из панели. Пока ставится — 5–15 минут — нода не работает.'),
-    fld('Сервер', seg([{ v: false, l: 'Почистит бот' }, { v: true, l: 'Переустановлю у хостера' }], st.fresh, v => { st.fresh = v; draw(); }, 'Сервер'),
-      st.fresh ? 'Переустановите систему у хостера (Ubuntu 24.04 или Debian 12), дождитесь, пока сервер включится, и нажмите «Дальше». Если хостер выдал новый пароль — укажите его в мастере.'
-        : 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — подскажет переустановить систему у хостера и продолжит, когда она будет готова.'));
+  const st = { fresh: false, url: t.hoster_url || '', opened: false }, box = h('div', { class: 'form' });
+  let next = null;
+  const openCab = e => busyBtn(e, async () => {
+    try {
+      if (st.url !== (t.hoster_url || '')) { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/hoster`, 'POST', { url: st.url }); st.url = t.hoster_url = r.url; }
+      if (!st.url) return toast('Нужна ссылка', 'Вставьте адрес кабинета хостера', 'bad');
+      openExternal(st.url); st.opened = true; draw();
+    } catch (x) { toast('Не получилось', x.message, 'bad'); }
+  });
+  const draw = () => {
+    box.replaceChildren(
+      h('p', { class: 'muted', style: 'margin:0' }, `Сервер ${t.ip} не из Bobr Cloud — систему на нём бот переустановить не может, но поставит ноду заново с доменом, как новую: `
+        + 'установщик, домен, сквады и дополнения выберете в мастере. Прежняя нода уйдёт из панели. Пока ставится — 5–15 минут — нода не работает.'),
+      fld('Сервер', seg([{ v: false, l: 'Почистит бот' }, { v: true, l: 'Переустановлю у хостера' }], st.fresh, v => { st.fresh = v; draw(); }, 'Сервер'),
+        st.fresh ? null : 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — подскажет переустановить систему у хостера и продолжит, когда она будет готова.'),
+      st.fresh ? h('div', { class: 'sheet', style: 'padding:12px;display:grid;gap:10px' },
+        h('b', null, st.opened ? '2. Когда система переустановится — вернитесь сюда' : '1. Переустановите систему у хостера'),
+        h('div', { class: 'muted', style: 'font-size:13px' }, 'В кабинете хостера запросите переустановку ОС (Ubuntu 24.04 или Debian 12) и дождитесь, пока сервер включится. '
+          + 'Новый пароль, если хостер его выдаст, понадобится в мастере.'),
+        h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+          h('input', { class: 'inp mono', style: 'flex:1;min-width:180px', placeholder: 'https://… — кабинет хостера', value: st.url, oninput: e => { st.url = e.target.value.trim(); } }),
+          btn('Открыть кабинет', openCab, 's' + (st.opened ? '' : ' primary'), 'globe'))) : null);
+    if (next) next.textContent = st.fresh ? 'Систему переустановил — дальше' : 'Дальше';
+  };
   draw();
   modal({ title: `Поставить ${n.name} заново?`, icon: ['refresh', 'run'], body: box,
-    actions: [{ l: 'Отмена' }, { l: 'Дальше', cls: 'primary', fn: c => {
+    actions: [{ l: 'Отмена' }, { l: 'Дальше', cls: 'primary', ref: b => { next = b; draw(); }, fn: c => {
+      if (st.fresh && st.url !== (t.hoster_url || '')) api(`profiles/${n.pid}/nodes/${n.uuid}/hoster`, 'POST', { url: st.url }).catch(() => {});
       c(); openDeploy(n.pid);
       const w = UI.wiz;
       if (!w) return;

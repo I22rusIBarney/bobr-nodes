@@ -811,7 +811,8 @@ function drawerTask(id) {
       j.status === 'failed' ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Ошибка'), j.error),
         j.access ? null : j.retry_kind === 'reinstall'
           ? h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Переустановить систему и повторить', () => retryJob(j, true), 's primary', 'refresh'), btn('Просто повторить', () => retryJob(j), 's ghost'))
-          : h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null)) : null,
+          : h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null,
+            j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)) : null,
       j.status === 'failed' && j.access ? jobAccess(j) : null,
       h('div', { class: 'list', style: 'margin-bottom:16px' }, j.stages.map((s, i) => {
         const x = j.status === 'done' || i < cur ? 'done' : i === cur ? (j.status === 'failed' ? 'fail' : 'now') : 'wait';
