@@ -55,6 +55,7 @@ def test_reip_keeps_domain_when_dns_is_not_in_bots_cloudflare(monkeypatch):
     monkeypatch.setattr(engine, 'wait_dns', lambda *a, **k: None)
     monkeypatch.setattr(engine, 'Remote', lambda node, lf: node)
     monkeypatch.setattr(engine, 'wait_ssh', lambda r, log, timeout=0: None)
+    monkeypatch.setattr(engine, 'ipv6_guard', lambda r, log, country=None: False)
     log = []
     node = {'node_uuid': 'u1', 'old_ip': '203.0.113.7', 'new_ip': '198.51.100.20', 'domains': ['de1.ex.com']}
     assert engine.reip(node, {'panel_url': 'https://p', 'panel_token': 't'}, None, log.append, lambda s: None,
