@@ -281,7 +281,9 @@ function tbHook(g) {
         oninput: e => { F.header = e.target.value; } }), 'Нужен, только если ваш бот просит заголовок; обычно секрет уже в адресе.'),
       fld('Что передавать как username', seg([{ v: 'username', l: 'Имя в панели' }, { v: 'email', l: 'Email из Xray' }, { v: 'tgid', l: 'Telegram ID' }, { v: 'rid', l: 'Номер в панели' }], W.who, v => { W.who = v; render(); }, 'username'),
         'Как ваш бот находит клиента. Обычно — имя пользователя в панели Remnawave; «Номер в панели» — числовой ID клиента в Remnawave (его ждут боты, которые хранят клиентов по remnawave_id, например bobrgo); «Telegram ID» — если бот ждёт только число (из поля Telegram ID клиента или из имени вида 1_304403447).'),
-      h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить', e => save({ ...(F.url ? { url: F.url } : {}), header: F.header, who: W.who }, 'Вебхук сохранён', e), 'primary', null, { disabled: !W.set && !F.url }),
+      fld('Как называть сервер', seg([{ v: 'name', l: 'Имя' }, { v: 'flag', l: 'Флаг + имя' }, { v: 'full', l: 'Флаг + имя + адрес' }], W.srv, v => { W.srv = v; render(); }, 'Сервер'),
+        'Что клиент увидит в поле «Сервер»: например «DE-1», «🇩🇪 DE-1» или «🇩🇪 DE-1 (de1.example.com)». Страна и адрес берутся из ноды в панели.'),
+      h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить', e => save({ ...(F.url ? { url: F.url } : {}), header: F.header, who: W.who, srv: W.srv }, 'Вебхук сохранён', e), 'primary', null, { disabled: !W.set && !F.url }),
         W.set ? btn('Отмена', () => { F.open = false; render(); }, 's ghost') : null)]
       : h('div', { class: 'chips', style: 'margin:0;padding:0' },
         btn('Проверить', test, 's', 'zap'),

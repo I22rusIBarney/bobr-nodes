@@ -19,6 +19,7 @@ from .engine import StepError
 
 EVERY = 30          # секунд между проверками панели
 PAGE = 50           # срабатываний за один запрос
+SRV = ('name', 'flag', 'full')
 WHO = ('username', 'email', 'tgid', 'rid')   # что передать как username: имя в панели, email из Xray, Telegram ID или числовой номер клиента в панели
 log = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ def mask(url: str) -> str:
 
 def view(cfg: dict) -> dict:
     return {'on': bool(cfg.get('url')) and not cfg.get('paused'), 'set': bool(cfg.get('url')), 'url': mask(cfg.get('url', '')),
-            'header': (cfg.get('header') or [''])[0], 'who': cfg.get('who') or 'username', 'paused': bool(cfg.get('paused')),
+            'header': (cfg.get('header') or [''])[0], 'who': cfg.get('who') or 'username', 'srv': cfg.get('srv') or 'name', 'paused': bool(cfg.get('paused')),
             'sent': cfg.get('sent', 0), 'last_ok': cfg.get('last_ok'), 'last_err': cfg.get('last_err', ''),
             'err_at': cfg.get('err_at'), 'replay': cfg.get('replay')}
 
@@ -92,7 +93,22 @@ def rid_of(user: dict, email: str = '') -> str:
     return ''
 
 
-def payload(rec: dict, who: str = 'username') -> dict:
+def server_label(node: dict, srv: str = 'name', nodes: dict | None = None) -> str:
+    """Как назвать сервер клиенту: «DE-1», «🇩🇪 DE-1» или «🇩🇪 DE-1 (de1.example.com)». Страну и адрес берём из отчёта, иначе из списка нод панели."""
+    from . import services as svc
+    node = {**((nodes or {}).get(node.get('uuid')) or {}), **{k: v for k, v in node.items() if v}}
+    name = str(node.get('name') or '')
+    if srv == 'name':
+        return name
+    flag = svc.flag_of(node.get('countryCode') or '')
+    out = f'{flag} {name}'.strip()
+    addr = str(node.get('address') or '')
+    if srv == 'full' and addr and addr not in name:
+        out += f' ({addr})'
+    return out
+
+
+def payload(rec: dict, who: str = 'username', srv: str = 'name', nodes: dict | None = None) -> dict:
     """Срабатывание из панели → вебхук как у xray-torrent-blocker. duration — в минутах, как там."""
     rep = rec.get('report') or {}
     act, xr = rep.get('actionReport') or {}, rep.get('xrayReport') or {}
@@ -103,7 +119,7 @@ def payload(rec: dict, who: str = 'username') -> dict:
         name = rid_of(rec.get('user') or {}) or name   # нет номера в отчёте — дальше его спросит панель по имени
     elif who == 'tgid':
         name = tg_id(name, (rec.get('user') or {}).get('telegramId'))
-    return {'username': str(name), 'ip': str(act.get('ip') or ''), 'server': str((rec.get('node') or {}).get('name') or ''),
+    return {'username': str(name), 'ip': str(act.get('ip') or ''), 'server': server_label(rec.get('node') or {}, srv, nodes),
             'action': 'block', 'duration': max(1, round(int(act.get('blockDuration') or 0) / 60)),
             'timestamp': _rfc3339(act.get('processedAt') or rec.get('createdAt'))}
 
@@ -180,6 +196,15 @@ def panel_user_by_name(panel, name: str) -> dict:
     return found[0] if found else {}
 
 
+def node_map(panel) -> dict:
+    """uuid → нода панели (страна и адрес для названия сервера)."""
+    try:
+        nodes = panel.call('GET', '/api/nodes')
+    except StepError:
+        return {}
+    return {n['uuid']: n for n in (nodes if isinstance(nodes, list) else []) if isinstance(n, dict) and n.get('uuid')}
+
+
 def reports(panel, size: int = PAGE) -> list[dict]:
     r = panel.call('GET', f'/api/node-plugins/torrent-blocker?start=0&size={size}') or {}
     return r.get('records') or []
@@ -233,9 +258,11 @@ class TorrentHooks:
                 return {'sent': 0}
             sent, pub = 0, self.public_only(prof)
             panel = self.panel(prof)
+            srv = cfg.get('srv') or 'name'
+            nodes = await asyncio.to_thread(node_map, panel) if new and srv != 'name' else None
             for rec in new:
                 try:
-                    body = payload(rec, cfg.get('who') or 'username')
+                    body = payload(rec, cfg.get('who') or 'username', srv, nodes)
                     if cfg.get('who') == 'rid' and not body['username'].isdigit() and body['username']:
                         r = await self._rid(panel, pid, body['username'])   # в отчёте нет номера — спросим панель по имени
                         body['username'] = r if r.isdigit() else (rid_of({}, ((rec.get('report') or {}).get('xrayReport') or {}).get('email')) or r)
@@ -266,13 +293,14 @@ class TorrentHooks:
             panel = self.panel(prof)
             recs = await asyncio.to_thread(reports, panel, limit)
             recs = sorted((r for r in recs if isinstance(r, dict) and isinstance(r.get('id'), int)), key=lambda r: r['id'])[-limit:]
-            who = cfg.get('who') or 'username'
+            who, srv = cfg.get('who') or 'username', cfg.get('srv') or 'name'
+            nodes = await asyncio.to_thread(node_map, panel) if srv != 'name' else None
             names = {payload(r, who)['username'] for r in recs}
             if dry:
                 return {'records': len(recs), 'clients': len(names)}
             sent, errs, pub = 0, [], self.public_only(prof)
             for rec in recs:
-                body = payload(rec, who)
+                body = payload(rec, who, srv, nodes)
                 try:
                     if who == 'rid' and body['username'] and not body['username'].isdigit():
                         r = await self._rid(panel, pid, body['username'])
@@ -314,7 +342,7 @@ class TorrentHooks:
         cur = load(self.store, pid)          # пока шла отправка, настройки могли поменять — их не затираем
         if not cur.get('url') or cur['url'] != cfg.get('url'):
             return                            # вебхук выключили или сменили адрес — это уже другая настройка
-        for k in ('header', 'who', 'paused'):
+        for k in ('header', 'who', 'srv', 'paused'):
             if k in cur:
                 cfg[k] = cur[k]
             else:
