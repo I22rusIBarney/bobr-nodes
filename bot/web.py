@@ -4330,21 +4330,34 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     @r.post('/api/profiles/{pid}/torrent-hook/test')
     async def tbh_test(request):
-        """Проверочный вебхук: несуществующий пользователь bobr-nodes-test — клиентам ваш бот ничего не напишет."""
+        """Проверочный вебхук. Без пользователя — несуществующий bobr-nodes-test (клиентам бот ничего не напишет).
+        С user — настоящее «срабатывание» на этого клиента: имя в панели или Telegram ID (имя ищем в панели)."""
         p = profile_or_404(request.match_info['pid'], request)
         cfg = tbhook.load(store, p['id'])
         if not cfg.get('url'):
             raise ApiError('Сначала сохраните адрес вебхука')
-        body_ = {'username': 'bobr-nodes-test', 'ip': '192.0.2.1', 'server': 'test', 'action': 'block', 'duration': 1,
+        who = str((await body(request)).get('user') or '').strip()[:100]
+        if who.isdigit():
+            try:
+                found = await asyncio.to_thread(tbhook.panel_user_by_tg, tbhook_panel(p), who)
+            except engine.StepError as e:
+                raise ApiError(f'Панель: {e}') from None
+            if not found:
+                raise ApiError(f'В панели нет пользователя с Telegram ID {who}')
+            who = found
+        body_ = {'username': who or 'bobr-nodes-test', 'ip': '192.0.2.1', 'server': 'test', 'action': 'block', 'duration': 1,
                  'timestamp': tbhook._rfc3339(None)}
         try:
             await asyncio.to_thread(tbhook.send, cfg, body_, svc.tenant_group(store, p, admins))
         except engine.StepError as e:
             msg = str(e)
-            if any(f'ответил {c}' in msg for c in (400, 404, 422)) and 'проверьте' not in msg:
+            if not who and any(f'ответил {c}' in msg for c in (400, 404, 422)) and 'проверьте' not in msg:
                 return J({'ok': True, 'note': f'Бот получил запрос ({msg}) — тестового пользователя у него нет, это нормально.'})
             return J({'ok': False, 'error': msg})
-        return J({'ok': True, 'note': 'Бот принял запрос.'})
+        return J({'ok': True, 'note': f'Бот принял срабатывание для {who}: он должен написать клиенту.' if who else 'Бот принял запрос.'})
+
+    def tbhook_panel(p):
+        return engine.Panel(p['panel_url'], p['panel_token'], p.get('panel_cookie', ''), p.get('panel_headers'))
 
     @r.get('/api/profiles/{pid}/plugins/stats')
     async def plug_stats(request):

@@ -243,8 +243,8 @@ function tbHook(g) {
     let ok = false;
     try { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', patch), f: { ...F, open: false, url: '' } }; ok = true; toast(msg); } catch (x) { toast('Не получилось', x.message, 'bad'); }
     if (b) b.classList.remove('busy'); render(); return ok; };
-  const test = async e => { const b = e.currentTarget; b.classList.add('busy');
-    try { const r = await api(`profiles/${g.id}/torrent-hook/test`, 'POST', {}); r.ok ? toast('Доходит', r.note) : toast('Не доходит', r.error, 'bad'); } catch (x) { toast('Не получилось', x.message, 'bad'); }
+  const test = async e => { const b = e.currentTarget; if (b.dataset.u && !F.tu) return toast('Укажите клиента', 'Telegram ID или имя в панели', 'bad'); b.classList.add('busy');
+    try { const r = await api(`profiles/${g.id}/torrent-hook/test`, 'POST', e.currentTarget.dataset.u ? { user: F.tu || '' } : {}); r.ok ? toast('Доходит', r.note) : toast('Не доходит', r.error, 'bad'); } catch (x) { toast('Не получилось', x.message, 'bad'); }
     b.classList.remove('busy'); };
   const state = !W.set ? null : W.paused ? h('span', { class: 'st warn' }, 'пауза') : W.last_err ? h('span', { class: 'st bad' }, 'не доходит') : h('span', { class: 'st ok' }, 'работает');
   return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:10px;min-width:0' },
@@ -262,7 +262,9 @@ function tbHook(g) {
       h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить', e => save({ ...(F.url ? { url: F.url } : {}), header: F.header, who: W.who }, 'Вебхук сохранён', e), 'primary', null, { disabled: !W.set && !F.url }),
         W.set ? btn('Отмена', () => { F.open = false; render(); }, 's ghost') : null)]
       : h('div', { class: 'chips', style: 'margin:0;padding:0' },
-        btn('Проверить', test, 's', 'zap'), btn('Изменить', () => { F.open = true; render(); }, 's', 'sliders'),
+        btn('Проверить', test, 's', 'zap'),
+        h('input', { class: 'inp mono', style: 'max-width:170px', placeholder: 'Telegram ID или имя', value: F.tu || '', autocomplete: 'off', oninput: e => { F.tu = e.target.value.trim(); } }),
+        btn('Срабатывание клиенту', e => { e.currentTarget.dataset.u = '1'; return test(e); }, 's', 'zap'), btn('Изменить', () => { F.open = true; render(); }, 's', 'sliders'),
         btn(W.paused ? 'Включить' : 'Пауза', e => save({ paused: !W.paused }, W.paused ? 'Вебхук включён' : 'Вебхук на паузе', e), 's'),
         btn('Убрать', () => confirmAct({ title: 'Убрать вебхук?', icon: ['trash', 'warn'], ok: 'Убрать', text: 'Бот перестанет отправлять срабатывания Torrent Blocker в ваш VPN-бот.',
           fn: async () => { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', { off: true }) }; render(); toast('Вебхук убран'); } }), 's danger')));
