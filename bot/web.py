@@ -5379,16 +5379,23 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         def get(ua: str) -> tuple[int, bytes, dict]:
             return ups._get(link['url'], {'User-Agent': ua, 'Accept': '*/*', 'x-hwid': hwid}, public_only)
         try:
-            (c1, yml, h1), (c2, js, _) = await asyncio.gather(asyncio.to_thread(get, request.headers.get('User-Agent') or 'mihomo/1.19'),
+            (c1, yml, h1), (c2, js, h2) = await asyncio.gather(asyncio.to_thread(get, request.headers.get('User-Agent') or 'mihomo/1.19'),
                                                              asyncio.to_thread(get, ups.UA_DEFAULT))
         except engine.StepError as e:
             return web.Response(status=502, text=f'# панель не отдала подписку: {e}\n')
-        if c1 >= 400 or c2 >= 400:
+        if c1 >= 400 and c2 >= 400:
             return web.Response(status=502, text=f'# панель ответила {c1}/{c2}\n')
-        try:
-            kind, configs = ups.parse_body(js)
-        except Exception:  # noqa: BLE001
-            kind, configs = '', []
+        # хватает одного ответа: нет YAML (панель не собрала mihomo-подписку) — конфиг строим из Xray JSON, и наоборот
+        kind, configs = '', []
+        if c2 < 400:
+            try:
+                kind, configs = ups.parse_body(js)
+            except Exception:  # noqa: BLE001
+                kind, configs = '', []
+        if c1 >= 400:
+            yml, h1 = b'', h2
+        if c1 >= 400 and kind != 'json':
+            return web.Response(status=502, text=f'# панель ответила {c1}/{c2}, серверов для mihomo не нашлось\n')
         text = yml.decode('utf-8', 'replace')
         try:
             import yaml as _yaml
