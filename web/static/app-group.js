@@ -189,7 +189,28 @@ function groupMon(g) {
 }
 
 /* ═════════ Плагины нод ═════════ */
-const PDUR = [{ v: 3600, l: '1 ч' }, { v: 6 * 3600, l: '6 ч' }, { v: 86400, l: 'сутки' }, { v: 7 * 86400, l: 'неделя' }];
+const PDUR = [{ v: 900, l: '15 мин' }, { v: 3600, l: '1 ч' }, { v: 6 * 3600, l: '6 ч' }, { v: 86400, l: 'сутки' }, { v: 3 * 86400, l: '3 дня' }, { v: 7 * 86400, l: 'неделя' }, { v: 30 * 86400, l: 'месяц' }];
+const DUNIT = [{ v: 60, l: 'мин' }, { v: 3600, l: 'ч' }, { v: 86400, l: 'дн' }];
+/* срок в секундах → «1 ч 30 мин» */
+function durText(sec) {
+  const d = Math.floor(sec / 86400), hh = Math.floor(sec % 86400 / 3600), m = Math.round(sec % 3600 / 60);
+  return [d && d + ' дн', hh && hh + ' ч', m && m + ' мин'].filter(Boolean).join(' ') || '1 мин';
+}
+/* срок бана: быстрые значения + своё число с единицей */
+let banDraft = null;
+function banDuration(cur, onpick) {
+  if (!banDraft || banDraft.cur !== cur) { const u = cur % 86400 === 0 ? 86400 : cur % 3600 === 0 ? 3600 : 60; banDraft = { cur, u, n: String(cur / u) }; }
+  const S = banDraft;
+  const known = PDUR.some(x => x.v === cur);
+  const apply = () => { const v = Math.round(parseFloat(String(S.n).replace(',', '.')) * S.u); if (!(v >= 60 && v <= 30 * 86400)) return toast('Срок бана: от 1 минуты до 30 дней', '', 'bad'); onpick(v); };
+  return h('div', null,
+    seg(PDUR, cur, onpick, 'Срок бана'),
+    h('div', { class: 'muted', style: 'margin:8px 0 6px' }, 'Сейчас: ' + durText(cur) + (known ? '' : ' (своё значение)')),
+    h('div', { class: 'chips', style: 'align-items:center' },
+      h('input', { class: 'inp mono', 'data-k': 'tbdur', type: 'text', inputmode: 'decimal', style: 'width:90px', value: S.n, 'aria-label': 'Свой срок бана', oninput: e => { S.n = e.target.value; } }),
+      seg(DUNIT, S.u, v => { S.u = v; render(true); }, 'Единица срока'),
+      btn('Задать', apply, 's')));
+}
 function groupPlugins(g) {
   const key = 'p' + g.id, st = GD[key];
   const load = () => { GD[key] = { loading: true }; api(`profiles/${g.id}/plugins`).then(r => { GD[key] = { p: r }; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); };
@@ -211,7 +232,7 @@ function groupPlugins(g) {
         : save({ bind: false }, 'Привязано'), 's primary') : P.exists ? h('span', { class: 'st ok' }, 'все') : null)),
     section('Блокировка торрентов',
       h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Torrent Blocker', 'IP пользователя банится после первого торрент-пакета (nftables на ноде)', T.on, v => save({ torrent: { on: v } }, v ? 'Включено' : 'Выключено'))),
-      T.on ? sheet(fld('Срок бана', seg(PDUR.some(x => x.v === T.duration) ? PDUR : [...PDUR, { v: T.duration, l: Math.round(T.duration / 60) + ' мин' }], T.duration, x => save({ torrent: { duration: x } }), 'Срок бана')),
+      T.on ? sheet(fld('Срок бана', banDuration(T.duration, x => save({ torrent: { duration: x } }, 'Срок бана: ' + durText(x)))),
         fld('Не банить эти IP (по одному в строке)', area(F.ignore, 3, x => { F.ignore = x; })),
         h('div', { class: 'chips' }, btn('Сохранить исключения', () => save({ torrent: { ignore_ips: F.ignore } }, 'Сохранено'), 's'), btn('Срабатывания', () => torrentStats(g), 's', 'activity'))) : null,
       T.on ? tbHook(g) : null,
