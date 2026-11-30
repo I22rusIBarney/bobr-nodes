@@ -589,3 +589,12 @@ details.adv summary::-webkit-details-marker { display: none; }
 details.adv summary::after { content: '›'; flex: none; color: var(--ink-3); transition: transform .15s; }
 details.adv[open] summary::after { transform: rotate(90deg); }
 details.adv + details.adv { border-top: 1px solid var(--line, rgba(255,255,255,.06)); padding-top: 10px; }
+
+/* рабочая область не уезжает вбок: длинные строки переносятся, а не растягивают страницу */
+.wiz-body, .drawer-body, .modal-b { overflow-x: hidden; touch-action: pan-y; }
+.wiz-in, .wiz-in > *, .drawer-body > * { min-width: 0; max-width: 100%; }
+.notice { min-width: 0; overflow-wrap: anywhere; }
+.notice > div { min-width: 0; }
+.wiz-in .sel, .wiz-in .inp, .wiz-in textarea { max-width: 100%; }
+/* iOS увеличивает страницу при фокусе на поле меньше 16px — из-за этого и «плавает» */
+@media (pointer: coarse) { .inp, .sel, textarea.inp, .name-in { font-size: 16px; } }
