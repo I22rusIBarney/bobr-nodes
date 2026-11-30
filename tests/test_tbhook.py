@@ -184,3 +184,16 @@ def test_replay_sends_past_reports_and_reports_status(tmp_path, monkeypatch):
     assert v['replay']['records'] == 3 and T.load(store, pid)['cursor'] == 9        # курсор обычной отправки не тронут
     with pytest.raises(StepError):
         asyncio.run(T.TorrentHooks(store, Notify()).replay(store.save_profile({'name': 'Без'}), 5))
+
+
+def test_server_label_flag_and_address():
+    node = {'uuid': 'u1', 'name': 'Hy2'}
+    nodes = {'u1': {'uuid': 'u1', 'name': 'Hy2', 'countryCode': 'DE', 'address': 'can.example.com'}}
+    assert T.server_label(node, 'name', nodes) == 'Hy2'
+    assert T.server_label(node, 'flag', nodes) == '🇩🇪 Hy2'
+    assert T.server_label(node, 'full', nodes) == '🇩🇪 Hy2 (can.example.com)'
+    assert T.server_label({'name': 'Hy2', 'countryCode': 'XX'}, 'flag') == 'Hy2'      # не страна — без флага
+    assert T.server_label({'name': 'Hy2 (a.com)', 'countryCode': 'DE', 'address': 'a.com'}, 'full') == '🇩🇪 Hy2 (a.com)'
+    r = rec(1)
+    r['node'] = {'uuid': 'u1', 'name': 'DE-1'}
+    assert T.payload(r, 'username', 'flag', nodes)['server'] == '🇩🇪 DE-1'

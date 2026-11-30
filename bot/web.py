@@ -4305,7 +4305,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if (b.get('url') or '').strip():
                 url = tbhook.clean_url(b['url'])
                 if url != cfg.get('url'):          # новый адрес — с чистого листа: старые срабатывания не шлём
-                    cfg = {k: v for k, v in cfg.items() if k in ('header', 'who')}
+                    cfg = {k: v for k, v in cfg.items() if k in ('header', 'who', 'srv')}
                     cfg['url'] = url
             if 'header' in b:
                 hd = tbhook.clean_header(b.get('header') or '')
@@ -4321,6 +4321,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if b['who'] not in tbhook.WHO:
                 raise ApiError('Неизвестный вариант')
             cfg['who'] = b['who']
+        if 'srv' in b:
+            if b['srv'] not in tbhook.SRV:
+                raise ApiError('Неизвестный вариант')
+            cfg['srv'] = b['srv']
         if 'paused' in b:
             cfg['paused'] = bool(b['paused'])
         store.set(tbhook.key(p['id']), json.dumps(cfg))
@@ -4356,7 +4360,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if not u:
                 raise ApiError(f'В панели нет клиента с именем {who}')
             who = tbhook.rid_of(u) or who
-        body_ = {'username': who or 'bobr-nodes-test', 'ip': '46.61.242.213', 'server': 'Hy2 (can.altaiy.online)', 'action': 'block',
+        srv = cfg.get('srv') or 'name'
+        nodes = await asyncio.to_thread(tbhook.node_map, tbhook_panel(p))
+        sample = next(iter(nodes.values()), {'name': 'Hy2', 'countryCode': 'DE', 'address': 'node.example.com'})   # настоящая нода панели — видно, как название будет выглядеть
+        body_ = {'username': who or 'bobr-nodes-test', 'ip': '46.61.242.213', 'server': tbhook.server_label(sample, srv) or 'test', 'action': 'block',
                  'duration': 60,
                  'timestamp': tbhook._rfc3339(None)}
         try:
