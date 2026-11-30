@@ -92,6 +92,31 @@ function wizScript(w) {
   return { id: w.script, title: s ? s.title : 'скрипт #' + w.script };
 }
 const wizScriptOut = w => ({ script_id: w.script === undefined ? 'group' : (w.script || null) });
+/* открывается ли сервер из России: заблокирован — предлагаем установщик с хостом через Cloudflare CDN */
+function wizIpHint(w) {
+  const ip = w.src === 'ssh' ? w.ssh.ip.trim() : w.src === 'own' && w.sel.size === 1 ? ((w.own || []).find(s => w.sel.has(s.id)) || {}).ip || '' : '';
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return null;
+  const C = w.ipchk && w.ipchk.ip === ip ? w.ipchk : (w.ipchk = { ip, st: 'wait' });
+  if (C.st === 'wait') {
+    C.st = 'loading';
+    api('ipcheck', 'POST', { pid: w.pid, ip }).then(r => { C.st = 'done'; C.blocked = r.blocked; C.why = r.why; })
+      .catch(e => { C.st = 'done'; C.blocked = null; C.why = e.message; }).then(() => render(true));
+  }
+  const blocked = C.manual != null ? C.manual : C.blocked, isCdn = wizScript(w).xenc && !wizScript(w).hy2;
+  const pickCdn = () => { w.script = 'xenc'; Object.assign(w.extras, { psi: false, warp: false, xh: false, xhEnc: false, hy: false, hyHop: false }); w.stealth = false; w.port = ''; render(); };
+  if (C.st === 'loading') return h('div', { class: 'muted', style: 'font-size:13px;margin-bottom:8px' }, `Проверяю из России, открывается ли ${ip}…`);
+  if (blocked === true) return h('div', { class: 'notice', style: 'margin:0 0 10px;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('alert')),
+    h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, `${ip} заблокирован в России` + (C.manual != null ? ' (по вашим словам)' : '')),
+      isCdn ? 'Выбран установщик с хостом через Cloudflare CDN — клиенты подключатся через ☁️, прямой хост бот скроет.'
+        : 'Напрямую к нему не подключиться. Подойдёт «Только XHTTP + VLESS Encryption»: у неё есть хост через Cloudflare CDN, ему блок IP не мешает.'),
+    isCdn ? null : btn('Выбрать его', pickCdn, 's primary'));
+  if (blocked === false) return h('div', { class: 'muted', style: 'font-size:13px;margin-bottom:8px' }, `✓ ${ip} открывается из России` + (C.manual != null ? ' (по вашим словам)' : ''));
+  return h('div', { class: 'sheet', style: 'padding:12px;margin-bottom:10px;display:grid;gap:8px' },
+    h('div', null, h('b', null, `Открывается ли ${ip} из России?`), h('div', { class: 'muted', style: 'font-size:13px' },
+      'Бот не смог проверить сам' + (C.why ? ` (${C.why})` : '') + '. Если заблокирован — лучше установщик с хостом через Cloudflare CDN.')),
+    h('div', { class: 'chips', style: 'margin:0' }, btn('Открывается', () => { C.manual = false; render(); }, 's'),
+      btn('Заблокирован', () => { C.manual = true; render(); }, 's'), btn('Проверить снова', () => { C.st = 'wait'; render(); }, 's ghost', 'refresh')));
+}
 function wizScriptField(w) {
   if (!D.scrList) { D.scrList = { loading: true }; api('scripts').then(r => { D.scrList = r.scripts || []; }).catch(() => { D.scrList = []; }).then(() => render(true)); }
   const p = G(w.pid) || {}, list = (Array.isArray(D.scrList) ? D.scrList : []).filter(x => x.status === 'approved' && x.has_recipe
@@ -254,7 +279,7 @@ function wizWhere(w) {
       : h('div', { class: 'chips' }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
         onclick: () => { w.locs = w.locs.includes(l.code) ? w.locs.filter(x => x !== l.code) : [...w.locs, l.code]; render(); } },
         l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name, l.offers.length ? h('span', { class: 's' }, 'от ' + rubK(minPrice(l))) : null)))) : null,
-    h('div', { class: 'block' }, wizScriptField(w))];
+    h('div', { class: 'block' }, wizIpHint(w), wizScriptField(w))];
 }
 /* свой сервер: IP, страна (как в Bobr Cloud или любой код), хостер и доступ по SSH */
 function wizSsh(w, cat) {

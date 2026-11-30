@@ -3201,6 +3201,32 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J({'domains': await svc.check_domains(store, p, b.get('domains') or '', int(b.get('count') or 0), warns, targets),
                   'warnings': warns})
 
+    ipcheck_cache: dict[str, tuple[float, dict]] = {}
+
+    @r.post('/api/ipcheck')
+    async def ipcheck(request):
+        """Открывается ли IP из России — для выбора установщика в мастере (чекеры мониторинга, кэш на 10 минут).
+        {'blocked': true|false|null}: null — проверить нечем (нет чекеров) или сервер не отвечает и из-за рубежа."""
+        from . import banlab
+        b = await body(request)
+        profile_or_404(b.get('pid', 0), request)
+        ip = str(b.get('ip') or '').strip()
+        if not engine.is_ip(ip) or ':' in ip or not banlab.is_public(ip):
+            raise ApiError('Нужен публичный IPv4')
+        c = ipcheck_cache.get(ip)
+        if c and time.time() - c[0] < 600:
+            return J(c[1])
+        if runner.ip_check is None:
+            return J({'blocked': None, 'why': 'проверка из России выключена'})
+        try:
+            res = await asyncio.wait_for(runner.ip_check(ip, tries=1, wait=0), 90)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001 — подсказка, не обязательная
+            res = None
+        out = {'blocked': None if res is None else bool(res.get('blocked')),
+               'why': '' if res is not None else 'нет чекеров в России или сервер не отвечает'}
+        ipcheck_cache[ip] = (time.time(), out)
+        return J(out)
+
     @r.post('/api/deploy/own')
     async def deploy_own(request):
         """Нода на своём сервере (куплен у другого хостера): IP и доступ по SSH, страна, хостер. Покупки нет —
