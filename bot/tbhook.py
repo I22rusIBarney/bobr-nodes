@@ -131,15 +131,22 @@ def send(cfg: dict, body: dict, public_only: bool) -> None:
 
 
 def panel_user_by_tg(panel, tg: str) -> str:
-    """Имя пользователя в панели по Telegram ID ('' — не нашли)."""
-    r = panel.call('GET', f'/api/users/by-telegram-id/{tg}')
-    if isinstance(r, dict):
-        r = r.get('response', r)
-        r = r if isinstance(r, list) else r.get('users', [r])
-    for u in r or []:
-        if isinstance(u, dict) and u.get('username'):
-            return str(u['username'])
-    return ''
+    """Имя пользователя в панели по Telegram ID ('' — не нашли). Адрес зависит от версии панели: пробуем оба."""
+    last = None
+    for path in (f'/api/users/tg/{tg}', f'/api/users/by-telegram-id/{tg}'):
+        try:
+            r = panel.call('GET', path)
+        except StepError as e:
+            last = e
+            continue
+        if isinstance(r, dict):
+            r = r.get('response', r)
+            r = r if isinstance(r, list) else r.get('users', [r])
+        for u in r or []:
+            if isinstance(u, dict) and u.get('username'):
+                return str(u['username'])
+        return ''
+    raise last or StepError('панель не ответила')
 
 
 def reports(panel) -> list[dict]:

@@ -109,7 +109,10 @@ def test_send_error_shows_bot_answer(monkeypatch):
 def test_panel_user_by_tg():
     class P:
         def __init__(self, r): self.r = r
-        def call(self, m, path): assert path == '/api/users/by-telegram-id/304403447'; return self.r
+        def call(self, m, path):
+            if path.startswith('/api/users/tg/'):
+                raise StepError('HTTP 404')  # старая панель — другой адрес
+            assert path == '/api/users/by-telegram-id/304403447'; return self.r
     assert T.panel_user_by_tg(P([{'username': '1_304403447'}]), '304403447') == '1_304403447'
     assert T.panel_user_by_tg(P({'response': [{'username': 'u'}]}), '304403447') == 'u'
     assert T.panel_user_by_tg(P([]), '304403447') == ''
