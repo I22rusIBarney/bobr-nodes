@@ -113,12 +113,19 @@ def test_panel_user_by_tg():
             if path.startswith('/api/users/tg/'):
                 raise StepError('HTTP 404')  # старая панель — другой адрес
             assert path == '/api/users/by-telegram-id/304403447'; return self.r
-    assert T.panel_user_by_tg(P([{'username': '1_304403447'}]), '304403447') == '1_304403447'
-    assert T.panel_user_by_tg(P({'response': [{'username': 'u'}]}), '304403447') == 'u'
-    assert T.panel_user_by_tg(P([]), '304403447') == ''
+    assert T.panel_user_by_tg(P([{'username': '1_304403447', 'id': 1}]), '304403447')['id'] == 1
+    assert T.panel_user_by_tg(P({'response': [{'username': 'u'}]}), '304403447')['username'] == 'u'
+    assert T.panel_user_by_tg(P([]), '304403447') == {}
 
 
 def test_tgid_mode():
     assert T.tg_id('1_304403447') == '304403447' and T.tg_id('alice') == 'alice' and T.tg_id('x', 777) == '777'
     rec = {'user': {'username': '1_304403447'}, 'node': {'name': 'n'}, 'report': {}}
     assert T.payload(rec, 'tgid')['username'] == '304403447' and T.payload(rec)['username'] == '1_304403447'
+
+
+def test_rid_mode():
+    rec = {'user': {'username': '1_304403447', 'id': 260}, 'node': {'name': 'n'}, 'report': {'xrayReport': {'email': '999'}}}
+    assert T.payload(rec, 'rid')['username'] == '260'
+    rec['user'] = {'username': '1_304403447'}
+    assert T.payload(rec, 'rid')['username'] == '999' and T.rid_of({'tId': 5, 'id': 7}) == '5' and T.rid_of({}) == ''

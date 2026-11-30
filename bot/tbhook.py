@@ -19,7 +19,7 @@ from .engine import StepError
 
 EVERY = 30          # секунд между проверками панели
 PAGE = 50           # срабатываний за один запрос
-WHO = ('username', 'email', 'tgid')   # что передать как username: имя в панели, email из Xray или Telegram ID
+WHO = ('username', 'email', 'tgid', 'rid')   # что передать как username: имя в панели, email из Xray, Telegram ID или числовой номер клиента в панели
 log = logging.getLogger(__name__)
 
 
@@ -84,6 +84,14 @@ def tg_id(name: str, tg=None) -> str:
     return m.group(1) if m else (name or '')
 
 
+def rid_of(user: dict, email: str = '') -> str:
+    """Числовой номер клиента в панели Remnawave (tId/id; он же email клиента в Xray) — боты вроде bobrgo ждут именно его."""
+    for v in ((user or {}).get('tId'), (user or {}).get('id'), email):
+        if str(v or '').isdigit():
+            return str(v)
+    return ''
+
+
 def payload(rec: dict, who: str = 'username') -> dict:
     """Срабатывание из панели → вебхук как у xray-torrent-blocker. duration — в минутах, как там."""
     rep = rec.get('report') or {}
@@ -91,6 +99,8 @@ def payload(rec: dict, who: str = 'username') -> dict:
     name = (rec.get('user') or {}).get('username') or ''
     if who == 'email' and xr.get('email'):
         name = xr['email']
+    elif who == 'rid':
+        name = rid_of(rec.get('user') or {}, xr.get('email')) or name
     elif who == 'tgid':
         name = tg_id(name, (rec.get('user') or {}).get('telegramId'))
     return {'username': str(name), 'ip': str(act.get('ip') or ''), 'server': str((rec.get('node') or {}).get('name') or ''),
@@ -130,8 +140,8 @@ def send(cfg: dict, body: dict, public_only: bool) -> None:
                         + (' — проверьте адрес и секрет' if r.status_code in (401, 403, 404) else ''))
 
 
-def panel_user_by_tg(panel, tg: str) -> str:
-    """Имя пользователя в панели по Telegram ID ('' — не нашли). Адрес зависит от версии панели: пробуем оба."""
+def panel_user_by_tg(panel, tg: str) -> dict:
+    """Клиент панели по Telegram ID ({} — не нашли). Адрес зависит от версии панели: пробуем оба."""
     last = None
     for path in (f'/api/users/tg/{tg}', f'/api/users/by-telegram-id/{tg}'):
         try:
@@ -144,8 +154,8 @@ def panel_user_by_tg(panel, tg: str) -> str:
             r = r if isinstance(r, list) else r.get('users', [r])
         for u in r or []:
             if isinstance(u, dict) and u.get('username'):
-                return str(u['username'])
-        return ''
+                return u
+        return {}
     raise last or StepError('панель не ответила')
 
 
