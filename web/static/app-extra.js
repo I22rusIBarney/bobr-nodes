@@ -109,6 +109,12 @@ function nodeSettings(n, det) {
     nodeXray(n, d),
     nodeDecoy(n, d),
     nodeSsh(n, d, st.ssh),
+    h('div', { class: 'section-h' }, h('h2', null, 'Переустановка')),
+    h('div', { class: 'list', style: 'margin-bottom:24px' },
+      dangerRow('refresh', 'Переустановить ноду', d.bcloud && d.bcloud.server_id
+        ? 'На том же сервере: бот почистит его или Bobr Cloud переустановит систему, затем выберете скрипт установки, домен и дополнения'
+        : 'На том же сервере: бот почистит его по SSH или вы переустановите систему у хостера, затем выберете скрипт установки, домен и дополнения',
+      btn('Переустановить', () => openRebuild(n), 's', 'refresh'))),
   ];
 }
 /* своя версия Xray: релизы XTLS или как в образе ноды (по версии панели — так рекомендует Remnawave) */
