@@ -125,7 +125,10 @@ def test_offline_tracking_and_cleanup(env, monkeypatch):
                     {'id': 99, 'ip': '198.51.100.9', 'price_kop': 1}]
     monkeypatch.setattr(ap, 'bcloud_from', lambda store, tg: BC())
     monkeypatch.setattr(ap, 'buyer_of', lambda store, prof: 1)
+    monkeypatch.setattr('bot.monitor.resolve_all', lambda names: {})
     CACHE.put(prof, 'nodes', pl.nodes)
+    # первая проверка без ноды — ещё не повод: ждём CLEAN_CONFIRM подряд
+    assert asyncio.run(pilot.cleanup(prof, now - ap.CLEAN_CONFIRM - 60))['servers'] == []
     c = asyncio.run(pilot.cleanup(prof, now))
     assert [x['id'] for x in c['servers']] == [11] and c['servers'][0]['why'] == 'установка не удалась'
     assert c['waste_kop'] == 30000
@@ -134,6 +137,87 @@ def test_offline_tracking_and_cleanup(env, monkeypatch):
     asyncio.run(pilot.report_cleanup(now + 3600))
     clean = [t for _, t in bot.sent if 'Можно убрать' in t]
     assert len(clean) == 1   # тот же список — не чаще раза в неделю
+
+
+def _cleanup_env(env, monkeypatch, servers, resolved=None):
+    store, prof, pilot, pl, bot = env
+
+    class BC:
+        RETRY_FOR = 0
+
+        async def servers(self):
+            return servers
+    monkeypatch.setattr(ap, 'bcloud_from', lambda store, tg: BC())
+    monkeypatch.setattr(ap, 'buyer_of', lambda store, prof: 1)
+    monkeypatch.setattr('bot.monitor.resolve_all', lambda names: {k: v for k, v in (resolved or {}).items() if k in names})
+    CACHE.put(prof, 'nodes', pl.nodes)
+
+
+def _old_job(store, prof, data, status, age=86400):
+    j = store.add_job('b', prof['id'], 1, data)
+    store.update_job(j, status=status)
+    store._q('UPDATE jobs SET updated_at=? WHERE id=?', (time.time() - age, j))
+    return j
+
+
+def _twice(pilot, prof, now):
+    asyncio.run(pilot.cleanup(prof, now - ap.CLEAN_CONFIRM - 60))
+    return asyncio.run(pilot.cleanup(prof, now))
+
+
+def test_cleanup_retry_on_same_server_is_not_failed(env, monkeypatch):
+    """Первая установка упала, повтор на том же сервере удался: сервер занят нодой, а не «установка не удалась»."""
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node('n1', address='de1.example')]
+    _old_job(store, prof, {'server_id': 21, 'ip': '203.0.113.21', 'domain': 'de1.example'}, 'failed', age=3 * 86400)
+    _old_job(store, prof, {'server_id': 21, 'ip': '203.0.113.21', 'domain': 'de1.example', 'node_uuid': 'n1'}, 'done')
+    _cleanup_env(env, monkeypatch, [{'id': 21, 'ip': '203.0.113.21', 'price_kop': 42000}])
+    assert _twice(pilot, prof, time.time())['servers'] == []
+
+
+def test_cleanup_follows_node_by_uuid_after_address_change(env, monkeypatch):
+    """Адрес ноды в панели сменили на другой домен — нода та же (UUID), сервер не «лишний»."""
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node('n2', address='new-name.example')]
+    _old_job(store, prof, {'server_id': 22, 'ip': '203.0.113.22', 'domain': 'old-name.example', 'node_uuid': 'n2'}, 'done')
+    _cleanup_env(env, monkeypatch, [{'id': 22, 'ip': '203.0.113.22', 'price_kop': 45000}])
+    assert _twice(pilot, prof, time.time())['servers'] == []
+    assert pilot.get(f'ap:srv:{prof["id"]}')['22']['uuid'] == 'n2'
+
+
+def test_cleanup_matches_node_domain_resolving_to_server_ip(env, monkeypatch):
+    """Ноду завели руками под своим доменом: A-запись ведёт на IP сервера — сервер занят."""
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node('n3', address='manual.example')]
+    _old_job(store, prof, {'server_id': 23, 'ip': '203.0.113.23', 'domain': 'auto.example'}, 'failed')
+    _cleanup_env(env, monkeypatch, [{'id': 23, 'ip': '203.0.113.23', 'price_kop': 1}],
+                 resolved={'manual.example': {'203.0.113.23'}})
+    assert _twice(pilot, prof, time.time())['servers'] == []
+
+
+def test_cleanup_remembers_node_and_reports_when_it_vanished(env, monkeypatch):
+    """Нода была на сервере и пропала из панели: в списке с датой, когда её видели; пока не прошло CLEAN_CONFIRM — молчим."""
+    store, prof, pilot, pl, bot = env
+    now = time.time()
+    pl.nodes = [node('n4', address='203.0.113.24')]
+    _old_job(store, prof, {'server_id': 24, 'ip': '203.0.113.24', 'domain': 'x.example'}, 'done')
+    _cleanup_env(env, monkeypatch, [{'id': 24, 'ip': '203.0.113.24', 'price_kop': 100}])
+    assert asyncio.run(pilot.cleanup(prof, now - 2 * 86400))['servers'] == []
+    pl.nodes = []
+    CACHE.put(prof, 'nodes', pl.nodes)
+    assert asyncio.run(pilot.cleanup(prof, now - 3600))['servers'] == []   # только что пропала
+    c = asyncio.run(pilot.cleanup(prof, now - 3600 + ap.CLEAN_CONFIRM + 60))
+    assert [x['id'] for x in c['servers']] == [24] and c['servers'][0]['why'].startswith('нода пропала из панели')
+
+
+def test_cleanup_stale_domain_pointing_elsewhere_does_not_hide_server(env, monkeypatch):
+    """Домен из задачи теперь ведёт на другой сервер: по нему эту покупку занятой не считаем."""
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node('n5', address='moved.example')]
+    _old_job(store, prof, {'server_id': 25, 'ip': '203.0.113.25', 'domain': 'moved.example'}, 'done')
+    _cleanup_env(env, monkeypatch, [{'id': 25, 'ip': '203.0.113.25', 'price_kop': 100}],
+                 resolved={'moved.example': {'198.51.100.77'}})
+    assert [x['id'] for x in _twice(pilot, prof, time.time())['servers']] == [25]
 
 
 def test_selfupdate_due():

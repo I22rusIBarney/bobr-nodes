@@ -38,6 +38,7 @@ RENT_EVERY = 6 * 3600
 DEAD_DAYS = 7                 # нода без связи дольше — в отчёт об уборке
 CLEAN_GRACE = 6 * 3600       # свежую покупку не считаем лишней: установка могла ещё идти
 CLEAN_REMIND = 7 * 86400     # тот же список — напоминаем раз в неделю
+CLEAN_CONFIRM = 24 * 3600    # ноды на сервере не видно столько подряд — тогда он «лишний» (сбой панели/DNS не в счёт)
 NODE_DOWN = 5 * 60            # нода без связи с панелью дольше — пишем
 PANEL_DOWN = 5 * 60           # панель молчит дольше — пишем
 PRESET_EVERY = 24 * 3600     # списки сканеров в фильтре входящих (плагин ноды)
@@ -1000,52 +1001,149 @@ class Autopilot:
 
     # ───────── уборка: серверы без нод и давно мёртвые ноды ─────────
     def paid_servers(self, pid: int) -> dict[int, dict]:
-        """Серверы Bobr Cloud, купленные ботом для группы и ещё не удалённые: server_id → данные задачи.
-        Удачные и неудачные покупки — сервер оплачен в обоих случаях."""
+        """Серверы Bobr Cloud, купленные ботом для группы и ещё не удалённые: server_id → сведения по всем его задачам.
+
+        По одному серверу задач бывает несколько: неудачная установка, повтор на том же сервере, смена IP, обновление.
+        Решает не одна (раньше — самая старая) задача, а все вместе:
+        _status — 'done', если хоть одна установка на нём удалась; _jobs — все задачи; uuids/addrs — чем он был в панели."""
         now, out = time.time(), {}
-        for j in self.store.jobs(5000, include_hidden=True):
+        for j in self.store.jobs(5000, include_hidden=True):  # новые сначала
             d = j['data']
-            if (j['profile_id'] != pid or d.get('kind') in svc.SERVICE_KINDS or not d.get('server_id') or d.get('removed')
-                    or j['status'] not in ('done', 'failed')):
+            if j['profile_id'] != pid or not d.get('server_id') or j['status'] not in ('done', 'failed'):
                 continue
-            out[int(d['server_id'])] = {**d, '_job': j['id'], '_status': j['status'], '_age': now - (j.get('updated_at') or 0)}
-        return out
+            sid = int(d['server_id'])
+            x = out.get(sid)
+            if x is None:
+                x = out[sid] = {**d, '_job': None, '_jobs': [], '_status': 'failed', '_age': None,
+                                '_bought': False, '_removed': False, 'uuids': [], 'addrs': []}
+            x['_jobs'].append(j['id'])
+            x['_removed'] = x['_removed'] or bool(d.get('removed'))
+            if d.get('node_uuid') and d['node_uuid'] not in x['uuids']:
+                x['uuids'].append(d['node_uuid'])
+            for a in (d.get('ip'), d.get('domain'), d.get('new_ip'), *(d.get('domains') or [])):
+                a = (a or '').strip().lower()
+                if a and a not in x['addrs']:
+                    x['addrs'].append(a)
+            if j['status'] == 'done':
+                x['_status'] = 'done'
+            if d.get('kind') in svc.SERVICE_KINDS:  # работа по уже стоящей ноде — покупкой не считается
+                continue
+            if not x['_bought']:  # самая свежая покупка/установка: её данные и возраст
+                x.update({k: v for k, v in d.items() if k not in ('uuids', 'addrs')})
+                x['_bought'], x['_job'], x['_age'] = True, j['id'], now - (j.get('updated_at') or 0)
+        return {sid: x for sid, x in out.items() if x['_bought'] and not x['_removed']}
+
+    @staticmethod
+    def _uuid_owner(paid: dict[int, dict], store: Store, pid: int) -> dict[str, int]:
+        """Чья нода: UUID → сервер. Нода могла переехать на другой сервер — тогда она за тем, чья задача новее."""
+        own: dict[str, tuple[int, int]] = {}
+        for sid, d in paid.items():
+            for u in d['uuids']:
+                jid = max(d['_jobs'])
+                if u not in own or jid > own[u][0]:
+                    own[u] = (jid, sid)
+        return {u: sid for u, (_, sid) in own.items()}
+
+    def _match_node(self, sid: int, srv_ip: str, d: dict, rec: dict, by_uuid: dict, owner: dict,
+                    linked: dict, by_addr: dict, resolved: dict) -> tuple[str, str]:
+        """Какая нода панели стоит на этом сервере: (uuid, чем доказано) или ('', '').
+        От надёжного к косвенному: запомненная связь → UUID из задач → связь, указанная руками →
+        IP сервера (прямо или через A-запись домена ноды) → домен/IP из задач, если он не ведёт на другой сервер."""
+        if rec.get('uuid') in by_uuid and owner.get(rec['uuid'], sid) == sid:
+            return rec['uuid'], 'uuid'
+        for u in d['uuids']:
+            if u in by_uuid and owner.get(u) == sid:
+                return u, 'uuid'
+        for u, s in linked.items():
+            if s == sid and u in by_uuid:
+                return u, 'link'
+        if srv_ip:
+            if srv_ip in by_addr:
+                return by_addr[srv_ip], 'ip'
+            for host, ips in resolved.items():
+                if srv_ip in ips and host in by_addr:
+                    return by_addr[host], 'dns'
+        for a in d['addrs']:
+            if a in by_addr:
+                ips = resolved.get(a)
+                if engine.is_ip(a) or not ips or not srv_ip or srv_ip in ips:
+                    return by_addr[a], 'addr'
+        return '', ''
 
     async def cleanup(self, prof: dict, now: float | None = None) -> dict:
-        """Что можно убрать: оплаченные серверы, которых нет в панели (установка не удалась, ноду удалили руками),
-        и включённые ноды без связи дольше DEAD_DAYS. Сами ничего не удаляем — только список."""
+        """Что можно убрать: оплаченные серверы, на которых нет ноды панели (установка не удалась, ноду удалили руками),
+        и включённые ноды без связи дольше DEAD_DAYS. Сами ничего не удаляем — только список.
+
+        Связь «сервер ↔ нода» хранится в журнале ap:srv:{группа}: как только нода найдена (по UUID, IP, A-записи),
+        её UUID запоминается, и дальше смена адреса или домена ноду не «теряет». Сервер попадает в список, только если
+        ноды на нём не видно непрерывно CLEAN_CONFIRM — разовый сбой панели или DNS ничего не решает."""
         now = now if now is not None else time.time()
+        pid = prof['id']
         nodes, _ = await CACHE.get(prof, 'nodes', stale_ok=False)
-        addrs = {n.get('address') for n in nodes}
+        by_uuid = {n['uuid']: n for n in nodes if n.get('uuid')}
+        by_addr = {(n.get('address') or '').strip().lower(): n['uuid'] for n in nodes if n.get('uuid') and n.get('address')}
         busy = {j['data'].get('server_id') for j in self.store.active_jobs()}
         busy |= {r['server_id'] for r in self.store.relays() if r.get('server_id')}  # сервер стал мостом — он нужен
-        paid = self.paid_servers(prof['id'])
+        busy = {str(b) for b in busy if b}
+        paid = self.paid_servers(pid)
         servers = []
         if paid:
+            from .monitor import resolve_all
+            owner = self._uuid_owner(paid, self.store, pid)
+            linked = {}
+            for u in by_uuid:
+                try:
+                    if self.store.get(f'node_srv:{pid}:{u}'):
+                        linked[u] = int(self.store.get(f'node_srv:{pid}:{u}'))
+                except ValueError:
+                    pass
+            hosts = set(by_addr) | {a for d in paid.values() for a in d['addrs']}
+            resolved = await asyncio.to_thread(resolve_all, hosts)
             bc = bcloud_from(self.store, buyer_of(self.store, prof))
             bc.RETRY_FOR = 8
+            book_key = f'ap:srv:{pid}'
+            book = self.get(book_key)
+            alive = set()
             for x in await bc.servers():
-                d = paid.get(int(x['id']))
-                if not d or x.get('status') == 'deleted' or d['_age'] < CLEAN_GRACE or x['id'] in busy or str(x['id']) in busy:
+                sid = int(x['id'])
+                d = paid.get(sid)
+                if not d or x.get('status') == 'deleted':
                     continue
-                if ({x.get('ip'), d.get('ip'), d.get('domain')} - {None, ''}) & addrs:
+                alive.add(str(sid))
+                rec = book.get(str(sid)) or {}
+                srv_ip = (x.get('ip') or '').strip()
+                uuid, how = self._match_node(sid, srv_ip, d, rec, by_uuid, owner, linked, by_addr, resolved)
+                if uuid:
+                    book[str(sid)] = {'uuid': uuid, 'how': how, 'seen': int(now), 'ip': srv_ip}
                     continue
-                servers.append({'id': int(x['id']), 'name': d.get('domain') or x.get('name') or '', 'ip': x.get('ip') or d.get('ip', ''),
+                if 'miss' not in rec:
+                    rec = {**rec, 'miss': int(now)}
+                book[str(sid)] = rec
+                if (d['_age'] < CLEAN_GRACE or str(sid) in busy or now - rec['miss'] < CLEAN_CONFIRM):
+                    continue
+                if rec.get('seen'):
+                    why = f'нода пропала из панели {dt.datetime.fromtimestamp(rec["seen"]).strftime("%d.%m")}'
+                elif d['_status'] == 'failed':
+                    why = 'установка не удалась'
+                else:
+                    why = 'ноды нет в панели'
+                servers.append({'id': sid, 'name': d.get('domain') or x.get('name') or '', 'ip': srv_ip or d.get('ip', ''),
                                 'flag': x.get('flag') or d.get('flag', ''), 'price_kop': int(x.get('price_kop') or 0),
-                                'why': 'установка не удалась' if d['_status'] == 'failed' else 'ноды нет в панели'})
-        off = self.get(f'ap:off:{prof["id"]}')
-        by_addr = {}
+                                'why': why, 'missing_since': rec['miss']})
+            self.put(book_key, {k: v for k, v in book.items() if k in alive})
+        off = self.get(f'ap:off:{pid}')
+        by_srv_addr = {}
         for sid, d in paid.items():
             for a in (d.get('ip'), d.get('domain')):
                 if a:
-                    by_addr[a] = sid
+                    by_srv_addr[a] = sid
         dead = []
         for n in plugins.enabled_nodes(nodes):
             since = off.get(n['uuid'])
             if n.get('isConnected') or not since or now - since < DEAD_DAYS * 86400:
                 continue
             dead.append({'uuid': n['uuid'], 'name': n.get('name', ''), 'address': n.get('address', ''),
-                         'days': int((now - since) // 86400), 'server_id': by_addr.get(n.get('address'))})
+                         'days': int((now - since) // 86400), 'server_id': by_srv_addr.get(n.get('address'))})
         return {'servers': servers, 'dead': dead, 'waste_kop': sum(x['price_kop'] for x in servers)}
 
     async def delete_server(self, prof: dict, sid: int, log_line=lambda t: None) -> dict:
@@ -1065,8 +1163,12 @@ class Autopilot:
                                               d.get('node_uuid') or '', svc.bridge_entries(self.store, prof['id']))
             except engine.StepError as e:  # панель недоступна — ноду уберёт сверка с Bobr Cloud
                 log_line(f'панель: {e}')
-        self.store.patch_job_data(d['_job'], removed=True, removed_at=int(time.time()))
+        for jid in d['_jobs']:  # все задачи этого сервера — иначе старая «всплывёт» в уборке
+            self.store.patch_job_data(jid, removed=True, removed_at=int(time.time()))
         self.store.update_job(d['_job'], hidden=1)
+        book = self.get(f'ap:srv:{prof["id"]}')
+        if book.pop(str(int(sid)), None) is not None:
+            self.put(f'ap:srv:{prof["id"]}', book)
         CACHE.drop(prof['id'])
         return res
 
