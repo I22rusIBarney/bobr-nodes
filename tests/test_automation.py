@@ -220,6 +220,33 @@ def test_cleanup_stale_domain_pointing_elsewhere_does_not_hide_server(env, monke
     assert [x['id'] for x in _twice(pilot, prof, time.time())['servers']] == [25]
 
 
+def test_cleanup_node_with_old_ip_after_ip_change(env, monkeypatch):
+    """IP сервера сменили, а в панели у ноды (заведённой руками) остался старый: нода этого сервера, он не лишний."""
+    store, prof, pilot, pl, bot = env
+    now = time.time()
+    pl.nodes = [node('n6', address='203.0.113.60')]
+    _old_job(store, prof, {'server_id': 26, 'ip': '203.0.113.99', 'domain': 'other.example'}, 'failed')
+    srv = [{'id': 26, 'ip': '203.0.113.61', 'price_kop': 100}]   # Астра уже выдала новый IP
+    _cleanup_env(env, monkeypatch, srv)
+    pilot.put(f'ap:srv:{prof["id"]}', {'26': {'ips': ['203.0.113.60']}})  # прежний IP помним, связи с нодой ещё не было
+    asyncio.run(pilot.cleanup(prof, now - ap.CLEAN_CONFIRM - 60))
+    assert pilot.get(f'ap:srv:{prof["id"]}')['26']['how'] == 'old_ip'
+    assert asyncio.run(pilot.cleanup(prof, now))['servers'] == []
+    assert pilot.get(f'ap:srv:{prof["id"]}')['26']['uuid'] == 'n6'
+    assert pilot.get(f'ap:srv:{prof["id"]}')['26']['ips'] == ['203.0.113.60', '203.0.113.61']
+
+
+def test_cleanup_old_ip_now_at_another_server_is_ignored(env, monkeypatch):
+    """Прежний IP сервера теперь у другого нашего сервера — по нему не связываем."""
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node('n7', address='203.0.113.70')]
+    _old_job(store, prof, {'server_id': 27, 'ip': '203.0.113.70', 'domain': 'a.example'}, 'failed')
+    _old_job(store, prof, {'server_id': 28, 'ip': '203.0.113.80', 'domain': 'b.example', 'node_uuid': 'n7'}, 'done')
+    _cleanup_env(env, monkeypatch, [{'id': 27, 'ip': '203.0.113.71', 'price_kop': 100},
+                                    {'id': 28, 'ip': '203.0.113.70', 'price_kop': 100}])
+    assert [x['id'] for x in _twice(pilot, prof, time.time())['servers']] == [27]
+
+
 def test_selfupdate_due():
     c = {'on': True, 'hour': 4, 'tz': 0, 'last': ''}
     import calendar

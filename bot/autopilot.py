@@ -1015,7 +1015,7 @@ class Autopilot:
             x = out.get(sid)
             if x is None:
                 x = out[sid] = {**d, '_job': None, '_jobs': [], '_status': 'failed', '_age': None,
-                                '_bought': False, '_removed': False, 'uuids': [], 'addrs': []}
+                                '_bought': False, '_removed': False, 'uuids': [], 'addrs': [], 'past_ips': []}
             x['_jobs'].append(j['id'])
             x['_removed'] = x['_removed'] or bool(d.get('removed'))
             if d.get('node_uuid') and d['node_uuid'] not in x['uuids']:
@@ -1024,12 +1024,15 @@ class Autopilot:
                 a = (a or '').strip().lower()
                 if a and a not in x['addrs']:
                     x['addrs'].append(a)
+            for a in (d.get('ip'), d.get('old_ip'), d.get('new_ip')):  # все IP, что были у этого сервера
+                if a and engine.is_ip(a) and a not in x['past_ips']:
+                    x['past_ips'].append(a)
             if j['status'] == 'done':
                 x['_status'] = 'done'
             if d.get('kind') in svc.SERVICE_KINDS:  # работа по уже стоящей ноде — покупкой не считается
                 continue
             if not x['_bought']:  # самая свежая покупка/установка: её данные и возраст
-                x.update({k: v for k, v in d.items() if k not in ('uuids', 'addrs')})
+                x.update({k: v for k, v in d.items() if k not in ('uuids', 'addrs', 'past_ips')})
                 x['_bought'], x['_job'], x['_age'] = True, j['id'], now - (j.get('updated_at') or 0)
         return {sid: x for sid, x in out.items() if x['_bought'] and not x['_removed']}
 
@@ -1045,10 +1048,12 @@ class Autopilot:
         return {u: sid for u, (_, sid) in own.items()}
 
     def _match_node(self, sid: int, srv_ip: str, d: dict, rec: dict, by_uuid: dict, owner: dict,
-                    linked: dict, by_addr: dict, resolved: dict) -> tuple[str, str]:
+                    linked: dict, by_addr: dict, resolved: dict, taken: set[str] = frozenset()) -> tuple[str, str]:
         """Какая нода панели стоит на этом сервере: (uuid, чем доказано) или ('', '').
         От надёжного к косвенному: запомненная связь → UUID из задач → связь, указанная руками →
-        IP сервера (прямо или через A-запись домена ноды) → домен/IP из задач, если он не ведёт на другой сервер."""
+        IP сервера (прямо или через A-запись домена ноды) → прежние IP этого сервера (смена IP, а адрес ноды в панели
+        старый) → домен/IP из задач, если он не ведёт на другой сервер.
+        По адресу не берём ноду, которая по UUID числится за другим сервером, и IP, который сейчас у другого сервера."""
         if rec.get('uuid') in by_uuid and owner.get(rec['uuid'], sid) == sid:
             return rec['uuid'], 'uuid'
         for u in d['uuids']:
@@ -1057,17 +1062,36 @@ class Autopilot:
         for u, s in linked.items():
             if s == sid and u in by_uuid:
                 return u, 'link'
+
+        def mine(u):
+            return owner.get(u, sid) == sid and linked.get(u, sid) == sid
+
+        def free(ip):
+            return ip == srv_ip or ip not in taken
+
         if srv_ip:
-            if srv_ip in by_addr:
+            if srv_ip in by_addr and mine(by_addr[srv_ip]):
                 return by_addr[srv_ip], 'ip'
             for host, ips in resolved.items():
-                if srv_ip in ips and host in by_addr:
+                if srv_ip in ips and host in by_addr and mine(by_addr[host]):
                     return by_addr[host], 'dns'
+        past = {ip for ip in (*rec.get('ips', []), *d.get('past_ips', [])) if ip and ip != srv_ip and free(ip)}
+        for ip in past:
+            if ip in by_addr and mine(by_addr[ip]):
+                return by_addr[ip], 'old_ip'
+        for host, ips in resolved.items():
+            if host in by_addr and ips & past and mine(by_addr[host]):
+                return by_addr[host], 'old_ip'
         for a in d['addrs']:
-            if a in by_addr:
-                ips = resolved.get(a)
-                if engine.is_ip(a) or not ips or not srv_ip or srv_ip in ips:
+            if a not in by_addr or not mine(by_addr[a]):
+                continue
+            if engine.is_ip(a):
+                if free(a):
                     return by_addr[a], 'addr'
+                continue
+            ips = resolved.get(a)
+            if not ips or not srv_ip or srv_ip in ips:
+                return by_addr[a], 'addr'
         return '', ''
 
     async def cleanup(self, prof: dict, now: float | None = None) -> dict:
@@ -1104,20 +1128,24 @@ class Autopilot:
             book_key = f'ap:srv:{pid}'
             book = self.get(book_key)
             alive = set()
-            for x in await bc.servers():
+            listed = [x for x in await bc.servers() if x.get('status') != 'deleted']
+            taken = {(x.get('ip') or '').strip() for x in listed} - {''}  # IP, которые сейчас у живых серверов аккаунта
+            for x in listed:
                 sid = int(x['id'])
                 d = paid.get(sid)
-                if not d or x.get('status') == 'deleted':
+                if not d:
                     continue
                 alive.add(str(sid))
                 rec = book.get(str(sid)) or {}
                 srv_ip = (x.get('ip') or '').strip()
-                uuid, how = self._match_node(sid, srv_ip, d, rec, by_uuid, owner, linked, by_addr, resolved)
+                ips = list(dict.fromkeys([*rec.get('ips', []), *([srv_ip] if srv_ip else [])]))[-10:]  # история IP сервера
+                uuid, how = self._match_node(sid, srv_ip, d, rec, by_uuid, owner, linked, by_addr, resolved, taken)
                 if uuid:
-                    book[str(sid)] = {'uuid': uuid, 'how': how, 'seen': int(now), 'ip': srv_ip}
+                    book[str(sid)] = {'uuid': uuid, 'how': how, 'seen': int(now), 'ip': srv_ip, 'ips': ips}
                     continue
+                rec = {**rec, 'ips': ips}
                 if 'miss' not in rec:
-                    rec = {**rec, 'miss': int(now)}
+                    rec['miss'] = int(now)
                 book[str(sid)] = rec
                 if (d['_age'] < CLEAN_GRACE or str(sid) in busy or now - rec['miss'] < CLEAN_CONFIRM):
                     continue
