@@ -1879,13 +1879,22 @@ def server_ipv6(r: 'Remote') -> list[str]:
     return res
 
 
-ENTRY_IPS_FILE = '/etc/bnodes-extra-ips'
+ENTRY_IPS_FILE = '/etc/bnodes-extra-ips'    # адреса, которые поднял бот (хостер выдал, но не настроил)
+ENTRY_NAT_FILE = '/etc/bnodes-entry-ips'    # все дополнительные входы: им нужен UDP через основной адрес
 ENTRY_IPS_UNIT = 'bnodes-extra-ips'
 ENTRY_IPS_SCRIPT = '/usr/local/sbin/bnodes-extra-ips'
-# поднимает дополнительные IPv4 из списка на интерфейсе маршрута по умолчанию — при каждой загрузке
+# При каждой загрузке: поднимает адреса из списка на интерфейсе маршрута по умолчанию и заворачивает UDP на входах в
+# основной адрес. Xray отвечает по UDP (Hysteria2, QUIC) с основного IP, а не с того, на который пришёл пакет, — клиент
+# такие ответы отбрасывает. REDIRECT меняет адрес назначения на основной адрес интерфейса, а ответ conntrack вернёт
+# с адреса входа; порт не меняется, поэтому смена портов Hysteria2 и переадресации портов работают как раньше.
 _ENTRY_SH = ('#!/bin/sh\n# Bobr Nodes: дополнительные IPv4 сервера (несколько входов)\n'
              "DEV=$(ip -4 route show default | awk '{print $5; exit}')\n[ -n \"$DEV\" ] || exit 0\n"
-             f'for ip in $(cat {ENTRY_IPS_FILE} 2>/dev/null); do ip addr replace "$ip/32" dev "$DEV"; done\nexit 0\n')
+             f'for ip in $(cat {ENTRY_IPS_FILE} 2>/dev/null); do ip addr replace "$ip/32" dev "$DEV"; done\n'
+             'command -v iptables >/dev/null || exit 0\n'
+             f'for ip in $(cat {ENTRY_NAT_FILE} 2>/dev/null); do\n'
+             '  iptables -t nat -C PREROUTING -d "$ip" -p udp -j REDIRECT 2>/dev/null || '
+             'iptables -t nat -A PREROUTING -d "$ip" -p udp -j REDIRECT\n'
+             'done\nexit 0\n')
 _ENTRY_UNIT = ('[Unit]\nDescription=Bobr Nodes: extra IPv4 addresses\nAfter=network-online.target\nWants=network-online.target\n'
                f'[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={ENTRY_IPS_SCRIPT}\n'
                '[Install]\nWantedBy=multi-user.target\n')
@@ -1945,17 +1954,20 @@ def entry_ips(r: 'Remote', main_ip: str, want=(), auto: bool = True, log=print,
             log(f'⚠️ {ip}: ' + ('снаружи не отвечает — хостер не довёл адрес до сервера' if not got else
                                 'по нему отвечает другой сервер') + ' — вход на нём не делаю')
             continue
-        if added:  # адрес рабочий — пусть переживает перезагрузку
-            import base64
-            sh = base64.b64encode(_ENTRY_SH.encode()).decode()
-            unit = base64.b64encode(_ENTRY_UNIT.encode()).decode()
-            _, o = r.run(f'echo {sh} | base64 -d > {ENTRY_IPS_SCRIPT} && chmod 755 {ENTRY_IPS_SCRIPT} && '
-                         f'echo {unit} | base64 -d > /etc/systemd/system/{ENTRY_IPS_UNIT}.service && '
-                         f'(grep -qx {ip} {ENTRY_IPS_FILE} 2>/dev/null || echo {ip} >> {ENTRY_IPS_FILE}) && '
-                         f'systemctl daemon-reload && systemctl enable -q {ENTRY_IPS_UNIT} && echo IP_SAVED; true')
-            if 'IP_SAVED' not in o:
-                log(f'⚠️ {ip}: адрес работает, но сохранить его на перезагрузку не вышло — после перезагрузки сервера '
-                    'вход на нём пропадёт до повторной настройки')
+        # адрес рабочий: поднятый ботом — пусть переживает перезагрузку; UDP на любом входе — через основной адрес
+        import base64
+        sh = base64.b64encode(_ENTRY_SH.encode()).decode()
+        unit = base64.b64encode(_ENTRY_UNIT.encode()).decode()
+        keep = f'(grep -qx {ip} {ENTRY_IPS_FILE} 2>/dev/null || echo {ip} >> {ENTRY_IPS_FILE}) && ' if added else ''
+        _, o = r.run('command -v iptables >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null; }; '
+                     f'echo {sh} | base64 -d > {ENTRY_IPS_SCRIPT} && chmod 755 {ENTRY_IPS_SCRIPT} && '
+                     f'echo {unit} | base64 -d > /etc/systemd/system/{ENTRY_IPS_UNIT}.service && {keep}'
+                     f'(grep -qx {ip} {ENTRY_NAT_FILE} 2>/dev/null || echo {ip} >> {ENTRY_NAT_FILE}) && '
+                     f'systemctl daemon-reload && systemctl enable -q {ENTRY_IPS_UNIT} && systemctl restart {ENTRY_IPS_UNIT} && '
+                     f'iptables -t nat -C PREROUTING -d {ip} -p udp -j REDIRECT && echo IP_SAVED; true', 300)
+        if 'IP_SAVED' not in o:
+            log(f'⚠️ {ip}: адрес работает, но настроить его до конца не вышло — '
+                + ('после перезагрузки сервера вход пропадёт, а ' if added else '') + 'UDP (Hysteria2) на нём может не отвечать')
         log(f'{ip}: отвечает этот сервер ✓')
         out.append(ip)
     return out

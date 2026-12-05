@@ -36,7 +36,15 @@ def test_auto_finds_second_ip_on_server():
     r, logs = R(['1.1.1.10', '1.1.1.11']), []
     assert engine.entry_ips(r, '1.1.1.10', [], True, logs.append, keys) == ['1.1.1.11']
     assert not any('ip addr add' in c for c in r.cmds)  # адрес уже на сервере — ничего не добавляем
+    save = next(c for c in r.cmds if 'base64 -d' in c)  # но UDP на нём заворачиваем в основной адрес
+    assert engine.ENTRY_NAT_FILE in save and engine.ENTRY_IPS_FILE not in save
+    assert '-d 1.1.1.11 -p udp -j REDIRECT' in save
     assert engine.server_ipv4(r) == ['1.1.1.10', '1.1.1.11']  # внутренний 10.0.0.5 не в счёт
+
+
+def test_entry_script_redirects_udp():
+    sh = engine._ENTRY_SH
+    assert 'ip addr replace' in sh and '-p udp -j REDIRECT' in sh and '-A PREROUTING' in sh  # после правил смены портов
 
 
 def test_hoster_ip_brought_up_and_saved():
