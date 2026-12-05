@@ -1062,7 +1062,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         def own_hosts():
             ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else resolve(n['address']))
             dom = bd.get('domain') or ('' if engine.is_ip(n['address']) else n['address'])
-            return pl.node_hosts(n, {dom} if dom else set(), {ip} if ip else set(), all_hosts), ip, dom
+            ips = ({ip} if ip else set()) | set(store.entry_ips(p['id'], uuid))
+            return pl.node_hosts(n, {dom} if dom else set(), ips, all_hosts), ip, dom
 
         async def bcloud_info():
             if not bd.get('server_id'):
@@ -1091,8 +1092,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                                         if i['uuid'] in engine.active_inbounds(n)), None),
                   'country': n.get('countryCode') or '', 'online': n.get('usersOnline'),
                   'hosts': [{'uuid': h['uuid'], 'remark': h.get('remark', ''), 'address': h.get('address', ''),
-                             'port': h.get('port'), 'final_mask': bool(h.get('finalMask')), 'hidden': bool(h.get('isHidden'))}
+                             'port': h.get('port'), 'final_mask': bool(h.get('finalMask')), 'hidden': bool(h.get('isHidden')),
+                             'tags': h.get('tags') or []}
                             for h in hosts],
+                  'entries': store.entry_ips(p['id'], uuid),
                   'ip': ip, 'domain': dom, 'address_is_ip': engine.is_ip(n['address']), 'bcloud': bc,
                   'ssh': ssh_view(p['id'], uuid, n['address'], ssh_why), 'bot_key': runner.bot_key()[1],
                   'relays': [relay_view(x) for x in store.relays() if x['pid'] == p['id'] and x['node_uuid'] == uuid],
@@ -1386,7 +1389,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
         def run():
             _pl, n, _hosts, ip, dom = node_ctx(p, uuid)
-            return n, engine.remove_node(p, ip or n['address'], dom, lines.append, uuid)
+            return n, engine.remove_node(p, ip or n['address'], dom, lines.append, uuid, (), store.entry_ips(p['id'], uuid))
         try:
             n, removed = await asyncio.to_thread(run)
         except engine.StepError as e:
@@ -1457,6 +1460,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
         ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else resolve(n['address']))
         dom = bd.get('domain') or ('' if engine.is_ip(n['address']) else n['address'])
+        # без дополнительных входов: эти хосты копируют мосты и входы через Россию — копия входа на копию не нужна
         return pl, n, pl.node_hosts(n, {dom} if dom else set(), {ip} if ip else set()), ip, dom
 
     async def relay_sync(ip: str, log, closed: list[int] = ()) -> dict:
@@ -1653,7 +1657,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             pconf = {**nprof, 'cf_token': cf_token_of(store, nprof)}
             try:
                 await asyncio.to_thread(engine.remove_node, pconf, x['ip'], nd.get('domain') or '', log,
-                                        nd.get('node_uuid') or '', svc.bridge_entries(store, nprof['id']))
+                                        nd.get('node_uuid') or '', svc.bridge_entries(store, nprof['id']),
+                                        store.entry_ips(nprof['id'], nd.get('node_uuid') or ''))
             except engine.StepError as e:
                 log(f'панель: {e} — уберите ноду из панели вручную')
             PC.drop(nprof['id'])
@@ -2549,6 +2554,35 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         runner.start(jid)
         return J({'id': jid})
 
+    def parse_entries(p: dict, b: dict, main_ip: str = '', allow_ips: bool = True, admin: bool = False) -> dict | None:
+        """Несколько входов: {'auto': все IPv4 сервера, 'ips': адреса от хостера}. None — не нужно."""
+        e = b.get('entries')
+        if not e:
+            return None
+        if not isinstance(e, dict):
+            raise ApiError('Несколько входов: неверный формат')
+        raw = e.get('ips') or []
+        ips = [x for x in (re.split(r'[\s,;]+', raw) if isinstance(raw, str) else raw) if isinstance(x, str) and x.strip()]
+        ips = list(dict.fromkeys(x.strip() for x in ips))
+        if ips and not allow_ips:
+            raise ApiError('Дополнительные IP указывают только при установке на один сервер — здесь бот найдёт их сам')
+        bad = [x for x in ips if not engine.public_v4(x)]
+        if bad:
+            raise ApiError('Дополнительные IP: нужны публичные IPv4 — ' + ', '.join(bad[:3]))
+        if main_ip and main_ip in ips:
+            raise ApiError(f'{main_ip} — основной IP сервера, его указывать не нужно')
+        if len(ips) > 8:
+            raise ApiError('Не больше 8 дополнительных IP')
+        if not admin and svc.tenant_group(store, p, admins):  # ключ бота не должен попасть на чужие серверы
+            for x in ips:
+                whose = svc.foreign_server(store, p['id'], x)
+                if whose:
+                    raise ApiError(f'{x} — {whose}, а не этот сервер. Проверьте адрес у хостера')
+        auto = bool(e.get('auto', True))
+        if not auto and not ips:
+            raise ApiError('Несколько входов: включите поиск IP на сервере или укажите адреса')
+        return {'auto': auto, 'ips': ips}
+
     def parse_apply(p: dict, b: dict) -> tuple[dict, object, object, bool]:
         """Дополнения, порт и Final Mask из запроса; ApiError — если что-то не так или менять нечего."""
         try:
@@ -2562,22 +2596,51 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         stealth = bool(b.get('stealth'))
         if stealth:  # уникальные настройки: порт, отпечаток и маску нода выберет сама
             port, fm = '', None
-        if not extras and port == '' and fm is None and not stealth:
+        if not extras and port == '' and fm is None and not stealth and not b.get('entries'):
             raise ApiError('Нечего менять')
         return extras, port, fm, stealth
 
-    async def node_apply(p: dict, n: dict, parsed, uid: int) -> int:
+    async def entries_for(p: dict, n: dict, b: dict, ent: dict) -> dict:
+        """Входы для готовой ноды: как завернуть хосты в балансировщик (keep — хосты уже с тегами)."""
+        mode = str(b.get('entries', {}).get('host_mode') or 'keep')
+        if mode == 'keep':
+            return {**ent, 'host': None}
+        if mode not in ('normal', 'balancer'):
+            raise ApiError('Несколько входов: выберите общий тег или балансировщик страны')
+        cc = str(n.get('countryCode') or '').lower()
+        cc = cc if re.fullmatch(r'[a-z]{2}', cc) and cc != 'xx' else ''
+        e = b['entries']
+        try:
+            host = svc.host_options(cc or 'nodes', mode, e.get('tags'), str(e.get('balancer_tag') or ''),
+                                    str(e.get('balancer_remark') or ''), e.get('balancer_template'))
+        except ValueError as x:
+            raise ApiError(str(x)) from None
+        if host.get('mode') == 'balancer':
+            loc = {'code': cc, 'name': svc.country_name({'code': cc}, 'en') or cc.upper(),
+                   'flag': ''.join(chr(0x1F1E6 + ord(c) - 97) for c in cc)}
+            lang = 'en' if e.get('remark_lang') == 'en' else 'ru'
+            if lang == 'ru':
+                try:  # русское название и флаг — как у локаций Bobr Cloud
+                    L = next((x for x in (await svc.load_catalog(store, p)).get('locations', []) if x['code'] == cc), None)
+                    loc.update({k: L[k] for k in ('name', 'flag') if L and L.get(k)})
+                except Exception:  # noqa: BLE001 — Bobr Cloud не подключён: название по коду страны
+                    pass
+            host['balancer']['remark'] = svc.render_remark(host['balancer']['remark'], loc, '', '', 1, lang)
+        return {**ent, 'host': host}
+
+    async def node_apply(p: dict, n: dict, parsed, uid: int, entries: dict | None = None) -> int:
         """Задача «дополнения на ноде» для ноды n из панели; ApiError — почему нельзя."""
         extras, port, fm, stealth = parsed
         ssh = node_ssh(p['id'], n['uuid'], n['address'])
-        if (extras or port != '' or stealth) and not ssh:
-            raise ApiError('нет доступа по SSH — без него Psiphon, WARP, XHTTP и порт не поставить')
+        if (extras or port != '' or stealth or entries) and not ssh:
+            raise ApiError('нет доступа по SSH — без него Psiphon, WARP, XHTTP, порт и входы не поставить')
         bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
         data = {'kind': 'node', 'node_uuid': n['uuid'], 'name': n['name'], 'ip': bd.get('ip') or n['address'],
                 'domain': bd.get('domain') or n['name'], 'domains': [bd['domain']] if bd.get('domain') else [],
                 'flag': '🛠', 'loc_name': n['name'], 'spec': 'дополнения на ноде', 'ssh': ssh,
                 'psiphon': extras.get('psiphon'), 'warp': extras.get('warp'), 'xhttp': extras.get('xhttp'), 'hy2': extras.get('hy2'),
-                'port': port, 'final_mask': fm, **({'stealth': True, 'spec': 'уникальные настройки'} if stealth else {})}
+                'port': port, 'final_mask': fm, **({'stealth': True, 'spec': 'уникальные настройки'} if stealth else {}),
+                **({'entries': entries, 'spec': 'несколько входов'} if entries else {})}
         jid = store.add_job('node-' + n['uuid'][:8], p['id'], uid, data)
         await runner.render(jid, force=True)
         runner.start(jid)
@@ -2596,8 +2659,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         n = next((x for x in nodes if x['uuid'] == uuid), None)
         if not n:
             raise ApiError('Ноды нет в панели', 404)
+        entries = None
+        if b.get('entries'):
+            bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+            main = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else '')
+            entries = await entries_for(p, n, b, parse_entries(p, b, main, True, is_admin(request)))
         try:
-            return J({'id': await node_apply(p, n, parsed, uid_of(request))})
+            return J({'id': await node_apply(p, n, parsed, uid_of(request), entries)})
         except ApiError as e:
             raise ApiError(str(e)[:1].upper() + str(e)[1:]) from None
 
@@ -2609,6 +2677,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         want = {u for u in (b.get('uuids') or []) if isinstance(u, str)}
         if not want:
             raise ApiError('Выберите ноды')
+        if b.get('entries'):
+            raise ApiError('Несколько входов включают на странице ноды — по одной')
         parsed = parse_apply(p, b)
         try:
             nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
@@ -3236,6 +3306,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ipcheck_cache[ip] = (time.time(), out)
         return J(out)
 
+    def entries_ok(b: dict, entries: dict | None, other_installer: bool) -> None:
+        """Несколько входов — только встроенным установщиком и только в балансировщик: клиенту нужен один пункт."""
+        if not entries:
+            return
+        if other_installer:
+            raise ApiError('Несколько входов ставятся только встроенным установщиком — выбран другой скрипт')
+        if (b.get('host_mode') or 'simple') not in ('normal', 'balancer'):
+            raise ApiError('Несколько входов: выберите в «Хостах в панели» общий тег или балансировщик страны — '
+                           'тогда приложение само выберет рабочий вход')
+
     @r.post('/api/deploy/own')
     async def deploy_own(request):
         """Нода на своём сервере (куплен у другого хостера): IP и доступ по SSH, страна, хостер. Покупки нет —
@@ -3283,6 +3363,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         script, script_eff = pick_script(p, b)
         if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
             raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
+        entries = parse_entries(p, b, ip, True, is_admin(request))
+        entries_ok(b, entries, script_eff or script in ('xenc', 'hy2'))
         xenc_note = {}
         if script in ('xenc', 'hy2'):
             if any(extras.values()) or b.get('stealth'):
@@ -3307,6 +3389,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except ValueError as e:
             raise ApiError(str(e)) from None
         host.update({'stealth': True} if b.get('stealth') else {'final_mask': mask, 'port': port})
+        if entries:
+            host['entries'] = entries
         if hoster:  # для статистики блокировок — сразу подписан
             store.set(f'hoster:{p["id"]}:{doms[0]}', hoster)
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
@@ -3332,6 +3416,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         script, script_eff = pick_script(p, b)
         if (extras.get('xhttp') or extras.get('hy2')) and script_eff:
             raise ApiError('Запасной XHTTP и Hysteria2 ставятся только встроенным установщиком — выбран свой скрипт')
+        entries = parse_entries(p, b, '', False, is_admin(request))
+        entries_ok(b, entries, script_eff or script in ('xenc', 'hy2'))
         xenc_note = {}
         if script in ('xenc', 'hy2'):
             if any(extras.values()) or b.get('stealth'):
@@ -3430,6 +3516,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             places = svc.host_places(order, doms_of, {x['uuid'] for x in meta['hosts']})
         for host in hosts:  # уникальные настройки: порт, отпечаток и маску каждая нода выберет сама при установке
             host.update({'stealth': True} if b.get('stealth') else {'final_mask': mask, 'port': port})
+            if entries:
+                host['entries'] = entries
         ids = []
         for (loc, idx, doms, custom, servers), host in zip(plan, hosts):
             note = {'rebuild': {'uuid': rebuild['uuid'], 'ip': rebuild['ip'] if engine.is_ip(rebuild['address']) else '',

@@ -1091,7 +1091,8 @@ class Monitor:
         if not srv or srv.get('status') != 'active':
             raise ValueError('сервера ноды нет в Bobr Cloud у покупателя группы — переустановить не на что')
         pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
-        await asyncio.to_thread(engine.remove_node, pconf, srv['ip'], dom, lambda t: None, st.get('uuid') or '')
+        await asyncio.to_thread(engine.remove_node, pconf, srv['ip'], dom, lambda t: None, st.get('uuid') or '', (),
+                                self.store.entry_ips(prof['id'], st.get('uuid') or ''))
         if bd.get('_job'):
             self.store.patch_job_data(int(bd['_job']), removed=True, removed_at=int(time.time()))
         engine.forget_host(self.runner.known_hosts(), srv['ip'])
@@ -1268,7 +1269,8 @@ class Monitor:
         if cfg['mon_old'] in ('panel', 'delete'):
             pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
             try:
-                await asyncio.to_thread(engine.remove_node, pconf, ip, dom, lambda t: None, st.get('uuid') or '')
+                await asyncio.to_thread(engine.remove_node, pconf, ip, dom, lambda t: None, st.get('uuid') or '', (),
+                                        self.store.entry_ips(prof['id'], st.get('uuid') or ''))
                 what = 'старая нода убрана из панели'
             except engine.StepError as e:
                 what = f'старую ноду убрать из панели не удалось: {e}'

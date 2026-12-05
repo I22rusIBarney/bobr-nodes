@@ -398,7 +398,10 @@ function remarkPreview(H, loc) {
 }
 const ctagOf = (H, loc) => (H.ctags[loc] || loc).toUpperCase();
 function wizHostsBad(w, items) {  // неверные теги — текст ошибки или ''
-  const H = wizHostsState(w);
+  const H = wizHostsState(w), E = wizEntries(w);
+  if (E.on && H.mode === 'simple') return 'Несколько входов: выберите «Общий тег» или «По стране» — клиенту нужен один пункт, а вход приложение выберет само';
+  const badIp = E.on && w.src === 'ssh' ? ipList(E.ips).filter(x => !/^\d{1,3}(\.\d{1,3}){3}$/.test(x)) : [];
+  if (badIp.length) return 'Дополнительные IP: адреса IPv4 — ' + badIp.join(', ');
   const all = H.mode === 'normal' ? tagList(H.tags) : H.mode === 'balancer' ? [...items.map(i => ctagOf(H, i.loc)), ...tagList(H.extra)] : [];
   const bad = all.filter(t => !TAG_RE.test(t));
   return bad.length ? 'Теги: латиница, цифры, подчёркивание — ' + bad.join(', ') : H.mode === 'normal' && !all.length ? 'Укажите хотя бы один тег' : '';
@@ -410,6 +413,7 @@ function wizHosts(w, items) {
     oninput: e => { on(e.target.value.toUpperCase()); wizHostsSave(H); } });
   const two = wizScript(w).xenc && !wizScript(w).hy2;  // у ноды будет два хоста: напрямую и ☁️
   return h('div', { class: 'block' }, h('h4', null, 'Хосты в панели'),
+    wizEntriesBlock(w, H, set),
     two && H.mode !== 'balancer' ? h('div', { class: 'notice', style: 'margin:0 0 10px;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('layers')),
       h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, 'У ноды будет два хоста — напрямую и ☁️'),
         'Удобно завернуть их в балансировщик страны: клиенты видят один хост, а приложение само выбирает рабочий путь. Если IP уже заблокирован, прямой хост бот скроет.'),
@@ -441,7 +445,23 @@ function wizHostsPayload(w, items) {
   const toks = items.map(i => '#' + i.loc), ids = ((w.meta && w.meta.hosts) || []).map(x => x.uuid);
   const order = H.place === 'end' || !ids.length ? undefined : H.place === 'start' ? [...toks, ...ids]
     : ids.includes(H.place) ? ids.flatMap(u => u === H.place ? [u, ...toks] : [u]) : undefined;
-  return { remark: H.remark, remark_lang: H.lang, host_order: order, ...wizHostsMode(w, items, H) };
+  const E = wizEntries(w);
+  return { remark: H.remark, remark_lang: H.lang, host_order: order, ...wizHostsMode(w, items, H),
+    entries: E.on ? { auto: true, ips: w.src === 'ssh' ? ipList(E.ips) : [] } : undefined };
+}
+/* несколько входов: у сервера два и больше IPv4 — по хосту на каждый, в балансировщике. Локальные блокировки у одного
+   оператора бьют по одному адресу, приложение уходит на другой */
+const ipList = v => String(v || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
+function wizEntries(w) { return w.entries || (w.entries = { on: false, ips: '' }); }
+function wizEntriesBlock(w, H, set) {
+  const E = wizEntries(w);
+  return [h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Несколько входов',
+      'Если у сервера несколько IPv4 — хост на каждый адрес, все в балансировщике. Заблокируют один IP у какого-то оператора — приложение само уйдёт на другой',
+      E.on, v => { E.on = v; if (v && H.mode === 'simple') set({ mode: 'balancer' }); else render(); })),
+    E.on && w.src === 'ssh' ? fld('Дополнительные IP от хостера', h('input', { class: 'inp mono', 'data-k': 'went', value: E.ips, placeholder: 'например 203.0.113.11',
+      spellcheck: 'false', oninput: e => { E.ips = e.target.value; render(true); } }),
+      'Можно пусто: адреса, которые уже настроены на сервере, бот найдёт сам. Здесь — те, что хостер выдал, но на сервере их нет: бот поднимет их и проверит, что по ним отвечает этот сервер.') : null,
+    E.on ? h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'Адреса, по которым сервер не отвечает снаружи, бот пропустит и напишет об этом в журнале. Один IPv4 — нода встанет как обычно.') : null];
 }
 function wizHostsMode(w, items, H) {
   if (H.mode === 'normal') return { host_mode: 'normal', tags: tagList(H.tags).join(',') };
@@ -467,6 +487,7 @@ function wizReview(w, items, cost) {
       own ? null : row(h('b', null, 'Итого'), h('b', null, rubK(cost)))),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
       row('Адреса', items.flatMap(({ loc }) => w.domains[loc]).join(', '), 'mono'),
+      wizEntries(w).on ? row('Входы', 'на всех IPv4 сервера' + (w.src === 'ssh' && ipList(wizEntries(w).ips).length ? ', ещё ' + ipList(wizEntries(w).ips).join(', ') : ''), 'faint') : null,
       row('Сквады', (w.meta && w.meta.squads || []).filter(s => w.squads.has(s.uuid)).map(s => s.name).join(', ') || '—'),
       row('Хосты', (H => H.mode === 'normal' ? 'теги ' + tagList(H.tags).join(', ') : H.mode === 'balancer'
         ? 'скрытые, теги ' + [...new Set([...items.map(i => ctagOf(H, i.loc)), ...tagList(H.extra)])].join(', ') : 'обычные')(wizHostsState(w))),

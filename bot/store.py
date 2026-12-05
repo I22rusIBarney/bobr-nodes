@@ -87,6 +87,20 @@ class Store:
         self._q('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                 (key, value))
 
+    # ── несколько входов: дополнительные IPv4 ноды панели (по хосту на каждый) ──
+    def entry_ips(self, pid: int, uuid: str) -> list[str]:
+        if not uuid:
+            return []
+        try:
+            v = json.loads(self.get(f'entries:{int(pid)}:{uuid}') or '[]')
+        except ValueError:
+            return []
+        return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+    def set_entry_ips(self, pid: int, uuid: str, ips: list[str]) -> None:
+        if uuid:
+            self.set(f'entries:{int(pid)}:{uuid}', json.dumps(list(dict.fromkeys(ips))))
+
     # ── профили ──
     def profiles(self) -> list[dict]:
         return [{**json.loads(r['data']), 'id': r['id']} for r in self._q('SELECT * FROM profiles ORDER BY id')]

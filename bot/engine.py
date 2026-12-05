@@ -1418,6 +1418,21 @@ class Panel:
             mine.append(self.call('POST', '/api/hosts', body)['uuid'])
             extra = ', '.join(([] if not hidden else ['скрытый']) + ([f'теги {", ".join(tags)}'] if tags else []))
             log(f'панель: хост {inbound.get("tag", "")} создан' + (f' ({extra})' if extra else ''))
+        # несколько входов: тот же хост на каждом дополнительном IP сервера (SNI — домен ноды, сертификат его)
+        for k, eip in enumerate(node.get('entry_ips') or [], 2):
+            for n, inbound in enumerate(inbounds, 1):
+                if any(h['address'] == eip and h['inbound']['configProfileInboundUuid'] == inbound['uuid'] for h in hosts):
+                    log(f'панель: вход {eip} уже есть')
+                    continue
+                body = {**self.host_body(prof, inbound, node, tls), 'address': eip}
+                remark = f'{node.get("remark") or node["name"]} · {k}'
+                body['remark'] = (remark if len(inbounds) == 1 else f'{remark} {inbound.get("tag", n)}')[:100]
+                if hidden:
+                    body['isHidden'] = True
+                if tags:
+                    body['tags'] = tags
+                mine.append(self.call('POST', '/api/hosts', body)['uuid'])
+                log(f'панель: вход {k} — хост на {eip} создан')
         if balancer:
             b = opts.get('balancer') or {}
             bh = self.ensure_balancer(b.get('tag') or (tags[0] if tags else 'PL'), b.get('template'),
@@ -1430,6 +1445,70 @@ class Panel:
             except StepError as e:  # порядок — не повод ронять готовую ноду
                 log(f'панель: не удалось переставить хосты: {e}')
         return node.get('panel_uuid', '')
+
+    def add_entries(self, pnode: dict, hosts: list[dict], domain: str, ips: list[str], opts: dict, log) -> list[str]:
+        """Несколько входов у работающей ноды: копия каждого основного хоста (на домене ноды) на каждом IP из ips.
+        opts['host'] — как в установке ({mode, hidden, tags, balancer}); пусто — хосты уже в балансировщике (теги),
+        копии берут их теги. Иначе основные хосты переводятся в выбранный режим вместе с копиями.
+        Возвращает UUID созданных хостов."""
+        profiles = self.call('GET', '/api/config-profiles')['configProfiles']
+        tag_of = {i['uuid']: (i, p) for p in profiles for i in p.get('inbounds', [])}
+        btpl = self.balancer_templates()
+        main = [h for h in hosts if h.get('address') in {domain, pnode['address']} - {''}
+                and h.get('xrayJsonTemplateUuid') not in btpl
+                and not tag_of.get((h.get('inbound') or {}).get('configProfileInboundUuid'), ({'tag': ''}, {}))[0]['tag'].startswith(EXTRA_PREFIXES)]
+        if not main:
+            raise StepError('у ноды нет основного хоста на её домене — копировать нечего')
+        want = opts.get('host') or {}
+        if not want and not any(h.get('tags') for h in main):
+            raise StepError('хосты ноды не в балансировщике — выберите общий тег или балансировщик страны')
+        if want:
+            tags = [t for t in (want.get('tags') or []) if re.fullmatch(r'[A-Z0-9_:]{1,36}', t)]
+            for h in main:
+                new_tags = list(dict.fromkeys([*(h.get('tags') or []), *tags]))
+                patch = {'uuid': h['uuid'], 'tags': new_tags, 'isHidden': bool(want.get('hidden'))}
+                if new_tags != (h.get('tags') or []) or bool(h.get('isHidden')) != patch['isHidden']:
+                    self.call('PATCH', '/api/hosts', patch)
+                    h.update(patch)
+                    log(f'панель: хост «{h.get("remark", "")}» — теги {", ".join(new_tags)}' + (', скрытый' if patch['isHidden'] else ''))
+        made = []
+        for k, ip in enumerate(ips, 2):
+            for i, h in enumerate(main, 1):
+                if any(x.get('address') == ip and (x.get('inbound') or {}).get('configProfileInboundUuid')
+                       == (h.get('inbound') or {}).get('configProfileInboundUuid') for x in hosts):
+                    log(f'панель: вход {ip} уже есть')
+                    continue
+                body = {f: h[f] for f in HOST_FIELDS if h.get(f) is not None}
+                body['inbound'] = {f: (h.get('inbound') or {}).get(f) for f in ('configProfileUuid', 'configProfileInboundUuid')}
+                if h.get('xrayJsonTemplateUuid'):
+                    body['xrayJsonTemplateUuid'] = h['xrayJsonTemplateUuid']
+                old = str(h.get('address') or '')
+                if not body.get('sni') and old and not is_ip(old):
+                    body['sni'] = old  # адрес — IP, SNI остаётся доменом ноды: сертификат выпущен на него
+                body.pop('overrideSniFromAddress', None)
+                remark = f'{h.get("remark") or pnode.get("name") or domain} · {k}'
+                body.update({'address': ip, 'remark': remark[:100]})
+                made.append(self.call('POST', '/api/hosts', body)['uuid'])
+                log(f'панель: вход {k} — хост на {ip} создан')
+        if want.get('mode') == 'balancer':
+            b = want.get('balancer') or {}
+            h = main[0]
+            inbound, prof = tag_of.get((h.get('inbound') or {}).get('configProfileInboundUuid'), (None, None))
+            if inbound is None:
+                raise StepError('не нашёл профиль основного хоста ноды')
+            node = {'domain': domain or h.get('sni') or h.get('address'), 'name': pnode.get('name') or '',
+                    'host': {'fingerprint': h.get('fingerprint')}}
+            bh = self.ensure_balancer(b.get('tag') or (want.get('tags') or ['NODES'])[0], b.get('template'),
+                                      b.get('remark') or pnode.get('name') or domain, prof, inbound, node, log,
+                                      h.get('securityLayer') == 'TLS')
+            if bh:
+                made.append(bh)
+        if made:
+            try:
+                self.place_hosts(made, {'after': main[-1]['uuid']}, log)
+            except StepError as e:
+                log(f'панель: не удалось переставить хосты: {e}')
+        return made
 
 
 
@@ -1800,6 +1879,88 @@ def server_ipv6(r: 'Remote') -> list[str]:
     return res
 
 
+ENTRY_IPS_FILE = '/etc/bnodes-extra-ips'
+ENTRY_IPS_UNIT = 'bnodes-extra-ips'
+ENTRY_IPS_SCRIPT = '/usr/local/sbin/bnodes-extra-ips'
+# поднимает дополнительные IPv4 из списка на интерфейсе маршрута по умолчанию — при каждой загрузке
+_ENTRY_SH = ('#!/bin/sh\n# Bobr Nodes: дополнительные IPv4 сервера (несколько входов)\n'
+             "DEV=$(ip -4 route show default | awk '{print $5; exit}')\n[ -n \"$DEV\" ] || exit 0\n"
+             f'for ip in $(cat {ENTRY_IPS_FILE} 2>/dev/null); do ip addr replace "$ip/32" dev "$DEV"; done\nexit 0\n')
+_ENTRY_UNIT = ('[Unit]\nDescription=Bobr Nodes: extra IPv4 addresses\nAfter=network-online.target\nWants=network-online.target\n'
+               f'[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={ENTRY_IPS_SCRIPT}\n'
+               '[Install]\nWantedBy=multi-user.target\n')
+
+
+def public_v4(x: str) -> bool:
+    try:
+        a = ipaddress.ip_address(str(x).strip())
+    except ValueError:
+        return False
+    return a.version == 4 and a.is_global
+
+
+def server_ipv4(r: 'Remote') -> list[str]:
+    """Публичные IPv4 на интерфейсах сервера (без внутренних и loopback)."""
+    _, out = r.run("ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1; true")
+    return list(dict.fromkeys(x.strip() for x in strip_ansi(out).split() if public_v4(x.strip())))
+
+
+def host_keys(ip: str, port: int = 22, timeout: int = 8) -> set[str]:
+    """Ключи SSH сервера по адресу (ssh-keyscan): одинаковые ключи на двух IP — значит, это один сервер."""
+    try:
+        out = subprocess.run(['ssh-keyscan', '-T', str(timeout), '-p', str(int(port or 22)), ip],
+                             capture_output=True, text=True, timeout=timeout + 5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {' '.join(ln.split()[1:3]) for ln in out.splitlines() if ln.strip() and not ln.startswith('#') and len(ln.split()) >= 3}
+
+
+def entry_ips(r: 'Remote', main_ip: str, want=(), auto: bool = True, log=print,
+              keys: Callable[[str, int], set[str]] = host_keys) -> list[str]:
+    """Дополнительные IPv4 сервера для отдельных входов. auto — все публичные IPv4 на интерфейсах; want — адреса,
+    которые хостер выдал (их бот поднимет сам, если на сервере их нет). Каждый адрес проверяется снаружи: по нему
+    должен отвечать этот же сервер (те же ключи SSH). Не дошёл — адрес пропускаем, поднятый ботом — снимаем."""
+    have = server_ipv4(r)
+    cand = [x for x in dict.fromkeys([*(want or ()), *(have if auto else ())]) if public_v4(x) and x != main_ip]
+    if not cand:
+        log('других публичных IPv4 у сервера нет' if auto else 'дополнительных IP не задано')
+        return []
+    port = int(r.n.get('ssh_port') or 22)
+    base = keys(main_ip, port)
+    out = []
+    for ip in cand:
+        added = False
+        if ip not in have:
+            _, o = r.run(f"DEV=$(ip -4 route show default | awk '{{print $5; exit}}'); "
+                         f'[ -n "$DEV" ] && ip addr add {ip}/32 dev "$DEV" && echo IP_ADDED; true')
+            if 'IP_ADDED' not in o:
+                log(f'⚠️ {ip}: не удалось добавить адрес на сервер — пропускаю')
+                continue
+            added = True
+            log(f'{ip}: адреса на сервере не было — добавил')
+        got = keys(ip, port)
+        if not got or (base and not got & base):
+            if added:
+                r.run(f"DEV=$(ip -4 route show default | awk '{{print $5; exit}}'); ip addr del {ip}/32 dev \"$DEV\"; true")
+            log(f'⚠️ {ip}: ' + ('снаружи не отвечает — хостер не довёл адрес до сервера' if not got else
+                                'по нему отвечает другой сервер') + ' — вход на нём не делаю')
+            continue
+        if added:  # адрес рабочий — пусть переживает перезагрузку
+            import base64
+            sh = base64.b64encode(_ENTRY_SH.encode()).decode()
+            unit = base64.b64encode(_ENTRY_UNIT.encode()).decode()
+            _, o = r.run(f'echo {sh} | base64 -d > {ENTRY_IPS_SCRIPT} && chmod 755 {ENTRY_IPS_SCRIPT} && '
+                         f'echo {unit} | base64 -d > /etc/systemd/system/{ENTRY_IPS_UNIT}.service && '
+                         f'(grep -qx {ip} {ENTRY_IPS_FILE} 2>/dev/null || echo {ip} >> {ENTRY_IPS_FILE}) && '
+                         f'systemctl daemon-reload && systemctl enable -q {ENTRY_IPS_UNIT} && echo IP_SAVED; true')
+            if 'IP_SAVED' not in o:
+                log(f'⚠️ {ip}: адрес работает, но сохранить его на перезагрузку не вышло — после перезагрузки сервера '
+                    'вход на нём пропадёт до повторной настройки')
+        log(f'{ip}: отвечает этот сервер ✓')
+        out.append(ip)
+    return out
+
+
 def ipv6_guard(r: 'Remote', log, country: Callable[[str], str] | None = None) -> bool:
     """Если IPv6 сервера по геобазам — Россия (так бывает у выданных адресов), отключает IPv6 на сервере: иначе
     клиенты и сервисы, идущие по IPv6, видят сервер «российским». Не удалось узнать страну — IPv6 не трогаем.
@@ -1946,6 +2107,10 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
     add_keys(r, prof.get('ssh_pubkey') or '', log)
     if prof.get('ipv6_guard', True):
         ipv6_guard(r, log)
+    ent = (node.get('host') or {}).get('entries')
+    if ent:  # несколько входов: каждый дополнительный IPv4 сервера — свой хост в балансировщике
+        node['entry_ips'] = entry_ips(r, node['ip'], ent.get('ips') or [], bool(ent.get('auto', True)), log)
+        log(f'входов у ноды: {1 + len(node["entry_ips"])}' + (f' (ещё {", ".join(node["entry_ips"])})' if node['entry_ips'] else ''))
     _, out = r.run('test -f /opt/remnanode/.installation-complete && echo NV_DONE; '
                    'test -e /opt/remnanode && echo NV_EXISTS; '
                    'test -f /opt/remnanode/.nuvrion-managed && echo NV_MANAGED; true')
@@ -2214,6 +2379,7 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
     pnode = next((n for n in panel.call('GET', '/api/nodes') if n['uuid'] == node['node_uuid']), None)
     if not pnode:
         raise StepError('ноды больше нет в панели')
+    src = node  # сюда же — итог для задачи (найденные входы)
     node = {**node, 'ip': node.get('ip') or pnode['address']}
     domain = next(iter(node.get('domains') or []), '') or ('' if is_ip(pnode['address']) else pnode['address'])
     cf = Cloudflare(prof['cf_token']) if prof.get('cf_token') else None
@@ -2257,7 +2423,12 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
         raise StepError('XHTTP через CDN: нужен токен Cloudflare (общий в «Подключениях» или у группы)')
     if node.get('hy2') and not domain:
         raise StepError('для Hysteria2 нужен домен ноды: сертификат на ноде выпущен на домен, а не на IP')
-    need_ssh = bool(node.get('psiphon') or node.get('warp') or node.get('xhttp') or node.get('hy2') or want_port not in (None, '', 443, '443'))
+    ent = node.get('entries')
+    if ent and not domain:
+        raise StepError('для нескольких входов нужен домен ноды: на IP-адресах клиенты идут с SNI домена')
+    known = [x for x in (node.get('entry_ips') or []) if is_ip(x)]
+    need_ssh = bool(node.get('psiphon') or node.get('warp') or node.get('xhttp') or node.get('hy2') or ent
+                    or want_port not in (None, '', 443, '443'))
     extras, r = {}, None
     if need_ssh:
         stage('ssh')
@@ -2266,10 +2437,18 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
         add_keys(r, prof.get('ssh_pubkey') or '', log)
         stage('extras')
         extras = install_extras(r, node, log)
+        if ent:
+            found = entry_ips(r, ipv4(), ent.get('ips') or [], bool(ent.get('auto', True)), log)
+            if not found:
+                raise StepError('других рабочих IPv4 у сервера нет — входы не добавлены. Если хостер выдал адрес, '
+                                'укажите его: бот поднимет его на сервере сам')
+            node['entry_ips'] = src['entry_ips'] = list(dict.fromkeys([*known, *found]))
+            known = node['entry_ips']
 
     stage('panel')
+    mine_ips = ({node['ip']} if is_ip(node.get('ip') or '') else set()) | set(known)
     with PANEL_LOCK:
-        hosts = panel.node_hosts(pnode, set(node.get('domains') or []), {node['ip']} if is_ip(node.get('ip') or '') else set())
+        hosts = panel.node_hosts(pnode, set(node.get('domains') or []), mine_ips)
         log(f'панель: хостов у ноды — {len(hosts)}' + (': ' + ', '.join(h['remark'] for h in hosts) if hosts else ''))
         profiles = panel.call('GET', '/api/config-profiles')['configProfiles']
         cur = next((p for p in profiles if p['uuid'] == (pnode.get('configProfile') or {}).get('activeConfigProfileUuid')), None)
@@ -2311,6 +2490,11 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
             for h in hosts:
                 panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'finalMask': mask})
             log('панель: Final Mask ' + ('поставлен' if mask else 'убран') + f' на хостах ({len(hosts)})')
+        if ent:  # после дополнений: у ноды могли смениться профиль и inbound'ы — берём её свежей
+            fresh = panel.node_state('', uuid=pnode['uuid']) or pnode
+            made = panel.add_entries(fresh, panel.node_hosts(fresh, set(node.get('domains') or []), mine_ips), domain,
+                                     known, ent, log)
+            log(f'панель: входов у ноды — {1 + len(known)}, новых хостов — {len(made)}')
 
     if extras and r is not None:
         stage('check')
@@ -2455,9 +2639,10 @@ def nodes_to_remove(all_nodes: list[dict], ip: str, domain: str, uuid: str = '',
     return by_ip if len(by_ip) == 1 else []  # несколько нод на одном IP — какая из них наша, по адресу не понять
 
 
-def hosts_to_remove(all_hosts: list[dict], gone: list[dict], all_nodes: list[dict], ip: str, domain: str) -> list[dict]:
-    """Хосты удаляемых нод: привязанные к ним в панели или с их адресом (домен, cdn-домен, IP). Без поиска по DNS
-    и без хостов, которые относятся к оставшимся нодам (привязаны к ним или стоят на их адресе)."""
+def hosts_to_remove(all_hosts: list[dict], gone: list[dict], all_nodes: list[dict], ip: str, domain: str,
+                    extra_ips=()) -> list[dict]:
+    """Хосты удаляемых нод: привязанные к ним в панели или с их адресом (домен, cdn-домен, IP, дополнительные входы
+    extra_ips). Без поиска по DNS и без хостов, которые относятся к оставшимся нодам (привязаны к ним или стоят на их адресе)."""
     gone_ids = {n['uuid'] for n in gone}
     stay = [n for n in all_nodes if n['uuid'] not in gone_ids]
     stay_ids, stay_addr = {n['uuid'] for n in stay}, {n['address'] for n in stay}
@@ -2466,6 +2651,7 @@ def hosts_to_remove(all_hosts: list[dict], gone: list[dict], all_nodes: list[dic
     own = {n['address'] for n in gone} | ({domain} if domain else set()) | ({ip} if ip and not gone and not domain else set())
     own -= {''}
     own |= {CDN_PREFIX + a for a in own if not is_ip(a)}
+    own |= {a for a in extra_ips or () if a and is_ip(a)}
     own -= stay_addr
     out = []
     for h in all_hosts:
@@ -2475,7 +2661,8 @@ def hosts_to_remove(all_hosts: list[dict], gone: list[dict], all_nodes: list[dic
     return out
 
 
-def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uuid: str = '', keep=()) -> dict:
+def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uuid: str = '', keep=(),
+                extra_ips=()) -> dict:
     """Сервер удалён (в Bobr Cloud или истёк): нода и её хосты — из панели, A-запись домена — из Cloudflare.
     Профиль, шаблоны и общие хосты-балансировщики остаются: ими пользуются другие ноды.
     uuid — нода в панели, если бот её знает (так убирается ровно она); keep — UUID нод, которые не трогать."""
@@ -2486,7 +2673,8 @@ def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uu
         nodes = nodes_to_remove(all_nodes, ip, domain, uuid, keep)
         if not uuid and not nodes and ip and sum(1 for n in all_nodes if n['address'] == ip) > 1:
             log(f'панель: на {ip} несколько нод — какую убрать, по адресу не понять; ничего не трогаю')
-        hosts = {h['uuid']: h for h in hosts_to_remove(panel.call('GET', '/api/hosts'), nodes, all_nodes, ip, domain)}
+        hosts = {h['uuid']: h for h in hosts_to_remove(panel.call('GET', '/api/hosts'), nodes, all_nodes, ip, domain,
+                                                                extra_ips if nodes else ())}
         btpl = panel.balancer_templates()
         for h in hosts.values():
             if h.get('xrayJsonTemplateUuid') in btpl:  # хост-балансировщик страны общий — оставляем
