@@ -270,3 +270,76 @@ def test_update_node_adds_entries(monkeypatch):
     assert stages == ['ssh', 'extras', 'panel']
     assert node['entry_ips'] == ['1.1.1.11']
     assert [h['address'] for h in p.hosts] == ['de1.example.com', '1.1.1.11']
+
+
+# ── свой домен и SNI у каждого входа ──
+
+class CF:
+    def __init__(self, recs=None):
+        self.recs, self.upserts = dict(recs or {}), []
+
+    def records(self, name):
+        return self.recs.get(name, [])
+
+    def upsert_a(self, name, ip, log):
+        self.upserts.append((name, ip))
+        self.recs[name] = [{'type': 'A', 'content': ip}]
+
+
+class RC(R):
+    def __init__(self, reply):
+        super().__init__([])
+        self.reply = reply
+
+    def run(self, cmd, timeout=120):
+        self.cmds.append(cmd)
+        return 0, self.reply
+
+
+def test_entry_domains_records_and_cert(monkeypatch):
+    monkeypatch.setattr(engine, 'wait_dns', lambda *a, **k: None)
+    cf = CF({'de1-3.example.com': [{'type': 'A', 'content': '5.5.5.5'}]})  # имя занято чужим адресом
+    r, logs = RC('CERT_OK\n'), []
+    doms, renewed = engine.entry_domains(r, 'de1.example.com', ['1.1.1.11', '1.1.1.12'], cf, logs.append)
+    assert doms == {'1.1.1.11': 'de1-2.example.com'} and renewed
+    assert cf.upserts == [('de1-2.example.com', '1.1.1.11')]
+    assert '--expand' in r.cmds[0] and 'de1-2.example.com' in r.cmds[0] and 'de1-3' not in r.cmds[0]
+    assert any('5.5.5.5' in t for t in logs)
+
+
+def test_entry_domains_cert_fails_keeps_main_sni(monkeypatch):
+    monkeypatch.setattr(engine, 'wait_dns', lambda *a, **k: None)
+    logs = []
+    assert engine.entry_domains(RC('CERT_AUTH manual\n'), 'de1.example.com', ['1.1.1.11'], CF(), logs.append) == ({}, False)
+    assert any('manual' in t for t in logs)
+    assert engine.entry_domains(RC('CERT_HAVE\n'), 'de1.example.com', ['1.1.1.11'], CF(), print) == ({'1.1.1.11': 'de1-2.example.com'}, False)
+
+
+def test_add_entries_own_sni_new_and_existing():
+    p = FakePanel([main_host(tags=['NORMAL']),
+                   {**main_host(tags=['NORMAL']), 'uuid': 'h-e2', 'address': '1.1.1.11', 'remark': 'Germany 1 · 2'}], PROFILES)
+    doms = {'1.1.1.11': 'de1-2.example.com', '1.1.1.12': 'de1-3.example.com'}
+    p.add_entries(p.nodes[0], list(p.hosts), 'de1.example.com', ['1.1.1.11', '1.1.1.12'], {'domains': doms}, print)
+    by = {h['address']: h for h in p.hosts}
+    assert by['1.1.1.11']['sni'] == 'de1-2.example.com' and by['1.1.1.11']['uuid'] == 'h-e2'  # прежний хост — новый SNI
+    assert by['1.1.1.12']['sni'] == 'de1-3.example.com' and by['de1.example.com']['sni'] == 'de1.example.com'
+
+
+def test_remove_node_drops_entry_dns(monkeypatch):
+    p = FakePanel([main_host(), {**main_host(), 'uuid': 'h-e2', 'address': '1.1.1.11', 'sni': 'de1-2.example.com'}], PROFILES)
+    deleted, gone = [], []
+    p.call = (lambda orig: lambda m, path, body=None: gone.append(path) if m == 'DELETE' else orig(m, path, body))(p.call)
+
+    class CFD:
+        def __init__(self, t):
+            pass
+
+        def delete_a(self, name, ip, log):
+            deleted.append((name, ip))
+            return 1
+    monkeypatch.setattr(engine, 'Panel', lambda *a, **k: p)
+    monkeypatch.setattr(engine, 'Cloudflare', CFD)
+    res = engine.remove_node({'panel_url': 'x', 'panel_token': 't', 'cf_token': 'c'}, '1.1.1.10', 'de1.example.com',
+                             print, 'node-1', (), ['1.1.1.11'])
+    assert res['hosts'] == 2 and res['dns'] == 2
+    assert deleted == [('de1.example.com', '1.1.1.10'), ('de1-2.example.com', '1.1.1.11')]

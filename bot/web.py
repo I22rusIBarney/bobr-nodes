@@ -2581,7 +2581,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         auto = bool(e.get('auto', True))
         if not auto and not ips:
             raise ApiError('Несколько входов: включите поиск IP на сервере или укажите адреса')
-        return {'auto': auto, 'ips': ips}
+        own_sni = bool(e.get('own_sni'))
+        from .runner import cf_token_of
+        if own_sni and not cf_token_of(store, p):
+            raise ApiError('Свои домены входов: нужен токен Cloudflare — общий в «Подключениях» или у группы')
+        return {'auto': auto, 'ips': ips, **({'own_sni': True} if own_sni else {})}
 
     def parse_apply(p: dict, b: dict) -> tuple[dict, object, object, bool]:
         """Дополнения, порт и Final Mask из запроса; ApiError — если что-то не так или менять нечего."""

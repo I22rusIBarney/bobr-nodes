@@ -1425,6 +1425,8 @@ class Panel:
                     log(f'панель: вход {eip} уже есть')
                     continue
                 body = {**self.host_body(prof, inbound, node, tls), 'address': eip}
+                if tls and (node.get('entry_domains') or {}).get(eip):  # свой домен входа — свой SNI
+                    body['sni'] = node['entry_domains'][eip]
                 remark = f'{node.get("remark") or node["name"]} · {k}'
                 body['remark'] = (remark if len(inbounds) == 1 else f'{remark} {inbound.get("tag", n)}')[:100]
                 if hidden:
@@ -1472,11 +1474,18 @@ class Panel:
                     h.update(patch)
                     log(f'панель: хост «{h.get("remark", "")}» — теги {", ".join(new_tags)}' + (', скрытый' if patch['isHidden'] else ''))
         made = []
+        doms = opts.get('domains') or {}
         for k, ip in enumerate(ips, 2):
             for i, h in enumerate(main, 1):
-                if any(x.get('address') == ip and (x.get('inbound') or {}).get('configProfileInboundUuid')
-                       == (h.get('inbound') or {}).get('configProfileInboundUuid') for x in hosts):
-                    log(f'панель: вход {ip} уже есть')
+                have = next((x for x in hosts if x.get('address') == ip and (x.get('inbound') or {}).get('configProfileInboundUuid')
+                             == (h.get('inbound') or {}).get('configProfileInboundUuid')), None)
+                if have:
+                    if doms.get(ip) and have.get('sni') and have.get('sni') != doms[ip]:
+                        self.call('PATCH', '/api/hosts', {'uuid': have['uuid'], 'sni': doms[ip]})
+                        have['sni'] = doms[ip]
+                        log(f'панель: вход {ip} — SNI {doms[ip]}')
+                    else:
+                        log(f'панель: вход {ip} уже есть')
                     continue
                 body = {f: h[f] for f in HOST_FIELDS if h.get(f) is not None}
                 body['inbound'] = {f: (h.get('inbound') or {}).get(f) for f in ('configProfileUuid', 'configProfileInboundUuid')}
@@ -1486,6 +1495,8 @@ class Panel:
                 if not body.get('sni') and old and not is_ip(old):
                     body['sni'] = old  # адрес — IP, SNI остаётся доменом ноды: сертификат выпущен на него
                 body.pop('overrideSniFromAddress', None)
+                if doms.get(ip) and body.get('sni'):  # свой домен входа — свой SNI (он есть в сертификате ноды)
+                    body['sni'] = doms[ip]
                 remark = f'{h.get("remark") or pnode.get("name") or domain} · {k}'
                 body.update({'address': ip, 'remark': remark[:100]})
                 made.append(self.call('POST', '/api/hosts', body)['uuid'])
@@ -1973,6 +1984,69 @@ def entry_ips(r: 'Remote', main_ip: str, want=(), auto: bool = True, log=print,
     return out
 
 
+def entry_name(domain: str, k: int) -> str:
+    """Домен входа k: de1.example.com → de1-2.example.com (та же зона Cloudflare)."""
+    label, _, rest = domain.partition('.')
+    return f'{label}-{k}.{rest}'
+
+
+def expand_cert_cmd(domain: str, names: list[str]) -> str:
+    """Добавляет имена в сертификат ноды (certbot --expand): папка live/<домен> та же, профиль Xray не меняется.
+    Способ проверки — как при выпуске (из renewal/<домен>.conf), хуки установщика pre/post — вокруг выпуска."""
+    d = shlex.quote(domain)
+    want = ' '.join(shlex.quote(n) for n in names)
+    hooks = ("--pre-hook 'run-parts /etc/letsencrypt/renewal-hooks/pre >/dev/null 2>&1; true' "
+             "--post-hook 'run-parts /etc/letsencrypt/renewal-hooks/post >/dev/null 2>&1; true'")
+    return (f'CONF=/etc/letsencrypt/renewal/{d}.conf; [ -f "$CONF" ] || {{ echo CERT_NOCONF; exit 0; }}; '
+            f"HAVE=$(openssl x509 -noout -ext subjectAltName -in /etc/letsencrypt/live/{d}/cert.pem 2>/dev/null "
+            "| tr ',' '\n' | sed -n 's/.*DNS://p' | tr -d ' '); "
+            f'MISS=0; for n in {want}; do echo "$HAVE" | grep -qx "$n" || MISS=1; done; '
+            '[ $MISS = 0 ] && { echo CERT_HAVE; exit 0; }; '
+            "AUTH=$(sed -n 's/^authenticator *= *//p' \"$CONF\" | head -1); "
+            'case "$AUTH" in standalone) A="--standalone --preferred-challenges http";; '
+            "webroot) A=\"--webroot -w $(sed -n 's/^webroot_path *= *//p' \"$CONF\" | head -1 | cut -d, -f1 | tr -d ' ')\";; "
+            'nginx) A=--nginx;; *) echo "CERT_AUTH $AUTH"; exit 0;; esac; '
+            f'DS=$(for n in {d} $HAVE {want}; do echo "$n"; done | awk \'!s[$0]++\' | sed \'s/^/-d /\' | tr \'\\n\' \' \'); '
+            f'certbot certonly --cert-name {d} --expand --non-interactive --agree-tos $A $DS {hooks} '
+            '>/tmp/bn-entry-cert.log 2>&1 && echo CERT_OK || { echo CERT_FAIL; tail -5 /tmp/bn-entry-cert.log; }; true')
+
+
+def entry_domains(r: 'Remote', domain: str, ips: list[str], cf: 'Cloudflare', log,
+                  dns_timeout: int = 300) -> tuple[dict[str, str], bool]:
+    """Свой домен и SNI у каждого входа: A-запись <метка>-<k> → IP входа и это имя в сертификате ноды.
+    Возвращает ({IP: домен}, выпущен ли сертификат заново — тогда ноде нужен перезапуск). Что не вышло — вход
+    остаётся с SNI основного домена."""
+    out = {}
+    for k, ip in enumerate(ips, 2):
+        name = entry_name(domain, k)
+        try:
+            recs = [x for x in cf.records(name) if x['type'] in ('A', 'AAAA', 'CNAME')]
+            if any(x['type'] != 'A' or x['content'] != ip for x in recs):
+                log(f'⚠️ {name} уже указывает на {", ".join(x["content"] for x in recs)} — вход {ip} остаётся с SNI {domain}')
+                continue
+            cf.upsert_a(name, ip, log)
+            wait_dns(name, ip, log, timeout=dns_timeout, cf=cf)
+        except StepError as e:
+            log(f'⚠️ {name}: {e} — вход {ip} остаётся с SNI {domain}')
+            continue
+        out[ip] = name
+    if not out:
+        return {}, False
+    _, o = r.run(expand_cert_cmd(domain, list(out.values())), 600)
+    o = strip_ansi(o)
+    if 'CERT_HAVE' in o:
+        log(f'сертификат уже на {", ".join(out.values())}')
+        return out, False
+    if 'CERT_OK' in o:
+        log(f'сертификат {domain} теперь и на {", ".join(out.values())}')
+        return out, True
+    why = ('нет настроек продления certbot' if 'CERT_NOCONF' in o else
+           f'certbot выпускал его способом {o.split("CERT_AUTH", 1)[1].split()[0] if "CERT_AUTH " in o else "?"}, бот так не умеет'
+           if 'CERT_AUTH' in o else 'certbot: ' + o.strip()[-300:])
+    log(f'⚠️ не добавил домены входов в сертификат ({why}) — входы остаются с SNI {domain}')
+    return {}, False
+
+
 def ipv6_guard(r: 'Remote', log, country: Callable[[str], str] | None = None) -> bool:
     """Если IPv6 сервера по геобазам — Россия (так бывает у выданных адресов), отключает IPv6 на сервере: иначе
     клиенты и сервисы, идущие по IPv6, видят сервер «российским». Не удалось узнать страну — IPv6 не трогаем.
@@ -2171,6 +2245,11 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
             setup_port(r, int(host['xhttp_port']), extras['xhttp']['port'], log)
         if 'hy2' in extras and host.get('hy2_port'):
             setup_port(r, int(host['hy2_port']), extras['hy2']['port'], log, 'udp')
+    if ent and ent.get('own_sni') and node.get('entry_ips'):
+        if prof.get('cf_token') and not prof.get('skip_dns'):
+            node['entry_domains'], _ = entry_domains(r, node['domain'], node['entry_ips'], Cloudflare(prof['cf_token']), log)
+        else:
+            log('⚠️ свои домены входов: нет токена Cloudflare — входы будут с SNI основного домена')
     if panel is None:
         return 'установлено, панель пропущена'
     stage('panel')
@@ -2456,6 +2535,11 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
                                 'укажите его: бот поднимет его на сервере сам')
             node['entry_ips'] = src['entry_ips'] = list(dict.fromkeys([*known, *found]))
             known = node['entry_ips']
+            if ent.get('own_sni'):
+                if cf is None:
+                    raise StepError('свои домены входов: нужен токен Cloudflare (общий в «Подключениях» или у группы)')
+                doms, renewed = entry_domains(r, domain, known, cf, log)
+                ent = {**ent, 'domains': doms, 'renewed': renewed}
 
     stage('panel')
     mine_ips = ({node['ip']} if is_ip(node.get('ip') or '') else set()) | set(known)
@@ -2507,6 +2591,8 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
             made = panel.add_entries(fresh, panel.node_hosts(fresh, set(node.get('domains') or []), mine_ips), domain,
                                      known, ent, log)
             log(f'панель: входов у ноды — {1 + len(known)}, новых хостов — {len(made)}')
+            if ent.get('renewed') and not extras:  # Xray читает сертификат при запуске — новые имена увидит после перезапуска
+                panel.restart_node(fresh, log)
 
     if extras and r is not None:
         stage('check')
@@ -2680,6 +2766,7 @@ def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uu
     uuid — нода в панели, если бот её знает (так убирается ровно она); keep — UUID нод, которые не трогать."""
     panel = Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
     removed = {'nodes': 0, 'hosts': 0, 'dns': 0}
+    entry_dns: set[tuple[str, str]] = set()
     with PANEL_LOCK:
         all_nodes = panel.call('GET', '/api/nodes')
         nodes = nodes_to_remove(all_nodes, ip, domain, uuid, keep)
@@ -2695,6 +2782,8 @@ def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uu
             panel.call('DELETE', f'/api/hosts/{h["uuid"]}')
             removed['hosts'] += 1
             log(f'панель: хост «{h.get("remark", "")}» удалён')
+            if h.get('address') in set(extra_ips or ()) and h.get('sni') and h['sni'] not in (domain, ''):
+                entry_dns.add((h['sni'], h['address']))  # свой домен входа — убрать и его A-запись
         for n in nodes:
             panel.call('DELETE', f'/api/nodes/{n["uuid"]}')
             removed['nodes'] += 1
@@ -2702,6 +2791,11 @@ def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uu
     if domain and prof.get('cf_token'):
         try:
             removed['dns'] = Cloudflare(prof['cf_token']).delete_a(domain, ip, log)
+        except StepError as e:
+            log(f'Cloudflare: {e}')
+    for name, eip in sorted(entry_dns) if prof.get('cf_token') else ():
+        try:
+            removed['dns'] += Cloudflare(prof['cf_token']).delete_a(name, eip, log)
         except StepError as e:
             log(f'Cloudflare: {e}')
     return removed
