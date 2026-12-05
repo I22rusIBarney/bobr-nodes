@@ -29,7 +29,7 @@ def xhttp_label(x) -> str:
 
 def extras_label(d: dict) -> str:
     port = (d.get('host') or {}).get('port') if d.get('kind') != 'node' else d.get('port')
-    parts = (['Psiphon'] if d.get('psiphon') else []) + (['WARP'] if d.get('warp') else []) + ([xhttp_label(d['xhttp'])] if d.get('xhttp') else []) + (['Hysteria2'] if d.get('hy2') else []) + \
+    parts = (['входы на всех IP'] if d.get('kind') == 'node' and d.get('entries') else []) + (['Psiphon'] if d.get('psiphon') else []) + (['WARP'] if d.get('warp') else []) + ([xhttp_label(d['xhttp'])] if d.get('xhttp') else []) + (['Hysteria2'] if d.get('hy2') else []) + \
         ([f'порт {port}'] if port not in (None, '', 443, '443') else []) + \
         (['уникальные настройки'] if (d.get('host') or {}).get('stealth') or d.get('kind') == 'node' and d.get('stealth') else [])
     return ', '.join(parts)
@@ -238,7 +238,8 @@ class Runner:
             try:
                 from .services import bridge_entries
                 res = await asyncio.to_thread(engine.remove_node, pconf, d.get('ip', ''), d.get('domain', ''), lines.append,
-                                              d.get('node_uuid') or '', bridge_entries(self.store, prof['id']))
+                                              d.get('node_uuid') or '', bridge_entries(self.store, prof['id']),
+                                              d.get('entry_ips') or self.store.entry_ips(prof['id'], d.get('node_uuid') or ''))
             except engine.StepError as e:
                 log.warning('remove node job %s: %s', j['id'], e)
                 continue  # панель недоступна — попробуем в следующий раз
@@ -520,7 +521,7 @@ class Runner:
         pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
         try:
             await asyncio.to_thread(engine.remove_node, pconf, rb.get('ip') or '', '', lambda t: None, rb['uuid'],
-                                    bridge_entries(self.store, prof['id']))
+                                    bridge_entries(self.store, prof['id']), self.store.entry_ips(prof['id'], rb['uuid']))
             await say('прежняя нода без домена убрана из панели — на её место встанет новая')
         except engine.StepError as e:
             await say(f'прежнюю ноду из панели убрать не вышло ({e}) — уберите её вручную после установки')
@@ -578,6 +579,7 @@ class Runner:
         node = {'node_uuid': d['node_uuid'], 'name': d.get('name', ''), 'ip': d.get('ip', ''),
                 'domains': d.get('domains') or [], 'psiphon': d.get('psiphon'), 'warp': d.get('warp'), 'xhttp': d.get('xhttp'), 'hy2': d.get('hy2'),
                 'port': d.get('port'), 'final_mask': d.get('final_mask'), 'rollback': d.get('rollback'), 'stealth': d.get('stealth'),
+                'entries': d.get('entries'), 'entry_ips': self.store.entry_ips(prof['id'], d['node_uuid']),
                 **self._node_ssh(d, prof)}
         pconf = {**prof, 'ssh_pubkey': self.pubkeys(prof), 'cf_token': cf_token_of(self.store, prof)}
         self.last[jid] = 'ждём свободный слот'
@@ -598,6 +600,9 @@ class Runner:
             with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
                 lf.write(f'\n\n===== {time.strftime("%Y-%m-%d %H:%M:%S")} дополнения на ноде #{jid}: {d.get("name")} {d.get("ip")}\n')
                 await asyncio.to_thread(self.update_node, node, pconf, lf, on_log, on_stage)
+            if d.get('entries') and node.get('entry_ips'):  # дополнительные входы — чтобы потом найти и убрать их хосты
+                self.store.set_entry_ips(prof['id'], d['node_uuid'], node['entry_ips'])
+                self.store.patch_job_data(jid, entry_ips=node['entry_ips'])
 
     async def _run_upgrade(self, jid: int, d: dict, prof: dict) -> None:
         """Новая версия remnawave/node на ноде: образ, перезапуск, проверка связи с панелью, откат при неудаче."""
@@ -793,6 +798,9 @@ class Runner:
                     await asyncio.to_thread(fn, node, pconf, lf, on_log, on_stage)
             if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)
                 self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
+                if node.get('entry_ips'):  # дополнительные входы ноды: по ним бот найдёт и уберёт их хосты
+                    self.store.patch_job_data(jid, entry_ips=node['entry_ips'])
+                    self.store.set_entry_ips(prof['id'], node['panel_uuid'], node['entry_ips'])
             await self._set(jid, status='done', error='')
             if self.after_deploy is not None:  # проверка из России — фоном, задача уже готова
                 try:

@@ -106,6 +106,7 @@ function nodeSettings(n, det) {
     !st.stealth && st.mask === true ? extrasFields({ mask: true }) : null,
     h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, changes ? pl(changes, 'изменение', 'изменения', 'изменений') : 'Изменений нет'),
       h('span', { class: 'sp' }), changes ? btn('Сбросить', () => { UI.ns = null; render(); }, 's') : null, btn('Применить', apply, 's primary', null, { disabled: !changes })),
+    nodeEntries(n, d),
     nodeXray(n, d),
     nodeDecoy(n, d),
     nodeSsh(n, d, st.ssh),
@@ -116,6 +117,41 @@ function nodeSettings(n, det) {
         : 'На том же сервере: бот почистит его по SSH или вы переустановите систему у хостера, затем выберете скрипт установки, домен и дополнения',
       btn('Переустановить', () => openRebuild(n), 's', 'refresh'))),
   ];
+}
+/* несколько входов: хост на каждом IPv4 сервера, все в балансировщике (общем по тегу или своём у страны) */
+function nodeEntries(n, d) {
+  const cc = (d.country || '').toUpperCase(), ents = d.entries || [];
+  const st = UI.ne && UI.ne.id === n.id ? UI.ne : (UI.ne = { id: n.id, ips: '', mode: 'balancer', tags: 'NORMAL', ctag: cc && cc !== 'XX' ? cc : 'NODES', extra: 'NORMAL' });
+  const main = (d.hosts || []).filter(x => x.address === (d.domain || d.address)), tagged = main.some(x => (x.tags || []).length);
+  const ips = ipList(st.ips), badIp = ips.filter(x => !/^\d{1,3}(\.\d{1,3}){3}$/.test(x));
+  const tagIn = (k, ph) => h('input', { class: 'inp mono', value: st[k], placeholder: ph, spellcheck: 'false', style: 'max-width:240px;text-transform:uppercase',
+    oninput: e => { st[k] = e.target.value.toUpperCase(); } });
+  let lang = 'ru'; try { lang = (JSON.parse(localStorage.getItem('bn:hosts:' + n.pid) || '{}').lang) || 'ru'; } catch (e) { /* без хранилища */ }
+  const go_ = () => confirmAct({ title: `Несколько входов для ${n.name}?`, icon: ['layers', 'run'], ok: 'Добавить',
+    text: 'Бот зайдёт на сервер по SSH, найдёт его IPv4' + (ips.length ? ` и поднимет ${ips.join(', ')}` : '') + ', проверит каждый снаружи и сделает хост на каждом рабочем адресе. '
+      + (tagged ? 'Хосты ноды уже с тегами — новые встанут в те же балансировщики.' : st.mode === 'balancer'
+        ? `Хост ноды станет скрытым, клиенты увидят балансировщик страны (тег ${(st.ctag || cc).toUpperCase()}).` : `Хосты получат теги ${tagList(st.tags).join(', ')} — их подхватит ваш общий балансировщик.`)
+      + ' Нода не перезапускается.',
+    fn: async () => {
+      const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/apply`, 'POST', { entries: { auto: true, ips, remark_lang: lang,
+        host_mode: tagged ? 'keep' : st.mode, tags: tagged ? undefined : (st.mode === 'normal' ? tagList(st.tags) : tagList(st.extra)).join(','),
+        balancer_tag: !tagged && st.mode === 'balancer' ? (st.ctag || '').trim().toUpperCase() : undefined } });
+      UI.ne = null; jobToast(`${n.name}: несколько входов`, r.id); refreshSoon();
+    } });
+  return [h('div', { class: 'section-h' }, h('h2', null, 'Несколько входов')),
+    h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:24px' },
+      h('div', { class: 'hint', style: 'margin:0 0 10px' }, ents.length ? `Входов: ${1 + ents.length} — ${d.ip || d.address} и ${ents.join(', ')}. Можно добавить ещё.`
+        : 'Если хостер дал серверу несколько IPv4: хост на каждом адресе, все в балансировщике. Заблокируют один IP у какого-то оператора — приложение уйдёт на другой.'),
+      fld('Дополнительные IP от хостера', h('input', { class: 'inp mono', value: st.ips, placeholder: 'пусто — найти на сервере', spellcheck: 'false',
+        oninput: e => { st.ips = e.target.value; render(true); } }), 'Адреса, уже настроенные на сервере, бот найдёт сам. Здесь — выданные, но не настроенные: бот поднимет их и сохранит на перезагрузку.',
+        badIp.length ? 'Нужны адреса IPv4: ' + badIp.join(', ') : ''),
+      tagged ? h('div', { class: 'hint' }, 'Хосты ноды уже с тегами ' + [...new Set(main.flatMap(x => x.tags || []))].join(', ') + ' — новые входы получат те же.')
+        : [fld('Балансировщик', seg([{ v: 'balancer', l: 'По стране' }, { v: 'normal', l: 'Общий тег' }], st.mode, v => { st.mode = v; render(); }, 'Балансировщик'),
+            st.mode === 'balancer' ? 'Хост ноды станет скрытым, клиенты увидят хост-балансировщик страны. Нет такого — бот создаст.' : 'Видимые хосты с тегами — их подхватит общий балансировщик, настроенный в панели.'),
+          st.mode === 'balancer' ? [fld('Тег страны', tagIn('ctag', cc || 'DE')), fld('Ещё теги', tagIn('extra', 'NORMAL'), 'Например NORMAL — чтобы входы попали и в общий авто-выбор.')]
+            : fld('Теги', tagIn('tags', 'NORMAL'))],
+      h('div', { style: 'margin-top:12px' }, btn('Добавить входы', go_, 's primary', 'layers', { disabled: !!badIp.length || !(d.domain) })),
+      !d.domain ? h('div', { class: 'hint' }, 'Нужен домен ноды: на дополнительных IP клиенты подключаются с SNI домена.') : null)];
 }
 /* своя версия Xray: релизы XTLS или как в образе ноды (по версии панели — так рекомендует Remnawave) */
 function nodeXray(n, d) {

@@ -323,7 +323,8 @@ async def drop_stale(store: Store, stale: dict, log) -> None:
         pconf = {**prof, 'cf_token': cf_token_of(store, prof)}
         try:
             await asyncio.to_thread(engine.remove_node, pconf, stale.get('ip') or '', stale.get('domain') or '', log,
-                                    stale.get('node_uuid') or '', bridge_entries(store, prof['id']))
+                                    stale.get('node_uuid') or '', bridge_entries(store, prof['id']),
+                                    store.entry_ips(prof['id'], stale.get('node_uuid') or ''))
         except engine.StepError as e:
             log(f'панель: {e} — уберите старую ноду из панели вручную')
     store.patch_job_data(int(stale['job']), removed=True, removed_at=int(time.time()), os_reinstalled=True)

@@ -38,7 +38,7 @@ def setup(tmp_path, monkeypatch, out):
         return 0, out
     monkeypatch.setattr(engine.Remote, 'run', run)
     monkeypatch.setattr(engine, 'wait_ssh', lambda r, log, timeout=600: None)
-    monkeypatch.setattr(engine, 'remove_node', lambda prof, ip, dom, log, uuid='', keep=(): calls['removed'].append((ip, uuid)) or {})
+    monkeypatch.setattr(engine, 'remove_node', lambda prof, ip, dom, log, uuid='', keep=(), extra_ips=(): calls['removed'].append((ip, uuid)) or {})
     async def render(jid, force=False):
         return None
     runner.render = render
