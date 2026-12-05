@@ -447,12 +447,14 @@ function wizHostsPayload(w, items) {
     : ids.includes(H.place) ? ids.flatMap(u => u === H.place ? [u, ...toks] : [u]) : undefined;
   const E = wizEntries(w);
   return { remark: H.remark, remark_lang: H.lang, host_order: order, ...wizHostsMode(w, items, H),
-    entries: E.on ? { auto: true, ips: w.src === 'ssh' ? ipList(E.ips) : [] } : undefined };
+    entries: E.on ? { auto: true, ips: w.src === 'ssh' ? ipList(E.ips) : [], own_sni: E.sni || undefined } : undefined };
 }
 /* несколько входов: у сервера два и больше IPv4 — по хосту на каждый, в балансировщике. Локальные блокировки у одного
    оператора бьют по одному адресу, приложение уходит на другой */
 const ipList = v => String(v || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean);
-function wizEntries(w) { return w.entries || (w.entries = { on: false, ips: '' }); }
+function wizEntries(w) { return w.entries || (w.entries = { on: false, ips: '', sni: false }); }
+const SNI_NOTE = 'У каждого IP свой домен (de1-2, de1-3…) и свой SNI: блокировка по имени одного входа не задевает остальные. '
+  + 'Бот создаст A-записи в Cloudflare и добавит эти имена в сертификат ноды.';
 function wizEntriesBlock(w, H, set) {
   const E = wizEntries(w);
   return [h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Несколько входов',
@@ -461,6 +463,7 @@ function wizEntriesBlock(w, H, set) {
     E.on && w.src === 'ssh' ? fld('Дополнительные IP от хостера', h('input', { class: 'inp mono', 'data-k': 'went', value: E.ips, placeholder: 'например 203.0.113.11',
       spellcheck: 'false', oninput: e => { E.ips = e.target.value; render(true); } }),
       'Можно пусто: адреса, которые уже настроены на сервере, бот найдёт сам. Здесь — те, что хостер выдал, но на сервере их нет: бот поднимет их и проверит, что по ним отвечает этот сервер.') : null,
+    E.on ? h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Свой домен на каждом IP', SNI_NOTE, !!E.sni, v => { E.sni = v; render(); })) : null,
     E.on ? h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'Адреса, по которым сервер не отвечает снаружи, бот пропустит и напишет об этом в журнале. Один IPv4 — нода встанет как обычно.') : null];
 }
 function wizHostsMode(w, items, H) {
@@ -487,7 +490,7 @@ function wizReview(w, items, cost) {
       own ? null : row(h('b', null, 'Итого'), h('b', null, rubK(cost)))),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
       row('Адреса', items.flatMap(({ loc }) => w.domains[loc]).join(', '), 'mono'),
-      wizEntries(w).on ? row('Входы', 'на всех IPv4 сервера' + (w.src === 'ssh' && ipList(wizEntries(w).ips).length ? ', ещё ' + ipList(wizEntries(w).ips).join(', ') : ''), 'faint') : null,
+      wizEntries(w).on ? row('Входы', 'на всех IPv4 сервера' + (wizEntries(w).sni ? ', у каждого свой домен' : '') + (w.src === 'ssh' && ipList(wizEntries(w).ips).length ? ', ещё ' + ipList(wizEntries(w).ips).join(', ') : ''), 'faint') : null,
       row('Сквады', (w.meta && w.meta.squads || []).filter(s => w.squads.has(s.uuid)).map(s => s.name).join(', ') || '—'),
       row('Хосты', (H => H.mode === 'normal' ? 'теги ' + tagList(H.tags).join(', ') : H.mode === 'balancer'
         ? 'скрытые, теги ' + [...new Set([...items.map(i => ctagOf(H, i.loc)), ...tagList(H.extra)])].join(', ') : 'обычные')(wizHostsState(w))),

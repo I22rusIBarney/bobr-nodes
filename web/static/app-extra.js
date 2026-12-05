@@ -121,7 +121,7 @@ function nodeSettings(n, det) {
 /* несколько входов: хост на каждом IPv4 сервера, все в балансировщике (общем по тегу или своём у страны) */
 function nodeEntries(n, d) {
   const cc = (d.country || '').toUpperCase(), ents = d.entries || [];
-  const st = UI.ne && UI.ne.id === n.id ? UI.ne : (UI.ne = { id: n.id, ips: '', mode: 'balancer', tags: 'NORMAL', ctag: cc && cc !== 'XX' ? cc : 'NODES', extra: 'NORMAL' });
+  const st = UI.ne && UI.ne.id === n.id ? UI.ne : (UI.ne = { id: n.id, ips: '', mode: 'balancer', tags: 'NORMAL', ctag: cc && cc !== 'XX' ? cc : 'NODES', extra: 'NORMAL', sni: false });
   const main = (d.hosts || []).filter(x => x.address === (d.domain || d.address)), tagged = main.some(x => (x.tags || []).length);
   const ips = ipList(st.ips), badIp = ips.filter(x => !/^\d{1,3}(\.\d{1,3}){3}$/.test(x));
   const tagIn = (k, ph) => h('input', { class: 'inp mono', value: st[k], placeholder: ph, spellcheck: 'false', style: 'max-width:240px;text-transform:uppercase',
@@ -131,9 +131,9 @@ function nodeEntries(n, d) {
     text: 'Бот зайдёт на сервер по SSH, найдёт его IPv4' + (ips.length ? ` и поднимет ${ips.join(', ')}` : '') + ', проверит каждый снаружи и сделает хост на каждом рабочем адресе. '
       + (tagged ? 'Хосты ноды уже с тегами — новые встанут в те же балансировщики.' : st.mode === 'balancer'
         ? `Хост ноды станет скрытым, клиенты увидят балансировщик страны (тег ${(st.ctag || cc).toUpperCase()}).` : `Хосты получат теги ${tagList(st.tags).join(', ')} — их подхватит ваш общий балансировщик.`)
-      + ' Нода не перезапускается.',
+      + (st.sni ? ' У каждого IP будет свой домен и SNI — бот добавит их в сертификат и перезапустит ноду на несколько секунд.' : ' Нода не перезапускается.'),
     fn: async () => {
-      const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/apply`, 'POST', { entries: { auto: true, ips, remark_lang: lang,
+      const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/apply`, 'POST', { entries: { auto: true, ips, remark_lang: lang, own_sni: st.sni || undefined,
         host_mode: tagged ? 'keep' : st.mode, tags: tagged ? undefined : (st.mode === 'normal' ? tagList(st.tags) : tagList(st.extra)).join(','),
         balancer_tag: !tagged && st.mode === 'balancer' ? (st.ctag || '').trim().toUpperCase() : undefined } });
       UI.ne = null; jobToast(`${n.name}: несколько входов`, r.id); refreshSoon();
@@ -145,6 +145,8 @@ function nodeEntries(n, d) {
       fld('Дополнительные IP от хостера', h('input', { class: 'inp mono', value: st.ips, placeholder: 'пусто — найти на сервере', spellcheck: 'false',
         oninput: e => { st.ips = e.target.value; render(true); } }), 'Адреса, уже настроенные на сервере, бот найдёт сам. Здесь — выданные, но не настроенные: бот поднимет их и сохранит на перезагрузку.',
         badIp.length ? 'Нужны адреса IPv4: ' + badIp.join(', ') : ''),
+      h('div', { class: 'list', style: 'margin:4px 0 12px' }, switchRow('Свой домен на каждом IP',
+        SNI_NOTE + (ents.length ? ' Уже сделанным входам бот тоже сменит SNI.' : ''), !!st.sni, v => { st.sni = v; render(); })),
       tagged ? h('div', { class: 'hint' }, 'Хосты ноды уже с тегами ' + [...new Set(main.flatMap(x => x.tags || []))].join(', ') + ' — новые входы получат те же.')
         : [fld('Балансировщик', seg([{ v: 'balancer', l: 'По стране' }, { v: 'normal', l: 'Общий тег' }], st.mode, v => { st.mode = v; render(); }, 'Балансировщик'),
             st.mode === 'balancer' ? 'Хост ноды станет скрытым, клиенты увидят хост-балансировщик страны. Нет такого — бот создаст.' : 'Видимые хосты с тегами — их подхватит общий балансировщик, настроенный в панели.'),
