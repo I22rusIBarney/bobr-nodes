@@ -2846,6 +2846,19 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     from . import upstream as ups
     from .names_en import to_en
 
+    ups_busy: set = set()        # что сейчас делается с подписками: повторное нажатие не запускает то же самое второй раз
+    ups_tasks: set = set()
+
+    def ups_bg(coro) -> None:
+        t = asyncio.get_running_loop().create_task(coro)
+        ups_tasks.add(t)
+        t.add_done_callback(ups_tasks.discard)
+
+    def ups_hold(key, msg: str):
+        if key in ups_busy:
+            raise ApiError(msg, 409)
+        ups_busy.add(key)
+
     def ups_run():
         if upstreams is None:
             raise ApiError('Подписки продавцов выключены', 404)
@@ -2960,7 +2973,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             new, errors = await asyncio.to_thread(run)
         except engine.StepError as e:
             return {'ok': False, 'error': str(e), 'log': lines}
-        cur = store.upstream(x['id']) or x
+        cur = store.upstream(x['id'])
+        if not cur:  # подписку отключили, пока добавлялись хосты
+            return {'ok': False, 'error': 'Подписку отключили, пока добавлялись серверы', 'log': lines}
         keys = {ln['key'] for ln in new}
         cur['links'] = [ln for ln in cur.get('links') or [] if ln['key'] not in keys] + new
         cur['ignored'] = [k for k in cur.get('ignored') or [] if k not in keys]
@@ -2990,8 +3005,19 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if any(not pk['host'] for pk in picks) and not (inbound['profile'] and inbound['inbound']):
             raise ApiError('Для новых хостов выберите inbound')
         squads = [str(s)[:64] for s in (b.get('squads') or []) if s][:20]
-        if len(store.upstreams(p['id'])) >= 20:
+        mine = store.upstreams(p['id'])
+        if any(s.get('url') == conn['url'] and s.get('hwid') == conn['hwid'] for s in mine):
+            raise ApiError('Эта подписка уже подключена в группе — откройте её и нажмите «Добавить серверы»', 409)
+        if len(mine) >= 20:
             raise ApiError('В группе уже 20 подписок продавцов')
+        key = ('new', p['id'], conn['url'], conn['hwid'])
+        ups_hold(key, 'Эта подписка уже подключается — подождите, повторно нажимать не нужно')
+        try:
+            return J(await ups_create_do(request, p, conn, picks, every, inbound, squads, b))
+        finally:
+            ups_busy.discard(key)
+
+    async def ups_create_do(request, p, conn, picks, every, inbound, squads, b) -> dict:
         x = {**conn, 'pid': p['id'], 'name': str(b.get('name') or '')[:60].strip(), 'every': every, 'inbound': inbound,
              'squads': squads, 'prefix': str(b.get('prefix') or '')[:20], 'links': [], 'created_by': uid_of(request),
              'created_at': int(time.time()), 'last_try': time.time(),
@@ -3001,10 +3027,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not (store.upstream(x['id']) or {}).get('links'):  # ни один хост не появился — подписку не оставляем
             store.delete_upstream(x['id'])
             res['upstream'] = None
-        else:
-            await ups_run().refresh(x['id'], by_user=True)  # первая сверка: итог, трафик и «последнее обновление»
+        else:  # первая сверка (итог, трафик, «последнее обновление») — в фоне: ответ не ждёт ещё одного чтения подписки
+            ups_bg(ups_run().refresh(x['id'], by_user=True))
             res['upstream'] = ups_view(store.upstream(x['id']))
-        return J(res)
+        return res
 
     @r.post('/api/upstreams/{sid}/link')
     async def ups_link(request):
@@ -3013,7 +3039,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         picks = ups_picks(await body(request))
         if not picks:
             raise ApiError('Выберите хотя бы один сервер')
-        return J(await ups_attach(x, p, picks))
+        ups_hold(('link', x['id']), 'Серверы уже добавляются — подождите, повторно нажимать не нужно')
+        try:
+            return J(await ups_attach(x, p, picks))
+        finally:
+            ups_busy.discard(('link', x['id']))
 
     @r.patch('/api/upstreams/{sid}')
     async def ups_edit(request):
@@ -3084,22 +3114,33 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     @r.delete('/api/upstreams/{sid}')
     async def ups_delete(request):
-        """Отключить подписку. drop=1 — убрать и хосты с шаблонами, которые бот создал для неё (ваши хосты остаются)."""
+        """Отключить подписку. drop=1 — убрать и хосты с шаблонами, которые бот создал для неё (ваши хосты остаются).
+        Подписка пропадает сразу; хосты из панели убираются в фоне — панель бывает занята другой работой минутами."""
         x, p = ups_or_404(request.match_info['sid'], request)
         drop = request.query.get('drop') == '1'
-        lines: list[str] = []
-        n = 0
-        if drop:
-            def run():
-                with engine.PANEL_LOCK:
-                    return ups.unlink(panel_of(p), x, lines.append, True)
-            try:
-                n = await asyncio.to_thread(run)
-            except engine.StepError as e:
-                raise ApiError(f'Панель: {e}') from None
-            PC.drop(p['id'])
         store.delete_upstream(x['id'])
-        return J({'ok': True, 'removed': n, 'log': lines})
+        n = sum(1 for ln in x.get('links') or [] if ln.get('created')) if drop else 0
+        if n:
+            ups_bg(ups_drop_hosts(x, p))
+        return J({'ok': True, 'removed': n, 'background': bool(n)})
+
+    async def ups_drop_hosts(x: dict, p: dict) -> None:
+        import html
+        lines: list[str] = []
+
+        def run():
+            with engine.PANEL_LOCK:
+                return ups.unlink(panel_of(p), x, lines.append, True)
+        try:
+            await asyncio.to_thread(run)
+        except Exception as e:  # noqa: BLE001 — сообщить и не уронить бота
+            logging.getLogger(__name__).exception('upstream %s: drop hosts', x['id'])
+            if upstreams is not None:
+                await upstreams.notify.emit('upstream.problem', f'🧾 Подписка <b>{html.escape(x.get("name") or ups.mask_url(x["url"]))}</b> · '
+                                            f'{html.escape(p["name"])}\n⚠️ Подписка отключена, но созданные для неё хосты убрать из панели '
+                                            f'не получилось: {html.escape(str(e))}. Удалите их в панели вручную.', p)
+        finally:
+            PC.drop(p['id'])
 
     # ── развёртывание ──
     @r.get('/api/catalog')

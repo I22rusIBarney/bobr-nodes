@@ -297,3 +297,81 @@ def test_template_is_served_as_is():
     kept = U.template_json(cfg('X', '1.2.3.4'), {'remnawave': {'injectHosts': [{'selector': {'type': 'sameTagAsRecipient'}}]}})
     assert kept['remnawave']['injectHosts'][0]['selector']['type'] == 'sameTagAsRecipient'   # настройку из панели не трогаем
     assert 'remnawave' not in U.template_json({'outbounds': [{'tag': 'direct', 'protocol': 'freedom'}]}, None)  # без своего сервера — как было
+
+
+def test_deleted_upstream_does_not_come_back(tmp_path):
+    """Обновление, начатое до отключения, сохраняет подписку уже после — она не должна вернуться."""
+    store = Store(tmp_path / 'bot.db')
+    sid = store.save_upstream({'pid': 1, 'url': 'https://s/x', 'hwid': 'h', 'links': []})
+    x = store.upstream(sid)
+    store.delete_upstream(sid)
+    store.save_upstream({**x, 'error': ''})
+    assert store.upstream(sid) is None and store.upstreams() == []
+
+
+def test_web_upstream_no_duplicates_and_instant_delete(tmp_path, monkeypatch):
+    import threading
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot import engine
+    from bot.access import Access
+    from bot.runner import Runner
+    from bot.web import build_web
+    from tests.test_tenant_guard import ADMIN, init_data
+    store = Store(tmp_path / 'bot.db')
+    pid = store.save_profile({'name': 'g', 'panel_url': 'https://p', 'panel_token': 't'})
+    runner = Runner(store, None, tmp_path / 'logs')
+    body = json.dumps([cfg('DE 1', '1.2.3.4')]).encode()
+    monkeypatch.setattr(U, '_get', lambda url, hdrs, public_only: (200, body, {}))
+    release, created = threading.Event(), []
+
+    class P:
+        def __init__(self, *a, **k):
+            pass
+
+        def templates(self):
+            return []
+
+        def call(self, method, path, body=None):
+            if method == 'GET' and path == '/api/hosts':
+                return []
+            if method == 'POST' and path == '/api/hosts':
+                release.wait(5)  # панель медленная: второй запрос приходит, пока первый ещё создаёт хост
+                created.append(body)
+                return {'uuid': f'h{len(created)}', 'xrayJsonTemplateUuid': body['xrayJsonTemplateUuid']}
+            if method == 'POST':
+                return {'uuid': 't1'}
+            return {}
+    monkeypatch.setattr(engine, 'Panel', P)
+
+    class Ups:
+        notify = None
+
+        async def refresh(self, sid, by_user=False):
+            return {'ok': True}
+
+    async def go():
+        client = TestClient(TestServer(build_web(store, runner, '42:TEST', {ADMIN}, access=Access(store, {ADMIN}),
+                                                 data_dir=tmp_path, upstreams=Ups())))
+        await client.start_server()
+        try:
+            hd = {'X-Init-Data': init_data(ADMIN)}
+            req = {'pid': pid, 'url': 'https://s.example/x', 'hwid': 'abcd', 'inbound': {'profile': 'p', 'inbound': 'i'}}
+            items = (await (await client.post('/api/upstreams/preview', json=req, headers=hd)).json())['items']
+            req['picks'] = [{'key': items[0]['key'], 'host': ''}]
+            first = asyncio.ensure_future(client.post('/api/upstreams', json=req, headers=hd))
+            await asyncio.sleep(0.3)
+            again = await client.post('/api/upstreams', json=req, headers=hd)     # нажали ещё раз, пока первый идёт
+            release.set()
+            r1 = await first
+            later = await client.post('/api/upstreams', json=req, headers=hd)     # и ещё раз, когда уже подключена
+            sid = (await r1.json())['upstream']['id']
+            d = await client.delete(f'/api/upstreams/{sid}?drop=1', headers=hd)
+            return again.status, r1.status, later.status, d.status, await d.json()
+        finally:
+            await client.close()
+    again, ok, later, dst, dj = asyncio.run(go())
+    assert (again, ok, later, dst) == (409, 200, 409, 200)
+    assert len(created) == 1 and store.upstreams() == []
+    assert dj['background'] is True
