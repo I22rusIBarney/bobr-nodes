@@ -198,9 +198,8 @@ class Store:
 
     def save_upstream(self, data: dict) -> int:
         body = json.dumps({k: v for k, v in data.items() if k != 'id'}, ensure_ascii=False)
-        if data.get('id'):
-            self._q('INSERT INTO upstreams(id, data) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data',
-                    (data['id'], body))
+        if data.get('id'):  # только обновить: подписку, которую уже отключили, долгое обновление не возвращает
+            self._q('UPDATE upstreams SET data=? WHERE id=?', (body, data['id']))
             return data['id']
         with self.lock:
             return self.db.execute('INSERT INTO upstreams(data) VALUES(?)', (body,)).lastrowid

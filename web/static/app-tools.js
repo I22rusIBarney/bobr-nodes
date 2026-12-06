@@ -288,7 +288,11 @@ function upForm(U, M) {
       U.result = r; haptic(r.ok ? 'ok' : 'bad');
       if (r.upstream) { U.form = null; U.listPid = null; U.metaPid = null; }
       else F.err = (r.errors || []).join('\n') || r.error || 'Не получилось';
-    } catch (x) { F.err = x.message; }
+    } catch (x) {
+      // долго не отвечает — бот, скорее всего, ещё создаёт хосты: повторное нажатие сделало бы их второй раз
+      F.err = x.status === 0 ? 'Бот долго не отвечает, но хосты, скорее всего, ещё создаются. Подождите минуту и обновите список подписок, прежде чем нажимать снова.' : x.message;
+      if (x.status === 0 || x.status === 409) U.listPid = null;
+    }
     b.classList.remove('busy'); render();
   };
   const ibOpts = (M && M.profiles || []).flatMap(p => p.inbounds.map(i => ({ v: p.uuid + '|' + i.uuid, l: `${p.name} · ${i.tag}${i.port ? ':' + i.port : ''}` })));
@@ -361,7 +365,8 @@ function upCard(U, x, hosts) {
       h('div', null, 'Бот перестанет обновлять хосты из этой подписки.'),
       x.links.some(l => l.created) ? switchRow('Убрать и созданные хосты', `Хосты и шаблоны, которые бот создал для подписки (${x.links.filter(l => l.created).length}). Ваши хосты, к которым привязаны серверы, останутся.`, false, v => { drop = v; }) : null),
       actions: [{ l: 'Отмена' }, { l: 'Отключить', cls: 'danger solid', fn: async (c, b) => { b.classList.add('busy');
-        try { await api(`upstreams/${x.id}` + (drop ? '?drop=1' : ''), 'DELETE'); c(); U.listPid = null; render(); toast('Подписка отключена', ''); }
+        try { const q = await api(`upstreams/${x.id}` + (drop ? '?drop=1' : ''), 'DELETE'); c(); U.listPid = null; render();
+          toast('Подписка отключена', q.background ? 'Созданные хосты убираю из панели — это займёт до пары минут' : ''); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
   const open = fresh => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), fresh: new Set(fresh) }; U.result = null; render();
