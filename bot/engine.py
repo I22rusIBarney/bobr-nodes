@@ -541,6 +541,28 @@ def _main_tls(config) -> dict | None:
     return None
 
 
+def _cert_src(config) -> dict | None:
+    """Откуда брать TLS-сертификат дополнениям: основной inbound с TLS, а у ноды «только Hysteria2» (основного TCP-входа
+    нет) — сам inbound Hysteria2: у него сертификат Let's Encrypt на домен ноды."""
+    main = _main_tls(config)
+    if main:
+        return main
+    for i in (config or {}).get('inbounds', []) if isinstance(config, dict) else []:
+        st = i.get('streamSettings') or {}
+        if str(i.get('tag', '')).startswith(HY2_PREFIX) and st.get('security') == 'tls' \
+                and ((st.get('tlsSettings') or {}).get('certificates')):
+            return i
+    return None
+
+
+def _base_tag(tag: str) -> str:
+    """Тег основного входа без приставки дополнения: HY2-SOLO-lv → SOLO-lv."""
+    for p in EXTRA_PREFIXES:
+        if tag.startswith(p):
+            return tag[len(p):]
+    return tag
+
+
 def xhttp_of(config) -> dict | None:
     """Запасной XHTTP-inbound профиля: {'tag', 'port', 'path', 'decryption', 'flow'} или None.
     decryption — 'none' или строка VLESS Encryption (тогда flow — xtls-rprx-vision)."""
@@ -612,17 +634,19 @@ def add_xhttp(config: dict, port: int = XHTTP_PORT, enc: bool = False) -> dict:
     путь — случайный (сохраняется, если XHTTP уже был: клиенты не теряют подписку).
     enc — VLESS Encryption + Vision: ключ — прежний, если шифрование уже было."""
     cfg = json.loads(json.dumps(config))
-    main = _main_tls(cfg)
+    main = _cert_src(cfg)
     if not main:
         raise StepError('XHTTP: в профиле нет inbound с TLS-сертификатом (у Reality своего сертификата нет)')
-    if int(main.get('port') or 443) == port:
+    udp_main = str(main.get('tag', '')).startswith(HY2_PREFIX)  # у Hysteria2 порт UDP — TCP-порту XHTTP не мешает
+    if not udp_main and int(main.get('port') or 443) == port:
         raise StepError(f'XHTTP: порт {port} уже занят основным inbound')
     old = xhttp_of(cfg)
     tls = (main.get('streamSettings') or {}).get('tlsSettings') or {}
     dec = ((old or {}).get('decryption') if (old or {}).get('decryption', 'none') != 'none' else vless_decryption()) if enc else 'none'
-    ib = {'tag': XHTTP_PREFIX + main['tag'], 'port': port, 'listen': '0.0.0.0', 'protocol': 'vless',
+    ib = {'tag': XHTTP_PREFIX + _base_tag(main['tag']), 'port': port, 'listen': '0.0.0.0', 'protocol': 'vless',
           'settings': {'clients': [], 'decryption': dec, **({'flow': 'xtls-rprx-vision'} if enc else {})},
-          'sniffing': json.loads(json.dumps(main.get('sniffing') or {'enabled': True, 'routeOnly': True, 'destOverride': ['http', 'tls']})),
+          'sniffing': {'enabled': True, 'routeOnly': True, 'destOverride': ['http', 'tls']} if udp_main else
+                      json.loads(json.dumps(main.get('sniffing') or {'enabled': True, 'routeOnly': True, 'destOverride': ['http', 'tls']})),
           'streamSettings': {'network': 'xhttp', 'security': 'tls',
                              'xhttpSettings': {'path': old['path'] if old else '/' + secrets.token_hex(8), 'mode': 'auto'},
                              'tlsSettings': {'alpn': ['h2', 'http/1.1'], 'minVersion': tls.get('minVersion', '1.2'),
@@ -666,11 +690,11 @@ def add_hy2(config: dict, port: int = HY2_PORT, obfs: str = '') -> dict:
     """Копия профиля с Hysteria2 на UDP port: сертификат — как у основного inbound (TLS), ALPN h3.
     obfs — пароль Salamander: пакеты QUIC перемешиваются в случайные байты, DPI не видит в них QUIC/HTTP3."""
     cfg = json.loads(json.dumps(config))
-    main = _main_tls(cfg)
+    main = _cert_src(cfg)  # у ноды «только Hysteria2» — её же inbound: тег и сертификат прежние
     if not main:
         raise StepError('Hysteria2: в профиле нет inbound с TLS-сертификатом (у Reality своего сертификата нет)')
     tls = (main.get('streamSettings') or {}).get('tlsSettings') or {}
-    ib = {'tag': HY2_PREFIX + main['tag'], 'port': port, 'listen': '0.0.0.0', 'protocol': 'hysteria',
+    ib = {'tag': HY2_PREFIX + _base_tag(main['tag']), 'port': port, 'listen': '0.0.0.0', 'protocol': 'hysteria',
           'settings': {'clients': [], 'version': 2},
           'sniffing': json.loads(json.dumps(main.get('sniffing') or {'enabled': True, 'routeOnly': True, 'destOverride': ['http', 'tls', 'quic']})),
           'streamSettings': {'network': 'hysteria', 'security': 'tls', 'hysteriaSettings': {'version': 2},

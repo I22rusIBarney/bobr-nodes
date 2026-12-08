@@ -96,3 +96,19 @@ def test_installed_check_command():
     assert subprocess.run(['bash', '-n', '-c', r.cmds[0]]).returncode == 0
     r = R('')
     assert not xenc.installed(r, hy2=True, domain='a.example.com') and 'letsencrypt/live/a.example.com' in r.cmds[0]
+
+
+def test_xhttp_on_hy2_only_node_takes_hy2_cert():
+    """Нода «только Hysteria2»: основного TCP-входа нет — XHTTP берёт сертификат Let's Encrypt у inbound Hysteria2."""
+    from bot import engine
+    cfg = xenc.hy2_profile('Latvia', 'lv.ex.com', 'salt')
+    out = engine.add_xhttp(cfg, engine.XHTTP_PORT)
+    hy, xh = engine.hy2_of(out), engine.xhttp_of(out)
+    assert hy and xh and xh['port'] == engine.XHTTP_PORT and xh['tag'] == 'XHTTP-SOLO-Latvia'
+    ib = next(i for i in out['inbounds'] if i['tag'] == xh['tag'])
+    certs = ib['streamSettings']['tlsSettings']['certificates']
+    assert certs[0]['certificateFile'] == '/etc/letsencrypt/live/lv.ex.com/fullchain.pem'
+    assert 'quic' not in ib['sniffing']['destOverride']
+    again = engine.add_hy2(out, engine.HY2_PORT, 'salt')   # Hysteria2 переприменяется на месте, без HY2-HY2-…
+    assert [i['tag'] for i in again['inbounds']] == ['XHTTP-SOLO-Latvia', 'HY2-SOLO-Latvia']
+    assert engine.hy2_of(again)['obfs'] == 'salt'
