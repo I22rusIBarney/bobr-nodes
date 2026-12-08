@@ -221,7 +221,7 @@ function wizard() {
       await busyBtn(e, async () => {
         try {
           const all = items.flatMap(({ loc }) => w.domains[loc]);
-          const r = await api('domains/check', 'POST', { pid: w.pid, domains: all, count: all.length, targets: w.existing || {} });
+          const r = await api('domains/check', 'POST', { pid: w.pid, domains: all, count: all.length, targets: w.existing || {}, ...(w.rebuild ? { rebuild: w.rebuild.uuid } : {}) });
           let k = 0; items.forEach(({ loc, n }) => { w.domains[loc] = r.domains.slice(k, k + n); k += n; });
           w.dnsWarn = r.warnings || [];
           w.step++;

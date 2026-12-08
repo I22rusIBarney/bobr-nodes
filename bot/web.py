@@ -3235,6 +3235,21 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return {'server_id': int(srv['id']), 'name': srv.get('name') or '', 'location': srv.get('location'), 'ip': srv.get('ip'),
                 'os': srv.get('os_label') or srv.get('os') or '', 'node': n['name'], 'address': n['address']}
 
+    async def rebuild_free(p: dict, uuid: str) -> set[str]:
+        """Имя ноды, которую ставят заново на её же сервере: оно занято её прежней задачей, но для неё самой свободно."""
+        if not uuid:
+            return set()
+        try:
+            n = await asyncio.to_thread(node_of, p, uuid)
+        except ApiError:
+            return set()
+        bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+        return {naming.norm_domain(x) for x in (n['address'], bd.get('domain')) if x and not engine.is_ip(x)}
+
+    def rebuild_uuid(b: dict) -> str:
+        rb = b.get('rebuild')
+        return str((rb.get('uuid') if isinstance(rb, dict) else rb) or '')
+
     @r.get('/api/profiles/{pid}/nodes/{uuid}/rebuild')
     async def node_rebuild_get(request):
         """Можно ли поставить ноду заново на её же сервере (например, с доменом вместо голого IP)."""
@@ -3313,7 +3328,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         p = profile_or_404(b.get('pid', 0), request)
         warns: list[str] = []
         targets = b.get('targets') if isinstance(b.get('targets'), dict) else None  # имя → IP сервера, если он уже известен
-        doms = await svc.check_domains(store, p, b.get('domains') or '', int(b.get('count') or 0), warns, targets)
+        free = await rebuild_free(p, rebuild_uuid(b))  # нода заново на своём сервере — её имя ей же и можно
+        doms = await svc.check_domains(store, p, b.get('domains') or '', int(b.get('count') or 0), warns, targets,
+                                       **({'free': free} if free else {}))
         try:  # имя ноды в панели уже занято — новая получит суффикс, предупреждаем заранее
             nodes = (await cached(p, 'nodes'))[0][0]
             taken = {n.get('name') for n in nodes}
@@ -3428,7 +3445,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                'flag': (L or {}).get('flag') or ''.join(chr(0x1F1E6 + ord(c) - 97) for c in cc)}
         try:
             dom = str(b.get('domain') or '').strip()
-            doms = await svc.check_domains(store, p, [dom], 1) if dom else await svc.auto_domains(store, p, cc, 1)
+            free = await rebuild_free(p, rebuild['uuid']) if rebuild else set()
+            doms = await svc.check_domains(store, p, [dom], 1, **({'free': free} if free else {})) if dom else await svc.auto_domains(store, p, cc, 1)
             host = svc.host_options(cc, b.get('host_mode') or 'simple', b.get('tags'), str(b.get('balancer_tag') or ''),
                                     str(b.get('balancer_remark') or ''), b.get('balancer_template'))
         except ValueError as e:
@@ -3474,7 +3492,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         all_domains = [d for it in items for d in (it.get('domains') or [])]
         if not 1 <= len(all_domains) <= 50:
             raise ApiError('Нужно от 1 до 50 доменов')
-        checked = await svc.check_domains(store, p, all_domains, len(all_domains))
+        free = await rebuild_free(p, rebuild_uuid(b))  # нода заново на своём сервере — её имя ей же и можно
+        checked = await svc.check_domains(store, p, all_domains, len(all_domains), **({'free': free} if free else {}))
         cat = await svc.load_catalog(store, p)
         plan, total, pos = [], 0, 0  # plan: (локация, idx, домены, своя конфигурация, свои серверы)
         own, taken = None, set()

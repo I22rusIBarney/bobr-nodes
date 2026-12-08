@@ -362,9 +362,10 @@ async def auto_domains(store: Store, prof: dict, location: str, count: int, base
 
 
 async def check_domains(store: Store, prof: dict, raw: list[str] | str, count: int, warnings: list | None = None,
-                        targets: dict | None = None) -> list[str]:
+                        targets: dict | None = None, free: set[str] | None = None) -> list[str]:
     """Ручные домены: формат, количество, повторы, занятость, зона в Cloudflare и то, что сломает установку уже после
-    оплаты: CNAME на имени, CAA без Let's Encrypt. warnings — сюда то, что не мешает, но стоит знать (имя уже ведёт на сервер)."""
+    оплаты: CNAME на имени, CAA без Let's Encrypt. warnings — сюда то, что не мешает, но стоит знать (имя уже ведёт на сервер).
+    free — имена, занятые задачами, но доступные здесь: имя ноды, которую ставят заново на её же сервере."""
     items = raw if isinstance(raw, list) else re.split(r'[\s,]+', raw or '')
     doms = [naming.norm_domain(x) for x in items if x and x.strip()]
     errs = []
@@ -375,7 +376,7 @@ async def check_domains(store: Store, prof: dict, raw: list[str] | str, count: i
     bad = [d for d in doms if not naming.valid_domain(d)]
     if bad:
         errs.append('некорректные: ' + ', '.join(bad))
-    used = store.used_domains() & set(doms)
+    used = (store.used_domains() - (free or set())) & set(doms)
     if used:
         errs.append('уже есть в задачах: ' + ', '.join(sorted(used)))
     if not errs:
