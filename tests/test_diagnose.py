@@ -164,3 +164,36 @@ def test_degradation_warns_once_before_block(tmp_path):
     for i in range(3):
         asyncio.run(mon.degradation(prof, st, cfg, 90000 + i))
     assert len(sent) == 2 and 'не проходит у 1 из 2 чекеров (Центр)' in sent[1][1]
+
+
+def test_hy2_udp_port_is_not_node_down():
+    """Hysteria2 слушает UDP: TCP-порта нет, но панель видит ноду — это блокировка из России, а не упавшая нода."""
+    r = v(tcp=None, udp=True, tls=None, russia={'c': ['bad'], 'nw': ['bad']})
+    assert r['code'] == 'ru_block' and 'порт открывается' not in r['text']
+    assert v(tcp=None, udp=True, tls=None)['code'] == 'ok'
+    assert v(tcp=None, udp=True, tls=None, panel=False)['code'] == 'node_down'
+    assert v(tcp=None, udp=True, tls=None, panel=False, ssh=False)['code'] == 'down'
+
+
+def test_node_port_picks_tcp_host_or_marks_udp():
+    pr = {'inbounds': [{'uuid': 'i1', 'tag': 'VLESS'}, {'uuid': 'i2', 'tag': 'HY2-VLESS'}]}
+    hy = {'address': 'lv.ex.com', 'port': 443, 'inbound': {'configProfileInboundUuid': 'i2'}}
+    vl = {'address': 'lv.ex.com', 'port': 8443, 'inbound': {'configProfileInboundUuid': 'i1'}}
+    assert dg.node_port([hy, vl], {'lv.ex.com'}, pr) == (8443, False)   # есть TCP-вход — проверяем его
+    assert dg.node_port([hy], {'lv.ex.com'}, pr) == (443, True)         # только Hysteria2 — UDP
+    only = {'inbounds': [{'uuid': 'i2', 'tag': 'HY2-VLESS', 'port': 443}]}
+    assert dg.node_port([], {'lv.ex.com'}, only) == (443, True)
+    assert dg.node_port([], {'lv.ex.com'}, pr) == (None, False)
+
+
+def test_collect_skips_tcp_probe_for_udp(monkeypatch):
+    calls = []
+
+    async def fake_tcp(host, port, timeout=5):
+        calls.append(port)
+        return True
+    monkeypatch.setattr(dg, 'tcp_open', fake_tcp)
+    monkeypatch.setattr(dg, 'resolve_all', lambda h: ['8.8.8.8'])
+    f = asyncio.run(dg.collect({'address': 'lv.ex.com', 'isConnected': True}, {}, None, [], 443, 22, udp=True))
+    assert calls == [22] and f['tcp'] is None and f['udp'] and f['tls'] is None and f['ssh']
+    assert dg.verdict(f)['code'] == 'no_ru'
