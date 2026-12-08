@@ -1525,9 +1525,10 @@ class Panel:
 
 # ─────────────────────────────── SSH ─────────────────────────────────
 
-HOSTKEY_CHANGED = ('ключ SSH сервера изменился с прошлого входа — возможна подмена сервера, пароль не отправлен. '
-                   'Если сервер переустанавливали или IP достался новому серверу, нажмите «Забыть ключ сервера» '
-                   '(на странице ноды или чекера) и повторите')
+# Сменившийся ключ бот забывает сам один раз за вход (переустановка или новый сервер на том же IP — обычное дело);
+# эта ошибка — только если ключ сменился снова сразу после этого: на переустановку это уже не похоже
+HOSTKEY_CHANGED = ('ключ SSH сервера сменился дважды подряд — бот забыл старый ключ, но и новый тут же поменялся. '
+                   'Похоже на подмену сервера или сбой сети по пути к нему, пароль не отправлен. Повторите позже')
 
 
 def forget_host(known_hosts: str, host: str, port: int = 22) -> None:
@@ -1551,6 +1552,7 @@ class Remote:
     def __init__(self, node: dict, logfile):
         self.n = node
         self.logfile = logfile
+        self.forgot_key = False  # сменившийся ключ сервера уже забыли — второй раз подряд не забываем
 
     @property
     def sudo(self) -> bool:
@@ -1579,6 +1581,29 @@ class Remote:
         return a + [f'{n.get("ssh_user") or "root"}@{n["ip"]}', cmd]
 
     def spawn(self, cmd, tty, timeout):
+        try:
+            child = self._spawn(cmd, tty, timeout)
+        except StepError as e:
+            if str(e) != HOSTKEY_CHANGED or not self.forget_changed_key():
+                raise
+            child = self._spawn(cmd, tty, timeout)
+        self.forgot_key = False  # вошли — следующую переустановку тоже переживём сами
+        return child
+
+    def forget_changed_key(self) -> bool:
+        """Ключ сервера сменился (переустановка, новый сервер на этом IP): забыть старый и войти заново — один раз."""
+        if self.forgot_key or not self.n.get('known_hosts'):
+            return False
+        forget_host(self.n['known_hosts'], self.n['ip'], int(self.n.get('ssh_port') or 22))
+        self.forgot_key = True
+        if self.logfile is not None:
+            try:
+                self.logfile.write(f'\n[bnodes] ключ SSH сервера {self.n["ip"]} сменился — старый ключ забыт, вхожу заново\n')
+            except (OSError, ValueError, TypeError):
+                pass
+        return True
+
+    def _spawn(self, cmd, tty, timeout):
         # echo=False: пароль sudo без TTY уходит через stdin ssh — локальное эхо отдало бы его в журнал
         child = pexpect.spawn('ssh', self.argv(self.wrap(cmd, tty), tty), encoding='utf-8', codec_errors='replace',
                               timeout=timeout, dimensions=(50, 120), echo=tty)
@@ -1644,7 +1669,6 @@ def wait_ssh(r: Remote, log, timeout=600):
     Если ключ сменится ещё раз сразу после этого — это уже не переустановка, останавливаемся."""
     end = time.time() + timeout
     last = ''
-    forgot = False
     while time.time() < end:
         try:
             rc, out = r.run('id -u', 30)
@@ -1657,9 +1681,7 @@ def wait_ssh(r: Remote, log, timeout=600):
                 break
         except StepError as e:
             last = str(e)
-            if last == HOSTKEY_CHANGED and not forgot and r.n.get('known_hosts'):
-                forget_host(r.n['known_hosts'], r.n['ip'], int(r.n.get('ssh_port') or 22))
-                forgot = True
+            if last == HOSTKEY_CHANGED and r.forget_changed_key():
                 log(f'ключ SSH сервера {r.n["ip"]} сменился (переустановка или новый сервер на этом IP) — '
                     'старый ключ забыт, вхожу заново')
                 continue
