@@ -112,3 +112,24 @@ def test_xhttp_on_hy2_only_node_takes_hy2_cert():
     again = engine.add_hy2(out, engine.HY2_PORT, 'salt')   # Hysteria2 переприменяется на месте, без HY2-HY2-…
     assert [i['tag'] for i in again['inbounds']] == ['XHTTP-SOLO-Latvia', 'HY2-SOLO-Latvia']
     assert engine.hy2_of(again)['obfs'] == 'salt'
+
+
+def test_xhttp_on_own_hy2_profile_without_prefix():
+    """Свой профиль с Hysteria2 (тег без HY2-, как «Hy2slv»): вход узнаётся по протоколу, сертификат берётся у него."""
+    from bot import engine
+    cfg = {'inbounds': [{'tag': 'Hy2slv', 'port': 443, 'protocol': 'hysteria', 'streamSettings': {
+        'network': 'hysteria', 'security': 'tls', 'tlsSettings': {'certificates': [{'certificateFile': '/c/f.pem', 'keyFile': '/c/k.pem'}]}}}]}
+    out = engine.apply_extras(cfg, {'xhttp': {}})
+    assert [(i['tag'], i['port']) for i in out['inbounds']] == [('Hy2slv', 443), ('XHTTP-Hy2slv', engine.XHTTP_PORT)]
+    assert out['inbounds'][1]['streamSettings']['tlsSettings']['certificates'][0]['certificateFile'] == '/c/f.pem'
+
+
+def test_xhttp_error_lists_inbounds():
+    from bot import engine
+    cfg = {'inbounds': [{'tag': 'VL', 'protocol': 'vless', 'streamSettings': {'network': 'raw', 'security': 'reality'}}]}
+    try:
+        engine.add_xhttp(cfg)
+    except engine.StepError as e:
+        assert 'VL (vless/raw/reality)' in str(e)
+    else:
+        raise AssertionError('без сертификата XHTTP не ставится')

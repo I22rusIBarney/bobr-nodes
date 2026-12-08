@@ -197,3 +197,12 @@ def test_collect_skips_tcp_probe_for_udp(monkeypatch):
     f = asyncio.run(dg.collect({'address': 'lv.ex.com', 'isConnected': True}, {}, None, [], 443, 22, udp=True))
     assert calls == [22] and f['tcp'] is None and f['udp'] and f['tls'] is None and f['ssh']
     assert dg.verdict(f)['code'] == 'no_ru'
+
+
+def test_node_port_own_hy2_inbound_by_type():
+    pr = {'inbounds': [{'uuid': 'u1', 'tag': 'Hy2slv', 'type': 'hysteria', 'port': 443}]}
+    h = {'address': 'lv.ex.com', 'port': 443, 'inbound': {'configProfileInboundUuid': 'u1'}}
+    assert dg.node_port([h], {'lv.ex.com'}, pr) == (443, True)
+    pr2 = {'inbounds': [{'uuid': 'u1', 'tag': 'Hy2slv', 'port': 443}],
+           'config': {'inbounds': [{'tag': 'Hy2slv', 'protocol': 'hysteria'}]}}
+    assert dg.node_port([h], {'lv.ex.com'}, pr2) == (443, True)

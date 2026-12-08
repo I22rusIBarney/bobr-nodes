@@ -83,7 +83,9 @@ def resolve_all(host: str) -> list[str]:
 def node_port(hosts: list[dict] | None, names: set, profile: dict | None = None) -> tuple[int | None, bool]:
     """Порт ноды для проверки из-за рубежа и udp — True, если у ноды только Hysteria2 (UDP): такой порт по TCP
     не открыть, и закрытый TCP ничего не значит. Хосты на Hysteria2 узнаём по inbound HY2-… в профиле ноды."""
-    hy = {i.get('uuid') for i in (profile or {}).get('inbounds') or [] if str(i.get('tag', '')).startswith(engine.HY2_PREFIX)}
+    # свой inbound Hysteria2 (не от бота) — без приставки HY2-: узнаём по протоколу из панели или из конфига профиля
+    raw_hy = {i.get('tag') for i in ((profile or {}).get('config') or {}).get('inbounds') or [] if engine.is_hy2_inbound(i)}
+    hy = {i.get('uuid') for i in (profile or {}).get('inbounds') or [] if engine.is_hy2_inbound(i) or i.get('tag') in raw_hy}
     mine = sorted((h for h in hosts or [] if h.get('address') in names and h.get('port')), key=lambda h: bool(h.get('isHidden')))
     tcp = [h for h in mine if (h.get('inbound') or {}).get('configProfileInboundUuid') not in hy]
     if tcp:
@@ -91,7 +93,7 @@ def node_port(hosts: list[dict] | None, names: set, profile: dict | None = None)
     if mine:
         return int(mine[0]['port']), True
     ibs = [i for i in (profile or {}).get('inbounds') or [] if i.get('tag')]
-    if ibs and all(str(i['tag']).startswith(engine.HY2_PREFIX) for i in ibs):  # хостов нет, а в профиле только Hysteria2
+    if ibs and all(i.get('uuid') in hy for i in ibs):  # хостов нет, а в профиле только Hysteria2
         return int(ibs[0].get('port') or engine.HY2_PORT), True
     return None, False
 
