@@ -9,8 +9,8 @@ def test_ssh_pins_host_keys():
     assert 'StrictHostKeyChecking=no' in legacy
 
 
-def test_hostkey_change_stops_login(monkeypatch):
-    class Child:  # ssh отказался входить ещё до команды: сменился ключ сервера
+def test_hostkey_change_twice_stops_login(monkeypatch):
+    class Child:  # ssh отказался входить ещё до команды: сменился ключ сервера — и после того, как его забыли, тоже
         before = '@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.\n'
         exitstatus = 255
         logfile_read = None
@@ -24,14 +24,44 @@ def test_hostkey_change_stops_login(monkeypatch):
 
         def close(self, force=False):
             pass
+    forgot = []
     monkeypatch.setattr(engine.pexpect, 'spawn', lambda *a, **kw: Child())
+    monkeypatch.setattr(engine, 'forget_host', lambda kh, h, p=22: forgot.append(h))
     r = engine.Remote({'ip': '192.0.2.1', 'known_hosts': '/tmp/kh', 'ssh_password': 'x'}, None)
     try:
         r.run('id -u')
     except engine.StepError as e:
         assert str(e) == engine.HOSTKEY_CHANGED and not Child.sent  # пароль не отправлен
+        assert forgot == ['192.0.2.1']                             # старый ключ забыт ровно один раз
     else:
         raise AssertionError('смена ключа не остановила вход')
+
+
+def test_changed_hostkey_forgotten_and_login_retried(monkeypatch):
+    """Сервер переустановили: бот сам забывает старый ключ и входит заново — без кнопки «Забыть ключ сервера»."""
+    tries, forgot = [], []
+
+    def fake_spawn(self, cmd, tty, timeout):
+        tries.append(cmd)
+        if len(tries) == 1:
+            raise engine.StepError(engine.HOSTKEY_CHANGED)
+        return 'child'
+    monkeypatch.setattr(engine.Remote, '_spawn', fake_spawn)
+    monkeypatch.setattr(engine, 'forget_host', lambda kh, h, p=22: forgot.append((h, p)))
+    r = engine.Remote({'ip': '192.0.2.1', 'known_hosts': '/tmp/kh', 'ssh_port': 2222}, None)
+    assert r.spawn('id', False, 30) == 'child' and forgot == [('192.0.2.1', 2222)] and len(tries) == 2
+    assert r.forgot_key is False                                   # вошли — следующую переустановку тоже переживём
+    tries.clear()
+    assert r.spawn('id', False, 30) == 'child' and len(forgot) == 2
+
+
+def test_no_known_hosts_no_forget(monkeypatch):
+    monkeypatch.setattr(engine.Remote, '_spawn', lambda self, *a: (_ for _ in ()).throw(engine.StepError(engine.HOSTKEY_CHANGED)))
+    monkeypatch.setattr(engine, 'forget_host', lambda *a: (_ for _ in ()).throw(AssertionError('не должен забывать')))
+    try:
+        engine.Remote({'ip': '192.0.2.1'}, None).spawn('id', False, 30)
+    except engine.StepError as e:
+        assert str(e) == engine.HOSTKEY_CHANGED
 
 
 def test_installer_forgets_changed_hostkey_once(monkeypatch):
