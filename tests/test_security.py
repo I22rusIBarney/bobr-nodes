@@ -114,3 +114,28 @@ def test_install_waits_for_unattended_upgrades():
     assert logs == []
     engine.free_apt(R('APT_BUSY\n'), logs.append)
     assert any('подождёт' in x for x in logs)
+
+
+def test_xray_check_hy2_over_udp_and_survives_ssh_reset(monkeypatch):
+    """Нода «только Hysteria2»: порт слушают по UDP; сброс SSH на одной попытке проверку не обрывает."""
+    monkeypatch.setattr(engine.time, 'sleep', lambda s: None)
+    cmds, logs = [], []
+
+    class R:
+        def run(self, cmd, timeout=120):
+            cmds.append(cmd)
+            if len(cmds) == 2:
+                raise engine.StepError('SSH: kex_exchange_identification: read: Connection reset by peer')
+            return 0, ('UNCONN 0 0 0.0.0.0:443 0.0.0.0:*\n' if len(cmds) > 2 else '') + '@@@\n'
+    assert engine.xray_problem(R(), 443, logs.append, tries=5, every=1, udp=True) == ''
+    assert all('ss -ulnH' in c for c in cmds) and any('попробую ещё' in x for x in logs)
+    assert any('443/udp ✓' in x for x in logs)
+
+
+def test_xray_check_reports_ssh_failure(monkeypatch):
+    monkeypatch.setattr(engine.time, 'sleep', lambda s: None)
+
+    class R:
+        def run(self, cmd, timeout=120):
+            raise engine.StepError('SSH: соединение закрыто')
+    assert 'не удалось проверить Xray' in engine.xray_problem(R(), 443, lambda m: None, tries=3, every=1)

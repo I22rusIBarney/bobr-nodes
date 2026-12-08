@@ -2505,23 +2505,37 @@ def deploy_recipe(node: dict, prof: dict, logfile, log: Callable[[str], None], s
 
 # ─────────────────────────────── Дополнения на уже работающей ноде ──
 
-def xray_problem(r: 'Remote', port: int, log, tries: int = 12, every: float = 10) -> str:
+def xray_problem(r: 'Remote', port: int, log, tries: int = 12, every: float = 10, udp: bool = False) -> str:
     """После смены профиля панель перезапускает Xray на ноде. Ждём, пока он снова слушает порт inbound, и смотрим
-    его ошибки в логах контейнера. '' — всё хорошо, иначе — что не так (строки ошибок уходят в журнал)."""
+    его ошибки в логах контейнера. '' — всё хорошо, иначе — что не так (строки ошибок уходят в журнал).
+    udp — порт Hysteria2: его слушают по UDP, TCP-сокета на нём нет. Сбой SSH на одной попытке (сервер сбросил
+    соединение) — не повод бросать проверку: Xray уже переключён, пробуем дальше."""
     errs: list[str] = []
+    what = f'{port}/udp' if udp else str(port)
+    ssh_err = ''
     for attempt in range(max(tries, 2)):
         time.sleep(every if attempt else max(every, 1) * 2)  # сначала даём панели перезапустить Xray
-        _, out = r.run(f'ss -ltnH "sport = :{port}" 2>/dev/null | head -3; echo "@@@"; '
-                       '(docker logs --since 3m remnanode 2>&1 || true) | grep -iE "failed|error|panic|invalid|unknown" | tail -8', 60)
+        try:
+            _, out = r.run(f'ss -{"u" if udp else "t"}lnH "sport = :{port}" 2>/dev/null | head -3; echo "@@@"; '
+                           '(docker logs --since 3m remnanode 2>&1 || true) | grep -iE "failed|error|panic|invalid|unknown" | tail -8', 60)
+        except StepError as e:
+            if str(e) == HOSTKEY_CHANGED:
+                raise
+            ssh_err = str(e)
+            log(f'жду Xray на порту {what} ({attempt + 1}/{max(tries, 2)}): {ssh_err} — попробую ещё')
+            time.sleep(every)  # сервер сбросил вход — даём ему передышку
+            continue
         listen, _, logs = strip_ansi(out).partition('@@@')
         errs = [x.strip()[:300] for x in logs.splitlines() if x.strip()]
         if listen.strip() and attempt:
-            log(f'Xray слушает порт {port} ✓')
+            log(f'Xray слушает порт {what} ✓')
             return ''
-        log(f'жду Xray на порту {port} ({attempt + 1}/{max(tries, 2)})')
+        log(f'жду Xray на порту {what} ({attempt + 1}/{max(tries, 2)})')
     for e in errs:
         log('xray: ' + e)
-    return f'Xray на ноде не слушает порт {port} после смены профиля'
+    if ssh_err and not errs:
+        return f'не удалось проверить Xray на ноде: {ssh_err}'
+    return f'Xray на ноде не слушает порт {what} после смены профиля'
 
 
 def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: Callable[[str], None],
@@ -2660,9 +2674,12 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
 
     if extras and r is not None:
         stage('check')
-        port = next((int(i['port']) for i in (cur or {}).get('inbounds', []) if i['uuid'] in active_inbounds(pnode) and i.get('port')
-                     and not i['tag'].startswith(EXTRA_PREFIXES)), 443)
-        problem = xray_problem(r, port, log, tries=check_tries, every=check_every)
+        main_ib = next((i for i in (cur or {}).get('inbounds', []) if i['uuid'] in active_inbounds(pnode) and i.get('port')
+                        and not i['tag'].startswith(EXTRA_PREFIXES)), None)
+        port = int((main_ib or {}).get('port') or 443)
+        raw = next((i for i in ((cur or {}).get('config') or {}).get('inbounds', []) if main_ib and i.get('tag') == main_ib['tag']), {})
+        udp = bool(main_ib) and (is_hy2_inbound(main_ib) or is_hy2_inbound(raw))  # Hysteria2 слушает UDP
+        problem = xray_problem(r, port, log, tries=check_tries, every=check_every, udp=udp)
         xh = xhttp_of((cur or {}).get('config'))
         if not problem and xh:
             problem = xray_problem(r, xh['port'], log, tries=max(3, check_tries // 2), every=check_every)
