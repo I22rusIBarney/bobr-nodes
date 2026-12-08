@@ -54,3 +54,25 @@ def test_events_search_by_node_name(tmp_path):
     store.add_event('node.ru_down', 1, '🔴 nl1 · 50% нагрузки', [1])
     assert [e['text'][:4] for e in store.events_for(1, q='de5')] == ['🟢 de', '🔴 de']
     assert len(store.events_for(1, q='50%')) == 1 and store.events_for(1, q='_') == []
+
+
+def test_check_domains_free_allows_rebuild_name(tmp_path, monkeypatch):
+    """Нода заново на своём сервере: её имя занято прежней задачей, но для неё самой свободно."""
+    import asyncio
+    import pytest
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'a'})
+    _done(store, pid, ip='10.0.0.1', domain='ru1.ex.com', server_id=1)
+
+    class CF:
+        def zone_for(self, d):
+            return 'z'
+
+        def records(self, d):
+            return [{'type': 'A', 'content': '10.0.0.1', 'comment': 'nv-deploy'}]
+    monkeypatch.setattr(svc, 'cf_for', lambda *a: CF())
+    monkeypatch.setattr(svc, 'tenant_group', lambda *a: True)
+    prof = store.profile(pid)
+    with pytest.raises(ValueError, match='уже есть в задачах'):
+        asyncio.run(svc.check_domains(store, prof, ['ru1.ex.com'], 1))
+    assert asyncio.run(svc.check_domains(store, prof, ['ru1.ex.com'], 1, free={'ru1.ex.com'})) == ['ru1.ex.com']
