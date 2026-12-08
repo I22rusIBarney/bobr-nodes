@@ -1301,7 +1301,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         names = {n['address'], bd.get('domain'), bd.get('ip')} - {None, ''}
         pr = next((x for x in (profiles or {}).get('configProfiles', [])
                    if x['uuid'] == (n.get('configProfile') or {}).get('activeConfigProfileUuid')), None)
-        port = next((h.get('port') for h in hosts if h.get('address') in names and not h.get('isHidden') and h.get('port')), None)
+        port, udp = dg.node_port(hosts, names, pr)
         mon_st = next((st for st in store.mon_all(f'{p["id"]}:').values() if st.get('uuid') == uuid and st.get('kind', 'node') == 'node'), None)
         ssh = runner.ssh_of(p['id'], uuid) or {}
         cks = [{'id': c['id'], 'region': c.get('region') or ''} for c in store.checkers()]
@@ -1315,7 +1315,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             except (BcloudError, ValueError, KeyError):
                 return None
         facts = await dg.collect(n, bd, mon_st, cks, port, int(ssh.get('port') or 22), bc_status() if bd.get('server_id') else None,
-                                public_only=svc.tenant_group(store, p, admins))  # адреса нод в группе пользователя задаёт он — во внутреннюю сеть не стучимся
+                                public_only=svc.tenant_group(store, p, admins), udp=udp)  # адреса нод в группе пользователя задаёт он — во внутреннюю сеть не стучимся
         facts['xhttp'] = engine.xhttp_mode_now(pr, hosts, facts.get('domain') or '')  # есть ли уже вход через Cloudflare CDN
         every = int(monitor.every) if monitor is not None else 300
         return J({'facts': facts, 'verdict': dg.verdict(facts, every=every), 'at': int(time.time()), 'bot_bought': bool(bd.get('server_id'))})

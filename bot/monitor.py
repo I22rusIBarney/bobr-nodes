@@ -662,7 +662,10 @@ class Monitor:
         bd = svc.bot_jobs_by_ip(self.store, prof['id']).get(st['addr']) or {}
         names = {st['addr'], bd.get('domain'), bd.get('ip')} - {None, ''}
         hosts = CACHE.peek(prof, 'hosts')
-        port = next((h.get('port') for h in hosts or [] if h.get('address') in names and h.get('port') and not h.get('isHidden')), 443)
+        pn = next((n for n in CACHE.peek(prof, 'nodes') or [] if n['uuid'] == st.get('uuid')), None)
+        profs = (CACHE.peek(prof, 'profiles') or {}).get('configProfiles') or []
+        pr = next((x for x in profs if pn and x['uuid'] == (pn.get('configProfile') or {}).get('activeConfigProfileUuid')), None)
+        port, udp = dg.node_port(hosts, names, pr)
         ssh = (self.runner.ssh_of(prof['id'], st['uuid']) or {}) if self.runner else {}
         cks = [{'id': c['id'], 'region': c.get('region') or guess_region(c.get('name', ''))} for c in self.store.checkers()]
 
@@ -675,15 +678,15 @@ class Monitor:
                 return None
         return await dg.collect({'address': st['addr'], 'connected': st.get('connected')}, bd, st, cks, port,
                                 int(ssh.get('port') or 22), bc_status() if bd.get('server_id') else None,
-                                public_only=svc.tenant_group(self.store, prof, self.admins))
+                                public_only=svc.tenant_group(self.store, prof, self.admins), udp=udp)
 
     @staticmethod
     def cause_of(f: dict, connected) -> str:
         """down — сервер не отвечает нигде (панель не видит, порт и SSH закрыты и с сервера бота); block — из-за рубежа
         нода открывается и панель её видит, значит, режут только из России; '' — однозначно сказать нельзя."""
-        if f.get('tcp') and connected:
+        if (f.get('tcp') or f.get('udp')) and connected:  # у Hysteria2 порт UDP — по TCP не проверить, хватает панели
             return 'block'
-        if f.get('tcp') is False and f.get('ssh') is False and not connected:  # три признака сразу — иначе не решаем за администратора
+        if (f.get('tcp') is False or f.get('udp')) and f.get('ssh') is False and not connected:  # три признака сразу — иначе не решаем за администратора
             return 'down'
         return ''
 

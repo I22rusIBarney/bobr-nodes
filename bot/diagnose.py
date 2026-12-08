@@ -80,26 +80,44 @@ def resolve_all(host: str) -> list[str]:
         return []
 
 
+def node_port(hosts: list[dict] | None, names: set, profile: dict | None = None) -> tuple[int | None, bool]:
+    """Порт ноды для проверки из-за рубежа и udp — True, если у ноды только Hysteria2 (UDP): такой порт по TCP
+    не открыть, и закрытый TCP ничего не значит. Хосты на Hysteria2 узнаём по inbound HY2-… в профиле ноды."""
+    hy = {i.get('uuid') for i in (profile or {}).get('inbounds') or [] if str(i.get('tag', '')).startswith(engine.HY2_PREFIX)}
+    mine = sorted((h for h in hosts or [] if h.get('address') in names and h.get('port')), key=lambda h: bool(h.get('isHidden')))
+    tcp = [h for h in mine if (h.get('inbound') or {}).get('configProfileInboundUuid') not in hy]
+    if tcp:
+        return int(tcp[0]['port']), False
+    if mine:
+        return int(mine[0]['port']), True
+    ibs = [i for i in (profile or {}).get('inbounds') or [] if i.get('tag')]
+    if ibs and all(str(i['tag']).startswith(engine.HY2_PREFIX) for i in ibs):  # хостов нет, а в профиле только Hysteria2
+        return int(ibs[0].get('port') or engine.HY2_PORT), True
+    return None, False
+
+
 async def collect(n: dict, bd: dict, mon: dict | None, checkers: list[dict], port: int | None, ssh_port: int,
-                  bcloud_status=None, public_only: bool = False) -> dict:
+                  bcloud_status=None, public_only: bool = False, udp: bool = False) -> dict:
     """Факты о ноде. n — нода из панели (address, isConnected/connected), bd — данные покупки ботом (ip, domain, server_id),
-    mon — состояние мониторинга (by, checked_at), checkers — чекеры, bcloud_status — корутина статуса сервера или None."""
+    mon — состояние мониторинга (by, checked_at), checkers — чекеры, bcloud_status — корутина статуса сервера или None,
+    udp — порт ноды только UDP (Hysteria2): по TCP его не проверяем, о живости ноды судим по панели."""
     addr = n.get('address') or ''
     dom = bd.get('domain') or ('' if engine.is_ip(addr) else addr)
     ip = bd.get('ip') or (addr if engine.is_ip(addr) else '')
     facts: dict = {'panel': bool(n.get('isConnected', n.get('connected'))), 'domain': dom, 'ip': ip, 'port': port or 443,
-                   'own': not bd.get('server_id')}  # сервер не из Bobr Cloud: новый IP бот узнаёт только от вас
+                   'own': not bd.get('server_id'), 'udp': udp}  # сервер не из Bobr Cloud: новый IP бот узнаёт только от вас
     dns = await asyncio.to_thread(resolve_all, dom) if dom else []
     facts['dns'] = dns
     target = ip or (dns[0] if dns else addr)
     if public_only and target and not _public(target):
         target = ''  # частный или локальный адрес — порт, SSH и TLS не проверяем
     facts['target'] = target
-    tasks = [tcp_open(target, facts['port']), tcp_open(target, ssh_port)] if target else []
+    port_check = asyncio.sleep(0, None) if udp else tcp_open(target, facts['port'])  # UDP по TCP не проверить
+    tasks = [port_check, tcp_open(target, ssh_port)] if target else []
     if bcloud_status is not None:
         tasks.append(bcloud_status)
     res = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
-    facts['tcp'] = res[0] is True if res else None
+    facts['tcp'] = (None if udp else res[0] is True) if res else None
     facts['ssh'] = res[1] is True if len(res) > 1 else None
     if bcloud_status is not None:
         st = res[-1]
@@ -130,7 +148,8 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
     ru_bad_regions = sorted(k for k, vs in ru.items() if vs and all(v == 'bad' for v in vs))
     ru_ok = bool(ru_all) and all(v == 'ok' for v in ru_all)
     stale = bool(f.get('checked_at')) and now - f['checked_at'] > every * 3
-    abroad_ok = bool(f.get('tcp'))
+    # у Hysteria2 порт UDP: по TCP он закрыт всегда, поэтому живость ноды — по панели (она ходит в API ноды)
+    abroad_ok = bool(f.get('tcp')) or bool(f.get('udp') and f.get('panel'))
     paid = [{'id': 'reip', 'label': 'Сменить IP', 'paid': True, 'why': 'новый адрес у того же сервера — блокировка по IP останется позади'},
             {'id': 'replace', 'label': 'Новая нода', 'paid': True, 'why': 'новый сервер в той же локации; старый уберётся после проверки'}]
 
@@ -159,12 +178,13 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
                 'text': 'У ноды нет публичного адреса, который бот мог бы проверить из-за рубежа. Проверьте адрес ноды в панели.', 'fixes': []}
     if not abroad_ok and f.get('ssh') is False:
         return {'code': 'down', 'severity': 'bad', 'title': 'Сервер не отвечает',
-                'text': 'Ни порт ноды, ни SSH не открываются даже с сервера бота (из-за рубежа) — сервер выключен, завис или потерял сеть. '
+                'text': ('Панель не видит ноду, а SSH не открывается' if f.get('udp') else 'Ни порт ноды, ни SSH не открываются') + ' даже с сервера бота (из-за рубежа) — сервер выключен, завис или потерял сеть. '
                         'Это не блокировка из России: менять порт или маскировку бесполезно.',
                 'fixes': [{'id': 'hoster', 'label': 'Проверить у хостера', 'paid': False, 'why': 'перезагрузить сервер в панели хостера'}, paid[1]]}
     if not abroad_ok:
         return {'code': 'node_down', 'severity': 'bad', 'title': 'Сервер жив, нода не работает',
-                'text': 'SSH открывается, а порт ноды — нет, даже из-за рубежа. Контейнер ноды остановлен или упал.',
+                'text': ('SSH открывается, а панель с нодой не связана. Контейнер ноды остановлен или упал.' if f.get('udp') else
+                         'SSH открывается, а порт ноды — нет, даже из-за рубежа. Контейнер ноды остановлен или упал.'),
                 'fixes': [{'id': 'upgrade', 'label': 'Переустановить контейнер', 'paid': False, 'why': 'бот заново поднимет ноду той же версии и проверит её'}]}
     if not f.get('panel'):
         return {'code': 'panel', 'severity': 'warn', 'title': 'Панель не видит ноду',
@@ -195,6 +215,7 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
                         'Похоже на блокировку у части провайдеров — обычно помогают свой порт и Final Mask.',
                 'fixes': free + paid}
     return {'code': 'ru_block', 'severity': 'bad', 'title': 'Блокировка из России',
-            'text': 'Сервер и нода работают — из-за рубежа порт открывается, панель видит ноду, — а из России нода не проходит. '
-                    'Это блокировка, а не поломка: сначала бесплатные способы, если не помогут — смена IP или новая нода.',
+            'text': ('Сервер и нода работают — панель видит ноду, — а из России нода не проходит. ' if f.get('udp') else
+                     'Сервер и нода работают — из-за рубежа порт открывается, панель видит ноду, — а из России нода не проходит. ') +
+                    ('Это блокировка, а не поломка: сначала бесплатные способы, если не помогут — смена IP или новая нода.'),
             'fixes': free + paid}
