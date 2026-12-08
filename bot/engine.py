@@ -549,10 +549,26 @@ def _cert_src(config) -> dict | None:
         return main
     for i in (config or {}).get('inbounds', []) if isinstance(config, dict) else []:
         st = i.get('streamSettings') or {}
-        if str(i.get('tag', '')).startswith(HY2_PREFIX) and st.get('security') == 'tls' \
-                and ((st.get('tlsSettings') or {}).get('certificates')):
+        if is_hy2_inbound(i) and st.get('security') == 'tls' and ((st.get('tlsSettings') or {}).get('certificates')):
             return i
     return None
+
+
+def is_hy2_inbound(i: dict) -> bool:
+    """Inbound Hysteria2: поставленный ботом (тег HY2-…) или свой — узнаём по протоколу и транспорту."""
+    st = i.get('streamSettings') or {}
+    return str(i.get('tag', '')).startswith(HY2_PREFIX) or str(i.get('protocol') or i.get('type') or '').lower() in ('hysteria', 'hysteria2') \
+        or str(st.get('network') or i.get('network') or '').lower() in ('hysteria', 'hysteria2')
+
+
+def inbounds_brief(config) -> str:
+    """Что за входы в профиле — для текста ошибки: тег (протокол/транспорт/защита)."""
+    out = []
+    for i in (config or {}).get('inbounds', []) if isinstance(config, dict) else []:
+        st = i.get('streamSettings') or {}
+        out.append(f"{i.get('tag')} ({'/'.join(str(x) for x in (i.get('protocol'), st.get('network'), st.get('security')) if x)})")
+    return ', '.join(out) or 'входов нет'
+
 
 
 def _base_tag(tag: str) -> str:
@@ -636,8 +652,9 @@ def add_xhttp(config: dict, port: int = XHTTP_PORT, enc: bool = False) -> dict:
     cfg = json.loads(json.dumps(config))
     main = _cert_src(cfg)
     if not main:
-        raise StepError('XHTTP: в профиле нет inbound с TLS-сертификатом (у Reality своего сертификата нет)')
-    udp_main = str(main.get('tag', '')).startswith(HY2_PREFIX)  # у Hysteria2 порт UDP — TCP-порту XHTTP не мешает
+        raise StepError('XHTTP: в профиле нет inbound с TLS-сертификатом (у Reality своего сертификата нет). '
+                        f'Входы профиля: {inbounds_brief(cfg)}')
+    udp_main = is_hy2_inbound(main)  # у Hysteria2 порт UDP — TCP-порту XHTTP не мешает
     if not udp_main and int(main.get('port') or 443) == port:
         raise StepError(f'XHTTP: порт {port} уже занят основным inbound')
     old = xhttp_of(cfg)
@@ -692,7 +709,8 @@ def add_hy2(config: dict, port: int = HY2_PORT, obfs: str = '') -> dict:
     cfg = json.loads(json.dumps(config))
     main = _cert_src(cfg)  # у ноды «только Hysteria2» — её же inbound: тег и сертификат прежние
     if not main:
-        raise StepError('Hysteria2: в профиле нет inbound с TLS-сертификатом (у Reality своего сертификата нет)')
+        raise StepError('Hysteria2: в профиле нет inbound с TLS-сертификатом (у Reality своего сертификата нет). '
+                        f'Входы профиля: {inbounds_brief(cfg)}')
     tls = (main.get('streamSettings') or {}).get('tlsSettings') or {}
     ib = {'tag': HY2_PREFIX + _base_tag(main['tag']), 'port': port, 'listen': '0.0.0.0', 'protocol': 'hysteria',
           'settings': {'clients': [], 'version': 2},
