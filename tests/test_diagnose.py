@@ -124,7 +124,7 @@ def test_alert_carries_full_diagnosis(tmp_path, monkeypatch):
     prof = store.profile(pid)
     sent = []
 
-    async def say(prof, text, markup=None, st=None, type_=''):
+    async def say(prof, text, markup=None, st=None, type_='', quiet=False):
         sent.append(text)
     mon.say = say
 
@@ -139,7 +139,8 @@ def test_alert_carries_full_diagnosis(tmp_path, monkeypatch):
 
 
 def test_degradation_warns_once_before_block(tmp_path):
-    """Задержка выросла вдвое против обычной — одно предупреждение за 12 часов; часть чекеров не проходит трижды — тоже."""
+    """Задержка выросла вдвое и держится полчаса — одно предупреждение за сутки; разовый всплеск — тишина;
+    часть чекеров не проходит полчаса подряд — тоже предупреждение."""
     from bot import monitor as M
     from bot.store import Store
     store = Store(tmp_path / 'db.sqlite')
@@ -149,19 +150,26 @@ def test_degradation_warns_once_before_block(tmp_path):
     prof, cfg = store.profile(pid), M.settings_of(store.profile(pid)) | {'mon_mode': 'ask'}
     sent = []
 
-    async def say(prof, text, markup=None, st=None, type_=''):
+    async def say(prof, text, markup=None, st=None, type_='', quiet=False):
         sent.append((type_, text))
     mon.say = say
     st = {'addr': 'a', 'name': 'de1', 'fail': 0, 'data': 1, 'by': {'1': [1, 1, 60]}}
-    for i in range(20):
+    for i in range(25):
         asyncio.run(mon.degradation(prof, st, cfg, 1000 + i))
     assert not sent                                                    # обычная задержка — тишина
+    for ms in (900, 900, 900, 60):                                     # всплеск на 15 минут — не ухудшение
+        st['by'] = {'1': [1, 1, ms]}
+        asyncio.run(mon.degradation(prof, st, cfg, 1500))
+    assert not sent
     st['by'] = {'1': [1, 1, 400]}
-    for i in range(5):
+    for i in range(M.DEGRADE_RUN + 2):
         asyncio.run(mon.degradation(prof, st, cfg, 2000 + i))
     assert len(sent) == 1 and sent[0][0] == 'node.degraded' and '400 мс вместо обычных 60 мс' in sent[0][1]
+    for i in range(10):                                                # через 12 часов — ещё рано
+        asyncio.run(mon.degradation(prof, st, cfg, 2000 + 12 * 3600 + i))
+    assert len(sent) == 1
     st.update(lat=[], fail=1, data=2, by={'1': [0, 1, None]}, degr_at=0)
-    for i in range(3):
+    for i in range(M.DEGRADE_RUN):
         asyncio.run(mon.degradation(prof, st, cfg, 90000 + i))
     assert len(sent) == 2 and 'не проходит у 1 из 2 чекеров (Центр)' in sent[1][1]
 

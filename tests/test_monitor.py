@@ -159,3 +159,100 @@ def test_hidden_host_reach():
     assert r['lv'] == ['АВТО-ВЫБОР'] and r['se'] is None   # незнакомый селектор (uuids) — не утверждаем, что не виден
     r = engine.host_reach(hosts, [tpl('t1', '^NORMAL$'), tpl('t2', '^PL$')])
     assert r['se'] == [] and r['pl'] == [] and 'auto' not in r   # балансировщик PL выключен — Польши в подписке нет
+
+
+def test_cdn_twin_and_hidden_host():
+    """Хост ноды, чей DNS ушёл в Cloudflare (IP в бане), — к ноде через двойника cdn-…, а не «хост без ноды»;
+    скрытый вход не решает судьбу ноды, пока у неё есть видимый."""
+    n = {'uuid': 'n1', 'address': '203.0.113.5', 'name': 'Finland', 'isConnected': True,
+         'configProfile': {'activeInbounds': ['i-a', 'i-b', 'i-cdn']}}
+    n2 = {'uuid': 'n2', 'address': '203.0.113.6', 'configProfile': {'activeInbounds': ['i-a']}}
+    alice = {'uuid': 'h1', 'address': 'alice.example.com', 'port': 443, 'isHidden': True,
+             'inbound': {'configProfileInboundUuid': 'i-a'}}
+    cdn = {'uuid': 'h2', 'address': 'cdn-alice.example.com', 'port': 443, 'inbound': {'configProfileInboundUuid': 'i-cdn'}}
+    dns = {'alice.example.com': {'104.21.0.1'}, 'cdn-alice.example.com': {'104.21.0.2'}}
+    out, loose = M.Monitor.assign([n, n2], [alice, cdn], dns, {}, set())
+    assert not loose and {h['address'] for h, _ in out['203.0.113.5']} == {'alice.example.com', 'cdn-alice.example.com'}
+
+
+def test_votes_prefer_visible_host(tmp_path):
+    from bot.store import Store
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'g', 'panel_url': 'https://p', 'panel_token': 't'})
+    mon = M.Monitor(store, None, None, {1})
+    sub = ck.sub_name(pid)
+    n = {'uuid': 'n1', 'address': '203.0.113.5', 'isConnected': True, 'configProfile': {'activeInbounds': ['i-a', 'i-cdn']}}
+    own = {'uuid': 'h1', 'address': '203.0.113.5', 'port': 443, 'isHidden': True, 'inbound': {'configProfileInboundUuid': 'i-a'}}
+    cdn = {'uuid': 'h2', 'address': 'cdn-x.example.com', 'port': 443, 'inbound': {'configProfileInboundUuid': 'i-cdn'}}
+    res = {1: [{'subName': sub, 'server': a, 'port': 443, 'online': ok, 'lastCheck': 1} for a, ok in
+               [('203.0.113.5', False), ('cdn-x.example.com', True)]]}
+    v = mon.votes(store.profile(pid), res, [n], [own, cdn], {})['203.0.113.5']
+    assert v['fail'] == 0 and v['up'] == 1          # IP в бане и скрыт — нода жива через CDN
+
+
+def _flap_rig(tmp_path, monkeypatch):
+    import asyncio
+
+    from bot import engine
+    from bot.store import Store
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'g', 'panel_url': 'https://p', 'panel_token': 't', 'mon_mode': 'notify'})
+    mon = M.Monitor(store, None, None, {1})
+    sent = []
+
+    async def say(prof, text, markup=None, st=None, type_='', quiet=False):
+        sent.append((type_, quiet, text))
+
+    async def nodiag(prof, st):
+        return ''
+    mon.say, mon.diagnose_into = say, nodiag
+    mon.track_block = lambda *a: None
+    host = {'uuid': 'h1', 'address': '198.51.100.9', 'port': 443, 'remark': 'Обход', 'inbound': {'configProfileInboundUuid': 'x'}}
+
+    class P:
+        def __init__(self, *a):
+            pass
+
+        def call(self, m, path):
+            return [] if path == '/api/nodes' else [host]
+
+        def templates(self):
+            return []
+    monkeypatch.setattr(engine, 'Panel', P)
+    monkeypatch.setattr(M, 'resolve_all', lambda names: {})
+    sub = ck.sub_name(pid)
+    clock = [100000.0]
+    monkeypatch.setattr(M.time, 'time', lambda: clock[0])
+
+    def cycle(ok):
+        clock[0] += 300
+        res = {c: [{'subName': sub, 'groupName': 'Обход', 'name': 'Обход', 'server': host['address'], 'port': 443,
+                    'online': ok, 'lastCheck': 1}] for c in (1, 2)}
+        mon.healthy = lambda r: True
+        asyncio.run(mon.check_group(store.profile(pid), res))
+    return cycle, sent
+
+
+def test_up_needs_two_checks_and_flapping_goes_quiet(tmp_path, monkeypatch):
+    cycle, sent = _flap_rig(tmp_path, monkeypatch)
+    for _ in range(3):
+        cycle(False)
+    assert [s[0] for s in sent] == ['node.ru_down'] and 'без ноды' in sent[0][2]
+    cycle(True)
+    assert len(sent) == 1                             # одна удачная проверка — ещё не «снова доступна»
+    cycle(False)
+    cycle(True)
+    cycle(True)
+    assert [s[0] for s in sent] == ['node.ru_down', 'node.ru_up']
+    for _ in range(2):                                # ещё два пропадания за сутки
+        for _ in range(3):
+            cycle(False)
+        cycle(True)
+        cycle(True)
+    third = [s for s in sent if s[0] == 'node.ru_down'][2]
+    assert not third[1] and 'мигает' in third[2]
+    for _ in range(3):
+        cycle(False)
+    cycle(True)
+    cycle(True)
+    assert sent[-2][:2] == ('node.ru_down', True) and sent[-1][:2] == ('node.ru_up', True)  # дальше — только лента

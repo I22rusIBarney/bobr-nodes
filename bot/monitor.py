@@ -46,7 +46,12 @@ DEFAULTS = {'mon_buy': [{'type': 'same'}], 'mon_buy_last': 'cheapest', 'mon_skip
             'mon_sub': '', 'mon_mode': 'ask', 'mon_steps': list(STEPS), 'mon_script': None, 'mon_port': 8443,
             'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop'}
 FAILS_TO_ALERT = 3
+UP_TO_CLEAR = 2  # столько проверок подряд нода проходит — тогда «снова доступна» (одна удачная — ещё не возврат)
+FLAP_WINDOW = 24 * 3600
+FLAP_ALERTS = 3  # столько пропаданий за FLAP_WINDOW — нода «мигает»: дальше о ней только в ленте, пока не успокоится
 DEGRADE_HIST = 288  # задержек на ноду для «обычной» (сутки при опросе раз в 5 минут)
+DEGRADE_RUN = 6  # ухудшение держится столько проверок подряд (полчаса) — разовые всплески не в счёт
+DEGRADE_EVERY = 24 * 3600
 RECOVER_CYCLES = 2
 
 
@@ -426,7 +431,7 @@ class Monitor:
             return a in alias[n['address']] or bool(ips(a) & node_ips[n['address']])
 
         out: dict[str, list[tuple[dict, bool]]] = {n['address']: [] for n in nodes}
-        loose = []
+        loose, owner_of = [], {}
         for h in hosts:
             a = h.get('address') or ''
             if not a or h.get('isDisabled') or h.get('xrayJsonTemplateUuid') in injectors:
@@ -442,9 +447,20 @@ class Monitor:
                 owners = cand or [n for n in nodes if points_to(h, n)][:1]
             if not owners:
                 loose.append(h)
+            owner_of.setdefault(a, owners)
             for n in owners:
                 out[n['address']].append((h, points_to(h, n) and not a.startswith(engine.CDN_PREFIX)))
-        return out, loose
+        # хост ноды, чей IP в бане и чей DNS уже смотрит в Cloudflare: к ноде его не привязать ни по IP, ни по inbound,
+        # но у него есть двойник через CDN (alice.x → cdn-alice.x) — значит, это вход той же ноды, а не свой сервер
+        still = []
+        for h in loose:
+            twin = owner_of.get(engine.CDN_PREFIX + (h.get('address') or ''))
+            if twin and not engine.is_ip(h.get('address') or ''):
+                for n in twin:
+                    out[n['address']].append((h, points_to(h, n)))
+            else:
+                still.append(h)
+        return out, still
 
     @staticmethod
     def _norm(s) -> str:
@@ -498,8 +514,14 @@ class Monitor:
             indirect = [h for h, d in hs if not d]
 
             def pick(ps, direct=direct, indirect=indirect):
-                got = by_addr(direct, ps)
-                return got or by_addr(indirect, ps)
+                # скрытый хост администратор убрал сам (обычно IP в бане, клиенты ходят через CDN) — по нему ноду
+                # не судим, пока у неё есть видимые входы
+                for hs_ in ([h for h in direct if not h.get('isHidden')], [h for h in indirect if not h.get('isHidden')],
+                            direct, indirect):
+                    got = by_addr(hs_, ps)
+                    if got:
+                        return got
+                return []
             out[n['address']] = {'kind': 'node', **tally(pick), 'uuid': n['uuid'], 'name': n.get('name') or n['address'],
                                  'connected': bool(n.get('isConnected')), 'country': n.get('countryCode') or '', 'pos': pos,
                                  'online_users': n.get('usersOnline'),
@@ -514,7 +536,8 @@ class Monitor:
             # включённый вручную хост проверяем и в группах «не проверять» (балансировщик — тоже хост)
             out['host:' + h['uuid']] = {'kind': 'host', **tally(pick, mine_raw if h['uuid'] in watch else None), 'uuid': h['uuid'], 'name': h.get('remark') or h['address'],
                                         'connected': True, 'country': '', 'pos': 10000 + i, 'hosts': [], 'cdn_hosts': [],
-                                        'address': h.get('address')}
+                                        'address': h.get('address'), 'nodeless': h['uuid'] in loose_ids,
+                                        'hidden': bool(h.get('isHidden'))}
         return out
 
     async def check_group(self, prof: dict, results: dict) -> None:
@@ -546,7 +569,7 @@ class Monitor:
             st.update(uuid=v['uuid'], name=v['name'], addr=v.get('address') or addr, data=v['data'], fail=v['fail'], pos=v['pos'],
                       hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], kind=v['kind'], up=v['up'], total=v['total'],
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
-                      by=v.get('by') or {})
+                      by=v.get('by') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
             down = v['data'] > 0 and v['fail'] * 2 > v['data']
             if v['data'] == 0:  # ни один исправный чекер ноду не видит — нет данных, ничего не решаем
                 self.store.set_mon(key, st)
@@ -561,15 +584,22 @@ class Monitor:
                     log.exception('upstream on_host_down')
             if not down:
                 if st.get('status') in ('down', 'repairing', 'gave_up', 'ignored', 'confirm'):
+                    st['oks'] = int(st.get('oks') or 0) + 1
+                    if st['oks'] < UP_TO_CLEAR:  # одна удачная проверка после блокировки — ещё не возврат
+                        self.store.set_mon(key, st)
+                        continue
                     await self.recovered(prof, st)
-                st.update(status='ok', fails=0, step=None, job=None, job_done=False, steps_done=[])
+                st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[])
                 if st.get('kind', 'node') == 'node':
                     await self.degradation(prof, st, cfg, now)
                 self.store.set_mon(key, st)
                 continue
-            st['fails'] = int(st.get('fails') or 0) + 1
+            st['fails'], st['oks'] = int(st.get('fails') or 0) + 1, 0
             if st.get('status', 'ok') == 'ok' and st['fails'] >= FAILS_TO_ALERT:
-                st.update(status='down', since=int(now), tok=secrets.token_hex(4), steps_done=[])
+                downs = [t for t in st.get('downs') or [] if now - t < FLAP_WINDOW] + [int(now)]
+                flap = len(downs) >= FLAP_ALERTS
+                st.update(status='down', since=int(now), steps_done=[], downs=downs, flap=flap,
+                          tok=st.get('tok') if flap and st.get('tok') else secrets.token_hex(4))
                 self.store.set_mon(key, st)
                 await self.alert(prof, st, cfg)
                 if st.get('kind', 'node') == 'node':
@@ -603,11 +633,27 @@ class Monitor:
         cfg = settings_of(prof)
         return cfg['mon_quiet'] or bool(st and (st.get('addr') or '') in cfg['mon_mute'])
 
-    async def say(self, prof: dict, text: str, markup=None, st: dict | None = None, type_: str = 'node.repair') -> None:
+    async def say(self, prof: dict, text: str, markup=None, st: dict | None = None, type_: str = 'node.repair',
+                  quiet: bool = False) -> None:
         """Событие — в ленту всегда, в Telegram — если нода или группа не заглушена в мониторинге
-        и получатель не выключил этот тип в центре уведомлений."""
+        и получатель не выключил этот тип в центре уведомлений. quiet — только в ленту (нода «мигает»)."""
         muted = self.muted(self.store.profile(prof['id']) or prof, st)
-        await self.notify.emit(type_, text, prof, markup, to=self.recipients(prof), tg=not muted)
+        await self.notify.emit(type_, text, prof, markup, to=self.recipients(prof), tg=not muted and not quiet)
+
+    @staticmethod
+    def flap_quiet(st: dict) -> bool:
+        """Пропадания и возвращения «мигающей» ноды — только в ленту; в Telegram ушло одно, с пометкой.
+        Скрытый хост администратор убрал сам — о нём тоже только в ленте."""
+        recent = [t for t in st.get('downs') or [] if time.time() - t < FLAP_WINDOW]
+        return len(recent) > FLAP_ALERTS or (st.get('kind') == 'host' and bool(st.get('hidden')))
+
+    @staticmethod
+    def flap_note(st: dict) -> str:
+        n = len(st.get('downs') or [])
+        if n != FLAP_ALERTS:
+            return ''
+        return (f'\n\n〰️ Нода «мигает»: {n}-й раз за сутки. Дальше о её пропаданиях и возвращениях — только в ленте '
+                f'(колокольчик), пока не успокоится.')
 
     def head(self, prof: dict, st: dict) -> str:
         """Подпись ноды в сообщениях: имя, адрес и группа — у нод разных групп имена часто совпадают (de1, de1…)."""
@@ -631,17 +677,21 @@ class Monitor:
             text += await self.diagnose_into(prof, st)
         if st.get('kind') == 'host' and self.upstreams is not None and self.upstreams.source_of(prof['id'], st.get('uuid') or ''):
             return  # сервер из подписки продавца — о нём сообщает сама подписка, когда перечитает её
-        if st.get('kind') == 'host':  # свой сервер с xray.json: починить его бот не может — только сообщает
+        quiet = self.flap_quiet(st)
+        if st.get('kind') == 'host':  # хост, который проверяется отдельно: починить его бот не может — только сообщает
             if st.get('total'):
                 text += f'\nИз {st["total"]} выходов хоста не прошёл ни один.'
-            return await self.say(prof, text + '\n\nЭто хост без ноды (свой xray.json) — бот его не чинит.',
-                                  kb([('🙈 Не напоминать', f'mon:i:{st["tok"]}')]), st=st, type_='node.ru_down')
+            text += ('\n\nЭто хост без ноды (свой xray.json) — бот его не чинит.' if st.get('nodeless', True) else
+                     '\n\nЭто отдельно проверяемый хост ноды — сам хост бот не чинит; ноду чинит по её собственной проверке.')
+            return await self.say(prof, text + self.flap_note(st), kb([('🙈 Не напоминать', f'mon:i:{st["tok"]}')]),
+                                  st=st, type_='node.ru_down', quiet=quiet)
+        text_end = self.flap_note(st)
         steps = [STEP_LABEL[s] for s in cfg['mon_steps']]
         if cfg['mon_mode'] == 'auto':
             text += '\n\nЧиню по шагам: ' + (', '.join(steps) if steps else 'шагов не выбрано') + '.'
             if any(s in PAID for s in cfg['mon_steps']):
                 text += ' Перед платными шагами спрошу вас.'
-            return await self.say(prof, text, st=st, type_='node.ru_down')
+            return await self.say(prof, text + text_end, st=st, type_='node.ru_down', quiet=quiet)
         if cfg['mon_mode'] == 'ask':
             text += '\n\nШаги починки: ' + (', '.join(steps) if steps else 'не выбраны') + '.'
             if any(s in PAID for s in cfg['mon_steps']):
@@ -651,8 +701,9 @@ class Monitor:
                 from aiogram.types import WebAppInfo  # домен, тариф и сквады новой ноды выбирают в панели
                 rows.append([InlineKeyboardButton(text='🆕 Сразу новая нода — выбрать', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))])
             rows.append([InlineKeyboardButton(text='🙈 Не трогать', callback_data=f'mon:i:{st["tok"]}')])
-            return await self.say(prof, text, InlineKeyboardMarkup(inline_keyboard=rows), st=st, type_='node.ru_down')
-        await self.say(prof, text, st=st, type_='node.ru_down')
+            return await self.say(prof, text + text_end, InlineKeyboardMarkup(inline_keyboard=rows), st=st,
+                                  type_='node.ru_down', quiet=quiet)
+        await self.say(prof, text + text_end, st=st, type_='node.ru_down', quiet=quiet)
 
     async def facts(self, prof: dict, st: dict) -> dict:
         """Факты для диагноза — те же, что на странице ноды: панель, DNS, порт, TLS и SSH с сервера бота (из-за рубежа),
@@ -800,21 +851,22 @@ class Monitor:
         return {'blocked': not any(votes), 'ports': abroad[ip], 'checkers': len(votes)}
 
     async def degradation(self, prof: dict, st: dict, cfg: dict, now: float) -> None:
-        """Нода ещё проходит, но хуже обычного: задержка из России выросла вдвое (и хотя бы на 150 мс) против её же
-        обычной за сутки, или часть чекеров не проходит три проверки подряд. Сообщаем раз в 12 часов — до полной блокировки."""
+        """Нода ещё проходит, но хуже обычного — и держится так полчаса (DEGRADE_RUN проверок подряд): каждая задержка
+        из России за это время больше обычной за сутки вдвое и хотя бы на 300 мс, или часть чекеров не проходит.
+        Разовые всплески не в счёт. Сообщаем не чаще раза в сутки — до полной блокировки."""
         ms = sorted(r[2] for r in (st.get('by') or {}).values() if r and r[2])
         hist = (st.get('lat') or [])[-(DEGRADE_HIST - 1):] + ([ms[len(ms) // 2]] if ms else [])
         st['lat'] = hist
         st['part'] = int(st.get('part') or 0) + 1 if st.get('fail') else 0
         why = ''
-        if len(hist) >= 15:
-            base, cur = statistics.median(hist[:-3]), statistics.median(hist[-3:])
-            if cur > max(base * 2, base + 150):
-                why = f'задержка из России {int(cur)} мс вместо обычных {int(base)} мс'
-        if st['part'] >= 3:
+        if len(hist) >= 15 + DEGRADE_RUN:
+            base, last = statistics.median(hist[:-DEGRADE_RUN]), hist[-DEGRADE_RUN:]
+            if min(last) > max(base * 2, base + 300):
+                why = f'задержка из России {int(statistics.median(last))} мс вместо обычных {int(base)} мс'
+        if st['part'] >= DEGRADE_RUN:
             bad = [REGION_NAMES.get(r, r) for r in self.bad_regions(st)]
             why = (why + '; ' if why else '') + f'не проходит у {st["fail"]} из {st["data"]} чекеров' + (f' ({", ".join(bad)})' if bad else '')
-        if not why or st.get('degr_at') and now - float(st['degr_at']) < 12 * 3600 or cfg['mon_mode'] == 'watch':
+        if not why or st.get('degr_at') and now - float(st['degr_at']) < DEGRADE_EVERY or cfg['mon_mode'] == 'watch':
             return
         st['degr_at'] = int(now)
         await self.say(prof, f'🟡 {self.head(prof, st)}\nсвязь ухудшается: {html.escape(why)}. Полной блокировки пока нет — '
@@ -871,7 +923,8 @@ class Monitor:
         if settings_of(prof)['mon_mode'] == 'watch':
             return
         how = f' после шага «{STEP_LABEL[done[-1]]}»' if done and st.get('status') == 'repairing' else ''
-        await self.say(prof, f'🟢 {self.head(prof, st)}\nснова доступна из России{how}.', st=st, type_='node.ru_up')
+        await self.say(prof, f'🟢 {self.head(prof, st)}\nснова доступна из России{how}.', st=st, type_='node.ru_up',
+                       quiet=self.flap_quiet(st) and not how)  # итог починки — всегда в Telegram
 
     # ───────── починка ─────────
     def find(self, tok: str) -> tuple[dict, str, dict] | None:
