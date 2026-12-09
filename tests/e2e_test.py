@@ -1485,6 +1485,8 @@ async def main():
     blocked.discard(other['address'])
     n3 = len(sess.sent)
     await monitor.tick()
+    ok(store.mon(okey)['status'] == 'ignored', 'одна удачная проверка — ещё не «снова доступна»')
+    await monitor.tick()
     ok(store.mon(okey)['status'] == 'ok' and any('🟢' in m.text for name, m in sess.sent[n3:] if name == 'SendMessage'),
        'нода ожила — сообщение и обычное состояние')
     # новая нода после установки: проверка из России на чекерах — итог в задаче
@@ -1507,7 +1509,8 @@ async def main():
     for _ in range(3):
         await monitor.tick()
     blocked.discard(other['address'])
-    await monitor.tick()
+    for _ in range(2):  # «снова доступна» — после двух удачных проверок подряд
+        await monitor.tick()
     ok(not any(('🔴' in m.text or '🟢' in m.text) and other['name'] in m.text for name, m in sess.sent[n4:] if name == 'SendMessage')
        and store.mon(okey)['status'] == 'ok', 'нода без уведомлений: упала и ожила молча')
     st, js = await wapi(f'profiles/{pid}/monitor/notify', 'POST', {'clear': True})
@@ -1520,7 +1523,8 @@ async def main():
     for _ in range(3):
         await monitor.tick()
     blocked.discard(other['address'])
-    await monitor.tick()
+    for _ in range(2):  # «снова доступна» — после двух удачных проверок подряд
+        await monitor.tick()
     ok(not any('🔴' in m.text or '🟢' in m.text for name, m in sess.sent[n4:] if name == 'SendMessage'), 'группа без уведомлений: молчит')
     await wapi(f'profiles/{pid}/monitor/notify', 'POST', {'quiet': False})
     # чекер, у которого не проходит ничего, не голосует (лежит его сеть)
