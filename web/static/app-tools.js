@@ -327,6 +327,16 @@ function upCard(U, x, hosts) {
   const act = (path, method, body, done) => async e => { const b = e.currentTarget; b.classList.add('busy');
     try { const r = await api(path, method, body); U.result = r; if (done) done(r); U.listPid = null; U.metaPid = null; } catch (er) { toast('Не получилось', er.message, 'bad'); }
     b.classList.remove('busy'); render(); };
+  // Итог «Обновить сейчас» — прямо в карточке и тостом: общий итог страницы висит наверху, его не видно у карточки
+  const R = U.refreshed && U.refreshed.id === x.id ? U.refreshed : null;
+  const refresh = async e => { const b = e.currentTarget; b.classList.add('busy');
+    let r; try { r = await api(`upstreams/${x.id}/refresh`, 'POST', {}); } catch (er) { r = { ok: false, error: er.message }; }
+    const upd = (r.updated || []).length, text = r.ok
+      ? [upd ? `Обновлены хосты: ${r.updated.join(', ')}.` : 'Хосты без изменений.', (r.new || []).length ? `Новых серверов у продавца: ${r.new.length}.` : ''].filter(Boolean).join(' ')
+      : (r.error || 'Неизвестная ошибка') + '. Хосты не тронуты.';
+    U.refreshed = { id: x.id, ok: !!r.ok, text, at: Date.now() };
+    r.ok ? toast('Подписка прочитана', text) : toast('Подписка всё ещё не читается', r.error || '', 'bad');
+    U.listPid = null; U.metaPid = null; b.classList.remove('busy'); render(); };
   const settings = () => {
     const S = { every: x.every, hwid: x.hwid, ua: x.ua || '', os: x.os || '', os_ver: x.os_ver || '', model: x.model || '', url: '', name: x.name || '', id: x.id };
     modal({ title: 'Настройки подписки', icon: ['sliders', 'run'], body: h('div', { class: 'form' },
@@ -377,7 +387,11 @@ function upCard(U, x, hosts) {
       h('div', { class: 'grow', style: 'min-width:0;flex:1' }, h('b', null, x.name || x.url), h('div', { class: 's faint mono', style: 'font-size:12px;word-break:break-all' }, x.url + ' · HWID ' + x.hwid),
         h('div', { class: 's', style: 'margin-top:4px' }, [x.paused ? 'на паузе' : x.every === 0 ? 'обновляется, когда сервер не открывается из России' : 'каждые ' + upEvery(x.every) + ' и при недоступности из России', x.last_ok ? 'прочитана ' + ago(x.last_ok * 1000) : 'ещё не читалась', upInfo(x.info)].filter(Boolean).join(' · '))),
       h('span', { class: 'st ' + (x.error ? 'bad' : x.paused ? 'warn' : 'ok') }, x.error ? 'ошибка' : x.paused ? 'пауза' : pl(x.links.length, 'хост', 'хоста', 'хостов'))),
-    x.error ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не читается'), x.error, ' Хосты не тронуты.')) : null,
+    x.error ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не читается'),
+      x.error.replace(/[.\s]*$/, '. ') + 'Хосты не тронуты.', x.last_try ? h('div', { class: 's faint', style: 'margin-top:4px' }, 'последняя попытка ' + ago(x.last_try * 1000)) : null)) : null,
+    R ? h('div', { class: 'notice' + (R.ok ? ' ok' : ''), style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic(R.ok ? 'check' : 'alert')),
+      h('div', { class: 'grow', style: 'min-width:0' }, h('b', null, R.ok ? 'Подписка прочитана' : 'Обновить не получилось'), R.text),
+      btn('', () => { U.refreshed = null; render(); }, 's ghost', 'x', { 'aria-label': 'Скрыть' })) : null,
     NEW.length && !here ? h('div', { class: 'notice info', style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('plus')),
       h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, 'Новые серверы у продавца: ' + NEW.length),
         NEW.slice(0, 5).join(', ') + (NEW.length > 5 ? ` и ещё ${NEW.length - 5}` : '')),
@@ -396,7 +410,7 @@ function upCard(U, x, hosts) {
         btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' })))),
       h('div', { class: 'chips', style: 'margin:8px 0 0;padding:0' }, btn('Назвать по-английски', namesEn, 's', 'globe'))) : null,
     h('div', { class: 'chips', style: 'margin-top:12px' },
-      btn('Обновить сейчас', act(`upstreams/${x.id}/refresh`, 'POST', {}), 's primary', 'refresh'),
+      btn('Обновить сейчас', refresh, 's primary', 'refresh'),
       here ? null : btn('Добавить серверы', () => open([]), 's', 'plus'),
       btn(x.paused ? 'Продолжить' : 'Пауза', act(`upstreams/${x.id}`, 'PATCH', { paused: !x.paused }), 's'),
       btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')),
