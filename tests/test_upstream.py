@@ -375,3 +375,29 @@ def test_web_upstream_no_duplicates_and_instant_delete(tmp_path, monkeypatch):
     assert (again, ok, later, dst) == (409, 200, 409, 200)
     assert len(created) == 1 and store.upstreams() == []
     assert dj['background'] is True
+
+
+def test_get_retries_timeout_then_says_it_in_russian(monkeypatch):
+    import httpx
+    calls = []
+
+    class Boom:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, *a, **k):
+            calls.append(1)
+            raise httpx.ReadTimeout('timed out')
+
+    monkeypatch.setattr(httpx, 'Client', Boom)
+    monkeypatch.setattr(U, 'GET_PAUSE', 0)
+    with pytest.raises(U.StepError) as e:
+        U._get('https://example.com/sub', {}, False)
+    assert len(calls) == U.GET_TRIES == 2
+    assert 'не ответил вовремя' in str(e.value) and 'timed out' not in str(e.value)

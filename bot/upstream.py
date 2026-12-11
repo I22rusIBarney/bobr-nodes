@@ -76,19 +76,40 @@ def _get(url: str, hdrs: dict, public_only: bool) -> tuple[int, bytes, dict]:
     import httpx
     if public_only and not _public_host(urllib.parse.urlsplit(url).hostname or ''):
         raise StepError('адрес подписки — не публичный сервер')
-    try:
-        with httpx.Client(follow_redirects=True, max_redirects=3, timeout=25) as c:
-            with c.stream('GET', url, headers=hdrs) as r:
-                if public_only and r.url.host and not _public_host(r.url.host):
-                    raise StepError('подписка перенаправила на не публичный адрес')
-                body = b''
-                for chunk in r.iter_bytes():
-                    body += chunk
-                    if len(body) > MAX_BODY:
-                        raise StepError('подписка больше 4 МБ — это не похоже на подписку')
-                return r.status_code, body, {k.lower(): v for k, v in r.headers.items()}
-    except httpx.HTTPError as e:
-        raise StepError(f'подписка недоступна: {e}') from None
+    for attempt in range(GET_TRIES):  # продавец иногда отвечает через раз — сбой связи пробуем ещё раз, прежде чем звать это ошибкой
+        try:
+            with httpx.Client(follow_redirects=True, max_redirects=3, timeout=25) as c:
+                with c.stream('GET', url, headers=hdrs) as r:
+                    if public_only and r.url.host and not _public_host(r.url.host):
+                        raise StepError('подписка перенаправила на не публичный адрес')
+                    body = b''
+                    for chunk in r.iter_bytes():
+                        body += chunk
+                        if len(body) > MAX_BODY:
+                            raise StepError('подписка больше 4 МБ — это не похоже на подписку')
+                    return r.status_code, body, {k.lower(): v for k, v in r.headers.items()}
+        except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as e:
+            if attempt + 1 < GET_TRIES:
+                time.sleep(GET_PAUSE)
+                continue
+            raise StepError(_net_error(e)) from None
+        except httpx.HTTPError as e:
+            raise StepError(f'подписка недоступна: {e}') from None
+    raise StepError('подписка недоступна')
+
+
+GET_TRIES, GET_PAUSE = 2, 3
+
+
+def _net_error(e: Exception) -> str:
+    """Сбой связи с продавцом — по-русски и с числом попыток (вместо «timed out»)."""
+    import httpx
+    tries = f' (попыток: {GET_TRIES})' if GET_TRIES > 1 else ''
+    if isinstance(e, httpx.TimeoutException):
+        return f'сервер подписки не ответил вовремя{tries} — у продавца сбой или он недоступен с вашего сервера'
+    if isinstance(e, httpx.ConnectError):
+        return f'не удалось подключиться к серверу подписки{tries}: {e}'
+    return f'сервер подписки оборвал соединение{tries}'
 
 
 def userinfo(h: dict) -> dict:
