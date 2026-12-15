@@ -200,6 +200,20 @@ class Cloudflare:
                     and (not bot_only or r.get('comment') == 'nv-deploy')]
         return sorted(set(out), key=lambda n: (n.count('.'), n))
 
+    def zone_a_records(self, zid: str) -> list[dict]:
+        """Все A-записи зоны (постранично)."""
+        out, page = [], 1
+        while page <= 50:
+            res = self.call('GET', f'/zones/{zid}/dns_records?' + urllib.parse.urlencode({'type': 'A', 'per_page': 500, 'page': page}))
+            out += res
+            if len(res) < 500:
+                break
+            page += 1
+        return out
+
+    def delete_record(self, zid: str, rid: str) -> None:
+        self.call('DELETE', f'/zones/{zid}/dns_records/{rid}')
+
     def records(self, domain: str) -> list[dict]:
         zid = self.zone_for(domain)
         return self.call('GET', f'/zones/{zid}/dns_records?' + urllib.parse.urlencode({'name': domain}))
