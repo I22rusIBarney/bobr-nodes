@@ -781,6 +781,29 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         default = [x for x in re.split(r'[\s,]+', p.get('squads') or '') if x]
         return J({**meta, 'default_squads': default})
 
+    @r.post('/api/profiles/{pid}/balancer')
+    async def panel_make_balancer(request):
+        """Балансировщик из выбранных хостов: они становятся скрытыми с тегом, появляется хост-балансировщик."""
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        uuids = [str(x) for x in (b.get('hosts') or []) if x]
+        if len(uuids) < 2:
+            raise ApiError('Выберите хотя бы два хоста')
+        lines: list[str] = []
+
+        def run():
+            with engine.PANEL_LOCK:
+                return panel_of(p).make_balancer(uuids, str(b.get('tag') or ''), str(b.get('remark') or ''),
+                                                 str(b.get('template') or '') or None, lines.append)
+        try:
+            res = await asyncio.to_thread(run)
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}' + (f'. Успело выполниться: {"; ".join(lines[-5:])}' if lines else '')) from None
+        PC.drop(p['id'])
+        msg = (f'Балансировщик {res["tag"]} создан' if res['created'] else f'Хосты добавлены в балансировщик {res["tag"]}') + \
+            f': скрыто хостов {res["hidden"]} из {res["hosts"]}'
+        return J({'ok': True, 'message': msg, 'log': lines, **res})
+
     def parse_extras(b: dict) -> dict:
         """{'psiphon': {region, domains}, 'warp': {domains}} из запроса; StepError — если что-то не так."""
         out = {}
