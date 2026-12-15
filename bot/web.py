@@ -1368,6 +1368,64 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         PC.drop(p['id'])
         return J({'ok': True, 'message': f'{dom} снова указывает на {ip}. DNS обновится за минуту-две.', 'log': lines})
 
+    async def cf_clean_plan(p: dict, request) -> tuple[engine.Cloudflare, list[dict], list[str]]:
+        """Скан A-записей в зонах доменов нод группы: дубли, записи не на тот IP, осиротевшие записи бота."""
+        from . import cfclean
+        (nodes,), _ = await cached(p, 'nodes', stale_ok=False)
+        bj = bot_jobs_by_ip(p['id'])
+        exp, live = cfclean.expected_map(nodes, bj, {n['uuid']: store.entry_ips(p['id'], n['uuid']) for n in nodes if n.get('uuid')})
+        live |= {r['ip'] for r in store.relays() if r.get('ip')}  # мосты любых групп — живые серверы
+        live |= {d['ip'] for d in bj.values() if d.get('ip') and engine.is_ip(d['ip'])}
+        domains = {a for a in exp if not a.startswith(engine.CDN_PREFIX)} | {
+            (n.get('address') or '').lower() for n in nodes if n.get('address') and not engine.is_ip(n['address'])}
+        if not domains:
+            raise ApiError('У нод группы нет доменов — в Cloudflare чистить нечего')
+        tenant = svc.tenant_group(store, p, admins)
+
+        def scan():
+            cf = svc.cf_for(store, p)
+            zids = set()
+            for d in sorted(domains):
+                try:
+                    zids.add(cf.zone_for(d))
+                except engine.StepError:
+                    continue
+            if not zids:
+                raise engine.StepError('ни одного домена нод нет в аккаунте Cloudflare группы')
+            zname = {v: k for k, v in cf.zones.items()}
+            return cf, {z: cf.zone_a_records(z) for z in sorted(zids)}, sorted(zname.get(z, z) for z in zids)
+        try:
+            cf, zones, znames = await asyncio.to_thread(scan)
+        except engine.StepError as e:
+            raise ApiError(f'Cloudflare: {e}') from None
+        alive = await cfclean.probe(cfclean.probe_targets(zones, exp, live))
+        return cf, cfclean.plan(zones, exp, live, alive, bot_only=tenant), znames
+
+    @r.get('/api/profiles/{pid}/cf-clean')
+    async def cf_clean_get(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        _, items, znames = await cf_clean_plan(p, request)
+        return J({'items': items, 'zones': znames})
+
+    @r.post('/api/profiles/{pid}/cf-clean')
+    async def cf_clean_apply(request):
+        """Выполнить выбранные пункты. План строится заново: удаляется только то, что бот и сейчас считает лишним."""
+        from . import cfclean
+        p = profile_or_404(request.match_info['pid'], request)
+        names = {str(x).lower() for x in ((await body(request)).get('names') or [])}
+        if not names:
+            raise ApiError('Ничего не выбрано')
+        cf, items, _ = await cf_clean_plan(p, request)
+        lines: list[str] = []
+        try:
+            res = await asyncio.to_thread(cfclean.apply, cf, items, names, lines.append)
+        except engine.StepError as e:
+            raise ApiError(f'Cloudflare: {e}. Что успело выполниться — в журнале ниже.') from None
+        PC.drop(p['id'])
+        skipped = len(names - {x['name'] for x in items if x['kind'] != 'unclear'})
+        msg = f'Удалено записей: {res["deleted"]}, исправлено доменов: {res["fixed"]}' + (f'. Уже не требуют чистки: {skipped}' if skipped else '')
+        return J({'ok': True, 'message': msg + '. DNS обновится за минуту-две.', 'log': lines})
+
     def load_watched(p: dict) -> bool:
         from . import autopilot as ap
         return ap.auto_cfg(p)['load']

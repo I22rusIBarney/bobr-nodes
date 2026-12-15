@@ -334,6 +334,44 @@ function groupCleanup(g) {
         btn(x.server_id ? 'Удалить' : 'Убрать', () => x.server_id ? delServer({ id: x.server_id, name: x.name }) : delNode(x), 's danger'))))) : null);
 }
 
+// Чистка Cloudflare: дубли A-записей доменов нод (домен «то работает, то нет», по IP — всегда)
+const CFK = { fix: ['Направить на сервер ноды', 'warn'], dupe: ['Дубли', 'warn'], stale: ['Осиротевшая запись', ''], unclear: ['Решите сами', ''] };
+function groupCfClean(g) {
+  const key = 'cf' + g.id, st = GD[key];
+  const scan = () => { GD[key] = { loading: true }; render(true);
+    api(`profiles/${g.id}/cf-clean`).then(r => { GD[key] = { r, sel: new Set(r.items.filter(x => x.default).map(x => x.name)) }; })
+      .catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); };
+  const intro = h('p', { class: 'muted', style: 'margin:0 0 10px;max-width:760px' }, 'Если у домена несколько A-записей, DNS отдаёт их по очереди — нода по домену то работает, то нет, хотя по IP работает всегда. Бот сверит записи в зонах доменов нод с IP серверов и покажет, что лишнее. Ничего не удаляется без вашего подтверждения.');
+  if (!st) return [intro, btn('Проверить Cloudflare', scan, '', 'search')];
+  if (st.loading) return [intro, h('div', { class: 'sk', style: 'height:120px;max-width:760px' })];
+  if (st.err) return [intro, h('div', { class: 'notice', style: 'max-width:760px' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не получилось'), st.err)), btn('Повторить', scan, 's')];
+  const R = st.r, act = R.items.filter(x => x.kind !== 'unclear');
+  const zones = 'Зоны: ' + (R.zones || []).join(', ');
+  const D_ = GD[key + 'd'], done = D_ ? h('div', { style: 'margin-top:12px;max-width:760px' }, h('div', { class: 'notice ok' }, h('span', { class: 'i' }, ic('check')), h('div', null, h('b', null, 'Готово'), D_.message)),
+    D_.log.length ? h('div', { class: 'log' }, D_.log.join('\n')) : null) : null;
+  if (!R.items.length) return [intro, empty('check', 'Дублей нет', `У каждого домена — одна A-запись, и смотрит она куда надо. ${zones}.`, btn('Проверить ещё раз', scan, 's')), done];
+  const go = () => {
+    const names = act.filter(x => st.sel.has(x.name)).map(x => x.name);
+    if (!names.length) return toast('Отметьте, что чистить', null, 'info');
+    const del = act.filter(x => st.sel.has(x.name)).reduce((s, x) => s + x.drop.length, 0);
+    confirmAct({ title: 'Почистить Cloudflare?', cls: 'danger solid', icon: ['trash', 'bad'], ok: 'Почистить',
+      text: `Доменов: ${names.length}, A-записей на удаление или замену: ${del}. Бот ещё раз всё проверит перед удалением.`,
+      fn: async () => { const r = await api(`profiles/${g.id}/cf-clean`, 'POST', { names }); toast('Готово', r.message); haptic('ok'); GD[key + 'd'] = r; scan(); refreshSoon(); } });
+  };
+  return h('div', { style: 'max-width:760px' }, intro, h('p', { class: 'muted', style: 'margin:0 0 10px' }, zones),
+    h('div', { class: 'list', style: 'margin-bottom:12px' }, R.items.map(x => {
+      const can = x.kind !== 'unclear';
+      return h('label', { class: 'switch', style: can ? null : 'opacity:.75' },
+        can ? h('input', { type: 'checkbox', class: 'cb', checked: st.sel.has(x.name), onchange: e => { e.target.checked ? st.sel.add(x.name) : st.sel.delete(x.name); render(); } }) : h('span', { class: 'cb', style: 'visibility:hidden' }),
+        h('span', { class: 'grow' }, h('b', null, x.name), h('span', { style: 'white-space:normal' }, [
+          CFK[x.kind][0] + ': ' + x.why,
+          x.keep.length ? 'оставить ' + x.keep.join(', ') : '',
+          x.drop.length ? 'удалить ' + x.drop.map(d => d.ip + (d.bot ? '' : ' (не бота)')).join(', ') : '',
+        ].filter(Boolean).join(' · '))));
+    })),
+    h('div', { class: 'chips' }, act.length ? btn(`Почистить (${act.filter(x => st.sel.has(x.name)).length})`, go, 'primary', 'trash') : null, btn('Проверить ещё раз', scan, 's')), done);
+}
+
 /* ═════════ Утренняя сводка ═════════ */
 function setSummary() {
   if (!D.sum) { D.sum = { loading: true }; api('summary').then(r => { D.sum = r; }).catch(e => { D.sum = { error: e.message }; }).then(() => render(true)); }
