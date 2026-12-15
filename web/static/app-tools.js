@@ -544,3 +544,55 @@ function manualIp(n, d, preset) {
       catch (x) { err.textContent = x.message; b.classList.remove('busy'); }
     } }] });
 }
+
+/* ═════════ Балансировщик из хостов ═════════ */
+// выбранные хосты → скрытые с тегом; бот делает шаблон Balancer_<тег> и видимый хост-балансировщик (или дополняет готовый)
+function setBalancer(pid) {
+  const B = UI.bal && UI.bal.pid === pid ? UI.bal : (UI.bal = { pid, meta: null, sel: [], tag: '', remark: '', tpl: '', q: '', showHidden: false });
+  const load = () => { B.meta = null; api('profiles/' + pid + '/panel').then(m => { if (UI.bal === B) { B.meta = m; render(true); } })
+    .catch(e => { if (UI.bal === B) { B.meta = { error: e.message, hosts: [], templates: [] }; render(true); } }); };
+  if (!B.meta && !B.loading) { B.loading = true; load(); }
+  const M = B.meta;
+  if (!M) return sk(240);
+  if (M.error) return [h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Панель недоступна'), M.error)), btn('Повторить', load, 's')];
+  const btags = M.templates.filter(t => t.balancer_tag);
+  const q = B.q.trim().toLowerCase();
+  const items = M.hosts.filter(x => !x.balancer && (B.showHidden || !x.hidden || B.sel.includes(x.uuid)) &&
+    (!q || [x.remark, x.address, x.profile, x.template, ...(x.tags || [])].join(' ').toLowerCase().includes(q)));
+  const tag = B.tag.trim().toUpperCase(), tagOk = /^[A-Z0-9_]{1,30}$/.test(tag);
+  const exists = btags.find(t => t.balancer_tag === tag);
+  const toggle = (u, on) => { B.sel = on ? [...B.sel.filter(x => x !== u), u] : B.sel.filter(x => x !== u); render(); };
+  const go = e => busyBtn(e, async () => {
+    if (B.sel.length < 2) return toast('Выберите хотя бы два хоста', null, 'info');
+    if (!tagOk) return toast('Тег', 'Латиница, цифры, подчёркивание — например DE или FAST', 'info');
+    try {
+      B.result = await api(`profiles/${pid}/balancer`, 'POST', { hosts: B.sel, tag, remark: B.remark.trim() || tag, template: B.tpl });
+      haptic('ok'); toast('Готово', B.result.message); B.sel = []; B.loading = false; B.meta = null; delete (D.hw || {})[pid]; refreshSoon();
+    } catch (x) { B.result = { ok: false, message: x.message, log: [] }; haptic('bad'); }
+    render();
+  });
+  const r = B.result;
+  return h('div', { style: 'max-width:820px' },
+    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Отметьте хосты и задайте тег: они станут скрытыми с этим тегом, а в подписке вместо них появится один хост-балансировщик. Если балансировщик с таким тегом уже есть — хосты добавятся в него.'),
+    h('div', { class: 'toolbar' }, h('label', { class: 'field-s' }, ic('search'), h('input', { 'data-k': 'balq', placeholder: 'Название, адрес, тег', value: B.q, oninput: e => { B.q = e.target.value; render(); } })),
+      h('span', { class: 'muted' }, B.sel.length ? `выбрано ${B.sel.length}` : pl(items.length, 'хост', 'хоста', 'хостов')),
+      h('label', { class: 'muted', style: 'display:flex;gap:6px;align-items:center' }, h('input', { type: 'checkbox', class: 'cb', checked: B.showHidden, onchange: e => { B.showHidden = e.target.checked; render(); } }), 'и скрытые')),
+    h('div', { class: 'list', style: 'max-height:50vh;overflow:auto;margin-bottom:14px' }, items.length ? items.map(x => h('label', { class: 'switch' },
+      h('input', { type: 'checkbox', class: 'cb', checked: B.sel.includes(x.uuid), onchange: e => toggle(x.uuid, e.target.checked) }),
+      h('span', { class: 'grow' }, h('b', null, (B.sel.indexOf(x.uuid) === 0 ? '① ' : '') + (x.remark || x.address)),
+        h('span', null, [`${x.address}:${x.port}`, x.hidden ? 'скрытый' : '', x.disabled ? 'выключен' : '', (x.tags || []).length ? 'теги ' + x.tags.join(', ') : '', x.template ? 'шаблон ' + x.template : ''].filter(Boolean).join(' · ')))))
+      : h('div', { class: 'empty' }, 'Ничего не нашлось')),
+    h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' },
+      fld('Тег', h('input', { class: 'inp', 'data-k': 'baltag', value: B.tag, placeholder: 'например DE', oninput: e => { B.tag = e.target.value; render(); } }),
+        !tag ? 'Латиница, цифры, подчёркивание. По нему балансировщик находит свои хосты.' : !tagOk ? 'Только латиница, цифры и подчёркивание, до 30 символов'
+          : exists ? `Балансировщик ${tag} уже есть («${exists.name}») — хосты добавятся в него` : `Будет создан шаблон Balancer_${tag.toLowerCase()} и хост-балансировщик`),
+      exists ? null : fld('Название хоста-балансировщика', h('input', { class: 'inp', 'data-k': 'balrem', value: B.remark, placeholder: tag || 'как увидят клиенты', oninput: e => { B.remark = e.target.value; } }),
+        'Встанет на место первого отмеченного хоста (①), возьмёт его адрес и inbound.'),
+      exists || !btags.length ? null : fld('Шаблон-образец', h('select', { class: 'inp', onchange: e => { B.tpl = e.target.value; } },
+        h('option', { value: '' }, 'Сам выберу (NORMAL или первый подходящий)'), btags.map(t => h('option', { value: t.uuid, selected: B.tpl === t.uuid }, `${t.name} · ${t.balancer_tag}`))),
+        'Новый балансировщик — копия этого шаблона с вашим тегом.'),
+      !btags.length ? h('div', { class: 'hint' }, 'В панели пока нет ни одного шаблона-балансировщика — бот не из чего скопировать новый. Создайте один в панели (Xray JSON с remnawave.injectHosts).') : null),
+    btn(exists ? `Добавить в ${tag}` : 'Создать балансировщик', go, 'primary'),
+    r ? h('div', { style: 'margin-top:16px' }, h('div', { class: 'notice' + (r.ok ? ' ok' : '') }, h('span', { class: 'i' }, ic(r.ok ? 'check' : 'alert')),
+      h('div', null, h('b', null, r.ok ? 'Готово' : 'Не получилось'), r.message)), (r.log || []).length ? h('div', { class: 'log' }, r.log.join('\n')) : null) : null);
+}

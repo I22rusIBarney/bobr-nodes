@@ -1124,6 +1124,52 @@ class Panel:
             log(f'панель: хост-балансировщик «{remark}» создан')
         return new  # UUID нового хоста-балансировщика или None, если он уже был
 
+    def make_balancer(self, uuids: list[str], tag: str, remark: str, base_uuid: str | None, log) -> dict:
+        """Балансировщик из готовых хостов: шаблон Balancer_<tag> и видимый хост с ним (как при установке),
+        выбранные хосты — скрытые с тегом tag. Если балансировщик с этим тегом уже есть — хосты просто добавляются в него.
+        Хост-балансировщик берёт inbound, адрес и порт первого выбранного хоста и встаёт на его место в списке."""
+        tag = (tag or '').strip().upper()
+        if not TAG_RE.match(tag):
+            raise StepError('тег: латиница, цифры, подчёркивание, до 30 символов')
+        want = list(dict.fromkeys(uuids or []))
+        hosts = sorted(self.call('GET', '/api/hosts'), key=lambda x: x.get('viewPosition', 0))
+        by = {h['uuid']: h for h in hosts}
+        sel = [by[u] for u in want if u in by]
+        if not sel:
+            raise StepError('выбранных хостов в панели нет — обновите список')
+        btpl = self.balancer_templates()
+        if any(h.get('xrayJsonTemplateUuid') in btpl for h in sel):
+            raise StepError('среди выбранных есть хост-балансировщик — в другой балансировщик его не завернуть')
+        first = sel[0]
+        prof = next((p for p in self.call('GET', '/api/config-profiles')['configProfiles']
+                     if p['uuid'] == (first.get('inbound') or {}).get('configProfileUuid')), None)
+        inbound = next((i for i in (prof or {}).get('inbounds', [])
+                        if i['uuid'] == (first.get('inbound') or {}).get('configProfileInboundUuid')), None)
+        if not inbound:
+            raise StepError(f'у хоста «{first.get("remark")}» нет профиля с inbound в панели')
+        tls = first.get('securityLayer') == 'TLS'
+        node = {'domain': first.get('sni') or first.get('address') or '', 'name': remark,
+                'host': {'fingerprint': first.get('fingerprint') or 'firefox'}}
+        bh = self.ensure_balancer(tag, base_uuid or None, (remark or tag).strip(), prof, inbound, node, log, tls)
+        if bh:
+            self.call('PATCH', '/api/hosts', {'uuid': bh, 'address': first.get('address') or node['domain'],
+                                              'port': int(first.get('port') or 443)})
+        hidden = 0
+        for h in sel:
+            tags = list(dict.fromkeys([*(h.get('tags') or []), tag]))
+            if h.get('isHidden') and tag in (h.get('tags') or []):
+                continue
+            self.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'isHidden': True, 'tags': tags})
+            hidden += 1
+            log(f'панель: «{h.get("remark")}» — скрытый, тег {tag}')
+        if bh:
+            idx = next(i for i, x in enumerate(hosts) if x['uuid'] == first['uuid'])
+            try:
+                self.place_hosts([bh], {'after': hosts[idx - 1]['uuid'] if idx else ''}, log)
+            except StepError as e:
+                log(f'панель: не удалось переставить хост-балансировщик: {e}')
+        return {'created': bool(bh), 'uuid': bh, 'tag': tag, 'hidden': hidden, 'hosts': len(sel)}
+
     def register(self, node: dict, profile_config: dict, squads: list[str], node_port: int, log,
                  extras: dict | None = None):
         # Один общий профиль на все ноды: тег Vision-NV (уникален в панели), сертификат — через ссылку CERT_LINK.
