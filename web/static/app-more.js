@@ -608,7 +608,7 @@ function profileForm(F, val, locked, hints, required, keys) {
     return fld(f.label + (required.includes(k) ? '' : ' (необязательно)'), inp, rich(f.help)); });
 }
 const MAIN_KEYS = ['name', 'panel_url', 'panel_token', 'panel_cookie', 'outgoing_ips', 'email', 'base_domain'];
-const MORE_KEYS = ['name_pattern', 'squads', 'node_port', 'cf_token', 'owner'];
+const MORE_KEYS = ['more_domains', 'name_pattern', 'squads', 'node_port', 'cf_token', 'owner'];
 function groupConn(g) {
   const F = loadFields(), st = GD[g.id] || (GD[g.id] = {});
   if (!st.prof && !st.loading) { st.loading = true; api('profiles/' + g.id).then(r => { st.prof = r; st.val = { ...r }; MAIN_KEYS.concat(MORE_KEYS).forEach(k => { if (F.profile && F.profile[k] && F.profile[k].secret) st.val[k] = ''; }); })

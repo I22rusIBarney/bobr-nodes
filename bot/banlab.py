@@ -142,6 +142,46 @@ NEIGH_TEXT = {'subnet': 'режут и соседей по /24 — похоже 
               'mixed': 'часть соседей по /24 тоже недоступна', 'unknown': 'живых соседей по /24 слишком мало для вывода'}
 
 
+# ───────── что именно не проходит из России ─────────
+HOW_TEXT = {'ip': 'IP закрыт целиком: не открывается ни один порт',
+            'port': 'закрыт только порт для клиентов, остальные открываются',
+            'closed': 'порт для клиентов закрыт; закрыт ли весь IP, проверить нечем',
+            'tls': 'порт открыт, но TLS-рукопожатие с именем ноды не проходит',
+            'flow': 'порт и TLS проходят, а VPN — нет: соединение замораживают по поведению'}
+HOW_ORDER = ('flow', 'tls', 'port', 'closed', 'ip')  # от мягкого к полному бану
+
+
+def how_cmd(ip: str, ports: list[int], port: int, sni: str) -> str:
+    """Команда для чекера: порты ноды и TLS-рукопожатие на порту клиентов — «OK/NO ip порт» и «TLS OK|NO|NA»."""
+    tls = ''
+    if port in ports and re.fullmatch(r'([a-z0-9-]+\.)+[a-z][a-z0-9-]+', sni or ''):
+        tls = (f'; command -v openssl >/dev/null || {{ echo "TLS NA"; exit 0; }}; '
+               f'timeout 8 openssl s_client -connect {ip}:{int(port)} -servername {sni} -alpn h2 </dev/null 2>/dev/null '
+               '| grep -q "BEGIN CERTIFICATE" && echo "TLS OK" || echo "TLS NO"')
+    return ru_probe_cmd({ip: ports}) + tls
+
+
+def how_of(out: str, port: int) -> str:
+    """Ответ одного чекера → ip | port | closed | tls | flow; '' — чекер не ответил."""
+    got = {int(p): s == 'OK' for s, p in re.findall(r'^(OK|NO) \S+ (\d+)', out or '', re.M)}
+    if not got:
+        return ''
+    others = [ok for p, ok in got.items() if p != port]
+    if not any(got.values()):
+        return 'ip' if others and len(got) > 1 else 'closed'
+    if port not in got:       # у ноды только UDP (Hysteria2): по TCP виден лишь сам сервер
+        return 'flow'
+    if not got[port]:
+        return 'port'
+    return 'tls' if 'TLS NO' in out else 'flow'
+
+
+def how_vote(hows: list[str]) -> str:
+    """Общий ответ чекеров: чаще всего встретившийся, поровну — более мягкий (полный бан объявляем, только если уверены)."""
+    hows = [h for h in hows if h]
+    return max(sorted(set(hows), key=HOW_ORDER.index), key=hows.count) if hows else ''
+
+
 def clusters(blocks: list[dict], key: str, window: float = 86400) -> list[dict]:
     """Блокировки, случившиеся почти одновременно (в пределах window) в одной сети key (net24/asn): признак бана пачкой."""
     out = []
@@ -163,8 +203,8 @@ def clusters(blocks: list[dict], key: str, window: float = 86400) -> list[dict]:
     return sorted(out, key=lambda c: -c['start'])
 
 
-AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панель Remnawave), которые блокирует ТСПУ в России: IP ноды
-перестаёт открываться из России целиком. Тебе дают статистику бота: частоту блокировок на ноду в месяц в разных
+AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панель Remnawave), которые блокирует ТСПУ в России: нода
+перестаёт работать из России. Тебе дают статистику бота: частоту блокировок на ноду в месяц в разных
 разрезах (хостер, ASN, подсеть /24, локация, тариф, порт для клиентов, TLS-отпечаток, «уникальные настройки»,
 есть ли на ноде Hysteria2 — второй протокол на UDP того же IP),
 пачки блокировок в одной сети за сутки, проверки соседей по /24 из России (subnet — соседей режут тоже, single — только ноду)
@@ -174,6 +214,9 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 - rate — баны на ноду в месяц, только по нодам с известным временем работы (rated банов за months нодо-месяцев).
   rate_lo–rate_hi — где лежит настоящая частота. Если диапазоны двух строк перекрываются, разницы между ними НЕТ — не пиши, что она есть.
 - mark: often / rare — чаще или реже остальных, и это не случайность. Без mark — выделять строку нельзя.
+- how — что именно не проходило из России, когда ноду заблокировали: ip — закрыт весь адрес (порт, SNI и маскировка ни при чём,
+  помогает только новый IP или CDN), port — только порт клиентов, closed — порт закрыт, про весь IP неизвестно, tls — режут
+  рукопожатие с этим SNI, flow — рукопожатие проходит, а туннель замораживают (дело в транспорте и числе соединений). Пусто — не проверяли.
 - foreign — баны нод, у которых время работы неизвестно: в rate они не входят, сравнивать по ним нельзя.
 - blips — пропадания короче часа, прошедшие сами: сбои маршрута или чекера, не баны.
 - dirty — бан в первые часы после установки: IP достался уже заблокированным.
@@ -204,9 +247,9 @@ def ai_data(stats: dict, recent: list[dict]) -> dict:
     return {'days': stats.get('days'), 'total_episodes': stats.get('total_episodes'), 'total_records': stats.get('total'),
             'flapping_episodes': stats.get('flapping'), 'blips': stats.get('blips'), 'foreign': stats.get('foreign'),
             'overall': {f: (stats.get('overall') or {}).get(f) for f in keep}, 'mass': stats.get('mass', [])[:10], 'tables': tables,
-            'clusters': stats.get('clusters', [])[:15], 'neighbors': stats.get('neighbors', {}),
+            'clusters': stats.get('clusters', [])[:15], 'neighbors': stats.get('neighbors', {}), 'how': stats.get('how', {}),
             'recent': [{k: b.get(k) for k in ('start', 'name', 'holder', 'asn', 'net24', 'location', 'config', 'port', 'fp',
-                                             'stealth', 'users', 'born', 'cause', 'neigh', 'hy2', 'end', 'fix', 'n', 'lost')}
+                                             'stealth', 'users', 'born', 'cause', 'neigh', 'how', 'hy2', 'end', 'fix', 'n', 'lost')}
                        for b in episodes(recent)[-40:]]}
 
 

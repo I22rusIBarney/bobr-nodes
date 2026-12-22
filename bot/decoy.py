@@ -16,9 +16,11 @@ import random
 import secrets
 import shlex
 import tarfile
+import time
 
 from . import engine
 
+_RNG = random.SystemRandom()
 MARK = 'BOBR_DECOY'
 SITE = '/var/www/decoy'
 BACKUP = '/var/www/decoy.nuvrion'
@@ -155,11 +157,15 @@ def site(domain: str, seed: str | None = None) -> dict[str, bytes]:
 
 
 def pack(files: dict[str, bytes]) -> str:
+    # даты файлов видны снаружи (Last-Modified, ETag): одинаковые на всех нодах выдали бы их одним запросом
+    now = int(time.time())
+    made = now - _RNG.randint(60, 900) * 86400
+    stamps = {p: _RNG.randint(made, now - 86400) for p in files}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
         for path, data in sorted(files.items()):
             info = tarfile.TarInfo(path)
-            info.size, info.mode, info.mtime = len(data), 0o644, 1_700_000_000
+            info.size, info.mode, info.mtime = len(data), 0o644, stamps[path]
             tar.addfile(info, io.BytesIO(data))
     return base64.b64encode(buf.getvalue()).decode()
 
@@ -295,23 +301,19 @@ DONOR_200 = ('for n in "$@"; do c=$(curl -s -o /dev/null -w "%{http_code}" --max
              '[ "$c" = 200 ] && echo "OK200 $n"; done; exit 0')
 
 
-def find_donor(r: engine.Remote, ip: str, log) -> str:
-    """Донор для прокси-приманки: сосед ноды по /24 с TLS 1.3, HTTP/2, сертификатом на имя и главной 200."""
-    from . import xbridge as xb
-    log(f'ищу сайт-донор среди соседей ноды ({".".join(ip.split(".")[:3])}.0/24, до минуты)')
-    _, out = r.run(xb.find_sni_cmd(ip), 240)
-    names = xb.pick_sni(engine.strip_ansi(out), ip)[:8]
-    if names:
-        _, ok = r.run(xb.check_sni_cmd(names), 120)
-        names = [n for n in names if f'OK {n}' in engine.strip_ansi(ok)]
-    if names:
-        _, ok = r.run(f'{MARK}=donor; bash -c {shlex.quote(DONOR_200)} _ ' + ' '.join(shlex.quote(n) for n in names), 120)
-        names = [n for n in names if f'OK200 {n}' in engine.strip_ansi(ok)]
-    if not names:
+def find_donor(r: engine.Remote, ip: str, log, own: set[str] = frozenset()) -> str:
+    """Донор для прокси-приманки: живой сайт из той же сети (см. donor), который открывается с ноды."""
+    from . import donor
+
+    def opens(names: list[str]) -> list[str]:  # nginx ноды ходит на донора по имени — главная должна открываться и так
+        ok = engine.strip_ansi(r.run(f'{MARK}=donor; bash -c {shlex.quote(DONOR_200)} _ ' + ' '.join(shlex.quote(n) for n in names), 120)[1])
+        return [n for n in names if f'OK200 {n}' in ok]
+    d = donor.find(r, ip, log, need=opens, own=own)
+    if not d or not d['solid']:  # сомнительный донор хуже своего сайта
         log('подходящего соседа не нашлось — будет свой статический сайт')
         return ''
-    log(f'сайт-донор: {names[0]}')
-    return names[0]
+    log(f'сайт-донор: {d["name"]}' + (f' ({d["about"]})' if d['about'] else ''))
+    return d['name']
 
 
 def check_donor_cmd(donor: str) -> str:
@@ -403,7 +405,7 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
     meta = json.loads(files['.bobr-decoy'])
     if masq and not donor and ip:
         try:
-            donor = find_donor(r, ip, log)
+            donor = find_donor(r, ip, log, own={domain})
         except engine.StepError as e:
             log(f'поиск донора: {e} — будет свой статический сайт')
             donor = ''

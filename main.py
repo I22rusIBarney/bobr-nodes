@@ -10,7 +10,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
 from aiohttp import web
 
-from bot import backup, migrate, selfupdate
+from bot import backup, migrate, naming, selfupdate
 from bot.access import Access
 from bot.autopilot import Autopilot
 from bot.hostload import HostLoad
@@ -60,6 +60,7 @@ async def main():
     if restored:
         logging.warning('восстановлено из копии: %s', backup.describe(restored))
     store = Store(f'{data_dir}/bot.db')
+    naming.modernize(store)
     from bot import ghapi
     ghapi.load(store)  # токен GitHub из «Подключений» — для всех запросов к API GitHub
     for env_key, key in SEED.items():

@@ -1686,7 +1686,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     raise ApiError('Чтобы переустановить выход, нужен доступ по SSH к нему — укажите его на странице ноды')
         if mode == 'xray':
             try:
-                extra.update(mode='xray', sni=xb.clean_sni(b.get('sni') or xb.SNI_SUGGEST[0]), sni_auto=not b.get('sni'),
+                extra.update(mode='xray', sni=xb.clean_sni(b['sni']) if b.get('sni') else '', sni_auto=not b.get('sni'),
                              node_port=int(p.get('node_port') or 2222),
                              country=(extra.get('loc') or '')[:2].upper())
             except ValueError as e:
@@ -1909,10 +1909,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         await asyncio.to_thread(xb.install, relay_remote(x), secret, int(x.get('node_port') or 2222), int(x['listen']),
                                 xb.env_panel_ips(p), say, image)
         if x.get('sni_auto'):  # SNI не задали — ищем один раз, при первой установке моста
-            sni = await asyncio.to_thread(xb.find_sni, relay_remote(x), x['ip'], say)
+            sni = await asyncio.to_thread(xb.find_sni, relay_remote(x), x['ip'], say, pl)
+            if not sni:
+                raise engine.StepError(xb.NO_SNI)
             x['sni_auto'] = False
-            if sni:
-                x['sni'] = sni
+            x['sni'] = sni
             store.save_relay({**store.relay(x['id']), 'sni': x['sni'], 'sni_auto': False})
         relay_say(x['id'], 'панель: профиль моста, служебный пользователь выхода, нода входа, хост, сквады', stage='panel')
 
@@ -2310,7 +2311,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         sni = ''
         if target == 'xray':
             try:
-                sni = xb.clean_sni(b.get('sni') or xb.SNI_SUGGEST[0])
+                sni = xb.clean_sni(b['sni']) if b.get('sni') else ''
                 x['sni_auto'] = not b.get('sni')
             except ValueError as e:
                 raise ApiError(str(e)) from None
@@ -5146,7 +5147,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import blockstats as bs
         res, blocks = await block_stats(my_profiles(request), stats_days(request))
         keep = ('pid', 'name', 'start', 'end', 'cause', 'fix', 'flag', 'loc_name', 'hoster', 'holder', 'asn', 'net24', 'port',
-                'stealth', 'users', 'neigh', 'lost')
+                'stealth', 'users', 'neigh', 'how', 'lost')
         res['recent'] = [{k: b.get(k) for k in keep} for b in sorted(blocks, key=lambda b: -b['start'])[:40]]
         res['advice'] = {r['key']: a for r in res['locations'] if (a := bs.advice(res, r['key']))}
         res['ai'] = json.loads(store.get('banlab_ai') or 'null')

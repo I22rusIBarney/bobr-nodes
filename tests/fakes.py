@@ -437,8 +437,10 @@ def make_fake_remote(engine, mock_sh: str, behaviour: dict):
                 return 0, 'PORT_OK\n'
             if cmd.startswith('BOBR_IPV6=ls'):  # публичных IPv6 у тестовых серверов нет
                 return 0, ''
-            if cmd.startswith('BOBR_XBRIDGE=sni'):  # поиск сайта-донора среди соседей: соседей нет
-                return 0, ''
+            if cmd.startswith('BOBR_DONOR=scan'):  # сайт-донор: среди соседей один живой сайт
+                return 0, 'DONOR ' + json.dumps({'ip': ip.rsplit('.', 1)[0] + '.77', 'name': 'www.garden-shop.example', 'code': 200, 'title': 'Garden shop',
+                                                 'size': 20000, 'text': 'Plants and tools', 'words': 400, 'links': 30, 'scripts': 3, 'hash': 'aa',
+                                                 'free': False, 'ports': []}) + '\nDONOR_END 1\n'
             if cmd.startswith('BOBR_DECOY=st'):  # что стоит приманкой
                 return 0, 'ST_NUV\nST_SITE {"name": "Test", "kind": "Блог"}\nST_DECOY_UP\n'
             if cmd.startswith('BOBR_DECOY=1'):  # своя страница-приманка после установщика
