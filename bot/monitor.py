@@ -280,7 +280,7 @@ class Monitor:
         await asyncio.sleep(self.ru_first)
         while time.time() < end:
             try:
-                await self.tick()
+                await self.tick(count=False)
             except Exception:  # noqa: BLE001
                 log.exception('ru check tick')
             st = self.store.mon(f'{pid}:{addr}') or {}
@@ -302,7 +302,7 @@ class Monitor:
         async def later():
             await asyncio.sleep(delay)
             try:
-                await self.tick()
+                await self.tick(count=False)
             except Exception:  # noqa: BLE001
                 log.exception('monitor tick')
         self._soon = asyncio.create_task(later())  # не в _bg: установку чекера не ждём вместе с опросом
@@ -351,7 +351,9 @@ class Monitor:
                 log.exception('monitor tick')
             await asyncio.sleep(self.every)
 
-    async def tick(self) -> None:
+    async def tick(self, count: bool = True) -> None:
+        """Опрос чекеров и разбор групп. count=False — внеочередной (ставится нода, нажали «Проверить»): чекеры обновляют
+        проверки раз в пять минут, и второй взгляд на тот же результат — не вторая неудача подряд."""
         async with self._lock:
             await self._resync()  # чекер, на котором не тот набор подписок, — поправить до опроса
             results = await self.poll_all()
@@ -360,9 +362,11 @@ class Monitor:
             for prof in self.store.profiles():
                 if prof.get('mon_sub') and prof['id'] not in stop:
                     try:
-                        await self.check_group(prof, results)
+                        await self.check_group(prof, results, count=count)
                     except engine.StepError as e:  # панель группы недоступна — в следующий раз
                         log.info('monitor group %s: %s', prof['id'], e)
+                    except Exception:  # noqa: BLE001 — странный ответ одной панели не оставляет без проверки остальные группы
+                        log.exception('monitor group %s', prof['id'])
         self.ai_watch()
 
     AI_EVERY = 7 * 86400
@@ -540,7 +544,7 @@ class Monitor:
                                         'hidden': bool(h.get('isHidden'))}
         return out
 
-    async def check_group(self, prof: dict, results: dict) -> None:
+    async def check_group(self, prof: dict, results: dict, count: bool = True) -> None:
         panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''))
         nodes, hosts = await asyncio.gather(asyncio.to_thread(panel.call, 'GET', '/api/nodes'),
                                             asyncio.to_thread(panel.call, 'GET', '/api/hosts'))
@@ -576,6 +580,9 @@ class Monitor:
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
                       by=v.get('by') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
             down = v['data'] > 0 and v['fail'] * 2 > v['data']
+            if not count and v['data']:  # внеочередной опрос: свежие цифры показываем, решения — по расписанию
+                self.store.set_mon(key, st)
+                continue
             if v['data'] == 0:  # ни один исправный чекер ноду не видит — нет данных, ничего не решаем
                 self.store.set_mon(key, st)
                 continue

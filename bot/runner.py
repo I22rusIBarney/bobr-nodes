@@ -353,6 +353,13 @@ class Runner:
                 d = self.store.patch_job_data(jid, change_sent=True)
                 try:
                     r = await bc.change_ip(d['server_id'])
+                except BcloudUnavailable as e:
+                    if not e.sent:
+                        self.store.patch_job_data(jid, change_sent=False)
+                        raise
+                    # ответ потерялся, а IP мог смениться: деньги могли списаться — ждём новый IP, второй раз не просим
+                    d = self.store.patch_job_data(jid, change_unsure=True)
+                    r = {'message': 'Bobr Cloud не ответил вовремя — проверяю, сменился ли IP'}
                 except BcloudError:
                     self.store.patch_job_data(jid, change_sent=False)
                     raise
@@ -368,6 +375,8 @@ class Runner:
                 if d['mode'] == 'sync':
                     raise Fail(f'в Bobr Cloud у сервера прежний IP {d["old_ip"]} — сначала смените его в Bobr Cloud или выберите «Сменить IP через Bobr Cloud»')
                 if time.monotonic() > end:
+                    if d.get('change_unsure'):  # столько ждали, а IP прежний: запрос не дошёл — повтор попросит смену заново
+                        self.store.patch_job_data(jid, change_sent=False, change_unsure=False)
                     raise Fail('Bobr Cloud так и не сообщил новый IP — проверьте сервер в Bobr Cloud и нажмите «Повторить»')
                 self.last[jid] = 'ждём новый IP от Bobr Cloud'
                 await self.render(jid)
@@ -549,7 +558,12 @@ class Runner:
                 price = (await bc.server(d['server_id'])).get('change_ip_price_kop')
             except BcloudError:
                 price = None
-            await bc.change_ip(d['server_id'])
+            try:
+                await bc.change_ip(d['server_id'])
+            except BcloudError as e:
+                if not getattr(e, 'sent', False):  # точно не сменили — повтор задачи попробует ещё раз
+                    self.store.patch_job_data(jid, precheck_reip=False)
+                    raise
             if price is not None:
                 d = self.store.patch_job_data(jid, precheck_kop=int(price))
             self.last[jid] = f'IP {old} уже заблокирован в России — меняю IP в Bobr Cloud'

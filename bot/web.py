@@ -22,7 +22,7 @@ from aiohttp import web
 from . import audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, services as svc, upgrade as up
 from .pcache import CACHE as PC
 from .access import INVITE_PREFIX, Access, uname
-from .bcloud import BcloudError
+from .bcloud import BcloudError, BcloudUnavailable
 from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
@@ -628,6 +628,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         prof = forms.clean_profile(data)
         if not is_admin(request):
             prof['owner'] = str(uid_of(request))
+        await no_internal_panel(request, prof, None)
         prof = await with_script(await with_owner(prof), data)
         if not is_admin(request):
             prof['created_by'] = uid_of(request)
@@ -643,14 +644,22 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         prof = forms.clean_profile(data, cur)
         if not is_admin(request) and group_kind(request, cur) == 'mine':
             prof['owner'] = str(uid_of(request))
+        await no_internal_panel(request, prof, cur)
         prof = await with_script(await with_owner(prof, cur), data)
         if cur.get('created_by'):
             prof['created_by'] = cur['created_by']
             if not prof.get('cf_token'):
                 raise ApiError('Токен Cloudflare группы: у группы пользователя нужен свой токен')
-        prof['id'] = cur['id']
+        # Bobr Cloud мог отвечать долго: мониторинг, страж и автопилот группы за это время могли поменять — пишем только своё
+        prof = {**(store.profile(cur['id']) or cur), **{k: v for k, v in prof.items() if k not in cur or cur[k] != v}, 'id': cur['id']}
         store.save_profile(prof)
         return J({'id': prof['id'], 'check': await panel_check(prof)})
+
+    async def no_internal_panel(request, prof: dict, cur: dict | None) -> None:
+        if is_admin(request) or cur and prof.get('panel_url') == cur.get('panel_url'):
+            return
+        if await asyncio.to_thread(svc.internal_host, prof.get('panel_url') or ''):
+            raise ApiError('Адрес панели ведёт во внутреннюю сеть — укажите её публичный адрес')
 
     def member_data(request, data: dict, cur: dict | None) -> dict:
         """Что пользователь может менять в группе: клиент Bobr Cloud — всегда он сам (покупки только с его баланса);
@@ -1713,10 +1722,20 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return J(await relay_run(x, p, ip))
         # новый сервер: покупка сейчас (деньги и ошибки Bobr Cloud — сразу в ответе), проброс — когда сервер создастся
         bc = bcloud_from(store, buyer_of(store, p))
+        # ключ покупки: ответ потерялся — повтор той же покупки вернёт уже купленный сервер, а не купит второй
+        rkey, sig = f'relay_buy:{p["id"]}:{uuid}', json.dumps(x['buy'], sort_keys=True)
+        old = json.loads(store.get(rkey) or '{}')
+        ref = old['ref'] if old.get('sig') == sig and time.time() - old.get('at', 0) < 86400 else f'relay{p["id"]}-{secrets.token_hex(6)}'
+        store.set(rkey, json.dumps({'ref': ref, 'sig': sig, 'at': int(time.time())}))
         try:
-            srv = await bc.buy(x['buy']['location'], x['buy']['os'], x['buy']['idx'], '1m', acc['password'], spec=x['buy'].get('spec'))
+            srv = await bc.buy(x['buy']['location'], x['buy']['os'], x['buy']['idx'], '1m', acc['password'], spec=x['buy'].get('spec'), ref=ref)
+        except BcloudUnavailable as e:
+            raise ApiError(f'{e}. Сервер мог купиться, а ответ — потеряться: нажмите «Купить» ещё раз с тем же тарифом, '
+                           'бот возьмёт уже купленный, а не купит второй') from None
         except BcloudError as e:
+            store.set(rkey, '')
             raise ApiError(f'Bobr Cloud: {e}') from None
+        store.set(rkey, '')
         x.update(server_id=int(srv['id']), status='buying', stage='wait', buying_since=int(time.time()),
                  log=[time.strftime('%H:%M:%S ') + f'куплен сервер #{srv["id"]} в Bobr Cloud: {x["flag"]} {x["spec"]}, {x["price_kop"] // 100} ₽/мес',
                       time.strftime('%H:%M:%S ') + 'жду, пока Bobr Cloud создаст сервер и выдаст IP'])
@@ -3665,6 +3684,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             host.update({'stealth': True} if b.get('stealth') else {'final_mask': mask, 'port': port})
             if entries:
                 host['entries'] = entries
+        # между проверкой имён и этой строкой был запрос в Bobr Cloud: тот же запрос, отправленный дважды, купил бы второй сервер
+        if set(checked) & (store.used_domains() - set(free or ())):
+            raise ApiError('Установка этих нод уже запущена — ход в «Задачах»', 409)
         ids = []
         for (loc, idx, doms, custom, servers), host in zip(plan, hosts):
             note = {'rebuild': {'uuid': rebuild['uuid'], 'ip': rebuild['ip'] if engine.is_ip(rebuild['address']) else '',
@@ -4269,7 +4291,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         m = mon()
         if m._lock.locked():
             raise ApiError('Проверка уже идёт')
-        asyncio.get_running_loop().create_task(m.tick())
+        m._bg_task(m.tick(count=False))
         return J({'ok': True})
 
     @r.get('/api/host')

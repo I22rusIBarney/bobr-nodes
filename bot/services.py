@@ -81,6 +81,19 @@ def tenant_group(store: Store, prof: dict | None, admins) -> bool:
     return False
 
 
+def internal_host(url: str) -> bool:
+    """Адрес ведёт внутрь сервера бота или его сети (127.0.0.1, 10.…, docker). Пользователю такой адрес панели не нужен,
+    а бот по нему ходил бы туда, куда снаружи не попасть. Имя не нашлось — не внутренний: об этом скажет проверка панели."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(urlsplit(url).hostname or '', None)}
+    except (OSError, UnicodeError, ValueError):
+        return False
+    return any(not ipaddress.ip_address(a.split('%')[0]).is_global for a in addrs)
+
+
 def bot_key_ips(store: Store, pid: int) -> set[str]:
     """Адреса серверов группы, на которые бот сам положил свой ключ: купленные и поставленные им ноды
     (IP и домен из задачи) и купленные им входы."""

@@ -27,7 +27,9 @@ class NoMoney(BcloudError):
 
 
 class BcloudUnavailable(BcloudError):
-    """Bobr Cloud не ответил (перезапускается, сеть) — запрос можно повторить позже."""
+    """Bobr Cloud не ответил (перезапускается, сеть) — запрос можно повторить позже.
+    sent — запрос мог дойти, потерялся только ответ: платное действие могло выполниться, вслепую повторять его нельзя."""
+    sent = False
 
 
 class Bcloud:
@@ -56,7 +58,9 @@ class Bcloud:
             except httpx.HTTPError as e:
                 safe = method == 'GET' or isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
                 if not safe or time.monotonic() + wait > end:
-                    raise BcloudUnavailable(f'Bobr Cloud недоступен: {e}') from e
+                    err = BcloudUnavailable(f'Bobr Cloud недоступен: {e}')
+                    err.sent = not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
+                    raise err from e
                 await asyncio.sleep(wait)
                 wait = min(wait * 2, 20.0)
         try:
