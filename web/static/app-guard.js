@@ -200,7 +200,7 @@ function guardCard(pid, key) {
     h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'overflow-wrap:anywhere' }, main), sub), right || null);
   const maxT = Math.max(1, ...d.traffic.map(t => t.bytes));
   return [back,
-    pageH(d.name, [STATUS_RU[d.status] || d.status, d.handle || '', d.tg ? `TG ${d.tg}` : '', `проверено ${tsAgo(d.at)}`].filter(Boolean).join(' · '), [lvlChip(d.level)]),
+    pageH(d.name, [STATUS_RU[d.status] || d.status, d.handle || '', d.tg ? `TG ${d.tg}` : '', `проверено ${tsAgo(d.at)}`].filter(Boolean).join(' · '), [lvlChip(d.level), btn('История IP', () => umHistory(pid, key, d.name), 's', 'globe')]),
     h('div', { class: 'sheet', style: 'padding:14px 16px' },
       h('div', { class: 'stats' },
         ...[[d.score, 'баллов риска', d.level === 'crit' ? 'bad' : d.level === 'warn' ? 'warn' : ''], [d.devices + (d.limit ? ` / ${d.limit}` : ''), 'устройств / лимит'],

@@ -17,6 +17,7 @@ httpcore==1.0.9
 httpx==0.28.1
 idna==3.20
 magic-filter==1.0.12
+maxminddb==3.3.0
 multidict==7.2.1
 pexpect==4.9.0
 propcache==0.5.4

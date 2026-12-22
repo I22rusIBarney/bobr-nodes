@@ -27,11 +27,12 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
           'logo.png': 'image/png',
+          'world-map.json': 'application/json',  # карта мира (Natural Earth, общественное достояние; tools/build_world_map.py)
           'ru-map.json': 'application/json',  # карта округов России (Natural Earth, общественное достояние; tools/build_ru_map.py)
           'flags.woff': 'font/woff',  # флаги стран для Windows и Telegram Desktop (Twemoji, CC-BY 4.0, web/static/flags-LICENSE.txt)
           **{f'hero-{k}.webp': 'image/webp' for k in (f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night'))}}
@@ -153,7 +154,7 @@ def client_ip(request) -> str:
 def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], public_url: str = '',
               bot_username: str = '', security=None, data_dir: str | Path = 'data', monitor=None,
               access: Access | None = None, autopilot=None, hostload=None, mover=None, feedback=None,
-              billing=None, backups=None, upstreams=None, tbhooks=None) -> web.Application:
+              billing=None, backups=None, upstreams=None, tbhooks=None, activity=None) -> web.Application:
     media = Path(data_dir) / 'media'
     access = access or Access(store, admins)
     NT = notify.Notifier(store, None, access, admins)  # веб: только лента и настройки, без отправки
@@ -760,6 +761,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.delete_profile(p['id'])
         for x in store.upstreams(p['id']):  # подписки продавцов этой группы — без группы обновлять нечего
             store.delete_upstream(x['id'])
+        if activity is not None:
+            await asyncio.to_thread(activity.book.wipe, p['id'])
         store.set(f'tbhook:{p["id"]}', '')   # вебхук Torrent Blocker группы
         for key in store.mon_all(f'{p["id"]}:'):
             store.set_mon(key, None)
@@ -4629,6 +4632,84 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if msg.startswith('❌'):
             raise ApiError(msg[2:], 502)
         return J({'ok': True, 'msg': msg})
+
+    # ── откуда подключаются пользователи: карта по городам и история IP ──
+    act_tasks: set = set()
+
+    def act_of(request):
+        if activity is None:
+            raise ApiError('Карта пользователей выключена', 404)
+        return activity, profile_or_404(request.match_info['pid'], request)
+
+    def act_hours(request) -> int:
+        from . import activity as act
+        h = request.query.get('hours', '')
+        return int(h) if h.isdigit() and int(h) in act.WINDOWS else act.WINDOWS[0]
+
+    def act_poll(p: dict) -> None:
+        act_tasks.add(t := asyncio.get_running_loop().create_task(activity.poll(p)))
+        t.add_done_callback(act_tasks.discard)
+
+    async def act_view(a, p: dict, hours: int) -> dict:
+        from . import activity as act
+        c, st = act.cfg(p), a.state.get(p['id']) or {}
+        out = {**c, 'day_options': act.DAYS, 'hours': hours, 'at': st.get('at'), 'busy': bool(st.get('busy')), 'error': st.get('error', ''),
+               'geo': {'state': a.geo.state, 'error': a.geo.error}, 'points': [], 'people': 0, 'unknown': 0}
+        if c['on']:
+            await asyncio.to_thread(a.geo.open)
+            out.update(await asyncio.to_thread(a.places, p['id'], hours))
+            out['geo']['state'] = a.geo.state
+        return out
+
+    @r.get('/api/profiles/{pid}/activity')
+    async def act_get(request):
+        a, p = act_of(request)
+        return J(await act_view(a, p, act_hours(request)))
+
+    @r.post('/api/profiles/{pid}/activity')
+    async def act_set(request):
+        """{on, days} — включить и сколько хранить; {wipe} — стереть собранное; {now} — опросить ноды сейчас."""
+        from . import activity as act
+        a, p = act_of(request)
+        b = await body(request)
+        if 'on' in b or 'days' in b:
+            c = act.cfg(p)
+            if 'days' in b:
+                if b['days'] not in act.DAYS:
+                    raise ApiError('Хранить можно: ' + ', '.join(map(str, act.DAYS)) + ' дней')
+                c['days'] = b['days']
+            c['on'] = bool(b.get('on', c['on']))
+            store.save_profile({**p, 'activity': c})
+            p = store.profile(p['id'])
+        if b.get('wipe') or not act.cfg(p)['on']:
+            await asyncio.to_thread(a.book.wipe, p['id'])
+            a._names.pop(p['id'], None)     # имена заберём заново при следующем опросе
+        if act.cfg(p)['on'] and (b.get('on') or b.get('now')):
+            asyncio.get_running_loop().run_in_executor(None, a.geo.ensure)
+            act_poll(p)
+            await asyncio.sleep(0)
+        return J(await act_view(a, p, act_hours(request)))
+
+    @r.get('/api/profiles/{pid}/activity/place')
+    async def act_place(request):
+        a, p = act_of(request)
+        ids = set(request.query.getall('id', [])[:200])
+        return J({'users': await asyncio.to_thread(a.at_place, p['id'], ids, act_hours(request))})
+
+    @r.get('/api/profiles/{pid}/activity/search')
+    async def act_search(request):
+        a, p = act_of(request)
+        return J({'users': await asyncio.to_thread(a.search, p['id'], request.query.get('q', '')[:64])})
+
+    @r.get('/api/profiles/{pid}/activity/users/{key}')
+    async def act_user(request):
+        """История IP одного подписчика. Просмотр — в журнал: это личные данные клиента."""
+        a, p = act_of(request)
+        d = await asyncio.to_thread(a.history, p['id'], request.match_info['key'])
+        if d is None:
+            raise ApiError('Подключений этого подписчика за время хранения нет', 404)
+        audit.log(store, uid_of(request), 'activity.view', 'Смотрел историю IP подписчика', p['id'], d['name'], who=audit.who_of(request['user']))
+        return J({**d, 'days': (p.get('activity') or {}).get('days')})
 
     # ── плагины нод: Torrent Blocker, Ingress / Egress Filter (одна запись плагина на группу) ──
     def plug_mem(pid: int) -> dict:

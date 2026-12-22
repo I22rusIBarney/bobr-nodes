@@ -121,6 +121,9 @@ async def main():
     upstreams = Upstreams(store, autopilot.notify, admins)
     monitor.upstreams = upstreams  # хост продавца не открывается из России — сразу перечитать его подписку
     ups_task = asyncio.create_task(upstreams.run())  # подписки продавцов → хосты панели по расписанию
+    from bot.activity import Activity
+    activity = Activity(store, data_dir, admins)
+    act_task = asyncio.create_task(activity.run())  # откуда подключаются пользователи: карта и история IP
     from bot.tbhook import TorrentHooks
     tbhooks = TorrentHooks(store, autopilot.notify, admins)
     tb_task = asyncio.create_task(tbhooks.run())  # срабатывания Torrent Blocker → вебхук бота пользователя
@@ -128,7 +131,7 @@ async def main():
     mover = migrate.Migration(store, runner, data_dir)
     app = build_web(store, runner, token, admins, public_url, me.username, security=watch, data_dir=data_dir, monitor=monitor,
                     access=access, autopilot=autopilot, hostload=hostload, mover=mover, feedback=feedback,
-                    billing=billing, backups=backups, upstreams=upstreams, tbhooks=tbhooks)
+                    billing=billing, backups=backups, upstreams=upstreams, tbhooks=tbhooks, activity=activity)
     web_runner = web.AppRunner(app, access_log=None)
     await web_runner.setup()
     await web.TCPSite(web_runner, os.environ.get('WEB_HOST', '0.0.0.0'), int(os.environ.get('WEB_PORT', '8080'))).start()
