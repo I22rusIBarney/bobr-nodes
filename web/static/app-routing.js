@@ -33,7 +33,7 @@ function routingSet(pid) {
   return [h('div', { class: 'section-h' }, h('h2', null, 'Россия напрямую'), h('span', { class: 'st ' + (on ? 'ok' : '') }, on ? 'включён' : 'выключен')),
     h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' },
       h('div', null, 'Российские сайты и проверки IP идут мимо VPN, остальное — через ноду. Российские сервисы не видят IP ноды, и её реже блокируют.'),
-      h('div', { class: 'hint', style: 'margin:0' }, 'Меняются только правила и DNS. Работает в приложениях, которые получают конфиг Xray: Happ, Incy. Для остальных есть защита на самой ноде — ниже.'),
+      h('div', { class: 'hint', style: 'margin:0' }, 'Меняются только правила и DNS. Работает в приложениях, которые получают конфиг Xray: Happ, Incy, UxWay. Для остальных есть защита на самой ноде — ниже.'),
       fit.length ? h('div', { class: 'fld' }, h('label', null, 'Ваши шаблоны'), h('div', { class: 'list', style: 'max-height:280px;overflow:auto' }, fit.map(t => h('label', { class: 'li', style: 'cursor:pointer' },
         h('input', { type: 'checkbox', class: 'cb', checked: f.tpls.has(t.uuid), 'aria-label': t.name, onchange: e => { e.target.checked ? f.tpls.add(t.uuid) : f.tpls.delete(t.uuid); render(); } }),
         h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'overflow-wrap:anywhere' }, t.name), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, hostsOf(t))))))) : h('div', { class: 'muted' }, 'В панели нет подходящих Xray JSON-шаблонов.'),
@@ -62,7 +62,7 @@ function rsShield(pid, S) {
       fn: async () => { const r = await api(`profiles/${pid}/shield`, 'POST', { mode: v }); S.d = null; render(); toast(v ? 'Защита включена' : 'Защита снята', r.profiles.length ? 'Профили: ' + r.profiles.join(', ') : 'Профили уже такие'); } }); };
   const stale = d.shield && can.filter(p => !p.now);
   return [h('div', { class: 'section-h' }, h('h2', null, 'Защита нод')), h('div', { class: 'sheet form', style: 'padding:16px' },
-    h('div', null, 'Что делать, если клиент всё же открывает российский сайт через ноду — например, в UxWay, где роутинг не действует.'),
+    h('div', null, 'Что делать, если клиент всё же открывает российский сайт через ноду: роутинг в приложении выключен или приложение получает от панели ссылки, а не конфиг Xray.'),
     seg(M.map(([v, l]) => ({ v, l })), d.shield, set, 'Российские сайты на нодах'),
     h('div', { class: 'hint', style: 'margin:0' }, 'Сервисы проверки IP нода пускает: по ним чекеры видят, что она жива. Сайты из вашего списка «Через VPN» тоже откроются.'),
     can.length ? h('div', { class: 's', style: 'overflow-wrap:anywhere' }, `Профили: ${can.map(p => p.name).join(', ')} · ${pl(nodes, 'нода', 'ноды', 'нод')}`) : h('div', { class: 'muted' }, 'Подходящих профилей нет.'),
