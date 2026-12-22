@@ -379,6 +379,41 @@ function upCard(U, x, hosts) {
           toast('Подписка отключена', q.background ? 'Созданные хосты убираю из панели — это займёт до пары минут' : ''); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
+  const VS = x.via_state || {}, V = x.via && x.via.host ? x.via : null;
+  // «Через мой сервер»: клиент входит у продавца, а выходит через вашу ноду — она и считает трафик каждого
+  const viaPick = async e => {
+    const b0 = e.currentTarget; b0.classList.add('busy');
+    let r; try { r = await api(`upstreams/${x.id}/via`); } catch (er) { toast('Не получилось', er.message, 'bad'); b0.classList.remove('busy'); return; }
+    b0.classList.remove('busy');
+    const good = r.exits.filter(o => !o.why), off = r.exits.filter(o => o.why);
+    if (!good.length) { toast('Подходящих серверов нет', off.length ? `${off[0].name}: ${off[0].why}` : 'В панели нет хостов ваших нод', 'bad'); return; }
+    let host = good.some(o => o.uuid === r.host) ? r.host : good[0].uuid, squads = false;
+    const more = h('div');
+    const draw = () => { const o = good.find(q => q.uuid === host); squads = false;
+      more.replaceChildren(...(o.squads.length ? [switchRow('Дать доступ к этому серверу', 'Без него цепочка не соберётся. Клиенты этих сквадов увидят в подписке и сам сервер, если он не скрыт: ' + o.squads.join(', '), false, v => { squads = v; })] : [])); };
+    draw();
+    modal({ title: 'Считать трафик через мой сервер', icon: ['chart', 'run'], body: h('div', { class: 'form' },
+      h('div', null, 'Клиент подключится к продавцу, а в интернет выйдет через вашу ноду. Продавец увидит только соединение с ней, а трафик каждого клиента посчитает ваша панель.'),
+      fld('Ваш сервер', h('select', { class: 'sel', 'aria-label': 'Ваш сервер', onchange: e2 => { host = e2.target.value; draw(); } }, good.map(o => h('option', { value: o.uuid, selected: o.uuid === host }, o.name + ' · ' + o.address)))),
+      more,
+      h('div', { class: 'hint' }, 'Страна и IP у клиента будут вашего сервера, а не продавца. Скорость ниже: путь длиннее. Трафик тратится и у продавца, и на вашей ноде.'),
+      off.length ? h('details', null, h('summary', { class: 'muted' }, 'Не подходят: ' + off.length), h('div', { class: 'hint', style: 'overflow-wrap:anywhere' }, off.slice(0, 30).map(o => h('div', null, `${o.name} — ${o.why}`)))) : null),
+      actions: [{ l: 'Отмена' }, { l: 'Включить', cls: 'primary', fn: async (c, b) => {
+        const o = good.find(q => q.uuid === host);
+        if (o.squads.length && !squads) { toast('Нужен доступ', 'Включите доступ к серверу или выберите другой', 'bad'); return; }
+        b.classList.add('busy');
+        await viaSet({ host, squads }, c); b.classList.remove('busy'); } }] });
+  };
+  const viaSet = async (body, done) => {
+    try { const r = await api(`upstreams/${x.id}/via`, 'POST', body), s = r.state || {}, n = (s.via || []).length;
+      done && done(); U.listPid = null; U.metaPid = null; render();
+      if (r.ok === false) toast('Подписка не прочитана', (r.error || '') + (body.host ? '. Включу, как только продавец ответит' : ''), 'bad');
+      else if (!body.host) toast('Снова напрямую', 'Клиенты увидят это после обновления подписки');
+      else if (s.via_error || !n) toast('Не получилось', s.via_error || (s.via_skip || [])[0] || 'Нет привязанных серверов', 'bad');
+      else toast('Включено', `${pl(n, 'сервер', 'сервера', 'серверов')} через вашу ноду. ` + (r.check === 'ok' ? 'Цепочку проверил по подписке мониторинга' : 'Обновите подписку в приложении и проверьте сами'));
+    } catch (er) { toast('Не получилось', er.message, 'bad'); U.listPid = null; render(); } };
+  const viaOff = () => modal({ title: 'Пустить напрямую?', icon: ['chart', 'warn'], body: h('div', null, 'Клиенты снова пойдут в интернет с серверов продавца. Ваша панель перестанет считать их трафик на этих серверах.'),
+    actions: [{ l: 'Отмена' }, { l: 'Пустить напрямую', cls: 'primary', fn: async (c, b) => { b.classList.add('busy'); await viaSet({ host: '' }, c); b.classList.remove('busy'); } }] });
   const open = fresh => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), fresh: new Set(fresh) }; U.result = null; render();
     setTimeout(() => { const el = document.querySelector(`[data-upform="${x.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); };
   const NEW = L.new || [], here = U.form && U.form.id === x.id;
@@ -409,9 +444,15 @@ function upCard(U, x, hosts) {
         btn('', () => rename(l), 's ghost', 'edit', { 'aria-label': 'Переименовать', title: 'Переименовать хост' }),
         btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' })))),
       h('div', { class: 'chips', style: 'margin:8px 0 0;padding:0' }, btn('Назвать по-английски', namesEn, 's', 'globe'))) : null,
+    V ? h('div', { class: 'notice' + (VS.via_error ? '' : (VS.via_skip || []).length ? ' info' : ' ok'), style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic(VS.via_error ? 'alert' : 'chart')),
+      h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, VS.via_error ? 'Трафик не считается' : 'Трафик считает ваш сервер'),
+        VS.via_error ? `Серверы продавца работают напрямую: ${VS.via_error}` : `Через «${H(V.host) || V.name}» — ${pl((VS.via || []).length, 'сервер', 'сервера', 'серверов')}.`,
+        !VS.via_error && (VS.via_skip || []).length ? h('div', { class: 's', style: 'margin-top:4px' }, 'Напрямую: ' + VS.via_skip.join(', ')) : null),
+      h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Сменить сервер', viaPick, 's'), btn('Пустить напрямую', viaOff, 's ghost'))) : null,
     h('div', { class: 'chips', style: 'margin-top:12px' },
       btn('Обновить сейчас', refresh, 's primary', 'refresh'),
       here ? null : btn('Добавить серверы', () => open([]), 's', 'plus'),
+      V || !x.links.length ? null : btn('Считать трафик', viaPick, 's', 'chart'),
       btn(x.paused ? 'Продолжить' : 'Пауза', act(`upstreams/${x.id}`, 'PATCH', { paused: !x.paused }), 's'),
       btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')),
     here ? upForm(U, U.meta) : null);

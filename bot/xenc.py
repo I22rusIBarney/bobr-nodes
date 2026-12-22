@@ -280,10 +280,13 @@ def pick_sni(r: engine.Remote, node: dict, prof: dict, panel, log) -> tuple[str,
 def tune_hosts(panel: engine.Panel, node: dict, direct_uuid: str, cdn_uuid: str | None, log) -> None:
     """Хост через CDN — как прямой: скрытый и с тегами, если хосты ноды уходят в балансировщик или общий тег.
     IP уже заблокирован в России — прямой хост скрыт и без тегов: толку от него нет, а балансировщик его не возьмёт."""
+    from .viaexit import is_copy
     opts = node.get('host') or {}
     tags = [t for t in (opts.get('tags') or []) if re.fullmatch(r'[A-Z0-9_:]{1,36}', t)]
     hidden = bool(opts.get('hidden', opts.get('mode') == 'balancer'))
     for h in panel.call('GET', '/api/hosts'):
+        if is_copy(h):  # служебная копия для серверов продавца — её ведёт сама подписка продавца
+            continue
         if h.get('xrayJsonTemplateUuid'):  # хост-балансировщик страны: он и есть то, что видят клиенты — не трогаем
             continue
         iu = str(((h.get('inbound') or {}).get('configProfileInboundUuid')) or '')

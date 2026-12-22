@@ -30,6 +30,7 @@ from .notify import Notifier
 from .pcache import CACHE
 from .runner import cf_token_of
 from .store import ACTIVE, Store
+from .viaexit import is_chain, is_copy
 
 log = logging.getLogger(__name__)
 
@@ -438,7 +439,7 @@ class Monitor:
         loose, owner_of = [], {}
         for h in hosts:
             a = h.get('address') or ''
-            if not a or h.get('isDisabled') or h.get('xrayJsonTemplateUuid') in injectors:
+            if not a or h.get('isDisabled') or is_copy(h) or h.get('xrayJsonTemplateUuid') in injectors:
                 continue
             pinned = [by_uuid[x] for x in (h.get('nodes') or []) if isinstance(x, str) and x in by_uuid] + \
                 [by_uuid[x['uuid']] for x in (h.get('nodes') or []) if isinstance(x, dict) and x.get('uuid') in by_uuid]
@@ -471,7 +472,8 @@ class Monitor:
         return ' '.join(str(s or '').split()).casefold()
 
     def votes(self, prof: dict, results: dict, nodes: list[dict], hosts: list[dict] | None = None,
-              dns: dict[str, set[str]] | None = None, injectors: set[str] | None = None) -> dict[str, dict]:
+              dns: dict[str, set[str]] | None = None, injectors: set[str] | None = None,
+              chains: set[str] | None = None) -> dict[str, dict]:
         """Ключ → состояние по чекерам. Нода: голосуют её прямые входы, а если их нет в подписке — входы через CDN;
         нода «не проходит» у чекера, если не прошёл ни один. Хост без ноды (свой xray.json): его проверки —
         по названию хоста (группа или имя в подписке) или адресу; «не проходит», если не прошла ни одна.
@@ -487,6 +489,9 @@ class Monitor:
         loose_ids = {h['uuid'] for h in loose}
         loose = [h for h in hosts or [] if h.get('address') and not h.get('isDisabled')
                  and watch.get(h['uuid'], h['uuid'] in loose_ids)]
+
+        # проверка цепочки видна чекеру как подключение к нашей ноде, но идёт через продавца — о ноде она не говорит ничего
+        via = {self._norm(h.get('remark')) for h in hosts or [] if h.get('xrayJsonTemplateUuid') in (chains or set())}
 
         def by_addr(hs: list[dict], ps: list[dict]) -> list[dict]:
             keys = {(h.get('address'), int(h.get('port') or 0)) for h in hs}
@@ -518,6 +523,8 @@ class Monitor:
             indirect = [h for h, d in hs if not d]
 
             def pick(ps, direct=direct, indirect=indirect):
+                if via:
+                    ps = [p for p in ps if self._norm(p.get('groupName')) not in via and self._norm(p.get('name')) not in via]
                 # скрытый хост администратор убрал сам (обычно IP в бане, клиенты ходят через CDN) — по нему ноду
                 # не судим, пока у неё есть видимые входы
                 for hs_ in ([h for h in direct if not h.get('isHidden')], [h for h in indirect if not h.get('isHidden')],
@@ -554,10 +561,12 @@ class Monitor:
             tpls = await asyncio.to_thread(panel.templates)
         except engine.StepError:
             tpls = []
-        injectors = {t['uuid'] for t in tpls if isinstance(t.get('templateJson'), dict)
+        # цепочка «сервер продавца → своя нода» — не балансировщик: это сервер продавца, его и проверяем
+        chains = {t['uuid'] for t in tpls if is_chain(t.get('templateJson'))}
+        injectors = {t['uuid'] for t in tpls if isinstance(t.get('templateJson'), dict) and t['uuid'] not in chains
                      and ((t['templateJson'].get('remnawave') or {}).get('injectHosts'))}
         dns = await asyncio.to_thread(resolve_all, {n['address'] for n in nodes} | {h.get('address') or '' for h in hosts})
-        votes = self.votes(prof, results, nodes, hosts, dns, injectors)
+        votes = self.votes(prof, results, nodes, hosts, dns, injectors, chains)
         _, loose = self.assign(nodes, hosts, dns, svc.bot_jobs_by_ip(self.store, prof['id']), injectors)
         # в базе, а не в кэше панели: кэш сбрасывается при любой правке в панели, и раздел «Хосты» терял разбор
         kinds = host_kinds(hosts, {h['uuid'] for h in loose}, injectors)
