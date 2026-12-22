@@ -347,6 +347,52 @@ def items_of(configs: list[dict]) -> list[dict]:
     return out
 
 
+HEAD_RE = re.compile(r'[⬇↓▼🔽]|[-—–=_•·*]{3,}')
+MAX_AUTO = 30                      # столько новых серверов за одно чтение: продавец мог прислать мусор
+GONE_HIDE = 24 * 3600              # сервера нет у продавца столько — хост, добавленный автоматически, выключаем
+
+
+def is_head(it: dict) -> bool:
+    """Строка-заголовок («⬇️ Обходы белых списков ⬇️») или другая запись без сервера."""
+    return bool(it['stub'] or HEAD_RE.search(it['remark']))
+
+
+def sections(items: list[dict]) -> list[dict]:
+    """Разделы подписки: [{key — заголовок, name, keys — серверы до следующего заголовка}]; первый — вся подписка."""
+    out = [{'key': '', 'name': 'Вся подписка', 'keys': [it['key'] for it in items if not is_head(it)]}]
+    cur = None
+    for it in items:
+        if is_head(it):
+            cur = {'key': it['key'], 'name': it['remark'], 'keys': []}
+            out.append(cur)
+        elif cur:
+            cur['keys'].append(it['key'])
+    return [s for s in out if s['keys']]
+
+
+def auto_picks(src: dict, items: list[dict], remarks: set[str]) -> tuple[list[dict], str]:
+    """Новые серверы из выбранного раздела — что добавить и под каким именем. Второе — что не так с разделом."""
+    au = src.get('auto') or {}
+    if not au.get('on'):
+        return [], ''
+    sec = next((s for s in sections(items) if s['key'] == (au.get('section') or '')), None)
+    if not sec:
+        return [], f'раздела «{au.get("name") or au.get("section")}» больше нет в подписке — новые серверы не добавляю, выберите раздел заново'
+    have = {ln['key'] for ln in src.get('links') or []} | set(src.get('ignored') or [])
+    out, taken, n = [], set(remarks), 0
+    for k in sec['keys']:
+        if k in have:
+            continue
+        name = ''
+        if au.get('title'):
+            while not name or name in taken:
+                n += 1
+                name = f'{au["title"]} {n}'
+            taken.add(name)
+        out.append({'key': k, 'host': '', 'name': name})
+    return out[:MAX_AUTO], ''
+
+
 def view(it: dict) -> dict:
     m = it.get('main') or {}
     r = (it['config'].get('routing') or {})
@@ -514,14 +560,19 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
     linked = {ln['key'] for ln in src.get('links') or []}
     hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
     tpls = {t['uuid']: t for t in panel.templates()}
-    res = {'via': [], 'via_skip': [], 'via_error': '', 'updated': [], 'updated_hosts': [], 'same': 0, 'missing': [], 'stub': [], 'gone': [], 'renamed': []}
-    exit_ = ''
-    if (src.get('via') or {}).get('host'):  # трафик считает ваша нода: она — последнее звено за сервером продавца
-        from . import viaexit
+    res = {'via': [], 'via_skip': [], 'via_bad': [], 'via_off': [], 'via_used': [], 'via_error': '',
+           'updated': [], 'updated_hosts': [], 'same': 0, 'missing': [], 'stub': [], 'gone': [], 'gone_keys': [],
+           'renamed': [], 'hidden': [], 'returned': []}
+    from . import viaexit
+    exit_ = []
+    if viaexit.hosts_of(src):  # трафик считают ваши ноды: они — последнее звено за сервером продавца
         try:
-            exit_ = viaexit.ensure(panel, src, log)
+            got = viaexit.ensure(panel, src, log)
+            exit_ = list(got['copies'].values())
+            res['via_bad'], res['via_off'] = list(got['bad'].values()), got['off']
+            res['via_used'] = list(got['copies'])
         except viaexit.NoExit as e:  # без выхода клиенты остались бы без серверов — пускаем напрямую и сообщаем
-            res['via_error'] = str(e)
+            res['via_error'], res['via_off'] = str(e), e.off
             log(f'через ваш сервер не получилось: {e} — серверы продавца работают напрямую')
     raw = dict(src.get('via_raw') or {})  # конфиги продавца без цепочки: понадобятся, если выход пропадёт, а продавец не ответит
     links = []
@@ -529,6 +580,7 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
         h, t = hosts.get(ln['host']), tpls.get(ln['tpl'])
         if not h or not t:
             res['gone'].append(ln['remark'])
+            res['gone_keys'].append(ln['key'])
             log(f'«{ln["remark"]}»: хоста или шаблона больше нет в панели — больше не обновляю')
             continue
         it = by_key.get(ln['key'])
@@ -543,8 +595,21 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
                 linked.add(it['key'])
         if not it:
             res['missing'].append(ln['remark'])
+            if ln.get('auto'):  # добавлен автоматически — и убираем из подписки клиентов сами, когда продавец его снял
+                ln = {**ln, 'gone_at': ln.get('gone_at') or time.time()}
+                if time.time() - ln['gone_at'] > GONE_HIDE and not ln.get('off') and not h.get('isDisabled'):
+                    panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'isDisabled': True})
+                    ln['off'] = True
+                    res['hidden'].append(h.get('remark') or ln['remark'])
+                    log(f'«{h.get("remark", "")}»: продавец убрал сервер больше суток назад — хост выключен')
             links.append(ln)
             continue
+        if ln.get('gone_at') and not it['stub']:
+            if ln.get('off') and h.get('isDisabled'):
+                panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'isDisabled': False})
+                res['returned'].append(h.get('remark') or it['remark'])
+                log(f'«{h.get("remark", "")}»: сервер снова есть у продавца — хост включён')
+            ln = {k: v for k, v in ln.items() if k not in ('gone_at', 'off')}
         if it['stub']:  # продавец отдал заглушку — рабочий конфиг не затираем
             res['stub'].append(it['remark'])
             links.append(ln)
@@ -578,8 +643,10 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
         else:
             res['same'] += 1
         links.append(ln)
-    if not exit_ and 'via' in src:  # выключили или не вышло: скрытая копия больше не нужна (или нужна отвязанным хостам)
-        from . import viaexit
+    if exit_:
+        viaexit.rechain(panel, raw, exit_, log)
+        viaexit.cleanup(panel, src['id'], log, exit_)
+    elif 'via' in src:  # выключили или не вышло: скрытые копии больше не нужны
         viaexit.unchain(panel, raw, log)
         viaexit.cleanup(panel, src['id'], log)
         raw = {}
@@ -679,7 +746,7 @@ class Upstreams:
         import asyncio
         from . import viaexit
         now = now or time.time()
-        if not (src.get('via') or {}).get('host') or now - self.via_seen.get(src['id'], 0) < 300:
+        if not viaexit.hosts_of(src) or now - self.via_seen.get(src['id'], 0) < 300:
             return False
         self.via_seen[src['id']] = now
         prof = self.store.profile(int(src['pid']))
@@ -751,6 +818,35 @@ class Upstreams:
                             if ln['host'] in new or ln['host'] not in was]
         self.store.save_upstream(out)
 
+    async def add_new(self, prof: dict, src: dict, items: list[dict], lines: list[str]) -> tuple[list[str], str]:
+        """Новые серверы из выбранного раздела → хосты. Привязки пишем в базу сразу: сорвётся дальше обновление —
+        созданные хосты не потеряются и второй раз не появятся. Дополняет src['links']."""
+        import asyncio
+        from . import engine
+
+        now = (self.store.upstream(src['id']) or src).get('links') or []   # пока читалась подписка, серверы могли добавить руками
+
+        def run():
+            with engine.PANEL_LOCK:
+                pl = self.panel(prof)
+                picks, err = auto_picks({**src, 'links': [*(src.get('links') or []), *now]}, items, {h.get('remark') for h in pl.call('GET', '/api/hosts')})
+                if not picks:
+                    return [], [], err
+                ib = (src.get('inbound') or {}).get('inbound')
+                if ib and src.get('squads'):
+                    ensure_squads(pl, ib, src['squads'], lines.append)
+                new, errors = link_items(pl, src, picks, items, lines.append)
+                named = {pk['key']: pk['name'] for pk in picks}
+                return [{**ln, 'auto': True} for ln in new], [named.get(ln['key']) or (src.get('prefix') or '') + ln['remark'] for ln in new], '; '.join(errors)
+        new, names, err = await asyncio.to_thread(run)
+        if new:
+            cur = self.store.upstream(src['id'])
+            if cur:
+                cur['links'] = [*(cur.get('links') or []), *new]
+                self.store.save_upstream(cur)
+            src['links'] = [*(src.get('links') or []), *new]
+        return names, err
+
     async def refresh(self, sid: int, by_user: bool = False) -> dict:
         """Забрать подписку и обновить привязанные хосты. Итог: {ok, error | updated, same, missing, new, …, log}."""
         import asyncio
@@ -768,12 +864,17 @@ class Upstreams:
             self.store.save_upstream(src)
             base = copy.deepcopy(src)
             lines: list[str] = []
+            added, auto_err = [], ''
             head = f'🧾 Подписка <b>{html.escape(src.get("name") or mask_url(src["url"]))}</b> · {html.escape(prof["name"])}'
             try:
                 data = await asyncio.to_thread(fetch, src, self.public_only(prof))
                 items = items_of(data['configs'])
                 if items and all(it['stub'] for it in items):
                     raise StepError('продавец отдал только заглушки без серверов — подписка истекла или устройство (HWID) не принято')
+
+                if (src.get('auto') or {}).get('on'):
+                    added, auto_err = await self.add_new(prof, src, items, lines)
+                    base = copy.deepcopy(src)
 
                 def run():
                     with engine.PANEL_LOCK:
@@ -790,9 +891,9 @@ class Upstreams:
                         with engine.PANEL_LOCK:
                             return viaexit.rescue(self.panel(prof), src, lines.append)
                     try:
-                        why = await asyncio.to_thread(fix)
-                        if why or not (src.get('via') or {}).get('host'):
-                            src['via_state'] = {'via': [], 'via_skip': [], 'via_error': why}
+                        why, off = await asyncio.to_thread(fix)
+                        if why or not viaexit.hosts_of(src):
+                            src['via_state'] = {'via': [], 'via_skip': [], 'via_bad': [], 'via_error': why, 'off': off, 'used': []}
                             src['via_raw'] = {}
                             CACHE.drop(prof['id'])
                         if why and why != src.get('said_via'):
@@ -808,17 +909,31 @@ class Upstreams:
             src.update(links=res['links'], error='', last_ok=now, info=data['info'], count=len(items),
                        kind=data['kind'], skipped=data.get('skipped') or [], log=lines[-30:],
                        last={k: res[k] for k in ('updated', 'same', 'missing', 'stub', 'gone', 'renamed', 'new', 'new_keys')},
-                       via_state={k: res.get(k) for k in ('via', 'via_skip', 'via_error')},
+                       via_state={k: res.get(k) for k in ('via', 'via_skip', 'via_bad', 'via_error')} | {'off': res.get('via_off') or [], 'used': res.get('via_used') or []},
                        **({'via_raw': res['via_raw']} if 'via' in src else {}))
             msgs = []
+            if (src.get('auto') or {}).get('on') and res.get('gone_keys'):  # хост удалили в панели — сам его заново не добавляю
+                src['ignored'] = list(dict.fromkeys([*(src.get('ignored') or []), *res['gone_keys']]))[-500:]
             if was_err and not by_user:
                 msgs.append('✅ подписка снова читается')
             if res['updated'] and not by_user:
                 await self.notify.emit('upstream.update', f'{head}\n🔄 обновлены хосты: {html.escape(", ".join(res["updated"]))}', prof)
-            bad = res.get('via_error') or ('не все серверы: ' + ', '.join(res['via_skip']) if res.get('via_skip') else '')
+            bad = '; '.join(filter(None, [
+                f'трафик не считается, серверы работают напрямую — {res["via_error"]}' if res.get('via_error') else '',
+                'без учёта, напрямую: ' + ', '.join(res['via_skip']) if res.get('via_skip') else '',
+                'не используются выходы: ' + '; '.join(res['via_bad']) if res.get('via_bad') else '']))
             if bad and bad != src.get('said_via'):
-                msgs.append(f'↪️ через ваш сервер идёт не всё, этот трафик не считается — {bad}')
+                msgs.append(f'↪️ учёт трафика через ваши серверы: {bad}')
             src['said_via'] = bad
+            if added:
+                msgs.append('➕ добавлены новые серверы продавца: ' + ', '.join(added))
+            if auto_err and auto_err != src.get('said_auto'):
+                msgs.append('⚠️ автодобавление: ' + auto_err)
+            src['said_auto'] = auto_err
+            if res.get('hidden'):
+                msgs.append('🙈 продавец убрал серверы больше суток назад — хосты выключены: ' + ', '.join(res['hidden']))
+            if res.get('returned'):
+                msgs.append('✅ серверы вернулись к продавцу — хосты включены: ' + ', '.join(res['returned']))
             for key, text in (('missing', '❔ у продавца пропали серверы (хосты оставлены как есть): '),
                               ('new', '🆕 у продавца новые серверы — добавить их можно на странице подписки: '),
                               ('gone', '🗑 хосты убраны из панели — больше не обновляю: ')):
@@ -829,6 +944,6 @@ class Upstreams:
             self.save_result(base, src)
             if msgs and not by_user:
                 await self.notify.emit('upstream.problem', head + '\n' + '\n'.join(html.escape(m) for m in msgs), prof)
-            if res['updated'] or res['gone']:
+            if res['updated'] or res['gone'] or added or res.get('hidden') or res.get('returned'):
                 CACHE.drop(prof['id'])
-            return {'ok': True, **{k: res[k] for k in ('updated', 'updated_hosts', 'same', 'missing', 'stub', 'gone', 'renamed', 'new')}, 'log': lines}
+            return {'ok': True, 'added': added, 'auto_error': auto_err, **{k: res[k] for k in ('updated', 'updated_hosts', 'same', 'missing', 'stub', 'gone', 'renamed', 'new')}, 'log': lines}

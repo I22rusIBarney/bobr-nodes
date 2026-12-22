@@ -179,6 +179,34 @@ def load_hist(prev: list | None, s: dict, now: float, keep: int = 200) -> list[d
     return pts[-keep:]
 
 
+DROP_DAYS = 7                 # с чем сравниваем онлайн: те же часы за столько прошлых дней
+DROP_MIN = 10                 # обычный онлайн меньше — случайные колебания, не смотрим
+DROP_FOR = 45 * 60            # сколько онлайн должен держаться низким
+DROP_TO, DROP_BACK = 0.35, 0.6   # упал до такой доли обычного / восстановился
+
+
+def online_hours(prev: list | None, online: int, now: float) -> list[list]:
+    """Онлайн по часам: [[номер часа, сумма, замеров], …] за DROP_DAYS дней и сегодня."""
+    h = int(now // 3600)
+    out = [list(x) for x in prev or [] if isinstance(x, list) and len(x) == 3 and x[0] >= h - 24 * (DROP_DAYS + 1)]
+    if out and out[-1][0] == h:
+        out[-1][1] += online
+        out[-1][2] += 1
+    else:
+        out.append([h, online, 1])
+    return out
+
+
+def usual_online(hours: list, now: float) -> float | None:
+    """Обычный онлайн в это время суток — середина по прошлым дням. Меньше двух дней данных — None."""
+    h, got = int(now // 3600), {x[0]: x[1] / x[2] for x in hours if x[2]}
+    vals = sorted(got[h - 24 * d] for d in range(1, DROP_DAYS + 1) if h - 24 * d in got)
+    if len(vals) < 2:
+        return None
+    m = len(vals) // 2
+    return vals[m] if len(vals) % 2 else (vals[m - 1] + vals[m]) / 2
+
+
 def panel_sample(n: dict) -> dict | None:
     """Нагрузка ноды из ответа панели: system.stats (память, средняя загрузка, трафик интерфейса).
     Процессор — средняя загрузка за минуту на ядро, в процентах (точнее панель не отдаёт). Нет данных — None."""
@@ -664,6 +692,57 @@ class Autopilot:
                         await self.node_fill(prof, n, smp['online'], t)
                     except Exception:  # noqa: BLE001 — одна нода не должна остановить остальные
                         log.exception('node fill %s', n.get('uuid'))
+            try:
+                await self.online_drop(prof, nodes, t)
+            except Exception:  # noqa: BLE001
+                log.exception('online drop %s', prof.get('id'))
+
+    # ───────── падение онлайна ─────────
+    async def online_drop(self, prof: dict, nodes: list, now: float) -> None:
+        """Людей на ноде втрое меньше обычного для этого часа уже 45 минут, а на остальных нодах группы — как всегда:
+        возможно, её режут у части операторов, хотя проверки проходят. Только сообщение — сам бот ничего не меняет."""
+        key = f'ap:onl:{prof["id"]}'
+        st = self.get(key)
+        rows, out = {}, {}
+        for n in nodes:
+            if not isinstance(n, dict) or not n.get('uuid') or not isinstance(n.get('usersOnline'), int):
+                continue
+            x = dict(st.get(n['uuid']) or {})
+            if n.get('isDisabled') or not n.get('isConnected'):   # об этом — другие сообщения, а нули испортили бы «обычное»
+                x.pop('low', None)
+                out[n['uuid']] = x
+                continue
+            x['h'] = online_hours(x.get('h'), n['usersOnline'], now)
+            out[n['uuid']] = x
+            rows[n['uuid']] = (n, n['usersOnline'], usual_online(x['h'], now), x)
+        known = {u: r for u, r in rows.items() if r[2] is not None}
+        for u, (n, cur, usual, x) in known.items():
+            if usual < DROP_MIN:
+                x.pop('low', None)
+                continue
+            rest_now = sum(r[1] for k, r in known.items() if k != u)
+            rest_usual = sum(r[2] for k, r in known.items() if k != u)
+            calm = rest_usual >= DROP_MIN and rest_now >= 0.7 * rest_usual   # упало везде — дело не в ноде
+            name, g = html.escape(n.get('name') or n.get('address') or ''), html.escape(prof.get('name', ''))
+            if cur <= DROP_TO * usual and calm:
+                x['low'] = x.get('low') or now
+                if not x.get('told') and now - x['low'] >= DROP_FOR and not self.known_trouble(prof, n):
+                    x['told'] = now
+                    await self.say(prof, f'📉 <b>{name}</b> · {g}\nОнлайн {cur}, а обычно в это время около {round(usual)}. На остальных нодах группы людей '
+                                         'как всегда. Возможно, ноду режут у части операторов, хотя проверки её видят. Проверьте её с мобильного '
+                                         'интернета. Если вы сами убрали хосты или перевели людей — всё в порядке.', self.button(), type_='node.online')
+            else:
+                x.pop('low', None)
+                if x.get('told') and cur >= DROP_BACK * usual:
+                    x.pop('told')
+                    await self.say(prof, f'📈 <b>{name}</b> · {g}\nонлайн вернулся: {cur} (обычно около {round(usual)}).', type_='node.online')
+        self.put(key, out)
+
+    def known_trouble(self, prof: dict, n: dict) -> bool:
+        """О ноде уже сказали проверки из России или по ней идёт задача — ещё одно сообщение ни к чему."""
+        mon = self.store.mon(f'{prof["id"]}:{n.get("address")}')
+        return mon.get('status') in ('down', 'repairing', 'gave_up', 'confirm') or any(j['data'].get('node_uuid') == n['uuid'] for j in self.store.active_jobs()
+                                                  if j['profile_id'] == prof['id'])
 
     # ───────── заполнение по онлайну ─────────
     async def node_fill(self, prof: dict, n: dict, online: int, now: float) -> None:

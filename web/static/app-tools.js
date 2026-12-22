@@ -379,41 +379,70 @@ function upCard(U, x, hosts) {
           toast('Подписка отключена', q.background ? 'Созданные хосты убираю из панели — это займёт до пары минут' : ''); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
-  const VS = x.via_state || {}, V = x.via && x.via.host ? x.via : null;
-  // «Через мой сервер»: клиент входит у продавца, а выходит через вашу ноду — она и считает трафик каждого
+  const VS = x.via_state || {}, VH = (x.via && (x.via.hosts || (x.via.host ? [x.via.host] : []))) || [], V = VH.length ? x.via : null;
+  const viaName = u => H(u) || ((V && V.names) || {})[u] || 'ваш сервер';
+  // «Через мои серверы»: клиент входит у продавца, а выходит через вашу ноду — она и считает трафик каждого
   const viaPick = async e => {
     const b0 = e.currentTarget; b0.classList.add('busy');
     let r; try { r = await api(`upstreams/${x.id}/via`); } catch (er) { toast('Не получилось', er.message, 'bad'); b0.classList.remove('busy'); return; }
     b0.classList.remove('busy');
     const good = r.exits.filter(o => !o.why), off = r.exits.filter(o => o.why);
     if (!good.length) { toast('Подходящих серверов нет', off.length ? `${off[0].name}: ${off[0].why}` : 'В панели нет хостов ваших нод', 'bad'); return; }
-    let host = good.some(o => o.uuid === r.host) ? r.host : good[0].uuid, squads = false;
-    const more = h('div');
-    const draw = () => { const o = good.find(q => q.uuid === host); squads = false;
-      more.replaceChildren(...(o.squads.length ? [switchRow('Дать доступ к этому серверу', 'Без него цепочка не соберётся. Клиенты этих сквадов увидят в подписке и сам сервер, если он не скрыт: ' + o.squads.join(', '), false, v => { squads = v; })] : [])); };
+    const sel = new Set(good.filter(o => r.hosts.includes(o.uuid)).map(o => o.uuid)); let squads = false;
+    const more = h('div'), lack = () => [...new Set(good.filter(o => sel.has(o.uuid)).flatMap(o => o.squads))];
+    const draw = () => { const l = lack(); squads = false;
+      more.replaceChildren(...(l.length ? [switchRow('Дать доступ к этим серверам', 'Без него цепочка не соберётся. Клиенты этих сквадов увидят в подписке и сами серверы, если они не скрыты: ' + l.join(', '), false, v => { squads = v; })] : [])); };
     draw();
-    modal({ title: 'Считать трафик через мой сервер', icon: ['chart', 'run'], body: h('div', { class: 'form' },
-      h('div', null, 'Клиент подключится к продавцу, а в интернет выйдет через вашу ноду. Продавец увидит только соединение с ней, а трафик каждого клиента посчитает ваша панель.'),
-      fld('Ваш сервер', h('select', { class: 'sel', 'aria-label': 'Ваш сервер', onchange: e2 => { host = e2.target.value; draw(); } }, good.map(o => h('option', { value: o.uuid, selected: o.uuid === host }, o.name + ' · ' + o.address)))),
+    modal({ title: 'Считать трафик через мои серверы', icon: ['chart', 'run'], body: h('div', { class: 'form' },
+      h('div', null, 'Клиент подключится к продавцу, а в интернет выйдет через вашу ноду, и ваша панель посчитает его трафик. Сайты увидят IP и страну вашей ноды.'),
+      h('div', { class: 'fld' }, h('label', null, 'Ваши серверы'),
+        h('div', { class: 'list', style: 'max-height:260px;overflow:auto' }, good.map(o => h('label', { class: 'li', style: 'cursor:pointer' },
+          h('input', { type: 'checkbox', checked: sel.has(o.uuid), 'aria-label': o.name, onchange: e2 => { e2.target.checked ? sel.add(o.uuid) : sel.delete(o.uuid); draw(); } }),
+          h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, o.name), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, o.address))))),
+        h('div', { class: 'hint' }, 'Выберите два или больше: приложение само берёт самый быстрый из работающих. Лучше из одной страны, иначе страна у клиента будет меняться.')),
       more,
-      h('div', { class: 'hint' }, 'Страна и IP у клиента будут вашего сервера, а не продавца. Скорость ниже: путь длиннее. Трафик тратится и у продавца, и на вашей ноде.'),
+      h('div', { class: 'hint' }, 'Если не отвечает ни один, клиент выходит прямо с сервера продавца — связь остаётся, но этот трафик не считается. Скорость ниже: путь длиннее. Трафик тратится и у продавца, и на вашей ноде.'),
       off.length ? h('details', null, h('summary', { class: 'muted' }, 'Не подходят: ' + off.length), h('div', { class: 'hint', style: 'overflow-wrap:anywhere' }, off.slice(0, 30).map(o => h('div', null, `${o.name} — ${o.why}`)))) : null),
-      actions: [{ l: 'Отмена' }, { l: 'Включить', cls: 'primary', fn: async (c, b) => {
-        const o = good.find(q => q.uuid === host);
-        if (o.squads.length && !squads) { toast('Нужен доступ', 'Включите доступ к серверу или выберите другой', 'bad'); return; }
+      actions: [{ l: 'Отмена' }, { l: V ? 'Сохранить' : 'Включить', cls: 'primary', fn: async (c, b) => {
+        if (!sel.size) { toast('Выберите сервер', 'Хотя бы один', 'bad'); return; }
+        if (lack().length && !squads) { toast('Нужен доступ', 'Включите доступ к серверам или выберите другие', 'bad'); return; }
         b.classList.add('busy');
-        await viaSet({ host, squads }, c); b.classList.remove('busy'); } }] });
+        await viaSet({ hosts: [...sel], squads }, c); b.classList.remove('busy'); } }] });
   };
+  // новые серверы из выбранного раздела подписки бот добавляет сам
+  const autoPick = async e => {
+    const b0 = e.currentTarget; b0.classList.add('busy');
+    let r; try { r = await api(`upstreams/${x.id}/sections`); } catch (er) { toast('Не получилось', er.message, 'bad'); b0.classList.remove('busy'); return; }
+    b0.classList.remove('busy');
+    if (!r.ready) { toast('Сначала добавьте один сервер', 'Новым хостом: так бот узнает inbound и сквады', 'bad'); return; }
+    if (!r.sections.length) { toast('Серверов в подписке нет', '', 'bad'); return; }
+    const A = r.auto || {}, S = { section: (r.sections.find(s => A.on && s.key === A.section) || r.sections.find(s => /бел|обход/i.test(s.name)) || r.sections[0]).key, title: A.title || '', rename: false };
+    const what = h('div', { class: 'hint', style: 'overflow-wrap:anywhere' });
+    const draw = () => { const s = r.sections.find(q => q.key === S.section); what.textContent = `Серверов: ${s.servers.length}, ещё не добавлено: ${s.new}. ${s.servers.slice(0, 6).join(', ')}${s.servers.length > 6 ? ' и другие' : ''}`; };
+    draw();
+    modal({ title: 'Добавлять новые серверы', icon: ['plus', 'run'], body: h('div', { class: 'form' },
+      fld('Откуда', h('select', { class: 'sel', 'aria-label': 'Раздел', onchange: e2 => { S.section = e2.target.value; draw(); } }, r.sections.map(s => h('option', { value: s.key, selected: s.key === S.section }, `${s.name} (${s.servers.length})`)))),
+      what,
+      fld('Как называть', h('input', { class: 'inp', placeholder: 'пусто — как у продавца', value: S.title, oninput: e2 => { S.title = e2.target.value; } }), 'Например, «Белый список» → «Белый список 1», «Белый список 2»…'),
+      switchRow('Назвать так и уже добавленные', 'Серверы этого раздела получат номера по порядку', false, v => { S.rename = v; }),
+      h('div', { class: 'hint' }, 'Продавец убрал такой сервер больше чем на сутки — бот выключит его хост, вернул — включит. Удалённые и отвязанные вами серверы бот заново не добавит.')),
+      actions: [A.on ? { l: 'Выключить', fn: (c, b) => autoSet({ on: false }, c, b) } : { l: 'Отмена' }, { l: A.on ? 'Сохранить' : 'Включить', cls: 'primary', fn: (c, b) => autoSet({ on: true, ...S }, c, b) }] });
+  };
+  const autoSet = async (body, c, b) => { b.classList.add('busy');
+    try { const r = await api(`upstreams/${x.id}/auto`, 'POST', body); c(); U.listPid = null; U.metaPid = null; render();
+      if (r.ok === false || r.auto_error) toast('Сохранено, но есть ошибка', r.auto_error || r.error || '', 'bad');
+      else toast(body.on ? 'Включено' : 'Выключено', body.on ? ((r.added || []).length ? 'Добавлены: ' + r.added.join(', ') : 'Новых серверов пока нет') : ''); }
+    catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } };
   const viaSet = async (body, done) => {
     try { const r = await api(`upstreams/${x.id}/via`, 'POST', body), s = r.state || {}, n = (s.via || []).length;
       done && done(); U.listPid = null; U.metaPid = null; render();
-      if (r.ok === false) toast('Подписка не прочитана', (r.error || '') + (body.host ? '. Включу, как только продавец ответит' : ''), 'bad');
-      else if (!body.host) toast('Снова напрямую', 'Клиенты увидят это после обновления подписки');
+      if (r.ok === false) toast('Подписка не прочитана', (r.error || '') + (body.hosts.length ? '. Включу, как только продавец ответит' : ''), 'bad');
+      else if (!body.hosts.length) toast('Снова напрямую', 'Клиенты увидят это после обновления подписки');
       else if (s.via_error || !n) toast('Не получилось', s.via_error || (s.via_skip || [])[0] || 'Нет привязанных серверов', 'bad');
-      else toast('Включено', `${pl(n, 'сервер', 'сервера', 'серверов')} через вашу ноду. ` + (r.check === 'ok' ? 'Цепочку проверил по подписке мониторинга' : 'Обновите подписку в приложении и проверьте сами'));
+      else toast('Включено', `${pl(n, 'сервер', 'сервера', 'серверов')} через ваши ноды. ` + (r.check === 'ok' ? 'Цепочку проверил по подписке мониторинга' : 'Обновите подписку в приложении и проверьте сами'));
     } catch (er) { toast('Не получилось', er.message, 'bad'); U.listPid = null; render(); } };
   const viaOff = () => modal({ title: 'Пустить напрямую?', icon: ['chart', 'warn'], body: h('div', null, 'Клиенты снова пойдут в интернет с серверов продавца. Ваша панель перестанет считать их трафик на этих серверах.'),
-    actions: [{ l: 'Отмена' }, { l: 'Пустить напрямую', cls: 'primary', fn: async (c, b) => { b.classList.add('busy'); await viaSet({ host: '' }, c); b.classList.remove('busy'); } }] });
+    actions: [{ l: 'Отмена' }, { l: 'Пустить напрямую', cls: 'primary', fn: async (c, b) => { b.classList.add('busy'); await viaSet({ hosts: [] }, c); b.classList.remove('busy'); } }] });
   const open = fresh => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), fresh: new Set(fresh) }; U.result = null; render();
     setTimeout(() => { const el = document.querySelector(`[data-upform="${x.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); };
   const NEW = L.new || [], here = U.form && U.form.id === x.id;
@@ -444,15 +473,18 @@ function upCard(U, x, hosts) {
         btn('', () => rename(l), 's ghost', 'edit', { 'aria-label': 'Переименовать', title: 'Переименовать хост' }),
         btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' })))),
       h('div', { class: 'chips', style: 'margin:8px 0 0;padding:0' }, btn('Назвать по-английски', namesEn, 's', 'globe'))) : null,
-    V ? h('div', { class: 'notice' + (VS.via_error ? '' : (VS.via_skip || []).length ? ' info' : ' ok'), style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic(VS.via_error ? 'alert' : 'chart')),
-      h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, VS.via_error ? 'Трафик не считается' : 'Трафик считает ваш сервер'),
-        VS.via_error ? `Серверы продавца работают напрямую: ${VS.via_error}` : `Через «${H(V.host) || V.name}» — ${pl((VS.via || []).length, 'сервер', 'сервера', 'серверов')}.`,
-        !VS.via_error && (VS.via_skip || []).length ? h('div', { class: 's', style: 'margin-top:4px' }, 'Напрямую: ' + VS.via_skip.join(', ')) : null),
-      h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Сменить сервер', viaPick, 's'), btn('Пустить напрямую', viaOff, 's ghost'))) : null,
+    V ? h('div', { class: 'notice' + (VS.via_error ? '' : (VS.via_skip || []).length || (VS.via_bad || []).length ? ' info' : ' ok'), style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic(VS.via_error ? 'alert' : 'chart')),
+      h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, VS.via_error ? 'Трафик не считается' : VH.length > 1 ? 'Трафик считают ваши серверы' : 'Трафик считает ваш сервер'),
+        VS.via_error ? `Серверы продавца работают напрямую: ${VS.via_error}` : `Выход: ${VH.map(viaName).join(', ')}. Серверов продавца с учётом: ${(VS.via || []).length}.`,
+        !VS.via_error && (VS.via_skip || []).length ? h('div', { class: 's', style: 'margin-top:4px' }, 'Напрямую: ' + VS.via_skip.join(', ')) : null,
+        !VS.via_error && (VS.via_bad || []).length ? h('div', { class: 's', style: 'margin-top:4px' }, 'Сейчас не используются: ' + VS.via_bad.join('; ')) : null),
+      h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Выбрать серверы', viaPick, 's'), btn('Пустить напрямую', viaOff, 's ghost'))) : null,
+    x.auto && x.auto.on ? h('div', { class: 's', style: 'margin-top:10px' }, (x.auto.section ? `Новые серверы из раздела «${x.auto.name}» добавляются сами` : 'Новые серверы добавляются сами') + (x.auto.title ? ` как «${x.auto.title} N»` : '')) : null,
     h('div', { class: 'chips', style: 'margin-top:12px' },
       btn('Обновить сейчас', refresh, 's primary', 'refresh'),
       here ? null : btn('Добавить серверы', () => open([]), 's', 'plus'),
       V || !x.links.length ? null : btn('Считать трафик', viaPick, 's', 'chart'),
+      x.links.length ? btn('Автодобавление', autoPick, 's') : null,
       btn(x.paused ? 'Продолжить' : 'Пауза', act(`upstreams/${x.id}`, 'PATCH', { paused: !x.paused }), 's'),
       btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')),
     here ? upForm(U, U.meta) : null);

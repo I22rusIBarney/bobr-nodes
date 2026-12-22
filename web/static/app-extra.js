@@ -107,6 +107,7 @@ function nodeSettings(n, det) {
     h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, changes ? pl(changes, 'изменение', 'изменения', 'изменений') : 'Изменений нет'),
       h('span', { class: 'sp' }), changes ? btn('Сбросить', () => { UI.ns = null; render(); }, 's') : null, btn('Применить', apply, 's primary', null, { disabled: !changes })),
     nodeEntries(n, d),
+    nodeExitIp(n, d),
     nodeXray(n, d),
     nodeDecoy(n, d),
     nodeSsh(n, d, st.ssh),
@@ -117,6 +118,31 @@ function nodeSettings(n, det) {
         : 'На том же сервере: бот почистит его по SSH или вы переустановите систему у хостера, затем выберете скрипт установки, домен и дополнения',
       btn('Переустановить', () => openRebuild(n), 's', 'refresh'))),
   ];
+}
+/* отдельный IP для выхода: сайты видят не тот адрес, на который подключаются клиенты */
+function nodeExitIp(n, d) {
+  const S = UI.xip && UI.xip.id === n.id ? UI.xip : (UI.xip = { id: n.id, ip: '', info: undefined, busy: false });
+  const url = `profiles/${n.pid}/nodes/${n.uuid}/exit-ip`;
+  if (S.info === undefined) { S.info = null; api(url).then(r => { if (r.info) { S.info = r.info; render(true); } }).catch(() => {}); }
+  const run = f => async () => { if (S.busy) return; S.busy = true; render();
+    try { const r = await f(); S.info = { ...r.info, at: Date.now() / 1000 }; if (r.ok) toast(r.info.on ? 'Готово' : 'Выход с основного IP', r.info.on ? `Сайты теперь видят ${r.info.ip}` : ''); }
+    catch (x) { toast('Не получилось', x.message, 'bad'); }
+    S.busy = false; render(); };
+  const I = S.info, on = I && I.on, main = d.ip || d.address;
+  const set = () => confirmAct({ title: 'Выходить с другого IP?', icon: ['route', 'run'], ok: 'Включить',
+    text: `Клиенты по-прежнему подключаются к ${main}, а сайты увидят ${S.ip || 'второй адрес сервера'}. Бот проверит адрес и вернёт всё как было, если он не работает. Нода не перезапускается.`,
+    fn: async () => { run(() => api(url, 'POST', { on: true, ip: S.ip }))(); } });
+  const bad = S.ip && !/^\d{1,3}(\.\d{1,3}){3}$/.test(S.ip);
+  return [h('div', { class: 'section-h' }, h('h2', null, 'IP для выхода'), btn('Проверить', run(() => api(url + '?check=1')), 's ghost', 'refresh', { disabled: S.busy, title: 'Зайти на ноду и посмотреть' })),
+    h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:24px' },
+      I ? h('div', { style: 'overflow-wrap:anywhere' }, h('span', { class: 'st ' + (on ? 'ok' : I.ip ? 'bad' : '') }, on ? 'отдельный' : I.ip ? 'не работает' : 'общий'), ' ',
+        on ? `Вход ${main}, выход ${I.ip}` : I.ip ? `Задан ${I.ip}, но сайты видят ${I.seen || 'неизвестно что'}` : `Сайты видят ${I.seen || main} — тот же адрес, что и вход`,
+        I.at ? h('span', { class: 'faint' }, ' · ' + ago(I.at * 1000)) : null) : null,
+      h('div', { class: 'hint', style: 'margin:0' }, 'Сайты запоминают IP, с которого пришёл клиент. Если это не адрес входа, то при его блокировке подключение к ноде уцелеет. На сервере нужен второй IPv4, который не занят входом. IPv6 это не меняет.'),
+      on ? null : fld('Адрес для выхода', h('input', { class: 'inp mono', value: S.ip, placeholder: 'пусто — найти на сервере', spellcheck: 'false', inputmode: 'decimal', style: 'max-width:240px',
+        onchange: () => render(), oninput: e => { S.ip = e.target.value.trim(); } }), 'Если хостер выдал второй IP, но на сервере его ещё нет, укажите его — бот добавит сам.', bad ? 'Это не IPv4' : ''),
+      h('div', { class: 'chips', style: 'margin:0;padding:0' }, S.busy ? h('span', { class: 'st run' }, 'работаю на ноде…')
+        : on || (I && I.ip) ? btn('Вернуть основной IP', run(() => api(url, 'POST', { on: false })), 's') : btn('Включить', set, 's primary', 'route', { disabled: !!bad })))];
 }
 /* несколько входов: хост на каждом IPv4 сервера, все в балансировщике (общем по тегу или своём у страны) */
 function nodeEntries(n, d) {
