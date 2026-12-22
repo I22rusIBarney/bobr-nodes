@@ -553,9 +553,9 @@ def rename_hosts(panel, src: dict, names: list[dict], log) -> list[str]:
     return done
 
 
-def sync(panel, src: dict, items: list[dict], log) -> dict:
+def sync(panel, src: dict, items: list[dict], log, shape=None) -> dict:
     """Перенести свежую подписку в привязанные хосты: содержимое шаблона и адрес хоста. Пропавший у продавца сервер
-    хост не трогает — о нём только сообщаем. Сервер переименовали, но адрес тот же — узнаём по адресу."""
+    хост не трогает — о нём только сообщаем. shape — наложить свой роутинг на конфиг продавца (routing.shape). Сервер переименовали, но адрес тот же — узнаём по адресу."""
     by_key = {it['key']: it for it in items}
     linked = {ln['key'] for ln in src.get('links') or []}
     hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
@@ -614,12 +614,13 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
             res['stub'].append(it['remark'])
             links.append(ln)
             continue
-        new = template_json(it['config'], t.get('templateJson'))
+        conf = shape(it['config']) if shape else it['config']
+        new = template_json(conf, t.get('templateJson'))
         if exit_:
             try:
-                new = viaexit.chain(it['config'], exit_)
+                new = viaexit.chain(conf, exit_)
                 res['via'].append(h['uuid'])
-                raw[t['uuid']] = it['config']
+                raw[t['uuid']] = conf
             except StepError as e:
                 res['via_skip'].append(f'{h.get("remark") or it["remark"]} ({e})')
                 log(f'«{h.get("remark", "")}»: через ваш сервер не пустить — {e}')
@@ -852,6 +853,7 @@ class Upstreams:
         import asyncio
         import html
         from . import engine
+        from . import routing
         from .pcache import CACHE
         lock = self.locks.setdefault(int(sid), asyncio.Lock())
         async with lock:
@@ -878,7 +880,7 @@ class Upstreams:
 
                 def run():
                     with engine.PANEL_LOCK:
-                        return sync(self.panel(prof), src, items, lines.append)
+                        return sync(self.panel(prof), src, items, lines.append, routing.shape(prof, lines.append))
                 res = await asyncio.to_thread(run)
             except StepError as e:
                 err = str(e)

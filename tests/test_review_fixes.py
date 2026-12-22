@@ -204,7 +204,7 @@ def test_refresh_keeps_edits_made_meanwhile(tmp_path, monkeypatch):
         return {'configs': [], 'info': {}, 'kind': 'json'}
     monkeypatch.setattr(ups, 'fetch', fetch)
     monkeypatch.setattr(ups, 'items_of', lambda c: [])
-    monkeypatch.setattr(ups, 'sync', lambda panel, src, items, log: {
+    monkeypatch.setattr(ups, 'sync', lambda panel, src, *a: {
         'links': [{**x, 'key': x['key'] + '!'} for x in src['links']], 'updated': [], 'updated_hosts': [], 'same': 2, 'missing': [], 'stub': [],
         'gone': [], 'renamed': [], 'new': [], 'new_keys': []})
     u = ups.Upstreams(s, Note(), {1})

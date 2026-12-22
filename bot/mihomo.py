@@ -145,7 +145,7 @@ def _drop(proxies: list, groups: list, skip: str) -> tuple[list, list]:
         groups = [g for g in groups if g.get('name') not in empty]
 
 
-def merge(base_yaml: str, xray_configs: list[dict], skip: str = '') -> tuple[str, list[str]]:
+def merge(base_yaml: str, xray_configs: list[dict], skip: str = '', rset: dict | None = None) -> tuple[str, list[str]]:
     """YAML mihomo от панели + серверы из Xray JSON-подписки. (YAML, что пропущено).
     skip — слова из имён общего автовыбора пользователя: такие группы в конфиг не попадают.
     Группы-балансировщики стран скрыты (hidden): внутри них выбирается сервер с наименьшим пингом."""
@@ -240,4 +240,9 @@ def merge(base_yaml: str, xray_configs: list[dict], skip: str = '') -> tuple[str
     base['proxy-groups'] = groups
     if 'rules' not in base:
         base['rules'] = ['MATCH,' + (groups[0]['name'] if groups else 'DIRECT')]
+    if rset and rset.get('mihomo'):  # набор «Россия напрямую» — перед правилами шаблона
+        from .routing import mihomo_rules
+        sel = next((g['name'] for g in groups if g.get('type') == 'select' and not g.get('hidden')), None) or (groups[0]['name'] if groups else '')
+        if sel:
+            base['rules'] = list(dict.fromkeys([*mihomo_rules(rset, sel), *(base.get('rules') or [])]))
     return yaml.safe_dump(base, allow_unicode=True, sort_keys=False, width=1000), skipped

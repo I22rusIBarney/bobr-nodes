@@ -283,6 +283,7 @@ class Autopilot:
         self._load_at = 0.0
         self._pload_at = 0.0
         self._rent_at = 0.0
+        self._shield_at = 0.0
         self._preset_at = 0.0
         self._bg: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
@@ -380,6 +381,9 @@ class Autopilot:
         if now - self._load_at >= LOAD_EVERY:
             self._load_at = now
             self._bg_task(self.check_load())
+        if now - self._shield_at >= 3600:
+            self._shield_at = now
+            self._bg_task(self.keep_shield())
         if now - self._rent_at >= RENT_EVERY:
             self._rent_at = now
             self._bg_task(self.check_rent())
@@ -696,6 +700,23 @@ class Autopilot:
                 await self.online_drop(prof, nodes, t)
             except Exception:  # noqa: BLE001
                 log.exception('online drop %s', prof.get('id'))
+
+    async def keep_shield(self) -> None:
+        """Появился новый профиль (поставили ноду, добавили дополнение) — и на нём закрываем российские сайты."""
+        from . import routing, shield
+        for prof in self.profiles():
+            mode = shield.mode_of(prof)
+            if not mode:
+                continue
+
+            def run(p=prof, m=mode):
+                with engine.PANEL_LOCK:
+                    return shield.apply(self.panel(p), m, routing.cfg(p)['proxy'], log.info, only_missing=True)
+            try:
+                if await asyncio.to_thread(run):
+                    CACHE.drop(prof['id'])
+            except (engine.StepError, OSError, ValueError) as e:
+                log.info('shield %s: %s', prof['id'], e)
 
     # ───────── падение онлайна ─────────
     async def online_drop(self, prof: dict, nodes: list, now: float) -> None:
