@@ -185,7 +185,7 @@ function relayDetail(n, d, x) {
       return h('div', { class: 'li' }, h('span', { class: 'step-dot ' + k }, k === 'done' ? ic('check') : k === 'fail' ? ic('x') : i + 1), h('div', { class: 'grow' }, h('div', { class: 't', style: k === 'wait' ? 'color:var(--ink-3);font-weight:500' : '' }, s.title)));
     })) : x.bad.length ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')), h('div', null, h('b', null, 'Мост стоит, но'), x.bad.join('; '))) : null,
     h('div', { class: 'kv', style: 'margin-bottom:14px' }, [
-      ['Вид', RL_MODE[x.mode] || x.mode], x.mode === 'xray' ? ['SNI', h('span', { class: 'mono' }, x.sni)] : null,
+      ['Вид', RL_MODE[x.mode] || x.mode], x.mode === 'xray' ? ['SNI', x.sni ? h('span', { class: 'mono' }, x.sni) : 'бот подберёт при установке'] : null,
       x.domain ? ['Домен входа', h('span', { class: 'mono' }, x.domain), copyBtn(x.domain, 'Домен')] : null,
       x.server_id ? ['Сервер', [x.flag, x.spec || 'Bobr Cloud #' + x.server_id].filter(Boolean).join(' ') + (x.price_kop ? ` · ${rubK(x.price_kop)}/мес` : '')] : null,
       x.ip ? ['Клиенты подключаются', h('span', { class: 'mono' }, `${x.address}:${x.listen}`), copyBtn(x.address, 'Адрес')] : null,

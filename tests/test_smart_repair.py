@@ -18,6 +18,32 @@ def setup(tmp_path):
     return store, store.profile(pid), M.Monitor(store, None, None, {1})
 
 
+def test_closed_ip_skips_masking(tmp_path):
+    store, prof, mon = setup(tmp_path)
+    st = {'addr': 'a.example.com', 'uuid': 'u', 'name': 'A', 'since': 1000, 'status': 'down', 'steps_done': [], 'tok': 't1'}
+    store.block_open(prof['id'], 'a.example.com', start=1000, cause='ru_block')
+    ran, said = [], []
+
+    async def run_step(prof_, st_, step, cfg):
+        ran.append(step)
+        return 1, 'ok'
+
+    async def say(prof_, text, markup=None, st=None, type_='node.repair'):
+        said.append(text)
+    mon.run_step, mon.say = run_step, say
+    store.block_update(prof['id'], 'a.example.com', how='flow', neigh='single')
+    asyncio.run(mon.next_step(prof, dict(st)))
+    assert ran == ['mask']                                   # замораживают соединение — маскировка имеет смысл
+    store.block_update(prof['id'], 'a.example.com', how='ip')
+    ran.clear()
+    said.clear()
+    asyncio.run(mon.next_step(prof, dict(st)))
+    assert ran == ['xhttp'] and 'весь IP' in said[0]         # закрыт адрес — сразу CDN
+    s2 = {**st, 'steps_done': ['xhttp']}
+    asyncio.run(mon.next_step(prof, s2))
+    assert s2['status'] == 'confirm' and s2['step'] == 'reip'   # соседи открыты — новый IP поможет
+
+
 def test_subnet_ban_skips_useless_steps(tmp_path):
     store, prof, mon = setup(tmp_path)
     st = {'addr': 'a.example.com', 'uuid': 'u', 'name': 'A', 'since': 1000, 'status': 'down', 'steps_done': [], 'tok': 't1'}

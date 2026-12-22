@@ -137,7 +137,8 @@ def episodes(blocks: list[dict]) -> list[dict]:
             last = None if cur is None else (cur['end'] if cur['end'] is not None else float('inf'))
             if cur is not None and b['start'] - last < EPISODE_GAP:
                 cur.update(n=cur['n'] + 1, end=b.get('end'), fix=b.get('fix') or '',
-                           subnet=cur['subnet'] or b.get('neigh') == 'subnet', neigh=cur.get('neigh') or b.get('neigh'))
+                           subnet=cur['subnet'] or b.get('neigh') == 'subnet', neigh=cur.get('neigh') or b.get('neigh'),
+                           how=b.get('how') or cur.get('how'))  # бан мог ужесточиться: порт → весь IP
                 continue
             cur = {**b, 'n': 1, 'subnet': b.get('neigh') == 'subnet'}
             out.append(cur)
@@ -264,7 +265,11 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
     for e in bans:
         if e.get('neigh'):
             neigh[e['neigh']] = neigh.get(e['neigh'], 0) + 1
-    return {'days': days, 'locations': group('location'), 'configs': group('config'),
+    how: dict[str, int] = {}
+    for e in bans:
+        if e.get('how'):
+            how[e['how']] = how.get(e['how'], 0) + 1
+    return {'days': days, 'how': how, 'locations': group('location'), 'configs': group('config'),
             'hosters': group('hoster', True), 'asns': group('asn', True), 'nets': group('net24', True),
             'ports': group('port', True), 'fps': group('fp', True), 'stealth': group('stealth', True), 'hy2': group('hy2', True),
             'clusters': clusters(bans, 'net24') + clusters(bans, 'asn'), 'mass': mass, 'neighbors': neigh,

@@ -1,10 +1,11 @@
 """Нода «только XHTTP + VLESS Encryption» — без установщика Nuvrion.
 
-На сервере — Docker и контейнер remnawave/node, больше ничего: ни nginx, ни сайта, ни сертификата Let's Encrypt.
+На сервере — Docker и контейнер remnawave/node; nginx и сертификат — только если не нашлось сайта-соседа.
 В профиле панели два inbound'а, оба VLESS XHTTP с шифрованием VLESS Encryption (ML-KEM + X25519) и Vision:
 
-- напрямую — на 443 через REALITY под чужой SNI: сосед по подсети (бот находит его сам, как для мостов) с TLS 1.3
-  и HTTP/2. Кто зайдёт на 443 без ключа, получит настоящий сайт соседа: Xray прозрачно проксирует ему соединение;
+- напрямую — на 443 через REALITY под живой сайт из той же сети (бот находит его сам, см. donor). Кто зайдёт на 443
+  без ключа, получит настоящий сайт соседа: Xray прозрачно проксирует ему соединение. Подходящего соседа нет — нода
+  прячется за свой сайт на своём домене (SELF: nginx на 127.0.0.1 и сертификат Let's Encrypt);
 - через Cloudflare CDN — на 2083 с самоподписанным сертификатом (Cloudflare в режиме SSL «Full» его принимает):
   клиенты идут на cdn-имя ноды через Cloudflare, IP ноды им не виден. Без токена Cloudflare — только напрямую.
 """
@@ -24,6 +25,7 @@ NODE_DIR = '/opt/remnanode'
 CERT_DIR = '/etc/bobr-xenc'
 CDN_PORT = 2083
 DIRECT_PREFIX = 'XRE-'
+SELF_PORT = 8443  # свой сайт для REALITY: слушает только 127.0.0.1
 
 
 def tags(name: str) -> tuple[str, str]:
@@ -45,12 +47,12 @@ def _vless(tag: str, port: int, dec: str, path: str, stream: dict) -> dict:
 
 
 def profile_config(name: str, sni: str, private_key: str, short_id: str, dec: str, cdn: bool,
-                   paths: tuple[str, str] | None = None) -> dict:
+                   paths: tuple[str, str] | None = None, dest: str = '') -> dict:
     direct_tag, cdn_tag = tags(name)
     p1, p2 = paths or ('/' + secrets.token_hex(8), '/' + secrets.token_hex(8))
     inbounds = [_vless(direct_tag, 443, dec, p1, {
         'security': 'reality',
-        'realitySettings': {'show': False, 'dest': f'{sni}:443', 'xver': 0, 'serverNames': [sni],
+        'realitySettings': {'show': False, 'dest': dest or f'{sni}:443', 'xver': 0, 'serverNames': [sni],
                             'privateKey': private_key, 'shortIds': [short_id]}})]
     if cdn:
         inbounds.append(_vless(cdn_tag, CDN_PORT, dec, p2, {
@@ -195,6 +197,86 @@ def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ip
     log('remnawave/node запущен')
 
 
+def self_conf(domain: str) -> str:
+    """nginx со своим сайтом для REALITY: только 127.0.0.1, TLS 1.3 и HTTP/2, сертификат домена ноды."""
+    live = f'/etc/letsencrypt/live/{domain}'
+    return f"""# {MARK}
+server {{
+    listen 127.0.0.1:{SELF_PORT} ssl http2 default_server;
+    server_name {domain};
+    ssl_certificate {live}/fullchain.pem;
+    ssl_certificate_key {live}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ecdh_curve X25519:prime256v1;
+    server_tokens off;
+    access_log off;
+    root /var/www/bobr-self;
+    index index.html;
+    location / {{ try_files $uri $uri/ =404; }}
+    location ~ /\\. {{ deny all; }}
+}}
+""".replace('\\\\', '\\')
+
+
+def self_cmd(domain: str, email: str, files: dict[str, bytes]) -> str:
+    """Свой сайт на сервере: nginx на 127.0.0.1, сертификат Let's Encrypt (порт 80 — только на время выпуска и продления)."""
+    from . import decoy
+    b64 = lambda t: base64.b64encode(t.encode()).decode()  # noqa: E731
+    d = shlex.quote(domain)
+    hook = '#!/bin/sh\nsystemctl reload nginx >/dev/null 2>&1 || true\n'
+    return (
+        f': {MARK}-SELF; set +e; export DEBIAN_FRONTEND=noninteractive; '
+        '(apt-get update -qq; apt-get install -y -qq nginx certbot openssl curl) >/dev/null 2>&1; '
+        'command -v nginx >/dev/null && command -v certbot >/dev/null || { echo XS_NOPKG; exit 0; }; '
+        'rm -f /etc/nginx/sites-enabled/default; systemctl restart nginx >/dev/null 2>&1; '  # освобождаем порт 80 для certbot
+        'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow 80/tcp comment bobr-xenc >/dev/null; fi; '
+        f'if [ ! -s /etc/letsencrypt/live/{d}/fullchain.pem ]; then certbot certonly --standalone --non-interactive --agree-tos '
+        + (f'-m {shlex.quote(email)} ' if email else '--register-unsafely-without-email ')
+        + f'-d {d} --preferred-challenges http >/tmp/xs-certbot.log 2>&1 || {{ echo XS_LEFAIL; tail -5 /tmp/xs-certbot.log; exit 0; }}; fi; '
+        f'rm -rf /var/www/bobr-self && mkdir -p /var/www/bobr-self && echo {decoy.pack(files)} | base64 -d | tar -xz -C /var/www/bobr-self '
+        '&& chmod -R a+rX /var/www/bobr-self; '
+        f'echo {b64(self_conf(domain))} | base64 -d > /etc/nginx/conf.d/bobr-self.conf; '
+        f'mkdir -p /etc/letsencrypt/renewal-hooks/deploy && echo {b64(hook)} | base64 -d > /etc/letsencrypt/renewal-hooks/deploy/bobr-self.sh '
+        '&& chmod +x /etc/letsencrypt/renewal-hooks/deploy/bobr-self.sh; '
+        'nginx -t >/tmp/xs-nginx.log 2>&1 || { echo XS_CONF; tail -3 /tmp/xs-nginx.log; exit 0; }; '
+        'systemctl enable nginx >/dev/null 2>&1; systemctl restart nginx >/dev/null 2>&1; sleep 1; '
+        f'[ "$(curl -s -o /dev/null -w "%{{http_code}}" --max-time 10 --noproxy "*" --resolve {d}:{SELF_PORT}:127.0.0.1 https://{d}:{SELF_PORT}/)" = 200 ] '
+        '&& echo XS_OK || echo XS_DOWN')
+
+
+def self_site(r: engine.Remote, domain: str, email: str, log) -> bool:
+    """Поставить свой сайт для REALITY; False — не вышло (в журнале — почему)."""
+    from . import decoy
+    files = decoy.site(domain)
+    log(f'прячу ноду за свой сайт на {domain}: nginx и сертификат Let\'s Encrypt')
+    out = engine.strip_ansi(r.run(self_cmd(domain, email, files), 600)[1])
+    if 'XS_OK' in out:
+        return True
+    why = ("Let's Encrypt не выдал сертификат: " + out.split('XS_LEFAIL', 1)[1].strip()[-250:] if 'XS_LEFAIL' in out else
+           'не поставились nginx и certbot' if 'XS_NOPKG' in out else 'сайт не открылся: ' + out.strip()[-250:])
+    log(f'⚠️ свой сайт не заработал — {why}')
+    return False
+
+
+def pick_sni(r: engine.Remote, node: dict, prof: dict, panel, log) -> tuple[str, str]:
+    """(SNI, dest) для REALITY: живой сайт из той же сети, иначе свой сайт на домене ноды, иначе сосед попроще.
+    Известные чужие сайты не ставим: их имя на IP хостера — готовый признак подмены."""
+    from . import donor
+    used, own = donor.own_domains(panel)
+    d = donor.find(r, node['ip'], log, skip=used, own=own | {node['domain']})
+    if not (d and d['solid']):
+        if d:
+            log(f'среди соседей только сомнительный сайт {d["name"]} — сначала пробую свой')
+        if node.get('domain') and self_site(r, node['domain'], prof.get('email') or '', log):
+            log(f'SNI для REALITY: {node["domain"]} (свой сайт)')
+            return node['domain'], f'127.0.0.1:{SELF_PORT}'
+        if not d:
+            raise engine.StepError('не нашлось, под какой сайт спрятать ноду: живых сайтов среди соседей нет, а свой не заработал. '
+                                   'Повторите задачу или поставьте ноду встроенным установщиком')
+    log(f'SNI для REALITY: {d["name"]}' + (f' ({d["about"]})' if d['about'] else ''))
+    return d['name'], ''
+
+
 def tune_hosts(panel: engine.Panel, node: dict, direct_uuid: str, cdn_uuid: str | None, log) -> None:
     """Хост через CDN — как прямой: скрытый и с тегами, если хосты ноды уходят в балансировщик или общий тег.
     IP уже заблокирован в России — прямой хост скрыт и без тегов: толку от него нет, а балансировщик его не возьмёт."""
@@ -217,6 +299,7 @@ def tune_hosts(panel: engine.Panel, node: dict, direct_uuid: str, cdn_uuid: str 
 
 def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, check_every: int = 10) -> str:
     """Установка ноды «только XHTTP + VLESS Encryption» (см. описание модуля)."""
+    from . import donor
     from . import xbridge as xb
     panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
     secret = panel.secret_key()
@@ -240,12 +323,18 @@ def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, c
     direct_tag, cdn_tag = tags(node['name'])
     prev = next((p for p in panel.call('GET', '/api/config-profiles')['configProfiles'] if p['name'] == profile_name(node['name'])), None)
     prev_in = next((i for i in ((prev or {}).get('config') or {}).get('inbounds', []) if i.get('tag') == direct_tag), {})
-    prev_sni = ((((prev_in.get('streamSettings') or {}).get('realitySettings') or {}).get('serverNames')) or [''])[0]
-    if node.get('sni') or prev_sni:  # повтор: SNI — прежний, соседей заново не ищем
-        sni = node.get('sni') or prev_sni
+    prev_rs = (prev_in.get('streamSettings') or {}).get('realitySettings') or {}
+    prev_sni, prev_dest = (prev_rs.get('serverNames') or [''])[0], str(prev_rs.get('dest') or prev_rs.get('target') or '')
+    keep = prev_sni and not donor.BRANDS.search(prev_sni)  # раньше бот мог поставить www.microsoft.com — его меняем
+    if keep and prev_dest.startswith('127.0.0.1:'):  # свой сайт: на переустановленном сервере его нужно вернуть
+        keep = self_site(r, node['domain'], prof.get('email') or '', log)
+    if node.get('sni'):
+        sni, dest = node['sni'], ''
+    elif keep:  # повтор: SNI — прежний, соседей заново не ищем
+        sni, dest = prev_sni, prev_dest if prev_dest.startswith('127.0.0.1:') else ''
         log(f'SNI для REALITY: {sni} (как в прошлый раз)')
     else:
-        sni = xb.find_sni(r, node['ip'], log) or xb.SNI_SUGGEST[0]
+        sni, dest = pick_sni(r, node, prof, panel, log)
     if installed(r):
         log('нода на сервере уже стоит и работает — установку пропускаю, продолжаю с панели')
     else:
@@ -268,11 +357,11 @@ def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, c
             dec = (d_in.get('settings') or {}).get('decryption') or engine.vless_decryption()
             paths = tuple(((old.get(t) or {}).get('streamSettings') or {}).get('xhttpSettings', {}).get('path')
                           or '/' + secrets.token_hex(8) for t in (direct_tag, cdn_tag))
-            cfg = profile_config(node['name'], sni, priv, sid, dec, cdn, paths)
+            cfg = profile_config(node['name'], sni, priv, sid, dec, cdn, paths, dest)
             panel.call('PATCH', '/api/config-profiles', {'uuid': have['uuid'], 'config': cfg})
             log(f'панель: профиль «{pname}» обновлён (SNI {sni})')
         else:
-            cfg = profile_config(node['name'], sni, xb.reality_keys()[0], secrets.token_hex(8), engine.vless_decryption(), cdn)
+            cfg = profile_config(node['name'], sni, xb.reality_keys()[0], secrets.token_hex(8), engine.vless_decryption(), cdn, dest=dest)
             panel.call('POST', '/api/config-profiles', {'name': pname, 'config': cfg})
             log(f'панель: профиль «{pname}» создан (REALITY под {sni}' + (', CDN' if cdn else '') + ')')
         pr = next(p for p in panel.call('GET', '/api/config-profiles')['configProfiles'] if p['name'] == pname)

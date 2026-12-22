@@ -74,6 +74,12 @@ def v_base(v, prof=None):
     return v
 
 
+def v_more(v, prof=None):
+    if v.strip() in ('', '-'):
+        return ''
+    return ' '.join(dict.fromkeys(d for d in (v_base(x, prof) for x in re.split(r'[\s,]+', v.strip()) if x) if d))
+
+
 def v_pattern(v, prof=None):
     v = v.strip().lower()
     err = naming.check_pattern(v, (prof or {}).get('base_domain') or 'example.com')
@@ -192,8 +198,9 @@ PFIELDS = {
     'panel_cookie': ('Cookie-защита', 'Пришлите секретную ссылку входа целиком или пару ИМЯ=ЗНАЧЕНИЕ. «-» — защиты нет', True, v_cookie),
     'outgoing_ips': ('Исходящие IP панели', 'Только им будет открыт API ноды. Через пробел', False, v_ips),
     'email': ("Email для Let's Encrypt", 'На него приходят уведомления о сертификатах', False, v_email),
-    'base_domain': ('Домен для автоимён', 'Например example.com → ноды de1.example.com, nl2.example.com. «-» — домены только вручную', False, v_base),
-    'name_pattern': ('Шаблон автоимён', '{cc} — код локации, {n} — номер. По умолчанию {cc}{n}. Без «vpn»', False, v_pattern),
+    'base_domain': ('Домен для автоимён', 'Например example.com → ноды garden.example.com, studio.example.com. «-» — домены только вручную', False, v_base),
+    'more_domains': ('Ещё домены для нод', 'Через пробел. Новые ноды бот разложит поровну между всеми доменами: если один попадёт под фильтр, остальные ноды это не затронет. Домены должны быть в том же аккаунте Cloudflare', False, v_more),
+    'name_pattern': ('Шаблон автоимён', '{word} — обычное слово (garden, studio), {cc} — код локации, {n} — номер. По умолчанию {word}: по именам вроде de1 и nl2 ноды легко узнать и перебрать. Без «vpn»', False, v_pattern),
     'squads': ('Сквады', 'UUID внутренних сквадов через запятую — туда добавим inbound новых нод. «-» — не добавлять', False, v_squads),
     'node_port': ('Порт API ноды', 'По умолчанию 2222', False, v_port),
     'cf_token': ('Токен Cloudflare группы', 'Если домены группы в другом аккаунте Cloudflare. Пусто — общий из «Подключений»', True, v_opt_token),
@@ -202,7 +209,7 @@ SECRET_FIELDS = {k for k, (_, _, secret, _) in PFIELDS.items() if secret}
 REQUIRED = ['name', 'panel_url', 'panel_token', 'outgoing_ips', 'email']
 WIZARD = ['name', 'panel_url', 'panel_token', 'panel_cookie', 'outgoing_ips', 'email', 'base_domain']
 PROFILE_DEFAULTS = {'owner': '', 'owner_tg_id': '', 'owner_label': '', 'name_pattern': naming.DEFAULT_PATTERN, 'node_port': 2222, 'traffic_control': True, 'squads': '',
-                    'cf_token': '', 'panel_cookie': '', 'base_domain': '', 'autoremove': True}
+                    'cf_token': '', 'panel_cookie': '', 'base_domain': '', 'more_domains': '', 'autoremove': True}
 
 
 def clean_profile(data: dict, current: dict | None = None) -> dict:

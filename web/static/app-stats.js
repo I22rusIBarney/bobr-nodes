@@ -120,7 +120,7 @@ function recentBlocks(B) {
       h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, b.name && b.flag && !b.name.includes(b.flag) ? b.flag + ' ' + b.name : b.name || '—'),
         h('div', { class: 's', style: 'white-space:normal' }, [new Date(b.start * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
           b.hoster || b.holder || '', b.net24 || '', b.port ? 'порт ' + b.port : '', b.stealth ? 'уникальные настройки' : '',
-          b.users != null ? `${b.users} онлайн` : '', b.neigh ? NEIGH[b.neigh] : '', fixName(b.fix) ? 'помогло: ' + fixName(b.fix) : ''].filter(Boolean).join(' · '))),
+          b.users != null ? `${b.users} онлайн` : '', b.how ? HOW[b.how] || '' : '', b.neigh ? NEIGH[b.neigh] : '', fixName(b.fix) ? 'помогло: ' + fixName(b.fix) : ''].filter(Boolean).join(' · '))),
       h('span', { class: 'st ' + (b.end ? '' : 'bad'), style: 'flex:none' }, b.lost ? 'не проверяется' : b.end ? dur(b) : 'идёт ' + dur(b))))),
     rs.length > 10 ? h('div', { class: 'chips', style: 'margin-top:10px' }, btn(UI.recentAll ? 'Свернуть' : `Показать все (${rs.length})`, () => { UI.recentAll = !UI.recentAll; render(); }, 's ghost')) : null);
 }
@@ -128,11 +128,13 @@ const STATS_BY = [['locations', 'Локации'], ['hosters', 'Хостеры']
   ['stealth', 'Уникальные настройки'], ['hy2', 'Hysteria2'], ['ports', 'Порты'], ['fps', 'TLS-отпечатки']];
 const NEIGH = { subnet: 'режут и соседей — бан подсети или хостера', single: 'соседи открываются — узнали именно ноду',
   mixed: 'часть соседей тоже недоступна', unknown: 'живых соседей мало — вывода нет' };
+const HOW = { ip: 'закрыт весь IP', port: 'закрыт только порт ноды', closed: 'порт закрыт', tls: 'режут рукопожатие по имени',
+  flow: 'IP открыт, замораживают соединение' };
 /* сигналы из истории: пачки блокировок в одной сети за сутки и итоги проверок соседей по /24 */
 function banSignals(B) {
   const cl = B.clusters || [], nb = Object.entries(B.neighbors || {});
-  const mass = B.mass || [];
-  if (!cl.length && !nb.length && !mass.length && !B.blips) return null;
+  const mass = B.mass || [], hw = Object.entries(B.how || {}).sort((a, b) => b[1] - a[1]);
+  if (!hw.length && !cl.length && !nb.length && !mass.length && !B.blips) return null;
   return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, 'Почему блокируют'), h('span', { class: 'faint', style: 'font-size:13px' }, B.days + ' дней')),
     h('div', { class: 'list' },
       mass.slice(0, 4).map(m => h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('alert')), h('div', { class: 'grow', style: 'min-width:0' },
@@ -146,6 +148,8 @@ function banSignals(B) {
       B.blips ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('clock')), h('div', { class: 'grow', style: 'min-width:0' },
         h('div', { class: 't' }, pl(B.blips, 'короткий сбой', 'коротких сбоя', 'коротких сбоев')),
         h('div', { class: 's', style: 'white-space:normal' }, 'меньше часа и прошли сами: скорее маршрут, чем бан. В частоту не входят'))) : null,
+      hw.length ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('shield')), h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, 'Что именно не проходит из России'),
+        h('div', { class: 's', style: 'white-space:normal' }, hw.map(([k, n]) => `${n} — ${HOW[k] || k}`).join(' · ')))) : null,
       nb.length ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, 'Проверка соседей по /24 из России'),
         h('div', { class: 's', style: 'white-space:normal' }, nb.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} — ${NEIGH[k] || k}`).join(' · ')))) : null,
       cl.slice(0, 6).map(c => h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('alert')), h('div', { class: 'grow', style: 'min-width:0' },

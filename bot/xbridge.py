@@ -27,13 +27,6 @@ ROUTED = ('xray', 'vision', 'egames')  # мосты с серверным роу
 NODE_DIR = '/opt/remnanode'
 IMAGE = 'remnawave/node:latest'
 MARK = 'BOBR_XBRIDGE'
-# SNI для REALITY, если не нашли сайт среди соседей входа (find_sni): крупные сайты с TLS 1.3 и HTTP/2.
-# Это запасной вариант: SNI крупного бренда на IP чужого хостера — заметное несоответствие для ТСПУ
-SNI_SUGGEST = ['www.microsoft.com', 'dl.google.com', 'www.apple.com', 'www.amazon.com', 'www.samsung.com']
-# сайты-«бренды» и слова, которые выдают прокси: такие SNI из скана соседей не берём
-SNI_AVOID = re.compile(r'(^|[.-])(google|gstatic|youtube|microsoft|azure|bing|apple|icloud|amazon|aws|cloudflare|facebook|'
-                       r'instagram|whatsapp|telegram|yandex|samsung)([.-]|$)|(^|\.)(vk\.com|mail\.ru)$|'
-                       r'vpn|proxy|xray|reality|node|v2ray|tunnel')
 # XMUX связи вход → выход: всё, что идёт через мост, — в одном-двух соединениях. Иначе каждое подключение клиента —
 # новое TLS-рукопожатие с выходом, а частые рукопожатия к одному серверу ТСПУ замораживает (правило «пачки»).
 # maxConnections нельзя вместе с maxConcurrency — Xray не запустится
@@ -68,7 +61,7 @@ def public_of(private_key: str) -> str:
 def clean_sni(v: str) -> str:
     v = (v or '').strip().lower()
     if not re.fullmatch(r'(?=.{4,253}$)([a-z0-9-]{1,63}\.)+[a-z]{2,63}', v):
-        raise ValueError('SNI: домен сайта, например www.microsoft.com')
+        raise ValueError('SNI: домен сайта, например shop.example.com')
     return v
 
 
@@ -170,57 +163,20 @@ def is_ru(x: dict) -> bool:
 
 
 # ───────── SNI для REALITY: сайт по соседству со входом ─────────
-def find_sni_cmd(ip: str) -> str:
-    """Команда для входа: обойти его /24 и найти соседей с TLS 1.3 и HTTP/2 на 443 — «ip имя имя…» по строке."""
-    net = '.'.join(ip.split('.')[:3])
-    probe = ('o=$(timeout 4 openssl s_client -connect "$1:443" -tls1_3 -alpn h2 </dev/null 2>/dev/null) || exit 0; '
-             'printf "%s" "$o" | grep -q "ALPN protocol: h2" || exit 0; '
-             'n=$(printf "%s" "$o" | openssl x509 -noout -ext subjectAltName 2>/dev/null | grep -o "DNS:[^,]*" | '
-             'sed "s/DNS://" | grep -v "^\\*" | head -5 | tr "\\n" " "); [ -n "$n" ] && echo "$1 $n"; exit 0')
-    return (f'{MARK}=sni; command -v openssl >/dev/null || exit 0; '
-            f'seq 1 254 | grep -vx {ip.split(".")[3]} | sed "s/^/{net}./" | '
-            f'xargs -P 32 -I{{}} bash -c {shlex.quote(probe)} _ {{}} 2>/dev/null | head -200')
+NO_SNI = ('среди соседей входа не нашлось живого сайта, под который можно спрятать мост. Известный чужой сайт бот не ставит: '
+          'его имя на этом IP сразу выдаёт подмену. Выберите вид моста со своим доменом или поставьте вход на другом сервере')
 
 
-def pick_sni(lines: str, ip: str) -> list[str]:
-    """Имена из скана соседей (find_sni_cmd) по порядку: без масок, брендов и «прокси»-слов, по одному на сосед."""
-    net = '.'.join(ip.split('.')[:3]) + '.'
-    out = []
-    for line in (lines or '').splitlines():
-        parts = line.split()
-        if len(parts) < 2 or not parts[0].startswith(net):
-            continue
-        for name in parts[1:]:
-            name = name.strip().lower().rstrip('.')
-            if re.fullmatch(r'([a-z0-9-]+\.)+[a-z]{2,}', name) and not SNI_AVOID.search(name) and name not in out:
-                out.append(name)
-                break
-    return out
-
-
-def check_sni_cmd(names: list[str]) -> str:
-    """Проверка кандидатов с входа уже по их имени: TLS 1.3, h2 и сертификат на это имя — «OK имя»."""
-    one = ('o=$(timeout 5 openssl s_client -connect "$1:443" -servername "$1" -tls1_3 -alpn h2 -verify_hostname "$1" '
-           '-verify_return_error </dev/null 2>/dev/null) && printf "%s" "$o" | grep -q "ALPN protocol: h2" && echo "OK $1"; exit 0')
-    return f'{MARK}=sni2; for n in {" ".join(shlex.quote(n) for n in names)}; do bash -c {shlex.quote(one)} _ "$n"; done'
-
-
-def find_sni(r: engine.Remote, ip: str, log) -> str:
-    """SNI для REALITY входа — сайт с TLS 1.3 и HTTP/2 в той же /24: тот же хостер, IP и SNI не расходятся.
-    '' — не нашли (тогда остаётся SNI по умолчанию)."""
-    log(f'ищу SNI для REALITY среди соседей входа ({".".join(ip.split(".")[:3])}.0/24, до минуты)')
-    _, out = r.run(find_sni_cmd(ip), 240)
-    names = pick_sni(engine.strip_ansi(out), ip)[:8]
-    if not names:
-        log('подходящих соседей не нашлось — SNI по умолчанию')
+def find_sni(r: engine.Remote, ip: str, log, panel=None) -> str:
+    """SNI для REALITY входа — настоящий сайт из той же сети: IP и SNI не расходятся. '' — не нашли."""
+    from . import donor
+    used, own = donor.own_domains(panel) if panel else (set(), set())
+    d = donor.find(r, ip, log, skip=used, own=own)
+    if not d:
         return ''
-    _, ok = r.run(check_sni_cmd(names), 120)
-    good = [n for n in names if f'OK {n}' in engine.strip_ansi(ok)]
-    if not good:
-        log(f'соседи нашлись ({", ".join(names[:3])}), но с SNI по имени не прошли проверку — SNI по умолчанию')
-        return ''
-    log(f'SNI для REALITY: {good[0]} (сосед по подсети: TLS 1.3, HTTP/2, сертификат на это имя)')
-    return good[0]
+    log(f'SNI для REALITY: {d["name"]}' + (f' ({d["about"]})' if d['about'] else '')
+        + ('' if d['solid'] else ' — сайт небольшой, но лучше среди соседей нет'))
+    return d['name']
 
 
 def profile_config(listen: int, sni: str, private_key: str, short_id: str, outbound: dict) -> dict:

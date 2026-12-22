@@ -149,3 +149,24 @@ def test_export_has_everything_for_manual_review(tmp_path):
     assert set(out['ai']['input']) >= {'tables', 'recent', 'clusters', 'neighbors'} and 'total' in out['stats']
     _json.dumps(out, default=str)
     assert abs(out['generated_at'] - _time.time()) < 5
+
+
+def test_how_blocked():
+    assert banlab.how_of('NO 5.9.1.2 443\nNO 5.9.1.2 22\nTLS NO\n', 443) == 'ip'
+    assert banlab.how_of('NO 5.9.1.2 443\nTLS NO\n', 443) == 'closed'   # сравнить не с чем — полным баном не называем
+    assert banlab.how_of('NO 5.9.1.2 443\nOK 5.9.1.2 22\nTLS NO\n', 443) == 'port'
+    assert banlab.how_of('OK 5.9.1.2 443\nTLS NO\n', 443) == 'tls'
+    assert banlab.how_of('OK 5.9.1.2 443\nTLS OK\n', 443) == banlab.how_of('OK 5.9.1.2 443\nTLS NA\n', 443) == 'flow'
+    assert banlab.how_of('OK 5.9.1.2 22\n', 0) == 'flow' and banlab.how_of('', 443) == ''
+    assert banlab.how_vote(['ip', 'ip', 'flow']) == 'ip' and banlab.how_vote(['ip', 'flow']) == 'flow' and banlab.how_vote(['', '']) == ''
+    import subprocess
+    cmd = banlab.how_cmd('5.9.1.2', [443, 22], 443, 'a.example.com')
+    assert subprocess.run(['bash', '-n', '-c', cmd]).returncode == 0 and 's_client' in cmd
+    assert 's_client' not in banlab.how_cmd('5.9.1.2', [443], 443, 'x; reboot')
+
+
+def test_how_goes_to_stats():
+    from bot import blockstats as bs
+    e = {'addr': 'a', 'start': 0, 'cause': 'ru_block', 'fix': ''}
+    eps = bs.episodes([{**e, 'end': 100, 'how': 'port'}, {**e, 'start': 200, 'end': 9000, 'how': 'ip'}, {**e, 'start': 9100, 'end': None, 'how': ''}])
+    assert len(eps) == 1 and eps[0]['how'] == 'ip'

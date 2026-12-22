@@ -412,16 +412,6 @@ def test_ru_entry_does_not_use_shadowsocks():
     assert any('вход в России' in t for t in log)
 
 
-def test_pick_sni_from_neighbours():
-    scan = ('203.0.113.7 *.cdn.example.net shop.example.net\n'
-            '203.0.113.8 www.google.com\n'
-            '203.0.113.9 vpn.example.org mail-host.example.org\n'
-            '198.51.100.1 other.example.com\n'               # не наша /24
-            '203.0.113.10 shop.example.net\n')
-    assert xb.pick_sni(scan, '203.0.113.50') == ['shop.example.net', 'mail-host.example.org']
-    assert '203.0.113.50' not in xb.find_sni_cmd('203.0.113.50') and 'grep -vx 50' in xb.find_sni_cmd('203.0.113.50')
-
-
 def test_bridge_to_exit_with_vless_encryption():
     """У запасного XHTTP выхода VLESS Encryption — мост берёт ту же клиентскую строку и Vision."""
     pl, pnode, hosts = xhttp_exit_panel()

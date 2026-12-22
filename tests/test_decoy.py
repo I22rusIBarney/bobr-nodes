@@ -120,3 +120,12 @@ def test_status_cmd_reads_donor():
     cmd = decoy.status_cmd().replace(decoy.MASQ_DIR, str(d))
     out = subprocess.run(['bash', '-c', cmd], capture_output=True, text=True).stdout
     assert 'ST_DONOR shop.example.com' in out
+
+
+def test_file_dates_differ_between_nodes():
+    """Last-Modified виден снаружи: одинаковая дата у всех приманок выдавала бы наши ноды."""
+    def dates():
+        with tarfile.open(fileobj=io.BytesIO(base64.b64decode(decoy.pack(decoy.site('n1.example.org'))))) as tar:
+            return {m.name: m.mtime for m in tar}
+    a, b = dates(), dates()
+    assert a['index.html'] != b['index.html'] and len(set(a.values())) > 1 and max(a.values()) < __import__('time').time()

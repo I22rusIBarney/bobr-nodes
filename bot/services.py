@@ -341,20 +341,30 @@ def naming_os_label(code: str) -> str:
 
 async def auto_domains(store: Store, prof: dict, location: str, count: int, base: str | None = None,
                        exclude: set[str] | None = None) -> list[str]:
-    """Свободные имена по шаблону группы на домене base (по умолчанию — домен группы для автоимён)."""
-    base = naming.norm_domain(base or prof.get('base_domain') or '')
+    """Свободные имена по шаблону группы на домене base (по умолчанию — домен группы для автоимён). На домене группы
+    ноды раскладываются поровну между ним и остальными её доменами (more_domains): так их не найти по одному имени."""
+    main = naming.norm_domain(prof.get('base_domain') or '')
+    base = naming.norm_domain(base or '') or main
     if not base:
         raise ValueError('выберите домен для имён нод')
+    bases = [base]
+    if base == main:
+        bases += [d for d in (prof.get('more_domains') or '').split() if d != main]
     pattern = prof.get('name_pattern') or naming.DEFAULT_PATTERN
-    err = naming.check_pattern(pattern, base)
-    if err:
-        raise ValueError(err)
+    for b in bases:
+        err = naming.check_pattern(pattern, b)
+        if err:
+            raise ValueError(err)
 
     def pick():
         cf = cf_for(store, prof)
-        cf.zone_for(base)
-        return naming.auto_names(pattern, base, location, count, store.used_domains() | (exclude or set()),
-                                 exists=lambda d: bool(cf.records(d)))
+        taken = store.used_domains() | (exclude or set())
+        order = naming.spread(bases, taken, count)
+        got = {}
+        for b in dict.fromkeys(order):
+            cf.zone_for(b)
+            got[b] = iter(naming.auto_names(pattern, b, location, order.count(b), taken, exists=lambda d: bool(cf.records(d))))
+        return [next(got[b]) for b in order]
     try:
         return await asyncio.to_thread(pick)
     except engine.StepError as e:

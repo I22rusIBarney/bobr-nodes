@@ -760,7 +760,9 @@ class Monitor:
                               hoster=self.store.get(f'hoster:{prof["id"]}:{st["addr"]}'), port=int(h['port']) if h.get('port') else None,
                               fp=h.get('fingerprint') or '', stealth=int(bool((bd.get('host') or {}).get('stealth'))) if bd else None,
                               users=st.get('online_users'), hy2=self.has_hy2(prof, st, bd))
-        self._bg_task(self._investigate_safe(prof, st['addr'], bd.get('ip') or ''))
+        sni = h.get('sni') or (st['addr'] if not engine.is_ip(st['addr']) else '')
+        udp = self.has_hy2(prof, st, bd) and not h.get('port')
+        self._bg_task(self._investigate_safe(prof, st['addr'], bd.get('ip') or '', 0 if udp else int(h.get('port') or 443), sni))
 
     @staticmethod
     def has_hy2(prof: dict, st: dict, bd: dict) -> int | None:
@@ -772,14 +774,15 @@ class Monitor:
             return int('hy2' in engine.features_of(pr.get('config')))
         return int(bool(bd.get('hy2'))) if bd else None
 
-    async def _investigate_safe(self, prof: dict, addr: str, ip: str) -> None:
+    async def _investigate_safe(self, prof: dict, addr: str, ip: str, port: int = 443, sni: str = '') -> None:
         try:
-            await self.investigate(prof, addr, ip)
+            await self.investigate(prof, addr, ip, port, sni)
         except Exception:  # noqa: BLE001 — разбор вспомогательный, мониторинг не роняет
             log.exception('banlab investigate %s', addr)
 
-    async def investigate(self, prof: dict, addr: str, ip: str = '') -> dict | None:
-        """Разбор блокировки в фоне: чья сеть у IP и что с соседями по /24 из России — в историю блокировок."""
+    async def investigate(self, prof: dict, addr: str, ip: str = '', port: int = 443, sni: str = '') -> dict | None:
+        """Разбор блокировки в фоне: чья сеть у IP, что именно не проходит из России и что с соседями по /24 — в историю
+        блокировок."""
         from . import banlab
         from . import diagnose as dg
         if not ip:
@@ -788,10 +791,38 @@ class Monitor:
             return None
         info = await asyncio.to_thread(banlab.cached_info, self.store, ip) or {}
         self.store.block_update(prof['id'], addr, ip=ip, net24=banlab.net24(ip), asn=info.get('asn'), holder=info.get('holder'))
+        how = await self.probe_how(ip, port, sni)
+        if how:
+            self.store.block_update(prof['id'], addr, how=how)
         v = await self.probe_neighbors(ip)
         if v:
             self.store.block_update(prof['id'], addr, neigh=v['kind'])
         return v
+
+    async def probe_how(self, ip: str, port: int = 443, sni: str = '') -> str:
+        """Что именно не проходит из России до ноды: весь IP, порт, TLS или сам VPN (banlab.HOW_TEXT). '' — сказать нельзя:
+        нет чекеров или из-за рубежа нода тоже закрыта."""
+        from . import banlab
+        from . import diagnose as dg
+        cks = [c for c in self.store.checkers() if c.get('status') == 'running']
+        if not cks or not banlab.is_public(ip):
+            return ''
+        ports = list(dict.fromkeys([p for p in (port,) if p] + list(banlab.PROBE_PORTS)))
+        abroad = await banlab.alive_abroad([ip], dg.tcp_open, ports=ports)
+        alive = abroad.get(ip) or []
+        if not alive or port and port not in alive:
+            return ''
+        path, _, kh = self.keyfiles()
+        cmd, hows = banlab.how_cmd(ip, alive, port, sni), []
+        for ch in cks:
+            try:
+                _, out = await asyncio.to_thread(lambda: ck.remote(ch, path, kh).run(cmd, 60))
+            except (engine.StepError, OSError):
+                continue
+            hows.append(banlab.how_of(engine.strip_ansi(out), port))
+            if len([h for h in hows if h]) >= 3:
+                break
+        return banlab.how_vote(hows)
 
     async def probe_neighbors(self, ip: str) -> dict | None:
         """Соседи ноды по /24: живые из-за рубежа (с сервера бота) — открываются ли из России (с первого ответившего чекера).
@@ -820,6 +851,11 @@ class Monitor:
         """Итог проверки соседей для текущей блокировки ноды: subnet | single | mixed | unknown | ''."""
         rows = [b for b in self.store.blocks(float(st.get('since') or 0) - 3600, [prof['id']]) if b['addr'] == st.get('addr') and not b.get('end')]
         return (rows[-1].get('neigh') or '') if rows else ''
+
+    def how_of(self, prof: dict, st: dict) -> str:
+        """Что именно не проходит из России у текущей блокировки ноды (banlab.HOW_TEXT) или ''."""
+        rows = [b for b in self.store.blocks(float(st.get('since') or 0) - 3600, [prof['id']]) if b['addr'] == st.get('addr') and not b.get('end')]
+        return (rows[-1].get('how') or '') if rows else ''
 
     async def ip_check(self, ip: str, tries: int = 6, wait: float = 10) -> dict | None:
         """Открывается ли IP из России: порты, живые с сервера бота, проверяют до двух чекеров.
@@ -1024,6 +1060,14 @@ class Monitor:
                 st['subnet_said'] = True
                 await self.say(prof, f'🧭 {self.head(prof, st)}\nсоседей по подсети /24 из России тоже не открыть — похоже на бан подсети хостера. '
                                      f'Пропускаю: {", ".join(STEP_LABEL[x] for x in cut)}.', st=st)
+        elif self.how_of(prof, st) == 'ip':
+            # закрыт весь адрес: другой порт, маскировка и переустановка на том же IP ничего не дадут
+            cut = [x for x in plan if x in ('mask', 'script')]
+            plan = [x for x in plan if x not in cut]
+            if cut and not st.get('ip_said'):
+                st['ip_said'] = True
+                await self.say(prof, f'🧭 {self.head(prof, st)}\nиз России закрыт весь IP, а не порт. Пропускаю: '
+                                     f'{", ".join(STEP_LABEL[x] for x in cut)}.', st=st)
         for step in plan:
             if step in PAID and st.get('ok_step') != step:
                 st.update(status='confirm', step=step, job=None, job_done=False, steps_done=done)

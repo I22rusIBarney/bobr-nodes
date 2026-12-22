@@ -343,10 +343,12 @@ class Store:
     # ── лента уведомлений ──
     # ── история блокировок ──
     # снимок ноды: IP, сеть (ASN, владелец, /24), хостер, порт и отпечаток хоста, уникальные настройки, онлайн,
-    # итог проверки соседей по /24 (neigh: subnet | single | mixed | unknown)
+    # итог проверки соседей по /24 (neigh: subnet | single | mixed | unknown) и что именно
+    # не проходит из России (how: ip | port | tls | flow, см. banlab.HOW_TEXT)
     BLOCK_SNAP = {'ip': "TEXT NOT NULL DEFAULT ''", 'asn': "TEXT NOT NULL DEFAULT ''", 'holder': "TEXT NOT NULL DEFAULT ''",
                   'net24': "TEXT NOT NULL DEFAULT ''", 'hoster': "TEXT NOT NULL DEFAULT ''", 'port': 'INTEGER',
-                  'fp': "TEXT NOT NULL DEFAULT ''", 'stealth': 'INTEGER', 'users': 'INTEGER', 'neigh': "TEXT NOT NULL DEFAULT ''", 'hy2': 'INTEGER'}
+                  'fp': "TEXT NOT NULL DEFAULT ''", 'stealth': 'INTEGER', 'users': 'INTEGER', 'neigh': "TEXT NOT NULL DEFAULT ''", 'hy2': 'INTEGER',
+                  'how': "TEXT NOT NULL DEFAULT ''"}
     BLOCK_COLS = ('name', 'location', 'loc_name', 'flag', 'config', 'born', 'cause', *BLOCK_SNAP)
 
     def block_open(self, pid: int, addr: str, start: float | None = None, **kw) -> None:

@@ -26,3 +26,23 @@ def test_node_name_and_os():
 def test_cc_for_odd_location_codes():
     assert naming.cc_of('nl') == 'nl'
     assert naming.cc_of('de-fra1') == 'defra'
+
+
+def test_word_names_and_spread():
+    import random
+    rng = random.Random(1)
+    ns = naming.auto_names('{word}', 'example.com', 'de', 5, used=set(), rng=rng)
+    assert len(set(ns)) == 5 and all(n.split('.')[0] in naming.WORDS for n in ns)
+    full = {f'{w}.example.com' for w in naming.WORDS}
+    assert '-' in naming.auto_names('{word}', 'example.com', 'de', 1, used=full, rng=rng)[0]  # слова кончились — пары
+    assert naming.check_pattern('{word}', 'example.com') is None and naming.check_pattern('node', 'example.com')
+    assert naming.spread(['a.com', 'b.com'], {'x.a.com', 'y.a.com'}, 3) == ['b.com', 'b.com', 'a.com']
+
+
+def test_modernize_once_and_keeps_custom(tmp_path):
+    from bot.store import Store
+    s = Store(str(tmp_path / 'b.db'))
+    a, b = s.save_profile({'name': 'a', 'name_pattern': '{cc}{n}'}), s.save_profile({'name': 'b', 'name_pattern': 'x{n}'})
+    assert naming.modernize(s) == 1 and s.profile(a)['name_pattern'] == '{word}' and s.profile(b)['name_pattern'] == 'x{n}'
+    s.save_profile({**s.profile(a), 'name_pattern': '{cc}{n}'})   # вернули прежний — больше не трогаем
+    assert naming.modernize(s) == 0 and s.profile(a)['name_pattern'] == '{cc}{n}'
