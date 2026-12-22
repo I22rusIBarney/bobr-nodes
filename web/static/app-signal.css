@@ -1,0 +1,127 @@
+/* Вид «Сигнал» (html.signal). Цвет экрана — состояние: sg-ok, sg-bad, sg-wait. Поверх app.css, обычный вид не трогает. */
+@font-face { font-family: "Golos"; src: url(/static/golos.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: "Unbounded"; src: url(/static/unbounded.woff2) format("woff2"); font-weight: 200 900; font-display: swap; }
+
+html.signal, .signal .sg-ok, .signal .sg-bad, .signal .sg-wait {
+  --paper: var(--sg); --sheet: #FFFFFF; --sheet-2: #F2F4ED; --rule: #E3E7DB; --rule-2: #BFC5B4;
+  --ink: #0D0F0A; --ink-2: #42473B; --ink-3: #555B4D;
+  --air-blue: #0D0F0A; --air-blue-hi: #000; --air-blue-soft: #E9F0DA; --air-red: #A32410; --air-red-soft: #FFE3DD;
+  --ok: #2F6100; --ok-soft: #E4F6C4; --warn: #7A4700; --warn-soft: #FFEBC7; --run: #0D0F0A; --run-soft: #E8EBE1; --off: #555B4D; --off-soft: #ECEEE7;
+  --btn: #0D0F0A; --btn-hi: #2B2F26; --sg-on: #FFFFFF; --sg-card: #0D0F0A; --sg-page: var(--sg);
+}
+html.signal { --sg: #D9DDD1; --font: "Golos", "Bobr Flags", -apple-system, "Segoe UI", Roboto, sans-serif; --fs-s: 13px; --fs-m: 15px; --fs-l: 18px; --fs-xl: 24px; --r: 19px; --r-s: 12px; --r-l: 24px; }
+html.signal.sg-ok, .signal .sg-ok { --sg: #B8F04A; }
+html.signal.sg-bad, .signal .sg-bad { --sg: #FF6A4D; --ink-2: #24271F; --ink-3: #24271F; }
+html.signal.sg-wait, .signal .sg-wait { --sg: #D9DDD1; }
+
+html.signal[data-theme="dark"], .signal[data-theme="dark"] .sg-ok, .signal[data-theme="dark"] .sg-bad, .signal[data-theme="dark"] .sg-wait {
+  --paper: #0D0F0A; --sheet: #1A1D16; --sheet-2: #23271E; --rule: #2B2F26; --rule-2: #474D3E;
+  --ink: #F2F5EC; --ink-2: #B9BFAF; --ink-3: #9BA190;
+  --air-blue: var(--sg); --air-blue-hi: var(--sg); --air-blue-soft: #2B2F26; --air-red: #FF8A73; --air-red-soft: #3D1D16;
+  --ok: #B8F04A; --ok-soft: #26330F; --warn: #FFC466; --warn-soft: #3A2A0D; --run: #F2F5EC; --run-soft: #2B2F26; --off: #9BA190; --off-soft: #23271E;
+  --btn: var(--sg); --btn-hi: var(--sg); --sg-on: #0D0F0A; --sg-card: #23271E; --sg-page: #0D0F0A;
+}
+
+/* фон и эффекты обычного вида цвет состояния не перекрывают */
+.signal #fx-bg, .signal .fx-canvas, .signal .fx-tint, .signal .fx-garland, .signal .fx-aurora { display: none; }
+html.signal.has-bg body { background: var(--paper); }
+.signal body, .signal .drawer { transition: background-color var(--t); }
+
+/* ── шапка ── */
+.signal .topbar.scrolled { background: var(--paper); border-bottom-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.sg-word { font-weight: 600; font-size: 17px; white-space: nowrap; }
+.signal .topbar :is(.search-btn, .icon-btn, .balance) { height: 44px; border-radius: 22px; border: 2px solid var(--ink); background: transparent; color: var(--ink); }
+.signal .topbar .icon-btn { width: 44px; }
+.signal .search-btn kbd { color: inherit; border-color: currentColor; }
+.signal .topbar .icon-btn .dot { background: var(--ink); box-shadow: 0 0 0 2px var(--paper); }
+.signal[data-theme="dark"] .topbar :is(.search-btn, .icon-btn, .balance), .signal[data-theme="dark"] .sg-word { color: var(--sg); border-color: var(--sg); }
+.signal[data-theme="dark"] .topbar .icon-btn .dot { background: var(--sg); }
+
+/* ── обзор ── */
+.sg-hero { margin: 2px 0 26px; }
+.sg-big, .signal .page-h h1 { font-family: "Unbounded", var(--font); font-weight: 700; line-height: 1; letter-spacing: -.055em; word-spacing: .12em; }
+.sg-big { margin: 0; white-space: nowrap; font-variant-numeric: normal; }
+.signal .page-h h1 { font-size: 34px; overflow-wrap: anywhere; }
+.sg-sub { margin: 8px 0 0; font-size: 18px; font-weight: 500; }
+.sg-note { margin: 6px 0 0; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+.signal[data-theme="dark"] :is(.sg-big, .sg-sub, .page-h h1) { color: var(--sg); }
+.sg-cells { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; margin: 20px 0 14px; max-width: 640px; }
+.sg-cells .sg-c { height: 44px; }
+.sg-cells.many .sg-c { height: 30px; }
+.sg-c { display: block; padding: 0; border-radius: 9px; border: 2px solid var(--sg-cell, var(--ink)); background: transparent; }
+button.sg-c { cursor: pointer; }
+.signal[data-theme="dark"] .sg-c { --sg-cell: var(--sg); }
+.sg-c.on { background: var(--sg-cell, var(--ink)); }
+.sg-c.bad { background: #FFFFFF; } .signal[data-theme="dark"] .sg-c.bad { border-color: #FFFFFF; }
+.sg-c.run { background: linear-gradient(to top, var(--sg-cell, var(--ink)) 50%, transparent 50%); }
+.sg-leg { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 15px; font-weight: 500; }
+.sg-leg span { display: inline-flex; align-items: center; gap: 7px; }
+.sg-leg .sg-c { width: 12px; height: 16px; border-radius: 4px; }
+
+/* «Требует внимания» — чёрная карточка с кнопками в цвет экрана */
+.signal .airmail { padding: 4px; background: var(--sg-card); color: #FFFFFF; --ink: #FFFFFF; --ink-2: #C3C8BC; --ink-3: #C3C8BC; --rule: #33382C; --sheet: #2F342A; --sheet-2: #3A4033; --rule-2: transparent; --btn: var(--sg); --btn-hi: var(--sg); --sg-on: #0D0F0A;
+  --air-red: #FF8A73; --air-red-soft: #3D1D16; --warn: #FFC466; --warn-soft: #3A2A0D; --run: #FFFFFF; --run-soft: #2F342A; }
+.signal .airmail::before { display: none; }
+.signal .attn-item .what b { font-size: 18px; line-height: 1.25; }
+.signal .attn-item .what span { font-size: 15px; }
+.signal .attn-item .acts .btn { height: 48px; border-radius: 24px; font-size: 15px; }
+.signal .section-h h2 { font-size: 19px; }
+
+/* ── общие элементы ── */
+.signal .btn { height: 44px; border-radius: 22px; }
+.signal .btn.s { height: 38px; border-radius: 19px; font-size: 14px; }
+.signal .btn.primary { color: var(--sg-on); }
+.signal .btn.danger.solid { color: #FFFFFF; } .signal[data-theme="dark"] .btn.danger.solid { color: #0D0F0A; }
+.signal :is(.attn-ic, .ic-tile) { border-radius: 12px; }
+.signal .seg { background: none; border: 0; padding: 0; gap: 6px; border-radius: 0; }
+.signal .seg button { height: 42px; padding: 0 14px; border-radius: 21px; border: 2px solid var(--ink); color: var(--ink); font-size: 15px; }
+.signal .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.signal .seg .n { font-family: inherit; font-weight: 600; }
+.signal :is(.steps .stp.on i, .steps .stp.done i, .step-dot.done, .checklist .li.done .num-i) { color: var(--sg-on); }
+.signal .tabbar .cnt, .signal .nav-a .cnt { background: var(--ink); color: var(--paper); }
+.signal .cb-m.on { color: var(--sg-on); }
+.signal[data-theme="dark"] .tg input:checked + i::after { background: #0D0F0A; }
+.signal .mono, .signal .num, .signal .stat .k, .signal .cty .n, .signal .chip .s { font-family: var(--font); }
+.signal .tabs { background: none; border: 0; gap: 6px; padding: 0 20px 4px; }
+.signal .tabs button { height: 40px; padding: 0 14px; border: 2px solid transparent; border-radius: 20px; color: var(--ink); }
+.signal .tabs button[aria-selected="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.signal .tabs.page-tabs { padding: 0; }
+.signal .cty { background: var(--sheet-2); height: 40px; padding: 0 12px; border-radius: 14px; border-color: transparent; }
+.signal .countries { margin-top: 0; }
+
+.signal[data-theme="dark"] :is(.seg button[aria-pressed="true"], .tabs button[aria-selected="true"]) { background: var(--sg); border-color: var(--sg); color: #0D0F0A; }
+
+/* ── ноды ── */
+.signal .sg-cards .node-card { padding: 12px 16px; }
+.sg-cc { width: 44px; height: 44px; border-radius: 13px; border: 2px solid var(--ink); display: grid; place-items: center; font-weight: 700; flex: none; }
+.sg-cc.on, .sg-cc.run { background: var(--ink); color: var(--paper); }
+.sg-cc.bad { background: #FF6A4D; color: #0D0F0A; border-color: #FF6A4D; }
+.sg-cc.off { border-color: var(--rule-2); color: var(--ink-2); }
+.signal[data-theme="dark"] :is(.sg-cc.on, .sg-cc.run) { background: #B8F04A; border-color: #B8F04A; color: #0D0F0A; }
+.signal .node-card .t { font-size: 17px; } .signal .node-card .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signal .node-card .s { font: 14px/1.35 var(--font); color: var(--ink-2); } .signal .node-card .s.alert { color: var(--air-red); font-weight: 600; }
+.sg-on { font-size: 20px; font-variant-numeric: tabular-nums; }
+
+/* ── карточка ноды ── */
+.signal .drawer { background: var(--paper); color: var(--ink); }
+.signal .drawer-h { background: none; border: 0; padding-bottom: 16px; }
+.signal .drawer-h .icon-btn { width: 44px; height: 44px; border-radius: 22px; border: 2px solid var(--ink); background: none; color: var(--ink); }
+.sg-cpu { padding: 14px 16px; margin-bottom: 16px; } .sg-cpu > div:first-child { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.sg-bar { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; } .sg-bar .sg-c { height: 18px; border-radius: 6px; }
+
+/* ── нижнее меню словами ── */
+@media (max-width: 720px) {
+  .signal .topbar .balance .i { display: none; }
+  .signal .topbar .search-btn { width: 44px; }
+  .signal .topbar { gap: 8px; }
+  .signal .topbar .search-btn + .sp { display: none; }
+  .signal .sg-tabbar { display: flex; justify-content: space-between; align-items: center; padding: 8px 20px calc(10px + var(--sa-bottom)); background: var(--paper); border-top: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .signal .sg-tabbar button { display: flex; align-items: center; gap: 5px; height: 48px; padding: 0; font-size: 16px; font-weight: 500; color: var(--ink); }
+  .signal .sg-tabbar button[aria-current="page"] { color: var(--ink); font-weight: 700; }
+  .signal .sg-tabbar button[aria-current="page"] > span:first-child { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 7px; }
+  .signal .sg-tabbar .cnt { position: static; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font: 700 11px/18px var(--font); }
+  .signal .sg-tabbar .plus { width: 52px; height: 52px; border-radius: 26px; justify-content: center; background: var(--btn); color: var(--sg-on); }
+  .signal[data-theme="dark"] .sg-tabbar button:not(.plus) { color: var(--sg); }
+  .signal[data-theme="dark"] .sg-tabbar .cnt { background: var(--sg); color: #0D0F0A; }
+  .signal .seg { width: 100%; }
+}
