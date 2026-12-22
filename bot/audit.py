@@ -46,6 +46,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('PATCH', r'/api/upstreams/(?P<sid>\d+)', 'upstream.edit', 'Изменил подписку продавца'),
     ('POST', r'/api/upstreams/(?P<sid>\d+)/rename', 'upstream.rename', 'Переименовал хосты подписки продавца'),
     ('POST', r'/api/upstreams/(?P<sid>\d+)/refresh', 'upstream.refresh', 'Обновил хосты из подписки продавца'),
+    ('POST', r'/api/upstreams/(?P<sid>\d+)/via', 'upstream.via', 'Изменил учёт трафика подписки продавца'),
     ('DELETE', r'/api/upstreams/(?P<sid>\d+)', 'upstream.delete', 'Отключил подписку продавца'),
     ('POST', r'/api/deploy', 'deploy', 'Запустил покупку и установку нод'),
     ('POST', r'/api/scripts', 'script.create', 'Добавил скрипт установки'),

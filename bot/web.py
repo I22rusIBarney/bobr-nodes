@@ -2968,7 +2968,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     def ups_view(x: dict) -> dict:
         keep = ('name', 'hwid', 'ua', 'os', 'os_ver', 'model', 'every', 'paused', 'squads', 'inbound', 'prefix', 'last_try',
-                'last_ok', 'error', 'info', 'count', 'last', 'kind', 'skipped', 'ignored', 'log')
+                'last_ok', 'error', 'info', 'count', 'last', 'kind', 'skipped', 'ignored', 'log', 'via', 'via_state')
         return {'id': x['id'], 'pid': x['pid'], 'url': ups.mask_url(x['url']), **{k: x.get(k) for k in keep},
                 'links': [{k: ln.get(k) for k in ('key', 'remark', 'host', 'created')} for ln in x.get('links') or []]}
 
@@ -3087,6 +3087,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             last['new'], last['new_keys'] = [n for n, _ in pairs], [k for _, k in pairs]
         store.save_upstream(cur)
         PC.drop(p['id'])
+        if (cur.get('via') or {}).get('host') and new:  # новые серверы — тоже через вашу ноду
+            ups_bg(ups_run().refresh(cur['id'], by_user=True))
         return {'ok': not errors, 'added': len(new), 'errors': errors, 'log': lines, 'upstream': ups_view(cur)}
 
     @r.post('/api/upstreams')
@@ -3214,6 +3216,64 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         res = await ups_run().refresh(x['id'], by_user=True)
         return J({**res, 'upstream': ups_view(store.upstream(x['id']) or x)})
 
+    @r.get('/api/upstreams/{sid}/via')
+    async def ups_via_list(request):
+        """Через какой свой сервер можно пустить серверы продавца, чтобы ваша нода считала трафик каждого клиента."""
+        from . import viaexit
+        x, p = ups_or_404(request.match_info['sid'], request)
+        try:
+            return J({'exits': await asyncio.to_thread(viaexit.exits, panel_of(p), x), 'host': (x.get('via') or {}).get('host') or ''})
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+
+    @r.post('/api/upstreams/{sid}/via')
+    async def ups_via_set(request):
+        """host — UUID хоста вашей ноды ('' — снова напрямую); squads — добавить ноду в сквады, где её не хватает."""
+        from . import viaexit
+        x, p = ups_or_404(request.match_info['sid'], request)
+        b = await body(request)
+        host = str(b.get('host') or '')[:64]
+        name, lines = '', []
+        ups_hold(('via', x['id']), 'Уже переключаю — подождите')
+        try:
+            if host:
+                def prepare() -> str:
+                    pl = panel_of(p)
+                    e = next((e for e in viaexit.exits(pl, x) if e['uuid'] == host), None)
+                    if not e or e['why']:
+                        raise engine.StepError(f'этот сервер не подходит: {e["why"]}' if e else 'этого сервера нет в панели')
+                    if e['squads']:
+                        if not b.get('squads'):
+                            raise engine.StepError('сервера нет в сквадах: ' + ', '.join(e['squads']))
+                        with engine.PANEL_LOCK:
+                            viaexit.add_squads(pl, {**x, 'via': {'host': host}}, lines.append)
+                    return e['name']
+                try:
+                    name = await asyncio.to_thread(prepare)
+                except engine.StepError as e:
+                    raise ApiError(str(e)) from None
+            cur = store.upstream(x['id'])
+            if not cur:
+                raise ApiError('Подписки нет', 404)
+            cur['via'] = {'host': host, 'name': name} if host else {}
+            store.save_upstream(cur)
+            res = await ups_run().refresh(x['id'], by_user=True)
+        finally:
+            ups_busy.discard(('via', x['id']))
+        PC.drop(p['id'])
+        now = store.upstream(x['id']) or cur
+        check, url = '', p.get('mon_sub') or ''
+        if (now.get('via_state') or {}).get('via') and url:  # что на самом деле получит клиент — по подписке мониторинга
+            names = {h.get('remark') for h in await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/hosts'))
+                     if h['uuid'] in now['via_state']['via']}
+            check = await asyncio.to_thread(viaexit.check_client, url, names, svc.tenant_group(store, p, admins))
+            if check == 'bad':
+                now['via'] = {}
+                store.save_upstream(now)
+                await ups_run().refresh(x['id'], by_user=True)
+                raise ApiError('Панель собрала цепочку неправильно, поэтому я вернул всё как было. Скорее всего, Remnawave нужно обновить')
+        return J({**res, 'check': check, 'log': lines + (res.get('log') or []), 'state': now.get('via_state') or {}, 'upstream': ups_view(now)})
+
     @r.delete('/api/upstreams/{sid}')
     async def ups_delete(request):
         """Отключить подписку. drop=1 — убрать и хосты с шаблонами, которые бот создал для неё (ваши хосты остаются).
@@ -3222,17 +3282,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         drop = request.query.get('drop') == '1'
         store.delete_upstream(x['id'])
         n = sum(1 for ln in x.get('links') or [] if ln.get('created')) if drop else 0
-        if n:
-            ups_bg(ups_drop_hosts(x, p))
+        if n or x.get('via_raw') or 'via' in x:
+            ups_bg(ups_drop_hosts(x, p, drop))
         return J({'ok': True, 'removed': n, 'background': bool(n)})
 
-    async def ups_drop_hosts(x: dict, p: dict) -> None:
+    async def ups_drop_hosts(x: dict, p: dict, drop: bool) -> None:
         import html
         lines: list[str] = []
 
         def run():
             with engine.PANEL_LOCK:
-                return ups.unlink(panel_of(p), x, lines.append, True)
+                return ups.unlink(panel_of(p), x, lines.append, drop)
         try:
             await asyncio.to_thread(run)
         except Exception as e:  # noqa: BLE001 — сообщить и не уронить бота

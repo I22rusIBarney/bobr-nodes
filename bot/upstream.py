@@ -372,6 +372,9 @@ def tpl_name(sid: int, remark: str, taken: set[str]) -> str:
 def template_json(cfg: dict, old: dict | None) -> dict:
     """Конфиг продавца — в шаблон как есть: без «remnawave» панель добавила бы свой второй «proxy» (см. hosttpl.verbatim)."""
     from .hosttpl import verbatim
+    from .viaexit import is_chain
+    if is_chain(old):  # сервер шёл через вашу ноду, а теперь напрямую: её подстановку не переносим
+        old = {k: v for k, v in old.items() if k != 'remnawave'}
     return verbatim(cfg, old)
 
 
@@ -404,7 +407,7 @@ def ensure_squads(panel, inbound_uuid: str, squads: list[str], log) -> None:
         ids = [i['uuid'] for i in cur.get('inbounds', [])]
         if inbound_uuid not in ids:
             panel.call('PATCH', '/api/internal-squads', {'uuid': sq, 'inbounds': ids + [inbound_uuid]})
-            log(f'панель: inbound хостов продавца добавлен в сквад «{cur.get("name", sq)}»')
+            log(f'панель: inbound добавлен в сквад «{cur.get("name", sq)}»')
 
 
 def link_items(panel, src: dict, picks: list[dict], items: list[dict], log) -> tuple[list[dict], list[str]]:
@@ -511,7 +514,16 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
     linked = {ln['key'] for ln in src.get('links') or []}
     hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
     tpls = {t['uuid']: t for t in panel.templates()}
-    res = {'updated': [], 'updated_hosts': [], 'same': 0, 'missing': [], 'stub': [], 'gone': [], 'renamed': []}
+    res = {'via': [], 'via_skip': [], 'via_error': '', 'updated': [], 'updated_hosts': [], 'same': 0, 'missing': [], 'stub': [], 'gone': [], 'renamed': []}
+    exit_ = ''
+    if (src.get('via') or {}).get('host'):  # трафик считает ваша нода: она — последнее звено за сервером продавца
+        from . import viaexit
+        try:
+            exit_ = viaexit.ensure(panel, src, log)
+        except viaexit.NoExit as e:  # без выхода клиенты остались бы без серверов — пускаем напрямую и сообщаем
+            res['via_error'] = str(e)
+            log(f'через ваш сервер не получилось: {e} — серверы продавца работают напрямую')
+    raw = dict(src.get('via_raw') or {})  # конфиги продавца без цепочки: понадобятся, если выход пропадёт, а продавец не ответит
     links = []
     for ln in src.get('links') or []:
         h, t = hosts.get(ln['host']), tpls.get(ln['tpl'])
@@ -538,6 +550,14 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
             links.append(ln)
             continue
         new = template_json(it['config'], t.get('templateJson'))
+        if exit_:
+            try:
+                new = viaexit.chain(it['config'], exit_)
+                res['via'].append(h['uuid'])
+                raw[t['uuid']] = it['config']
+            except StepError as e:
+                res['via_skip'].append(f'{h.get("remark") or it["remark"]} ({e})')
+                log(f'«{h.get("remark", "")}»: через ваш сервер не пустить — {e}')
         changed = False
         if h.get('xrayJsonTemplateUuid') != t['uuid']:  # шаблон у хоста сбросили (перенос хостов, правка в панели) — вернуть
             panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'xrayJsonTemplateUuid': t['uuid']})
@@ -558,15 +578,32 @@ def sync(panel, src: dict, items: list[dict], log) -> dict:
         else:
             res['same'] += 1
         links.append(ln)
+    if not exit_ and 'via' in src:  # выключили или не вышло: скрытая копия больше не нужна (или нужна отвязанным хостам)
+        from . import viaexit
+        viaexit.unchain(panel, raw, log)
+        viaexit.cleanup(panel, src['id'], log)
+        raw = {}
+    res['via_raw'] = {k: v for k, v in raw.items() if k in tpls}
     res['links'] = links
     fresh = [it for it in items if it['key'] not in linked and it['key'] not in set(src.get('ignored') or []) and not it['stub']]
     res['new'], res['new_keys'] = [it['remark'] for it in fresh], [it['key'] for it in fresh]
     return res
 
 
+def viaexit_cleanup(panel, src: dict, log) -> None:
+    if 'via' in src:
+        from . import viaexit
+        viaexit.cleanup(panel, src['id'], log)
+
+
 def unlink(panel, src: dict, log, drop: bool) -> int:
     """Источник удалён: drop — убрать хосты и шаблоны, которые бот создал для него (привязанные к вашим хостам — оставить)."""
+    if src.get('via_raw'):  # серверы продавца шли через вашу ноду: оставшимся хостам — прямые конфиги
+        from . import viaexit
+        viaexit.unchain(panel, src['via_raw'], log)
     if not drop:
+        if 'via' in src:
+            viaexit_cleanup(panel, src, log)
         return 0
     n = 0
     hosts = {h['uuid'] for h in panel.call('GET', '/api/hosts')}
@@ -581,6 +618,7 @@ def unlink(panel, src: dict, log, drop: bool) -> int:
         except StepError as e:
             log(f'шаблон «{ln["remark"]}»: {e}')
         log(f'«{ln["remark"]}»: хост и шаблон убраны')
+    viaexit_cleanup(panel, src, log)
     return n
 
 
@@ -621,6 +659,7 @@ class Upstreams:
         import asyncio
         self.store, self.notify, self.admins = store, notify, set(admins)
         self.locks: dict[int, asyncio.Lock] = {}
+        self.via_seen: dict[int, float] = {}
 
     async def run(self) -> None:
         import asyncio
@@ -628,12 +667,26 @@ class Upstreams:
         await asyncio.sleep(30)
         while True:
             for src in self.store.upstreams():
-                if due(src):
+                if due(src) or await self.via_changed(src):
                     try:
                         await self.refresh(src['id'])
                     except Exception:  # noqa: BLE001 — одна подписка не останавливает остальные
                         logging.getLogger(__name__).exception('upstream %s', src['id'])
             await asyncio.sleep(60)
+
+    async def via_changed(self, src: dict, now: float | None = None) -> bool:
+        """Раз в 5 минут — тот ли ещё выход у цепочки: ноду могли удалить или сменить ей порт, и ждать расписания нельзя."""
+        import asyncio
+        from . import viaexit
+        now = now or time.time()
+        if not (src.get('via') or {}).get('host') or now - self.via_seen.get(src['id'], 0) < 300:
+            return False
+        self.via_seen[src['id']] = now
+        prof = self.store.profile(int(src['pid']))
+        try:
+            return bool(prof) and await asyncio.to_thread(lambda: viaexit.drift(self.panel(prof), src))
+        except StepError:
+            return False
 
     def source_of(self, pid: int, host_uuid: str) -> dict | None:
         """Подписка, из которой обновляется этот хост."""
@@ -730,6 +783,23 @@ class Upstreams:
                 err = str(e)
                 said = src.get('error')
                 src.update(error=err, log=lines[-30:])
+                if 'via' in src:
+                    from . import viaexit
+
+                    def fix():
+                        with engine.PANEL_LOCK:
+                            return viaexit.rescue(self.panel(prof), src, lines.append)
+                    try:
+                        why = await asyncio.to_thread(fix)
+                        if why or not (src.get('via') or {}).get('host'):
+                            src['via_state'] = {'via': [], 'via_skip': [], 'via_error': why}
+                            src['via_raw'] = {}
+                            CACHE.drop(prof['id'])
+                        if why and why != src.get('said_via'):
+                            src['said_via'] = why
+                            await self.notify.emit('upstream.problem', f'{head}\n↪️ серверы продавца снова напрямую, трафик не считается — {html.escape(why)}', prof)
+                    except StepError as e2:
+                        lines.append(f'панель: {e2}')
                 self.save_result(base, src)
                 if said != err and not by_user:
                     await self.notify.emit('upstream.problem', f'{head}\n⚠️ {html.escape(err)}\nХосты не тронуты — у клиентов прежние серверы.', prof)
@@ -737,12 +807,18 @@ class Upstreams:
             was_err = bool(src.get('error'))
             src.update(links=res['links'], error='', last_ok=now, info=data['info'], count=len(items),
                        kind=data['kind'], skipped=data.get('skipped') or [], log=lines[-30:],
-                       last={k: res[k] for k in ('updated', 'same', 'missing', 'stub', 'gone', 'renamed', 'new', 'new_keys')})
+                       last={k: res[k] for k in ('updated', 'same', 'missing', 'stub', 'gone', 'renamed', 'new', 'new_keys')},
+                       via_state={k: res.get(k) for k in ('via', 'via_skip', 'via_error')},
+                       **({'via_raw': res['via_raw']} if 'via' in src else {}))
             msgs = []
             if was_err and not by_user:
                 msgs.append('✅ подписка снова читается')
             if res['updated'] and not by_user:
                 await self.notify.emit('upstream.update', f'{head}\n🔄 обновлены хосты: {html.escape(", ".join(res["updated"]))}', prof)
+            bad = res.get('via_error') or ('не все серверы: ' + ', '.join(res['via_skip']) if res.get('via_skip') else '')
+            if bad and bad != src.get('said_via'):
+                msgs.append(f'↪️ через ваш сервер идёт не всё, этот трафик не считается — {bad}')
+            src['said_via'] = bad
             for key, text in (('missing', '❔ у продавца пропали серверы (хосты оставлены как есть): '),
                               ('new', '🆕 у продавца новые серверы — добавить их можно на странице подписки: '),
                               ('gone', '🗑 хосты убраны из панели — больше не обновляю: ')):

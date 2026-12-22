@@ -827,6 +827,8 @@ def host_reach(hosts: list[dict], templates: list[dict]) -> dict[str, list[str] 
                 return any(re.search(sel.get('pattern') or '', t) for t in (h.get('tags') or []))
             if sel.get('type') == 'remarkRegex':
                 return bool(re.search(sel.get('pattern') or '', h.get('remark') or ''))
+            if sel.get('type') == 'uuids' and isinstance(sel.get('values'), list):
+                return h['uuid'] in sel['values']
         except re.error:
             return None
         return None
@@ -1558,7 +1560,8 @@ class Panel:
         profiles = self.call('GET', '/api/config-profiles')['configProfiles']
         tag_of = {i['uuid']: (i, p) for p in profiles for i in p.get('inbounds', [])}
         btpl = self.balancer_templates()
-        main = [h for h in hosts if h.get('address') in {domain, pnode['address']} - {''}
+        from .viaexit import is_copy
+        main = [h for h in hosts if not is_copy(h) and h.get('address') in {domain, pnode['address']} - {''}
                 and h.get('xrayJsonTemplateUuid') not in btpl
                 and not tag_of.get((h.get('inbound') or {}).get('configProfileInboundUuid'), ({'tag': ''}, {}))[0]['tag'].startswith(EXTRA_PREFIXES)]
         if not main:
