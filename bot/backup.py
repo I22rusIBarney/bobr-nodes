@@ -38,7 +38,8 @@ READY = 'READY'
 RESTORED = 'restored.json'   # после восстановления: что написать администраторам
 TG_LIMIT = 48 * 1024 * 1024  # Telegram принимает от ботов файлы до 50 МБ
 ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'  # без 0/O и 1/I — пароль переписывают руками
-SKIP = {'bot.db', 'bot.db-wal', 'bot.db-shm', 'logs', LOCAL, STAGE, 'migrate', 'moved.json', 'version.txt', 'origin.txt',
+# activity.db — IP клиентов: в копию, которая уходит в Telegram, их не кладём; geoip — скачается заново
+SKIP = {'activity.db', 'activity.db-wal', 'activity.db-shm', 'geoip', 'bot.db', 'bot.db-wal', 'bot.db-shm', 'logs', LOCAL, STAGE, 'migrate', 'moved.json', 'version.txt', 'origin.txt',
         'update-now', 'update-note.txt', RESTORED, '.hardened', 'restore-upload.bnb'}
 KEEP_DEF = 7
 

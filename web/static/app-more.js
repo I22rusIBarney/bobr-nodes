@@ -555,6 +555,7 @@ const GSEC = (g, ns) => {
     { id: 'nodes', l: 'Ноды', i: 'server', s: (D.nodes[g.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : 'загружаю…') + (on ? ` · ${on} онлайн` : ''), st: bad ? ['bad', `${bad} с проблемой`] : null },
     { id: 'hosts', l: 'Хосты', i: 'route', s: 'Подписки продавцов, балансировщик, роутинг, перенос' },
     { id: 'protect', l: 'Защита', i: 'shield', s: 'Торренты, сканеры, Страж подписок' },
+    { id: 'map', l: 'Пользователи на карте', i: 'globe', s: 'Откуда подключаются, история IP' },
     { id: 'mon', l: 'Проверка и починка', i: 'radar', s: 'Проверка из России, что делать при блокировке' },
     { id: 'auto', l: 'Автоматизация и аренда', i: 'clock', s: 'Обновление нод, нагрузка, продление серверов', st: rs.some(x => x.risk) ? ['warn', 'продление'] : null },
     { id: 'settings', l: 'Настройки группы', i: 'sliders', s: 'Панель, домены, скрипт установки, уборка' },
@@ -592,7 +593,7 @@ function vGroup(arg) {
   if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, signalOn() && ns.length ? h('div', { class: 'sg-page-mini' }, sgMini(ns)) : null, nav];
   const S_ = secs.find(x => x.id === sec);
   const content = { nodes: () => groupNodes(g, ns), hosts: () => groupHosts(g), mon: () => groupMon(g),
-    protect: () => [groupPlugins(g), groupGuard(g)],
+    protect: () => [groupPlugins(g), groupGuard(g)], map: () => groupMap(g),
     auto: () => [groupAuto(g), section('Аренда серверов', groupRent(g))],
     settings: () => [groupConn(g), section('Уборка', groupCleanup(g)), section('Дубли в Cloudflare', groupCfClean(g))] }[sec]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]
