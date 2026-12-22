@@ -76,7 +76,7 @@ function sgCpu(n) {
 
 /* нижнее меню словами */
 function sgTabbar(cur) {
-  const tab = (id, l, cnt, on) => { const c = cnt && cnt(); return h('button', { type: 'button', 'aria-current': on ? 'page' : null, onclick: () => go(id) }, h('span', null, l), c ? h('span', { class: 'cnt', 'aria-label': `требуют внимания: ${c}` }, c) : null); };
+  const tab = (id, l, cnt, on) => { const c = cnt && cnt(); return h('button', { type: 'button', 'aria-current': on ? 'page' : null, onclick: () => navGo(id) }, h('span', null, l), c ? h('span', { class: 'cnt', 'aria-label': `требуют внимания: ${c}` }, c) : null); };
   const by = id => NAV.find(x => x.id === id);
   return h('nav', { class: 'tabbar sg-tabbar', 'aria-label': 'Разделы' },
     tab('overview', 'Обзор', null, cur === 'overview'), tab('nodes', 'Ноды', by('nodes').cnt, cur === 'nodes'), tab('groups', 'Группы', null, cur === 'groups'),
