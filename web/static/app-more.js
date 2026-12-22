@@ -250,7 +250,7 @@ function wizard() {
       body,
       w.err ? h('div', { class: 'notice', role: 'alert', style: 'margin-top:16px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не получилось'), w.err)) : null)),
     w.ids || (!w.cat && w.src !== 'ssh') ? null : h('div', { class: 'wiz-foot' },
-      h('div', { class: 'sum' }, cost ? ['Итого ', h('b', null, rubK(cost)), ' · ', pl(total, 'нода', 'ноды', 'нод')] : total ? pl(total, 'нода', 'ноды', 'нод') : h('span', { class: 'faint' }, why)),
+      h('div', { class: 'sum' }, signalOn() ? sgWizSum(cost, total, bal, why) : cost ? ['Итого ', h('b', null, rubK(cost)), ' · ', pl(total, 'нода', 'ноды', 'нод')] : total ? pl(total, 'нода', 'ноды', 'нод') : h('span', { class: 'faint' }, why)),
       h('span', { class: 'sp' }),
       w.step ? btn('Назад', () => { w.step--; w.err = ''; render(); }) : null,
       kind !== 'review' ? btn('Далее', next, 'primary', null, { disabled: !ok, title: ok ? null : why })
@@ -276,7 +276,7 @@ function wizWhere(w) {
           h('input', { type: 'checkbox', class: 'cb', disabled: !s.ready, checked: w.sel.has(s.id), onchange: e => { e.target.checked ? w.sel.add(s.id) : w.sel.delete(s.id); render(); } }),
           h('span', { class: 'grow' }, h('b', null, `${s.flag || ''} ${s.name || s.ip}`), h('span', null, `${s.loc_name} · ${s.cpu} vCPU, ${s.ram} ГБ, ${s.disk} ГБ · ${s.ip}` + (s.ready ? (s.rebuild ? ' · прежняя нода уйдёт с сервера и из панели' : '') + (s.gone ? ` · ноды ${s.gone} в панели нет — сервер свободен` : '') + (s.stale ? ` · система переустановлена — прежняя нода ${s.stale.domain || s.stale.ip} уйдёт из панели` : '') : ` · ${s.why}`))))))) : null,
     w.src === 'buy' ? h('div', { class: 'block' }, h('h4', null, 'Страны'), !w.cat.locations.length ? h('div', { class: 'muted' }, 'В Bobr Cloud сейчас нет доступных локаций.')
-      : h('div', { class: 'chips' }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
+      : h('div', { class: 'chips' + (signalOn() ? ' sg-locs' : '') }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
         onclick: () => { w.locs = w.locs.includes(l.code) ? w.locs.filter(x => x !== l.code) : [...w.locs, l.code]; render(); } },
         l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name, l.offers.length ? h('span', { class: 's' }, 'от ' + rubK(minPrice(l))) : null)))) : null,
     h('div', { class: 'block' }, wizIpHint(w), wizScriptField(w))];
@@ -542,8 +542,8 @@ function wizProgress(w) {
 /* ═════════ Группы ═════════ */
 function vGroups() {
   const gs = groups();
-  return [pageH('Группы', 'Группа — это панель Remnawave со своим доменом, нодами и правилами мониторинга.', [btn('Новая группа', newGroup, 'primary', 'plus')]),
-    gs.length ? h('div', { class: 'list' }, gs.map(groupRow))
+  return [pageH(signalOn() && gs.length ? pl(gs.length, 'группа', 'группы', 'групп') : 'Группы', 'Группа — это панель Remnawave со своим доменом, нодами и правилами мониторинга.', [btn('Новая группа', newGroup, 'primary', 'plus')]),
+    gs.length ? signalOn() ? sgGroups(gs) : h('div', { class: 'list' }, gs.map(groupRow))
       : empty('layers', 'Групп пока нет', 'Подключите панель Remnawave: бот проверит адрес и токен и начнёт ставить в неё ноды.', btn('Подключить панель', newGroup, 'primary', 'plus'))];
 }
 const GD = {};  // подробности группы: профиль, автоматизация
@@ -589,7 +589,7 @@ function vGroup(arg) {
     h('div', { class: 'ic-tile' }, ic(x.i)), h('div', { class: 'grow' }, h('div', { class: 't' }, x.l), h('div', { class: 's' }, x.s)),
     x.st ? h('span', { class: 'st ' + x.st[0] }, x.st[1]) : null, h('span', { class: 'chev show-m' }, ic('chevR')));
   const nav = h('div', { class: 'list set-nav', style: 'margin-bottom:14px' }, secs.map(item));
-  if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, nav];
+  if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, signalOn() && ns.length ? h('div', { class: 'sg-page-mini' }, sgMini(ns)) : null, nav];
   const S_ = secs.find(x => x.id === sec);
   const content = { nodes: () => groupNodes(g, ns), hosts: () => groupHosts(g), mon: () => groupMon(g),
     protect: () => [groupPlugins(g), groupGuard(g)],

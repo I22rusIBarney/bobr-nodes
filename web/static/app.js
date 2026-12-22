@@ -510,7 +510,7 @@ function vOverview() {
                 flag(cc) ? h('span', { class: 'flag' }, flag(cc)) : null, cc, h('span', { class: 'n' }, c.bad ? `${c.bad}/${c.n}` : c.n)))))),
         h('section', { class: 'section' },
           h('div', { class: 'section-h' }, h('h2', null, 'Группы'), btn('Все группы', () => go('groups'), 'ghost s more')),
-          h('div', { class: 'list' }, gs.map(groupRow)))),
+          signalOn() ? sgGroups(gs) : h('div', { class: 'list' }, gs.map(groupRow)))),
       h('section', { class: 'section' },
         h('div', { class: 'section-h' }, h('h2', null, 'Недавно'), btn('Все задачи', () => go('activity'), 'ghost s more')),
         D.jobs.length ? h('div', { class: 'list' }, D.jobs.slice(0, 7).map(taskRow)) : empty('activity', 'Пока тихо', 'Здесь появятся установки, обновления и починки.'))),
@@ -911,7 +911,8 @@ function vMore() {
     row('activity', 'Задачи', 'установки, обновления, починка — ход и итог', () => go('activity')),
     row('chart', 'Статистика', 'блокировки, хостеры, разбор нейросетью, расходы', () => go('stats')),
     row('shield', 'Страж подписок', 'кто раздаёт или перепродаёт подписку — по всем группам', () => go('guard')),
-    row('sliders', 'Настройки', 'уведомления, пользователи, сервер бота, тема', () => go('settings')))];
+    row('sliders', 'Настройки', 'уведомления, пользователи, сервер бота, тема', () => go('settings'))),
+    signalOn() ? sgThemeCard() : null];
 }
 
 /* ── Колокольчик ── */
