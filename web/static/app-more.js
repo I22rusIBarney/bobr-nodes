@@ -601,11 +601,22 @@ function vGroup(arg) {
 }
 function loadFields() { if (!D.fields) { D.fields = { loading: true }; api('fields').then(r => { D.fields = r; }).catch(e => { D.fields = { error: e.message }; }).then(() => render(true)); } return D.fields; }
 /* форма группы: поля и подсказки — с сервера (/api/fields), как в классическом интерфейсе */
-function profileForm(F, val, locked, hints, required, keys) {
+function profileForm(F, val, locked, hints, required, keys, zones) {
   return keys.map(k => { const f = F.profile[k]; if (!f) return null;
+    if (k === 'more_domains' && zones && zones.length) return domainPick(f, val, zones, locked.includes(k));
     const inp = h('input', { class: 'inp' + (['name', 'email'].includes(k) ? '' : ' mono'), 'data-k': 'pf-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
       disabled: locked.includes(k), value: val[k] ?? '', placeholder: f.secret && hints[k] ? `сохранён ${hints[k]} · введите новый, чтобы заменить` : '', oninput: e => { val[k] = e.target.value; } });
     return fld(f.label + (required.includes(k) ? '' : ' (необязательно)'), inp, rich(f.help)); });
+}
+/* «Ещё домены»: кнопки с доменами из Cloudflare; вписанные раньше руками тоже остаются в списке */
+function domainPick(f, val, zones, off) {
+  const cur = () => String(val.more_domains || '').split(/[\s,]+/).filter(Boolean), main = String(val.base_domain || '').trim().toLowerCase();
+  const all = [...new Set([...zones, ...cur()])].filter(z => z !== main);
+  if (!all.length) return fld(f.label, h('div', { class: 'muted' }, 'В Cloudflare нет других доменов, кроме основного.'), rich(f.help));
+  return fld(f.label + ' (необязательно)',
+    h('div', { class: 'chips', role: 'group', 'aria-label': f.label }, all.map(z => h('button', { type: 'button', class: 'chip', disabled: off, 'aria-pressed': String(cur().includes(z)),
+      onclick: () => { const c = cur(); val.more_domains = (c.includes(z) ? c.filter(x => x !== z) : [...c, z]).join(' '); render(); } }, z))),
+    'Нажмите на домены, которые можно занять под ноды: новые ноды бот разложит поровну между ними и основным. Если один попадёт под фильтр, остальные ноды это не затронет.');
 }
 const MAIN_KEYS = ['name', 'panel_url', 'panel_token', 'panel_cookie', 'outgoing_ips', 'email', 'base_domain'];
 const MORE_KEYS = ['more_domains', 'name_pattern', 'squads', 'node_port', 'cf_token', 'owner'];
@@ -613,6 +624,7 @@ function groupConn(g) {
   const F = loadFields(), st = GD[g.id] || (GD[g.id] = {});
   if (!st.prof && !st.loading) { st.loading = true; api('profiles/' + g.id).then(r => { st.prof = r; st.val = { ...r }; MAIN_KEYS.concat(MORE_KEYS).forEach(k => { if (F.profile && F.profile[k] && F.profile[k].secret) st.val[k] = ''; }); })
     .catch(e => { st.err = e.message; }).then(() => { st.loading = false; render(true); }); }
+  if (!st.zones) { st.zones = []; api(`profiles/${g.id}/zones`).then(r => { st.zones = r.zones || []; }).catch(() => {}).then(() => render(true)); }  // не вышло — останется поле ввода
   if (st.err) return empty('alert', 'Не загрузилось', st.err, btn('Повторить', () => { delete GD[g.id]; render(); }, 'primary'));
   if (!st.prof || !F.profile) return h('div', { class: 'sk', style: 'height:300px' });
   const p = st.prof, locked = p.locked || [];
@@ -625,8 +637,8 @@ function groupConn(g) {
   const check = e => busyBtn(e, async () => { try { st.check = await api(`profiles/${g.id}/check`, 'POST'); } catch (x) { st.check = { ok: false, message: x.message }; } render(); });
   return h('div', { style: 'max-width:680px' },
     h('div', { class: 'sheet form', style: 'padding:18px;margin-bottom:16px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MAIN_KEYS),
-      h('details', { class: 'more-opts' }, h('summary', null, 'Ещё настройки', h('span', { class: 'faint', style: 'font-weight:400' }, ' — шаблон имён, сквады, Cloudflare, клиент Bobr Cloud')),
-        h('div', { class: 'form', style: 'margin-top:12px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MORE_KEYS),
+      h('details', { class: 'more-opts' }, h('summary', null, 'Ещё настройки', h('span', { class: 'faint', style: 'font-weight:400' }, ' — ещё домены, шаблон имён, сквады, Cloudflare, клиент Bobr Cloud')),
+        h('div', { class: 'form', style: 'margin-top:12px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MORE_KEYS, st.zones),
           h('div', { class: 'list' }, switchRow('Traffic Control', 'Фильтрация сканеров на новых нодах группы', st.tc !== undefined ? st.tc : p.traffic_control !== false, v => { st.tc = v; render(); })))),
       st.check ? h('div', { class: 'notice' + (st.check.ok ? ' ok' : ''), role: 'status', style: 'margin:0' }, h('span', { class: 'i' }, ic(st.check.ok ? 'check' : 'alert')),
         h('div', { class: 'grow' }, h('b', null, st.check.ok ? 'Панель отвечает' : 'Не получилось'), st.check.message)) : null,
