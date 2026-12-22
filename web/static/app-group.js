@@ -141,7 +141,7 @@ function groupMon(g) {
     try {
       const r = await api(`profiles/${g.id}/monitor`, 'POST', { mon_sub: S.sub, mon_mode: S.mode, mon_steps: S.order.filter(k => S.on.has(k)), mon_script: S.script, mon_port: S.port,
         mon_old: S.old, mon_precheck: S.pre, mon_max_buys: S.max, mon_buy: S.buy, mon_buy_last: S.last, mon_skip: S.skip });
-      toast('Сохранено', r.resync ? 'Записываю подписку на чекеры — результаты примерно через минуту' : null); delete GD[key]; D.mon = await api('monitor'); render();
+      toast('Сохранено', r.resync ? 'Записываю подписку на чекеры — результаты примерно через минуту' : null); delete GD[key]; delete LK[g.id]; D.mon = await api('monitor'); render();
     } catch (x) { toast('Не получилось', x.message, 'bad'); }
   });
   const notify = async (patch, msg) => { try { await api(`profiles/${g.id}/monitor/notify`, 'POST', patch); D.mon = await api('monitor'); toast(msg); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
@@ -157,6 +157,7 @@ function groupMon(g) {
       fld('Ссылка подписки', h('input', { class: 'inp mono', type: 'password', autocomplete: 'off', 'data-k': 'msub', value: S.sub, oninput: e => { S.sub = e.target.value.trim(); },
         placeholder: m.sub_hint ? `сохранена ${m.sub_hint} · введите новую, чтобы заменить («-» — убрать)` : 'https://…' }),
         'Отдельный пользователь панели со всеми сквадами нод. Бот запишет его подписку на все чекеры.'))),
+    m.sub_hint ? lookCard(g.id) : null,
     section('Когда нода недоступна', h('div', { class: 'list', role: 'radiogroup', style: 'margin-bottom:22px' }, Object.entries(D.mon.modes).map(([k, t]) =>
       h('button', { type: 'button', class: 'li', role: 'radio', 'aria-checked': String(S.mode === k), onclick: () => { S.mode = k; render(); } },
         h('span', { class: 'cb-m' + (S.mode === k ? ' on' : ''), style: 'border-radius:50%' }, S.mode === k ? ic('check') : null),
@@ -185,7 +186,8 @@ function groupMon(g) {
     section('Не проверять', h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' },
       fld('Группы подписки (балансировщики)', h('input', { class: 'inp', 'data-k': 'mskip', value: S.skip, placeholder: 'АВТО-ВЫБОР, NORMAL', oninput: e => { S.skip = e.target.value; } }),
         'Через запятую, достаточно части названия: общий балансировщик повторяет ноды, которые и так проверяются.'))),
-    h('div', { class: 'chips' }, btn('Сохранить', save, 'primary'), btn('Сбросить', () => { delete GD[key]; render(); }), btn('Чекеры', () => go('settings/checkers'), 'ghost', 'radar')));
+    h('div', { class: 'chips' }, btn('Сохранить', save, 'primary'), btn('Сбросить', () => { delete GD[key]; render(); }), btn('Чекеры', () => go('settings/checkers'), 'ghost', 'radar')),
+    m.sub_hint ? h('div', { style: 'margin-top:28px' }, compareCard(g.id)) : null);
 }
 
 /* ═════════ Плагины нод ═════════ */
