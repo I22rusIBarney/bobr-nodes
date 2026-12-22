@@ -17,6 +17,7 @@ RIPE = 'https://stat.ripe.net/data'
 INFO_TTL = 30 * 86400
 PROBE_PORTS = (443, 22, 80)
 NEIGH_SCAN = 32     # сколько случайных адресов /24 пробуем из-за рубежа
+LOST = 6 * 3600     # столько без проверок — за нодой больше не следят
 NEIGH_KEEP = 8      # сколько живых соседей проверяем из России
 _RNG = random.SystemRandom()
 
@@ -169,20 +170,28 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 пачки блокировок в одной сети за сутки, проверки соседей по /24 из России (subnet — соседей режут тоже, single — только ноду)
 и последние блокировки со снимком ноды (пользователи онлайн, возраст).
 
-Как считано: блокировка — это ЭПИЗОД. Если IP после бана «мигает» (то открывается из России, то нет), записи одной ноды
-с перерывом меньше 6 часов склеены в один эпизод: episodes — эпизоды, flaps — лишние мигания внутри них, n у эпизода —
-сколько раз нода мигнула. rate — эпизоды на ноду в месяц. blocked_nodes — сколько разных нод блокировали. Убранные ноды
-учтены до момента удаления. Не путай мигания с частотой банов: много миганий у одной ноды — это одна блокировка, причём
-короткие (минуты) мигания могут быть и сбоем маршрута до хостера, а не баном ТСПУ — так и оценивай.
-Разрез с одной-двумя нодами — не закономерность: если признак (порт, отпечаток, Hysteria2) совпадает с хостером
-у всех нод разреза, их влияние не разделить — скажи это прямо.
+Как считано. Блокировка — это ЭПИЗОД: записи одной ноды с перерывом меньше 6 часов склеены, flaps — лишние мигания внутри них.
+- rate — баны на ноду в месяц, только по нодам с известным временем работы (rated банов за months нодо-месяцев).
+  rate_lo–rate_hi — где лежит настоящая частота. Если диапазоны двух строк перекрываются, разницы между ними НЕТ — не пиши, что она есть.
+- mark: often / rare — чаще или реже остальных, и это не случайность. Без mark — выделять строку нельзя.
+- foreign — баны нод, у которых время работы неизвестно: в rate они не входят, сравнивать по ним нельзя.
+- blips — пропадания короче часа, прошедшие сами: сбои маршрута или чекера, не баны.
+- dirty — бан в первые часы после установки: IP достался уже заблокированным.
+- alive30 — сколько процентов нод доживает 30 дней без бана, с учётом тех, кого не банили.
+- mass — ноды из разных сетей пропали почти одновременно. Это общая причина, а не хостер и не страна: сломалась проверка (подписка
+  чекеров кончилась, группу перестали проверять — тогда lost больше нуля) или утёк список нод. Чекеры опрашивают все ноды одним
+  циклом раз в несколько минут, поэтому одинаковое время начала до секунды — НЕ доказательство утечки. Назови обе версии.
+Ноды одной сети, мигающие вместе, — скорее связность хостера, чем бан. Если признак (порт, отпечаток, Hysteria2) совпадает
+с хостером у всех нод разреза, их влияние не разделить — скажи это прямо.
 
 Найди, что сильнее всего связано с блокировками. Правила:
-- Опирайся только на данные. Мало наблюдений (меньше ~5 блокировок или меньше месяца нод в разрезе) — так и скажи, не выдумывай.
+- Опирайся только на данные. Мало наблюдений — так и скажи, не выдумывай. high — только при mark и rated от 5.
 - Отличай корреляцию от причины; оценивай уверенность: high / medium / low.
 - Возможные причины: бан подсети/хостера, детект по трафику (одинаковые параметры, нагрузка), утечка подписки (баны пачкой
   разных хостеров в один день), нестандартные порты. Проверь каждую на данных.
 - Советы — конкретные и выполнимые в боте: сменить хостера/локацию, включить уникальные настройки, распределить пользователей и т.п.
+Пиши коротко и простыми словами, для владельца сети, а не аналитика: без названий полей (rate, episodes, end: null) и unix-времени —
+даты словами («8 декабря»). evidence — до 200 знаков. findings и actions — не больше 4, need_data — не больше 2.
 Отвечай по-русски. Ответ — строго JSON: {"summary": "2–4 предложения", "findings": [{"factor": "…", "evidence": "цифры из данных",
 "confidence": "high|medium|low"}], "actions": ["…"], "need_data": ["чего не хватает для уверенного вывода"]}"""
 
@@ -190,13 +199,14 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 def ai_data(stats: dict, recent: list[dict]) -> dict:
     """Сжатые данные для нейросети: таблицы без лишних полей и до 40 последних блокировок."""
     from .blockstats import episodes
-    keep = ('label', 'nodes', 'months', 'episodes', 'flaps', 'blocked_nodes', 'rate', 'life_days', 'hours')
-    tables = {k: [{f: r.get(f) for f in keep} for r in v[:15]] for k, v in stats.items() if isinstance(v, list) and k != 'clusters'}
+    keep = ('label', 'nodes', 'months', 'rated', 'rate', 'rate_lo', 'rate_hi', 'mark', 'foreign', 'flaps', 'blips', 'dirty', 'subnet', 'alive30', 'hours')
+    tables = {k: [{f: r.get(f) for f in keep} for r in v[:15]] for k, v in stats.items() if isinstance(v, list) and k not in ('clusters', 'mass')}
     return {'days': stats.get('days'), 'total_episodes': stats.get('total_episodes'), 'total_records': stats.get('total'),
-            'flapping_episodes': stats.get('flapping'), 'tables': tables,
+            'flapping_episodes': stats.get('flapping'), 'blips': stats.get('blips'), 'foreign': stats.get('foreign'),
+            'overall': {f: (stats.get('overall') or {}).get(f) for f in keep}, 'mass': stats.get('mass', [])[:10], 'tables': tables,
             'clusters': stats.get('clusters', [])[:15], 'neighbors': stats.get('neighbors', {}),
             'recent': [{k: b.get(k) for k in ('start', 'name', 'holder', 'asn', 'net24', 'location', 'config', 'port', 'fp',
-                                             'stealth', 'users', 'born', 'cause', 'neigh', 'hy2', 'end', 'fix', 'n')}
+                                             'stealth', 'users', 'born', 'cause', 'neigh', 'hy2', 'end', 'fix', 'n', 'lost')}
                        for b in episodes(recent)[-40:]]}
 
 
@@ -215,7 +225,7 @@ def export(store, ps: list[dict], days: int) -> dict:
         ai_last = json.loads(store.get('banlab_ai') or 'null')
     except ValueError:
         ai_last = None
-    return {'format': 'bobr-nodes/blocks-export', 'version': 2, 'bot_version': su.current(),
+    return {'format': 'bobr-nodes/blocks-export', 'version': 3, 'bot_version': su.current(),
             'generated_at': int(time.time()), 'days': days, 'groups': [{'id': p['id'], 'name': p.get('name') or ''} for p in ps],
             'stats': res, 'episodes': bs.episodes(blocks), 'blocks': blocks, 'nodes_without_network_info': missing,
             'ai': {'system_prompt': AI_SYSTEM, 'input': ai_data(res, blocks), 'last_answer': ai_last}}
@@ -233,8 +243,10 @@ def ai_clean(raw: dict) -> dict:
 
 def collect(store, ps: list[dict], days: int) -> tuple[dict, list[dict], list[str]]:
     """Статистика блокировок групп ps за days дней: (итоги, блокировки, IP нод без данных о сети в кэше).
-    Ноды — купленные ботом, и убранные тоже (до момента, когда их убрали: иначе их блокировки считаются,
-    а время работы — нет, и частота завышена). Порт и отпечаток — с хостов из кэша панели, иначе из последней блокировки."""
+    Ноды — поставленные ботом (и убранные — до момента, когда их убрали) и остальные ноды панелей: по ним известно, сколько
+    бот за ними следил. Порт и отпечаток — с хостов из кэша панели, иначе из последней блокировки.
+    Блокировка, за которой перестали следить (проверку группы выключили, чекеры не отвечают), — lost: чем она кончилась,
+    неизвестно, концом считаем последнюю проверку."""
     from . import blockstats as bs
     from . import services as svc
     from .pcache import CACHE
@@ -242,34 +254,69 @@ def collect(store, ps: list[dict], days: int) -> tuple[dict, list[dict], list[st
     since = now - days * 86400
     nodes: dict[tuple, dict] = {}
     missing = []
-    blocks = store.blocks(since, [p['id'] for p in ps])
+    pids = [p['id'] for p in ps]
+    blocks = store.blocks(since, pids)
+    checked: dict[tuple, float] = {}
+    for p in ps:
+        for key, st in store.mon_all(f'{p["id"]}:').items():
+            checked[(p['id'], st.get('addr') or key.split(':', 1)[1])] = float(st.get('checked_at') or 0)
+    for b in blocks:
+        last = checked.get((b['pid'], b['addr']), b['start'])  # состояния нет — следить перестали
+        if b.get('end') is None and now - last > LOST:
+            b.update(end=max(last, b['start']), lost=True)
+    until = {}  # когда группу проверяли последний раз: дальше ноды без присмотра, их время не считается
+    for (pid, _), t in checked.items():
+        until[pid] = max(until.get(pid, 0), t)
     snap: dict[tuple, dict] = {}  # последняя блокировка ноды: порт и отпечаток, если хоста уже нет
     for b in blocks:
         snap[(b['pid'], b['addr'])] = snap.get((b['pid'], b['addr']), {}) | {k: b.get(k) for k in ('port', 'fp') if b.get(k) not in (None, '')}
+
+    def net_of(ip: str) -> dict:
+        info = cached_info(store, ip, fetch=False)
+        if info is None and is_public(ip):
+            missing.append(ip)
+        return {'asn': (info or {}).get('asn') or None, 'holder': (info or {}).get('holder') or '', 'net24': net24(ip) or None}
     for p in ps:
         hosts = sorted(CACHE.peek(p, 'hosts') or [], key=lambda x: bool(x.get('isHidden')))
+        seen_to = until.get(p['id']) or now
+        stop = seen_to if now - seen_to > LOST else None
+
+        def host_of(names: set) -> dict:
+            h = next((x for x in hosts if x.get('address') in names), None)
+            if h:
+                return {'port': h.get('port'), 'fp': h.get('fingerprint') or None}
+            h = next((snap[(p['id'], a)] for a in names if (p['id'], a) in snap), {})
+            return {'port': h.get('port'), 'fp': h.get('fp') or None}
+        mine: set[str] = set()
         for j in store.done_jobs(p['id']):
             d = j['data']
             if not d.get('ip') or d.get('kind') in svc.SERVICE_KINDS:
                 continue
+            names = {d['ip'], d.get('domain')} - {None, ''}
+            mine |= names
             died = d.get('removed_at') if d.get('removed') else None
             if d.get('removed') and (not died or died < since):  # убрана давно или неизвестно когда
                 continue
-            info = cached_info(store, d['ip'], fetch=False)
-            if info is None and is_public(d['ip']):
-                missing.append(d['ip'])
-            names = {d['ip'], d.get('domain')} - {None, ''}
-            h = next((x for x in hosts if x.get('address') in names), {})
-            if not h:
-                h = next((snap[(p['id'], a)] for a in names if (p['id'], a) in snap), {})
-                h = {'port': h.get('port'), 'fingerprint': h.get('fp')}
-            nodes[(p['id'], d['ip'])] = {'addrs': sorted(names), 'died': died,
+            # установлена — по созданию задачи: updated_at сдвигает любая правка, у убранной ноды это время удаления
+            span = (float(j['created_at']), min(filter(None, (died, stop)), default=None))
+            old = nodes.get((p['id'], d['ip']))
+            spans = list(old['spans']) if old else []
+            if spans and spans[-1][1] is None:   # переустановка на том же сервере: нода не прерывалась
+                span = (spans.pop()[0], span[1])
+            nodes[(p['id'], d['ip'])] = {'addrs': sorted(names | set(old['addrs'] if old else ())), 'spans': [*spans, span],
                 'location': d.get('location') or '', 'loc_name': d.get('loc_name') or '', 'flag': d.get('flag') or '',
-                'config': svc.config_label(store, d), 'born': j['updated_at'],
-                'hoster': store.get(f'hoster:{p["id"]}:{d.get("domain") or d["ip"]}'),
-                'asn': (info or {}).get('asn') or None, 'holder': (info or {}).get('holder') or '', 'net24': net24(d['ip']) or None,
-                'port': h.get('port'), 'fp': h.get('fingerprint') or None, 'stealth': int(bool((d.get('host') or {}).get('stealth'))),
-                'hy2': int(bool(d.get('hy2')))}
+                'config': svc.config_label(store, d), 'hoster': store.get(f'hoster:{p["id"]}:{d.get("domain") or d["ip"]}'),
+                **net_of(d['ip']), **host_of(names), 'stealth': int(bool((d.get('host') or {}).get('stealth'))), 'hy2': int(bool(d.get('hy2')))}
+        for w in store.watched(p['id'], since):  # ноды, которые ставил не бот
+            if w['addr'] in mine or w['ip'] and w['ip'] in mine:
+                continue
+            key, names = (p['id'], 'w', w['addr']), {w['addr'], w['ip']} - {''}
+            if key in nodes:
+                nodes[key]['spans'].append((w['start'], w['last']))
+                continue
+            nodes[key] = {'addrs': sorted(names), 'spans': [(w['start'], w['last'])], 'watched': True, 'location': w['country'].lower(),
+                          'loc_name': '', 'flag': '', 'config': 'поставлены не ботом', 'hoster': store.get(f'hoster:{p["id"]}:{w["addr"]}'),
+                          **net_of(w['ip']), **host_of(names)}
     return bs.summarize(blocks, list(nodes.values()), now, days), blocks, list(dict.fromkeys(missing))
 
 
@@ -281,7 +328,7 @@ async def ai_report(store, gemini, ps: list[dict], days: int = 90, question: str
             await asyncio.to_thread(cached_info, store, ip)
         res, blocks, _ = await asyncio.to_thread(collect, store, ps, days)
     raw = await gemini.ask(AI_SYSTEM, [{'role': 'user', 'text': ai_input(res, blocks, question)}])
-    out = {**ai_clean(raw), 'ts': int(time.time()), 'question': question[:1000], 'blocks': res.get('total_episodes', res['total'])}
+    out = {**ai_clean(raw), 'ts': int(time.time()), 'question': question[:1000], 'calc': 2, 'blocks': res.get('total_episodes', res['total'])}
     store.set('banlab_ai', json.dumps(out, ensure_ascii=False))
     return out
 

@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS blocks (id INTEGER PRIMARY KEY AUTOINCREMENT, pid INT
     config TEXT NOT NULL DEFAULT '', born REAL, start REAL NOT NULL, end REAL, cause TEXT NOT NULL DEFAULT '', fix TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS blocks_open ON blocks(pid, addr, end);
 CREATE INDEX IF NOT EXISTS blocks_start ON blocks(start);
+-- за какими нодами и когда следил мониторинг: без этого частоту блокировок нод, поставленных не ботом, не посчитать
+CREATE TABLE IF NOT EXISTS watch (pid INTEGER NOT NULL, addr TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '',
+    start REAL NOT NULL, last REAL NOT NULL, PRIMARY KEY (pid, addr, start));
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     batch TEXT NOT NULL,
@@ -382,6 +385,24 @@ class Store:
             cur = self.db.execute(sql + ' ORDER BY start', args)
             names = [d[0] for d in cur.description]
             return [dict(zip(names, r)) for r in cur.fetchall()]
+
+    WATCH_GAP = 2 * 3600  # перерыв в проверках длиннее — новый период наблюдения
+
+    def watch(self, pid: int, rows: list[tuple[str, str, str]], now: float) -> None:
+        """Отметить проверенные ноды группы: rows — (адрес, IP, страна)."""
+        with self.lock:
+            last = {r[0]: (r[1], r[2]) for r in self.db.execute('SELECT addr, start, MAX(last) FROM watch WHERE pid=? GROUP BY addr', (pid,))}
+            for addr, ip, country in rows:
+                start, seen = last.get(addr, (None, 0))
+                if start is not None and now - seen <= self.WATCH_GAP:
+                    self.db.execute('UPDATE watch SET last=?, ip=CASE WHEN ?!=\'\' THEN ? ELSE ip END, country=? WHERE pid=? AND addr=? AND start=?',
+                                    (now, ip, ip, country, pid, addr, start))
+                else:
+                    self.db.execute('INSERT OR REPLACE INTO watch(pid, addr, ip, country, start, last) VALUES(?,?,?,?,?,?)',
+                                    (pid, addr, ip, country, now, now))
+
+    def watched(self, pid: int, since: float) -> list[dict]:
+        return [dict(r) for r in self._q('SELECT * FROM watch WHERE pid=? AND last>=? ORDER BY start', (pid, since))]
 
     def add_event(self, type_: str, pid: int | None, text: str, rcpt: list[int], ts: float | None = None) -> int:
         to = ',' + ','.join(str(int(x)) for x in rcpt) + ','

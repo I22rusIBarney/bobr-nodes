@@ -14,7 +14,7 @@ function buyConfirm({ title, intro, plan, onBuy, note }) {
     sel.loc = code; sel.idx = P.same ?? ((P.offers || [])[0] || {}).idx; };
   if (P0.suggest) pickLoc(P0.suggest);
   else if (!P0.available && alts.length) pickLoc(alts[0].loc);
-  const rateTxt = a => a.rate == null ? 'мало данных' : a.rate === 0 ? 'не блокировали' : `${String(a.rate).replace('.', ',')} в мес.`;
+  const rateTxt = a => a.rate == null || a.months < 1 ? 'мало данных' : a.rate === 0 ? 'не блокировали' : `${String(a.rate).replace('.', ',')} в мес.`;
   const body = h('div', { class: 'form' }), err = h('div', { class: 'err', role: 'alert' });
   let buyBtn;
   const draw = () => {
