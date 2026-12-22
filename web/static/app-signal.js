@@ -1,0 +1,86 @@
+'use strict';
+/* Вид «Сигнал»: цвет экрана — состояние нод, каждая нода — клеточка. Включается в «Интерфейс и тема».
+   Здесь только разметка: данные, действия и подтверждения — те же, что у обычного вида (app.js). */
+
+const signalOn = () => document.documentElement.classList.contains('signal');
+
+/* ok — все данные есть и всё работает; bad — есть ноды без связи или не проходящие из России;
+   wait — данных ещё нет или панель не ответила: зелёным такое не показываем */
+function sgState() {
+  const ns = allNodes(), gs = groups();
+  const off = ns.filter(offline), blk = ns.filter(n => !offline(n) && !n.disabled && ruState(n) === 'bad');
+  const errs = gs.filter(p => D.nerr[p.id]), loading = gs.some(p => !D.nodes[p.id] && !D.nerr[p.id]);
+  const mood = off.length + blk.length ? 'bad' : errs.length || loading || !gs.length ? 'wait' : 'ok';
+  return { ns, off, blk, errs, loading, mood,
+    word: mood === 'ok' ? 'Всё работает' : off.length ? 'Авария' : blk.length ? 'Блокировка' : errs.length ? 'Не все данные' : gs.length ? 'Проверяю…' : 'Нет групп' };
+}
+const SG_MOODS = ['sg-ok', 'sg-bad', 'sg-wait'];
+function sgApplyMood() {
+  const r = document.documentElement, was = SG_MOODS.find(c => r.classList.contains(c));
+  const now = signalOn() ? 'sg-' + (D.st && D.st.role !== 'paused' && !D.err ? sgState().mood : 'wait') : null;
+  if (was === now) return;
+  r.classList.remove(...SG_MOODS); if (now) r.classList.add(now);
+  tgColors();
+}
+const sgCell = n => { const c = conn(n).cls; return c === 'ok' ? 'on' : c === 'off' ? 'off' : c === 'run' ? 'run' : 'bad'; };
+/* крупная надпись всегда в одну строку: чем длиннее, тем мельче */
+const sgBig = (text, max) => h('h1', { class: 'sg-big', style: `font-size:min(${max}px, calc((min(100vw, 600px) - 40px) / ${(Math.max(4, text.length) * (/[А-яё]/.test(text) ? 0.82 : 0.68)).toFixed(2)}))` }, text);
+
+function sgHero() {
+  const s = sgState(), { ns, off, blk } = s, k = off.length + blk.length;
+  const online = ns.reduce((a, n) => a + (n.online || 0), 0), live = online.toLocaleString('ru-RU');
+  const people = `${plural(online, 'человек', 'человека', 'человек')} онлайн`;
+  const big = k ? pl(k, 'нода', 'ноды', 'нод') : s.loading && !ns.length ? 'Минуту…' : live;
+  const blkText = blk.length === 1 ? 'не проходит из России' : 'не проходят из России';
+  const sub = !k ? (s.loading && !ns.length ? 'загружаю данные с панелей' : people)
+    : off.length && blk.length ? `${off.length} без связи, ${blk.length} ${blkText}` : off.length ? 'не на связи' : blkText;
+  const cnt = { on: 0, bad: 0, run: 0, off: 0 };
+  // проблемные — первыми, выключенные — последними: «дырки» видно сразу
+  const order = { bad: 0, run: 1, on: 2, off: 3 };
+  const cells = ns.map(n => ({ n, c: sgCell(n) })).sort((a, b) => order[a.c] - order[b.c] || a.n.name.localeCompare(b.n.name));
+  cells.forEach(x => { cnt[x.c]++; });
+  const leg = (c, text) => cnt[c] ? h('span', null, h('i', { class: 'sg-c ' + c }), `${cnt[c]} ${text}`) : null;
+  return h('section', { class: 'sg-hero' },
+    sgBig(big, 92), h('p', { class: 'sg-sub' }, sub),
+    ns.length ? h('div', { class: 'sg-cells' + (ns.length > 60 ? ' many' : ''), role: 'group', 'aria-label': 'Все ноды' }, cells.map(({ n, c }) =>
+      h('button', { type: 'button', class: 'sg-c ' + c, title: `${n.name} — ${conn(n).word}`, 'aria-label': `${n.name}: ${conn(n).word}`, onclick: () => go('node/' + n.id) }))) : null,
+    h('div', { class: 'sg-leg' }, leg('bad', 'с проблемой'), leg('run', 'в работе'), leg('on', cnt.on === 1 ? 'работает' : 'работают'), leg('off', cnt.off === 1 ? 'выключена' : 'выключены'),
+      k && online ? h('span', null, `${live} ${people}`) : null),
+    h('p', { class: 'sg-note' }, D.cachedAt ? `Данные на ${clock(D.cachedAt)}, обновляю…` : D.mon && D.mon.every ? `Проверка из России раз в ${Math.round(D.mon.every / 60)} мин` : null));
+}
+
+/* список нод на телефоне: квадратик страны закрашен — работает, пустой — выключена */
+function sgCards(list) {
+  return h('div', { class: 'cards sg-cards' }, list.map(n => { const c = conn(n), exit = bridgeExit(n);
+    return h('button', { type: 'button', class: 'node-card' + (UI.sel.has(n.id) ? ' sel' : ''), onclick: () => UI.selMode ? toggleSel(n.id) : go('node/' + n.id) },
+      UI.selMode ? h('span', { class: 'cb-m' + (UI.sel.has(n.id) ? ' on' : '') }, UI.sel.has(n.id) ? ic('check') : null) : h('span', { class: 'sg-cc ' + sgCell(n) }, n.country || '—'),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, h('span', { class: 'nm' }, n.name)),
+        h('div', { class: 's' + (['bad', 'warn'].includes(c.cls) ? ' alert' : '') }, [c.word, outdated(n) ? 'старая версия' : '', rentSoon(n) ? 'аренда кончается' : '', exit ? `вход моста → ${exit.name}` : ''].filter(Boolean).join(' · '))),
+      n.connected && !n.disabled && n.online != null ? h('b', { class: 'sg-on', 'aria-label': `${n.online} онлайн` }, n.online) : null); }));
+}
+
+/* шапка карточки ноды; цвет карточки — состояние этой ноды */
+const sgNodeMood = n => { const c = sgCell(n); return c === 'bad' ? 'sg-bad' : c === 'off' ? 'sg-wait' : 'sg-ok'; };
+function sgNodeHead(n) {
+  const c = conn(n);
+  return h('div', { class: 'drawer-h sg-node-h' },
+    h('div', { style: 'min-width:0;flex:1' }, sgBig(n.name, 42),
+      h('p', { class: 'sg-sub' }, c.word + (n.connected && !n.disabled && n.online != null ? `, ${n.online} ${plural(n.online, 'человек', 'человека', 'человек')} онлайн` : '')),
+      h('p', { class: 'sg-note' }, `${n.domain || n.address} · ${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
+    h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x')));
+}
+function sgCpu(n) {
+  const v = n.load && n.load.cpu;
+  return v == null ? null : h('div', { class: 'sheet sg-cpu' }, h('div', null, h('span', { class: 'muted' }, 'Процессор'), h('b', null, v + '%')),
+    h('div', { class: 'sg-bar', 'aria-hidden': 'true' }, Array.from({ length: 10 }, (_, i) => h('i', { class: 'sg-c ' + (i < Math.round(v / 10) ? 'on' : 'off') }))));
+}
+
+/* нижнее меню словами */
+function sgTabbar(cur) {
+  const tab = (id, l, cnt, on) => { const c = cnt && cnt(); return h('button', { type: 'button', 'aria-current': on ? 'page' : null, onclick: () => go(id) }, h('span', null, l), c ? h('span', { class: 'cnt', 'aria-label': `требуют внимания: ${c}` }, c) : null); };
+  const by = id => NAV.find(x => x.id === id);
+  return h('nav', { class: 'tabbar sg-tabbar', 'aria-label': 'Разделы' },
+    tab('overview', 'Обзор', null, cur === 'overview'), tab('nodes', 'Ноды', by('nodes').cnt, cur === 'nodes'), tab('groups', 'Группы', null, cur === 'groups'),
+    tab('more', 'Ещё', by('activity').cnt, ['more', 'activity', 'settings', 'stats', 'guard'].includes(cur)),
+    h('button', { type: 'button', class: 'plus', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, ic('plus')));
+}

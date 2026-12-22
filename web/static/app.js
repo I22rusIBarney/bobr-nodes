@@ -58,7 +58,7 @@ async function loadAll(force) {
   }
   if (newBuild()) return;
   if (D.st.role === 'paused') { D.loading = false; render(true); return; }  // подписка на паузе — только экран оплаты
-  if (D.st.theme) { syncTheme(D.st.theme.mode); applyLook(D.st.theme); }
+  if (D.st.theme) { syncUi(D.st.theme.ui); syncTheme(D.st.theme.mode); applyLook(D.st.theme); }
   const first = D.loading, mark = k => { AT[k] = Date.now(); };
   // экран — сразу по /api/state; панели, мониторинг и Bobr Cloud догружаются следом: медленная панель не держит всё
   if (first) { D.loading = false; render(true); }
@@ -157,6 +157,7 @@ function render(soft) {
   // раскрытые «Подробнее» и прочие <details> переживают перерисовку: иначе фоновое обновление их закрывает
   const opened = changed ? {} : detailsState();
   UI.lastKey = key;
+  sgApplyMood();
   $('#app').replaceChildren(shell(UI.base, changed));
   renderOverlay(r);
   detailsRestore(opened);
@@ -240,13 +241,15 @@ function shell(base, changed) {
         h('span', { class: 'who' }, h('b', null, name), h('span', null, 'интерфейс и тема')))),
     h('main', { class: 'main' },
       h('header', { class: 'topbar' + (window.scrollY > 4 ? ' scrolled' : '') },
+        signalOn() ? h('span', { class: 'sg-word' }, D.st && !D.err ? sgState().word : 'Bobr Nodes') : null,
+        signalOn() ? h('span', { class: 'sp show-m' }) : null,
         h('button', { type: 'button', class: 'search-btn', onclick: () => openPalette(), 'aria-label': 'Поиск и команды' }, ic('search'), h('span', { class: 'lbl' }, 'Найти ноду или действие'), h('kbd', null, '⌘K')),
         h('span', { class: 'sp' }),
         bal != null ? h('button', { type: 'button', class: 'balance', onclick: topUp, title: 'Пополнить баланс Bobr Cloud · ' + (D.wallet.account || '') }, ic('wallet'), h('span', { class: 'num' }, rubK(bal))) : null,
         h('button', { type: 'button', class: 'icon-btn', id: 'bell', onclick: openBell, 'aria-label': `Уведомления${unread ? `, новых: ${unread}` : ''}` }, ic('bell'), unread ? h('span', { class: 'dot' }) : null),
         h('button', { type: 'button', class: 'btn primary hide-m', onclick: () => openDeploy() }, ic('plus'), 'Добавить ноды')),
       h('div', { class: 'page' + (changed ? ' view-in' : '') }, D.err ? errorView() : D.loading ? skeleton() : D.st.role === 'paused' ? paywall() : VIEWS[base.name](base.arg))),
-    h('nav', { class: 'tabbar', 'aria-label': 'Разделы' },
+    signalOn() ? sgTabbar(cur) : h('nav', { class: 'tabbar', 'aria-label': 'Разделы' },
       tabBtn(NAV[0], cur), tabBtn(NAV[1], cur),
       h('button', { type: 'button', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, h('span', { class: 'add' }, ic('plus'))),
       tabBtn(NAV[2], cur),
@@ -481,9 +484,9 @@ function vOverview() {
   const stat = (k, l, p, cls) => h('button', { type: 'button', class: 'stat', onclick: to(p) }, h('span', { class: 'k ' + (cls || '') }, k), h('span', { class: 'l' }, l));
   const loadingNodes = gs.some(p => !D.nodes[p.id] && !D.nerr[p.id]);
   return [
-    heroBanner(),
+    signalOn() ? sgHero() : [heroBanner(),
     pageH('Обзор', `${pl(ns.length, 'нода', 'ноды', 'нод')} в ${pl(gs.length, 'группе', 'группах', 'группах')}` + (D.cachedAt ? ` · данные на ${clock(D.cachedAt)}, обновляю…`
-      : D.mon && D.mon.every ? ` · проверка из России раз в ${Math.round(D.mon.every / 60)} мин` : '')),
+      : D.mon && D.mon.every ? ` · проверка из России раз в ${Math.round(D.mon.every / 60)} мин` : ''))],
     nodesErrors(),
     h('section', { class: 'section', 'aria-labelledby': 'h-attn' },
       h('div', { class: 'section-h' }, h('h2', { id: 'h-attn' }, 'Требует внимания'), items.length ? h('span', { class: 'tag' }, items.length) : null),
@@ -496,9 +499,9 @@ function vOverview() {
     h('div', { class: 'grid2' },
       h('div', null,
         h('section', { class: 'section' },
-          h('div', { class: 'section-h' }, h('h2', null, 'Парк'), btn('Все ноды', to({}), 'ghost s more')),
+          h('div', { class: 'section-h' }, h('h2', null, signalOn() ? 'Страны' : 'Парк'), btn('Все ноды', to({}), 'ghost s more')),
           h('div', { class: 'sheet fleet' },
-            h('div', { class: 'stats' },
+            signalOn() ? null : h('div', { class: 'stats' },
               stat(okN, 'в порядке', { status: 'ok' }), offN ? stat(offN, 'нет связи', { status: 'off' }, 'bad') : null, blkN ? stat(blkN, 'не из России', { status: 'blocked' }, 'warn') : null,
               disN ? stat(disN, 'выключено', {}, 'faint') : null,
               h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k' }, online.toLocaleString('ru-RU')), h('span', { class: 'l' }, 'онлайн сейчас'))),
@@ -576,7 +579,7 @@ function vNodes() {
   const list = filtered(all, f);
   const set = p => { UI.nf = { ...UI.nf, ...p }; render(); };
   return [
-    pageH('Ноды', `${pl(all.length, 'нода', 'ноды', 'нод')} во всех группах · строка открывает карточку`),
+    pageH(signalOn() ? pl(all.length, 'нода', 'ноды', 'нод') : 'Ноды', signalOn() ? null : `${pl(all.length, 'нода', 'ноды', 'нод')} во всех группах · строка открывает карточку`),
     nodesTabs(),
     nodesErrors(),
     h('div', { class: 'toolbar' },
@@ -625,6 +628,7 @@ function nodesTable(list, groupCol) {
       h('td', { class: 'r num' }, n.online ?? '—'), h('td', null, verCell(n)), h('td', null, loadBar(n.load)))))));
 }
 function nodeCards(list) {
+  if (signalOn()) return sgCards(list);
   return h('div', { class: 'cards' }, list.map(n => h('button', { type: 'button', class: 'node-card' + (UI.sel.has(n.id) ? ' sel' : ''), onclick: () => UI.selMode ? toggleSel(n.id) : go('node/' + n.id) },
     UI.selMode ? h('span', { class: 'cb-m' + (UI.sel.has(n.id) ? ' on' : '') }, UI.sel.has(n.id) ? ic('check') : null) : h('span', { class: 'flag' }, flag(n.country)),
     h('div', { class: 'grow' }, h('div', { class: 't' }, n.name, outdated(n) ? h('span', { class: 'tag warn mono' }, n.version) : null, rentSoon(n) ? h('span', { class: 'tag warn' }, 'аренда') : null),
@@ -667,8 +671,8 @@ function drawerNode(n) {
   const tab = UI.tabs.node || 'overview';
   const TABS = [['overview', 'Обзор'], ['more', 'Настройки'], ['bridge', 'Вход через Россию'], ['history', 'История']];
   const body = { overview: nodeOverview, more: nodeSettings, bridge: nodeBridge, history: nodeHistory }[tab](n, D.detail[n.id] || {});
-  return h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Нода ' + n.name },
-    h('div', { class: 'drawer-h' }, h('div', { html: postmark(n) }),
+  return h('aside', { class: 'drawer' + (signalOn() ? ' ' + sgNodeMood(n) : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Нода ' + n.name },
+    signalOn() ? sgNodeHead(n) : h('div', { class: 'drawer-h' }, h('div', { html: postmark(n) }),
       h('div', { style: 'min-width:0;flex:1' },
         h('h2', null, flag(n.country) ? h('span', { class: 'flag' }, flag(n.country)) : null, n.name),
         h('div', { class: 'mono', style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, n.domain || n.address),
@@ -694,6 +698,7 @@ function nodeOverview(n, det) {
         try { await api('monitor/check', 'POST'); toast('Проверка из России запущена', 'Результат появится через 1–2 минуты'); } catch (x) { toast('Не получилось', x.message, 'bad'); }
         b.classList.remove('busy'); }, 's', 'shield'),
       btn('Скопировать адрес', () => copy(n.domain || n.address, 'Адрес'), 's', 'copy')),
+    signalOn() ? sgCpu(n) : null,
     nodeDiag(n, det),
     h('div', { class: 'kv', style: 'margin-bottom:16px' },
       kv('Состояние', h('span', { class: 'st ' + c.cls }, c.word)),
@@ -847,7 +852,7 @@ function heroBanner() {
 }
 const LOOK_KEYS = ['mode', 'bg', 'effect', 'glass', 'hero'];
 async function lookSave(patch, msg) {
-  try { const r = await api('theme', 'POST', patch); D.st.theme = { ...D.st.theme, ...r }; applyLook(D.st.theme); if (msg) toast(msg); }
+  try { const r = await api('theme', 'POST', patch); D.st.theme = { ...D.st.theme, ...r }; syncUi(D.st.theme.ui); applyLook(D.st.theme); if (msg) toast(msg); }
   catch (x) { toast('Не получилось', x.message, 'bad'); }
   render();
 }
@@ -870,7 +875,9 @@ function vLook() {
   return [pageH('Интерфейс и тема'),
     sheet(fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
       'Только для вас — на всех ваших устройствах.')),
-    sheet(h('b', null, 'Фон'), lookTiles(bgs, t.bg || 'none', k => lookSave({ bg: k })),
+    sheet(fld('Вид', seg([{ v: 'new', l: 'Обычный' }, { v: 'signal', l: 'Сигнал' }], signalOn() ? 'signal' : 'new', v => lookSave({ ui: v }), 'Вид'),
+      'В «Сигнале» цвет экрана показывает состояние: зелёный — всё работает, красный — есть проблема. Вернуться можно здесь же.')),
+    ...(signalOn() ? [] : [    sheet(h('b', null, 'Фон'), lookTiles(bgs, t.bg || 'none', k => lookSave({ bg: k })),
       h('div', { class: 'chips', style: 'margin:0;padding:0' },
         h('label', { class: 'btn s', style: 'cursor:pointer' }, ic('plus'), t.image ? 'Другая картинка' : 'Своя картинка', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none', onchange: upload })),
         t.image ? btn('Удалить картинку', async () => { try { const r = await api('theme/background', 'DELETE'); D.st.theme = { ...D.st.theme, ...r }; applyLook(D.st.theme); toast('Картинка удалена'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }, 's ghost') : null),
@@ -881,7 +888,7 @@ function vLook() {
       Object.entries((window.FX && FX.EFFECT_NAMES) || { none: 'Без эффектов' }).map(([k, l]) => h('option', { value: k, selected: (t.effect || 'none') === k }, l))),
       'Снег, листопад и другое поверх фона. Не мешает нажатиям; выключается сам, если в системе включено «уменьшить движение».')),
     sheet(h('b', null, 'Картинка на обзоре'), lookTiles([['auto', 'По сезону и времени', `center / cover url("/static/hero-${heroNow()}.webp")`],
-      ...HEROES.map(k => [k, heroName(k), `center / cover url("/static/hero-${k}.webp")`]), ['none', 'Без картинки', null]], t.hero || 'auto', k => lookSave({ hero: k }))),
+      ...HEROES.map(k => [k, heroName(k), `center / cover url("/static/hero-${k}.webp")`]), ['none', 'Без картинки', null]], t.hero || 'auto', k => lookSave({ hero: k })))]),
     isAdmin() && D.st.theme_global ? lookForAll() : null];
 }
 function lookForAll() {  // администратор: оформление по умолчанию для всех пользователей бота

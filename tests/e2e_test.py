@@ -322,9 +322,11 @@ async def main():
     ok(js['theme'] == {'bg': 'none', 'effect': 'none', 'image': '', 'glass': 0, 'hero': 'auto', 'ui': 'classic', 'mode': None}, 'оформление по умолчанию: без фона, без эффектов, поля непрозрачные, картинка по сезону, классический интерфейс, тема — как на устройстве')
     ok((await wapi('theme', 'POST', {'ui': 'beta'}))[0] == 400 and (await wapi('theme', 'POST', {'ui': 'new'}))[1]['ui'] == 'new'
        and (await wapi('theme', 'POST', {'ui': 'classic'}))[1]['ui'] == 'classic', 'интерфейс: классический или новый, по выбору пользователя')
+    ok((await wapi('theme', 'POST', {'ui': 'signal'}))[1]['ui'] == 'signal' and (await wapi('state'))[1]['theme']['ui'] == 'signal'
+       and (await wapi('theme', 'POST', {'ui': 'classic'}))[1]['ui'] == 'classic', 'вид «Сигнал» включается, запоминается и выключается')
     app = await web.get('/app')
     ok(app.status == 200 and 'app-core.js' in await app.text(), 'страница нового интерфейса отдаётся')
-    ok(all([(await web.get(f'/static/{f}')).status == 200 for f in ('app.css', 'app-core.js', 'app-more.js', 'app-extra.js', 'app-group.js', 'app-admin.js', 'app-relay.js', 'app-tools.js', 'app-buy.js', 'app-map.js', 'app-diag.js', 'app-stats.js', 'app.js')]), 'файлы нового интерфейса отдаются')
+    ok(all([(await web.get(f'/static/{f}')).status == 200 for f in ('app.css', 'app-core.js', 'app-more.js', 'app-extra.js', 'app-group.js', 'app-admin.js', 'app-relay.js', 'app-tools.js', 'app-buy.js', 'app-map.js', 'app-diag.js', 'app-stats.js', 'app-signal.js', 'app-signal.css', 'golos.woff2', 'unbounded.woff2', 'app.js')]), 'файлы нового интерфейса отдаются')
     ok((await wapi('theme', 'POST', {'hero': 'x'}))[0] == 400 and (await wapi('theme', 'POST', {'hero': 'winter-night'}))[1]['hero'] == 'winter-night'
        and (await wapi('theme', 'POST', {'hero': 'auto'}))[1]['hero'] == 'auto', 'картинка на главной: своя из восьми или по сезону')
     rh = await web.get('/static/hero-summer-day.webp')
