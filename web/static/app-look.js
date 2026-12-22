@@ -62,11 +62,37 @@ function compareCard(pid) {
   return section('Сравнение настроек', intro, h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' },
     fld('Группа А', h('input', { class: 'inp', maxlength: '40', 'data-k': 'aba', value: f.a, placeholder: 'Донор Microsoft', oninput: e => { f.a = e.target.value; } })),
     fld('Группа Б', h('input', { class: 'inp', maxlength: '40', 'data-k': 'abb', value: f.b, placeholder: 'Донор по стране', oninput: e => { f.b = e.target.value; } })),
-    h('div', { class: 'fld' }, h('label', null, 'Ноды'), h('div', null, d.nodes.map(x => h('div', { style: 'display:flex;align-items:center;gap:10px;padding:6px 0' },
+    h('div', { class: 'fld' }, h('label', null, 'Ноды'), h('div', null, d.nodes.map(x => h('div', { style: 'display:flex;align-items:center;gap:12px;padding:6px 0' },
       h('div', { style: 'flex:1 1 0;min-width:0;overflow-wrap:anywhere' }, x.name),
-      seg([{ v: 'a', l: 'А' }, { v: 'b', l: 'Б' }, { v: '', l: '—' }], f.of[x.addr] || '', v => { f.of[x.addr] = v; render(); }, x.name))))),
+      h('select', { class: 'sel', style: 'flex:none;width:auto', 'aria-label': x.name, onchange: e => { f.of[x.addr] = e.target.value; render(); } },
+        [['', 'не участвует'], ['a', 'группа А'], ['b', 'группа Б']].map(([v, l]) => h('option', { value: v, selected: (f.of[x.addr] || '') === v || null }, l))))))),
     fld('Сколько считать', optSel({ 7: '7 дней', 14: '14 дней', 30: '30 дней' }, String(f.days), v => { f.days = +v; }, 'Срок')),
     na && nb && (na < 3 || nb < 3) ? h('div', { class: 'hint' }, 'Нод мало: скорее всего, за срок наберётся слишком мало блокировок для вывода. Лучше от трёх в каждой группе.') : null,
     mix ? h('div', { class: 'hint' }, 'Страны в группах разные — тогда непонятно, помогли настройки или страна.') : null,
     h('div', { class: 'chips' }, btn('Начать', start, 'primary', null, { disabled: !na || !nb }), btn('Отмена', () => { S.f = null; render(); }))));
+}
+
+/* Запасные ноды: хосты выключены, пока другую ноду не заблокируют */
+const SP = {};
+function spareCard(pid) {
+  const S = SP[pid] || (SP[pid] = {}), url = `profiles/${pid}/spares`;
+  if (!S.d) return section('Запасные ноды', lkWait(S, url));
+  const on = S.d.nodes.filter(n => n.on), off = S.d.nodes.filter(n => !n.on);
+  const put = async (n, v) => { S.d = await api(url, 'POST', { uuid: n.uuid, on: v }); refreshSoon(); render(true); };
+  const add = n => confirmAct({ title: 'Убрать в запас?', icon: ['shield', 'run'], ok: 'В запас',
+    text: [`«${n.name}» пропадёт у клиентов, когда приложение обновит подписку: бот выключит её хосты.`, 'Заблокируют другую ноду — запасная сама встанет рядом с ней. Настройки хостов бот запомнит и вернёт.'], fn: () => put(n, true) });
+  const del = n => confirmAct({ title: 'Вернуть в обычные?', icon: ['shield', 'run'], ok: 'Вернуть',
+    text: n.for ? [`Сейчас она работает вместо «${n.for}» и останется в строю.`] : ['Её хосты снова включатся, клиенты увидят ноду после обновления подписки.'], fn: () => put(n, false) });
+  const st = n => n.for ? ['run', 'в работе'] : !n.up ? ['bad', 'нет связи'] : n.ok === false ? ['bad', 'заблокирована'] : n.ok ? ['ok', 'готова'] : ['', 'проверю'];
+  return section('Запасные ноды',
+    h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13px' }, 'Готовая нода ждёт в резерве, клиентам не видна. Заблокируют другую — бот проверит запасную из России и поставит рядом, а когда та час проработает без сбоев, уберёт обратно. Ничего не покупает.'),
+    on.length ? h('div', { class: 'list', style: 'margin-bottom:10px' }, on.map(n => { const [c, t] = st(n); return h('div', { class: 'li' },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, n.name),
+        h('div', { class: 's', style: 'white-space:normal' }, n.for ? `вместо «${n.for}», ${ago(n.at * 1000)}` : n.checked ? 'проверена из России ' + ago(n.checked * 1000) : 'проверю из России в ближайшие минуты')),
+      h('span', { class: 'st ' + c, style: 'flex:none' }, t), btn('', () => del(n), 's', 'x', { 'aria-label': 'Вернуть в обычные: ' + n.name, style: 'padding:0 8px' })); })) : null,
+    S.pick ? h('div', { class: 'list', style: 'margin-bottom:10px' }, off.map(n => h('div', { class: 'li' },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, n.name), n.why ? h('div', { class: 's', style: 'white-space:normal' }, n.why) : null),
+      n.why ? null : btn('В запас', () => { S.pick = false; add(n); }, 's')))) : null,
+    h('div', { class: 'chips', style: 'margin-bottom:28px' }, off.length < 2 && !S.pick ? h('span', { class: 'faint' }, 'Свободных нод нет: в строю должна остаться хотя бы одна.')
+      : btn(S.pick ? 'Закрыть список' : 'Добавить запасную', () => { S.pick = !S.pick; render(); }, 's', S.pick ? null : 'plus')));
 }

@@ -209,6 +209,7 @@ function modal({ title, body, actions = [], icon }) {
 }
 /* действие с подтверждением: кнопка крутится, пока бот отвечает; ошибка — в окне, а не молча */
 function confirmAct({ title, text, ok, cls = 'primary', fn, icon }) {
+  if (Array.isArray(text) && text.every(x => !x || typeof x === 'string')) text = text.filter(Boolean).join(' ');
   const err = h('div', { class: 'err', role: 'alert', style: 'margin-top:10px' });
   modal({ title, icon, body: h('div', null, text, err), actions: [{ l: 'Отмена' }, { l: ok, cls, fn: async (c, b) => {
     b.classList.add('busy'); b.disabled = true; err.textContent = '';

@@ -784,6 +784,9 @@ class Autopilot:
 
     def known_trouble(self, prof: dict, n: dict) -> bool:
         """О ноде уже сказали проверки из России или по ней идёт задача — ещё одно сообщение ни к чему."""
+        from . import spare
+        if n['uuid'] in spare.load(self.store, prof['id'])['nodes']:   # запасная: людей на ней то нет, то есть
+            return True
         mon = self.store.mon(f'{prof["id"]}:{n.get("address")}')
         return mon.get('status') in ('down', 'repairing', 'gave_up', 'confirm') or any(j['data'].get('node_uuid') == n['uuid'] for j in self.store.active_jobs()
                                                   if j['profile_id'] == prof['id'])
