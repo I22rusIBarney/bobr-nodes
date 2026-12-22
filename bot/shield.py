@@ -1,0 +1,103 @@
+"""Нода не ходит на российские сайты: правило в профилях Xray на самих нодах.
+
+Клиент без роутинга (обычные ссылки, чужое приложение) открывает через ноду банк или Госуслуги — и они видят её IP.
+Правило в начале маршрутизации профиля такой трафик не пускает (block) или отдаёт в WARP, если он в профиле есть (warp).
+Сервисы проверки IP не трогаем: по ним чекеры узнают, что нода жива. Мосты и ноды в России пропускаем: у них российский
+трафик и должен выходить напрямую."""
+from __future__ import annotations
+
+import copy
+
+from . import routing as rt
+from .engine import WARP_TAG, StepError, warp_of
+
+TAGS = ('bn-ru-pass', 'bn-ru-site', 'bn-ru-ip')
+MODES = {'': 'пускать', 'block': 'не пускать', 'warp': 'через WARP, где он есть'}
+
+
+def mode_of(prof: dict) -> str:
+    m = (prof.get('shield') or {}).get('mode') or ''
+    return m if m in MODES else ''
+
+
+def strip(config: dict) -> dict:
+    out = copy.deepcopy(config)
+    if isinstance(out.get('routing'), dict):
+        out['routing']['rules'] = [r for r in out['routing'].get('rules') or [] if r.get('ruleTag') not in TAGS]
+    return out
+
+
+def put(config: dict, mode: str, own_pass=()) -> dict:
+    """Профиль с правилом; mode '' — без него. own_pass — сайты, которые человек сам отправил через VPN."""
+    out = strip(config)
+    if not mode:
+        return out
+    outs = out.setdefault('outbounds', [])
+    if mode == 'warp' and warp_of(out):
+        to = WARP_TAG
+    else:
+        to = next((o['tag'] for o in outs if o.get('protocol') == 'blackhole' and o.get('tag')), '')
+        if not to:
+            to = 'BLOCK'
+            outs.append({'tag': to, 'protocol': 'blackhole'})
+    direct = next((o['tag'] for o in outs if o.get('protocol') == 'freedom' and o.get('tag') and o['tag'] != WARP_TAG), '')
+    if not direct:
+        raise StepError('в профиле нет прямого выхода')
+    rules = out.setdefault('routing', {}).setdefault('rules', [])
+    at = max([i + 1 for i, r in enumerate(rules) if r.get('inboundTag')] or [0])     # служебные правила (api) — первыми
+    passed = [x for x in dict.fromkeys([*own_pass, *rt.BASE['proxy']]) if not rt._ip(x)]
+    rules[at:at] = [
+        {'type': 'field', 'ruleTag': TAGS[0], 'domain': passed, 'outboundTag': direct},
+        {'type': 'field', 'ruleTag': TAGS[1], 'domain': list(rt.BASE['ru']), 'outboundTag': to},
+        {'type': 'field', 'ruleTag': TAGS[2], 'ip': ['geoip:ru'], 'outboundTag': to}]
+    return out
+
+
+def has(config: dict) -> str:
+    """block | warp | '' — что сейчас стоит в профиле."""
+    r = next((r for r in ((config or {}).get('routing') or {}).get('rules') or [] if r.get('ruleTag') == TAGS[1]), None)
+    return '' if not r else 'warp' if r.get('outboundTag') == WARP_TAG else 'block'
+
+
+def skip_why(p: dict, nodes: list[dict]) -> str:
+    """Почему профиль не трогаем; '' — можно."""
+    cfg = p.get('config') or {}
+    if not nodes:
+        return 'на нём нет нод'
+    if any((n.get('countryCode') or '').upper() == 'RU' for n in nodes):
+        return 'на нём есть нода в России'
+    if str(p.get('name') or '').startswith('Bridge'):
+        return 'это мост'
+    free = {o.get('tag') for o in cfg.get('outbounds') or [] if o.get('protocol') == 'freedom'}
+    if any(r.get('ruleTag') not in TAGS and r.get('outboundTag') in free and
+           ({'geoip:ru', 'geosite:category-ru'} & {*(r.get('ip') or []), *(r.get('domain') or [])}) for r in (cfg.get('routing') or {}).get('rules') or []):
+        return 'в нём уже есть своё правило для российских сайтов'
+    return ''
+
+
+def scan(panel) -> list[dict]:
+    """Профили панели: какие ноды на них, что стоит, трогаем ли."""
+    by: dict = {}
+    for n in panel.call('GET', '/api/nodes'):
+        u = (n.get('configProfile') or {}).get('activeConfigProfileUuid')
+        if u and not n.get('isDisabled'):
+            by.setdefault(u, []).append(n)
+    return [{'uuid': p['uuid'], 'name': p.get('name') or '', 'nodes': [n.get('name') or '' for n in by.get(p['uuid'], [])],
+             'now': has(p.get('config')), 'warp': warp_of(p.get('config')), 'why': skip_why(p, by.get(p['uuid'], [])), 'config': p.get('config') or {}}
+            for p in panel.call('GET', '/api/config-profiles')['configProfiles']]
+
+
+def apply(panel, mode: str, own_pass, log, only_missing: bool = False) -> list[str]:
+    """Привести профили к настройке. only_missing — лишь те, где правила нет совсем (проверка по расписанию). Меняем только то, что отличается: правка профиля перезапускает Xray на его нодах."""
+    done = []
+    for p in scan(panel):
+        want = '' if p['why'] else mode
+        if not want and not p['now'] or only_missing and (p['now'] or not want):
+            continue
+        new = put(p['config'], want, own_pass)
+        if new == p['config']:
+            continue
+        panel.call('PATCH', '/api/config-profiles', {'uuid': p['uuid'], 'config': new})
+        done.append(p['name'])
+        log(f'профиль «{p["name"]}»: ' + (f'российские сайты — {MODES[has(new)]}' if want else 'правило убрано'))
+    return done

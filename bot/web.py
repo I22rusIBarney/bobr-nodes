@@ -27,7 +27,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -2977,6 +2977,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except engine.StepError as e:
             return J({'ok': False, 'error': str(e), 'log': lines})
         if backup:
+            orig = rt_orig(p['id'])     # под набором роутинга теперь другие исходные правила
+            for x in backup:
+                orig.pop(x['uuid'], None)
+            store.set(f'routing:orig:{p["id"]}', json.dumps(orig))
             store.set(tpl_backup_key(p['id']), json.dumps({'at': time.time(), 'who': audit.who_of(request['user']), 'items': backup}))
         for x in b.get('pairs') or []:
             tpl_stage.pop(str(x.get('file')), None)
@@ -3016,6 +3020,124 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.set(tpl_backup_key(p['id']), '')
         PC.drop(p['id'])
         return J({'ok': True, 'restored': n, 'log': lines})
+
+    # ── набор «Россия напрямую»: правила клиентов и нод ──
+    from . import routing as rt, shield as sh
+    rt_busy: set = set()
+
+    def rt_orig(pid: int) -> dict:
+        try:
+            return json.loads(store.get(f'routing:orig:{pid}') or '{}') or {}
+        except ValueError:
+            return {}
+
+    def rt_seller_tpls(pid: int) -> set:
+        return {ln.get('tpl') for x in store.upstreams(pid) for ln in x.get('links') or []}
+
+    @r.get('/api/profiles/{pid}/routing')
+    async def rt_get(request):
+        p = profile_or_404(request.match_info['pid'], request)
+
+        def look():
+            pl = panel_of(p)
+            return rt.templates(pl, rt_seller_tpls(p['id'])), [{k: v for k, v in x.items() if k != 'config'} for x in sh.scan(pl)]
+        try:
+            tpls, profs = await asyncio.to_thread(look)
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+        return J({**rt.cfg(p), 'templates': tpls, 'seller_hosts': len(rt_seller_tpls(p['id'])), 'mihomo_links': len(mh_links(p['id'])),
+                  'shield': sh.mode_of(p), 'profiles': profs, 'base': {'ru': len(rt.BASE['ru']), 'ipcheck': len(rt.BASE['ipcheck']), 'apple': len(rt.BASE['apple'])}})
+
+    @r.post('/api/profiles/{pid}/routing')
+    async def rt_set(request):
+        """Настройки набора: {tpls, sellers, mihomo, apple, direct, proxy, block}. Применяется сразу ко всему выбранному."""
+        p = profile_or_404(request.match_info['pid'], request)
+        try:
+            c = rt.clean(await body(request), p.get('routing') or {})
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        was = rt.cfg(p)
+        if set(c['tpls']) & rt_seller_tpls(p['id']):
+            raise ApiError('Шаблоны продавцов обновляет их подписка — для них есть отдельный переключатель')
+        if p['id'] in rt_busy:
+            raise ApiError('Роутинг уже применяется — подождите', 409)
+        rt_busy.add(p['id'])
+        lines: list[str] = []
+        orig = rt_orig(p['id'])
+
+        def run():
+            with engine.PANEL_LOCK:
+                pl = panel_of(p)
+                try:
+                    res = rt.apply(pl, c, orig, lines.append)
+                finally:        # часть могла записаться — исходные правила не теряем
+                    store.set(f'routing:orig:{p["id"]}', json.dumps(orig))
+                mode = sh.mode_of(p)
+                if mode and c['proxy'] != was['proxy']:
+                    sh.apply(pl, mode, c['proxy'], lines.append)
+                return res
+        try:
+            try:
+                res = await asyncio.to_thread(run)
+            except engine.StepError as e:
+                raise ApiError(f'Не применил: {e}') from None
+            store.save_profile({**store.profile(p['id']), 'routing': {**c, 'tpls': [u for u in c['tpls'] if u not in res['gone']]}})
+        finally:
+            rt_busy.discard(p['id'])
+        PC.drop(p['id'])
+        sellers = 0
+        if (c['sellers'] or was['sellers']) and upstreams is not None and c != was:
+            for x in store.upstreams(p['id']):
+                if x.get('links'):
+                    sellers += 1
+                    ups_bg(ups_run().refresh(x['id'], by_user=True))
+        return J({'ok': True, **res, 'sellers_refresh': sellers, 'log': lines})
+
+    @r.post('/api/profiles/{pid}/routing/where')
+    async def rt_where(request):
+        """Куда пойдёт сайт с этим набором. Списки geosite и страну IP узнаём, если можем; не можем — так и говорим."""
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        try:
+            c = rt.clean({k: b[k] for k in (*rt.LISTS, 'apple') if k in b}, p.get('routing') or {})
+            site = rt.clean_site(str(b.get('site') or '')[:300])
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+
+        def look():
+            host = '' if rt._ip(site) else site.split(':', 1)[1]
+            ips = sorted(engine.resolve_many([host]).get(host, set()))[:4] if host else []
+            geo = getattr(activity, 'geo', None)
+
+            def country(ip):
+                g = geo.find(ip) if geo is not None else None
+                return g['cc'] if g else None
+            return {**rt.where(c, site, geosets.get, ips, country), 'site': host or site, 'ips': ips}
+        from . import geosets
+        try:
+            return J(await asyncio.to_thread(look))
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+
+    @r.post('/api/profiles/{pid}/shield')
+    async def shield_set(request):
+        """Российские сайты на нодах: {mode: '' | block | warp}. Правка профиля перезапускает Xray на его нодах."""
+        p = profile_or_404(request.match_info['pid'], request)
+        mode = str((await body(request)).get('mode') or '')
+        if mode not in sh.MODES:
+            raise ApiError('Неизвестный режим')
+        lines: list[str] = []
+
+        def run():
+            with engine.PANEL_LOCK:
+                return sh.apply(panel_of(p), mode, rt.cfg(p)['proxy'], lines.append)
+        try:
+            done = await asyncio.to_thread(run)
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}' + (f'. Уже изменены: {"; ".join(lines)}' if lines else '')) from None
+        store.save_profile({**store.profile(p['id']), 'shield': {'mode': mode}})
+        PC.drop(p['id'])
+        return J({'ok': True, 'mode': mode, 'profiles': done, 'log': lines})
 
     # ── подписки продавцов: серверы из чужой подписки (как Happ, с вашим HWID) → хосты панели, обновление по расписанию ──
     from . import upstream as ups
@@ -3160,7 +3282,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             last['new'], last['new_keys'] = [n for n, _ in pairs], [k for _, k in pairs]
         store.save_upstream(cur)
         PC.drop(p['id'])
-        if (cur.get('via') or {}) and new:  # новые серверы — тоже через вашу ноду
+        from . import routing as rt
+        if new and (cur.get('via') or rt.cfg(p)['sellers']):  # новые серверы — тоже через вашу ноду
             ups_bg(ups_run().refresh(cur['id'], by_user=True))
         return {'ok': not errors, 'added': len(new), 'errors': errors, 'log': lines, 'upstream': ups_view(cur)}
 
@@ -5991,7 +6114,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not isinstance(doc, dict) or not ({'proxies', 'proxy-groups', 'rules'} & set(doc)):
             text = ''  # панель отдала не YAML mihomo (нет шаблона Mihomo) — соберём конфиг сами
         from . import monitor as mon
-        out, skipped = mh.merge(text, configs if kind == 'json' else [], mon.settings_of(store.profile(int(pid)))['mon_skip'])
+        out, skipped = mh.merge(text, configs if kind == 'json' else [], mon.settings_of(store.profile(int(pid)))['mon_skip'], rt.cfg(store.profile(int(pid))))
         if skipped:
             out = '# не перенесено в mihomo: ' + '; '.join(skipped)[:900] + '\n' + out
         hdrs = {k: v for k, v in h1.items() if k.lower() in ('subscription-userinfo', 'profile-update-interval', 'profile-title')}
