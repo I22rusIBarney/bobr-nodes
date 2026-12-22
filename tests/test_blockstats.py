@@ -71,3 +71,98 @@ def test_flapping_is_one_episode_and_removed_nodes_count():
     assert {r['label'] for r in s['ports']} == {'порт 443'} and s['ports'][0]['episodes'] == 3
     assert s['total'] == 12 and s['total_episodes'] == 3 and s['flapping'] == 1 and s['neighbors'] == {'single': 1}
     assert h['FLAP']['hours'] == 4.7      # медиана эпизодов: мигание 9,25 ч (от первой до последней записи) и 10 минут
+
+
+def _ban(addr, start, hours=5, **kw):
+    return {'addr': addr, 'start': start, 'end': start + hours * 3600, 'cause': 'ru_block', 'fix': '', **kw}
+
+
+def test_rate_counts_only_nodes_with_known_time():
+    """Баны нод, о времени работы которых ничего не известно, в частоту не входят."""
+    now = 100 * DAY
+    node = {'location': 'de', 'born': now - 60 * DAY, 'addrs': ['1.1.1.1', 'a.ru']}
+    s = bs.summarize([_ban('a.ru', now - 9 * DAY)] + [_ban(f'x{i}', now - (20 + i * 3) * DAY, location='de') for i in range(5)], [node], now, 90)
+    de = s['locations'][0]
+    assert (de['episodes'], de['foreign'], de['rated'], de['rate'], s['foreign']) == (6, 5, 1, 0.5, 5)
+
+
+def test_no_zero_rate_when_only_unknown_nodes_blocked():
+    now = 100 * DAY
+    s = bs.summarize([_ban('x', now - 9 * DAY, location='se')], [{'location': 'se', 'born': now - 60 * DAY, 'addrs': ['a']}], now, 90)
+    assert s['locations'][0]['rate'] is None and s['locations'][0]['foreign'] == 1
+
+
+def test_domain_moved_to_another_server():
+    """Домен перешёл к новому серверу: старая блокировка — старого сервера, данные не путаются."""
+    now = 100 * DAY
+    old = {'location': 'de', 'holder': 'OLD', 'born': now - 80 * DAY, 'died': now - 50 * DAY, 'addrs': ['1.1.1.1', 'a.ru']}
+    new = {'location': 'fi', 'holder': 'NEW', 'born': now - 40 * DAY, 'addrs': ['2.2.2.2', 'a.ru']}
+    s = bs.summarize([_ban('a.ru', now - 60 * DAY), _ban('a.ru', now - 45 * DAY)], [old, new], now, 90)
+    h = {r['label']: r for r in s['hosters']}
+    assert h['OLD']['rated'] == 1 and h['NEW']['rated'] == 0 and s['foreign'] == 1     # между серверами ноды не было
+
+
+def test_short_glitch_and_mass_loss_are_not_bans():
+    now = 100 * DAY
+    nodes = [{'location': 'de', 'born': now - 60 * DAY, 'addrs': [f'n{i}'], 'asn': f'AS{i}', 'holder': f'H{i}'} for i in range(4)]
+    blip = _ban('n0', now - 30 * DAY, .5)
+    fixed = _ban('n1', now - 30 * DAY, .5) | {'fix': 'mask'}                           # починили — значит, был бан
+    mass = [_ban(f'n{i}', now - 9 * DAY + i) for i in range(4)]
+    s = bs.summarize([blip, fixed, *mass], nodes, now, 90)
+    assert s['total_episodes'] == 1 and s['blips'] == 1 and [(m['n'], m['nets']) for m in s['mass']] == [(4, 4)]
+    same = [m | {'asn': 'AS1'} for m in mass]                                          # одна сеть — это бан хостера, не общая причина
+    assert bs.summarize(same, [n | {'asn': 'AS1'} for n in nodes], now, 90)['mass'] == []
+
+
+def test_marks_and_advice_need_real_difference():
+    now = 100 * DAY
+    mk = lambda loc, n: [{'location': loc, 'born': now - 60 * DAY, 'addrs': [f'{loc}{i}']} for i in range(n)]
+    one = bs.summarize([_ban('de0', now - 9 * DAY)], mk('de', 2) + mk('fi', 2), now, 90)
+    assert bs.advice(one, 'de') is None and not any(r['mark'] for r in one['locations'])   # один бан — случайность
+    many = bs.summarize([_ban(f'de{i % 2}', now - (5 + i * 4) * DAY) for i in range(8)], mk('de', 2) + mk('fi', 2), now, 90)
+    marks = {r['key']: r['mark'] for r in many['locations']}
+    assert marks == {'de': 'often', 'fi': 'rare'} and bs.advice(many, 'de')['best']['key'] == 'fi'
+    lo, hi = bs.rate_range(1, 1)
+    assert .1 <= lo <= .12 and 3.8 <= hi <= 3.95 and bs.rate_range(0, 2)[0] == 0
+
+
+def test_alive_share_counts_nodes_never_blocked():
+    d = DAY
+    assert bs.alive_share([(5 * d, True), (40 * d, False), (40 * d, False), (40 * d, False), (40 * d, False)]) == 80
+    assert bs.alive_share([(5 * d, True)] * 3) is None and bs.alive_share([(5 * d, False)] * 9) is None
+
+
+def test_country_and_hoster_written_differently():
+    now = 100 * DAY
+    base = {'born': now - 60 * DAY, 'asn': 'AS1'}
+    nodes = [{**base, 'location': 'fl', 'holder': 'ASTRAVPS-AS Paul', 'addrs': ['a']}, {**base, 'location': 'FI', 'loc_name': 'Finland', 'holder': 'ASTRAVPS-AS LTD', 'addrs': ['b']},
+             {**base, 'location': 'fi', 'hoster': 'AstraVPS', 'holder': 'ASTRAVPS-AS LTD', 'addrs': ['c']}, {**base, 'location': 'fi', 'hoster': 'Luxhost', 'holder': 'ASTRAVPS-AS LTD', 'addrs': ['d']}]
+    s = bs.summarize([], nodes, now, 90)
+    assert [(r['label'], r['nodes'], r['flag']) for r in s['locations']] == [('Финляндия', 4, '🇫🇮')]
+    assert {r['label']: r['nodes'] for r in s['hosters']} == {'ASTRAVPS-AS LTD': 3, 'Luxhost': 1}
+
+
+def test_collect_lifetime_watch_and_lost(tmp_path):
+    """Срок ноды — от создания задачи до удаления, даже если задачу правили; за чужими нодами — сколько следили;
+    блокировка без проверок не тянется бесконечно."""
+    import time
+    from bot import banlab
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'g'})
+    now = time.time()
+    p = store.profile(pid)
+    jid = store.add_job('b', pid, 1, {'ip': '10.0.0.1', 'domain': 'a.ru', 'location': 'de'})
+    store.update_job(jid, status='done')
+    store._q('UPDATE jobs SET created_at=? WHERE id=?', (now - 60 * DAY, jid))
+    store.patch_job_data(jid, removed=True, removed_at=now - 30 * DAY)                 # правка сдвигает updated_at
+    for i in range(0, 25):
+        store.watch(pid, [('x.ru', '10.0.0.2', 'FI')], now - 2 * DAY + i * 3600)
+    store.watch(pid, [('x.ru', '10.0.0.2', 'FI')], now)                                # после перерыва — новый период
+    assert len(store.watched(pid, 0)) == 2
+    store.set_mon(f'{pid}:x.ru', {'addr': 'x.ru', 'checked_at': int(now)})
+    store.set_mon(f'{pid}:y.ru', {'addr': 'y.ru', 'checked_at': int(now - 14 * DAY)})
+    store.block_open(pid, 'y.ru', start=now - 15 * DAY, cause='ru_block')
+    s, blocks, _ = banlab.collect(store, [p], 90)
+    loc = {r['key']: r for r in s['locations']}
+    assert loc['de']['months'] == 1.0 and loc['fi']['nodes'] == 1 and loc['fi']['months'] == 0.0
+    assert blocks[0]['lost'] and abs(blocks[0]['end'] - (now - 14 * DAY)) < 2 and s['overall']['hours'] is None

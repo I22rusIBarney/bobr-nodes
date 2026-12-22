@@ -561,6 +561,11 @@ class Monitor:
             self.store.set(f'host_kinds:{prof["id"]}', json.dumps(kinds))
         cfg = settings_of(prof)
         now = time.time()
+        # для статистики: за какими нодами следим (выключенные и те, о ком чекеры молчат, — не наблюдение)
+        self.store.watch(prof['id'], [(v.get('address') or a, ip, v.get('country') or '') for a, v in votes.items()
+                                      if v['kind'] == 'node' and v['data'] > 0
+                                      for ip in [(v.get('address') or a) if engine.is_ip(v.get('address') or a)
+                                                 else next(iter(sorted(dns.get(v.get('address') or a) or ())), '')]], now)
         seen = set()
         for addr, v in votes.items():
             key = f'{prof["id"]}:{addr}'
@@ -751,7 +756,7 @@ class Monitor:
         self.store.block_open(prof['id'], st['addr'], start=st.get('since'), name=st.get('name') or '',
                               location=bd.get('location') or (st.get('country') or '').lower(), loc_name=bd.get('loc_name') or '',
                               flag=bd.get('flag') or '', config=svc.config_label(self.store, bd) if bd else '',
-                              born=job['updated_at'] if job else None, cause=st.get('diag') or st.get('cause') or '',
+                              born=job['created_at'] if job else None, cause=st.get('diag') or st.get('cause') or '',
                               hoster=self.store.get(f'hoster:{prof["id"]}:{st["addr"]}'), port=int(h['port']) if h.get('port') else None,
                               fp=h.get('fingerprint') or '', stealth=int(bool((bd.get('host') or {}).get('stealth'))) if bd else None,
                               users=st.get('online_users'), hy2=self.has_hy2(prof, st, bd))
@@ -1215,7 +1220,7 @@ class Monitor:
             alts.append({'loc': L['code'], 'loc_name': L['name'], 'flag': L['flag'], 'rate': r.get('rate'), 'months': r.get('months') or 0,
                          'offers': sorted(({'idx': o['idx'], 'label': svc.spec_text(o), 'price_kop': o['price_kop']} for o in L['offers']),
                                           key=lambda o: o['price_kop'])})
-        known = [a for a in alts if a['rate'] is not None and a['months'] >= 1]
+        known = [a for a in alts if a['rate'] is not None and a['months'] >= 1]  # советуем, только если разница не случайна (bs.advice)
         best = min(known, key=lambda a: a['rate']) if known else None
         subnet = self.neigh_of(prof, st) == 'subnet'
         adv = bs.advice(stats, loc)

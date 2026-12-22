@@ -51,10 +51,10 @@ def test_replace_suggests_better_location(tmp_path):
     for i in range(4):  # в de часто блокируют, в nl — нет
         jid = store.add_job('b', prof['id'], 1, {'ip': f'1.1.1.{i}', 'domain': f'd{i}', 'location': 'de' if i < 2 else 'nl'})
         store.update_job(jid, status='done')
-    store.db.execute('UPDATE jobs SET updated_at=?', (now - 60 * DAY,))
+    store.db.execute('UPDATE jobs SET created_at=?', (now - 60 * DAY,))
     for i in range(6):
-        store.block_open(prof['id'], f'x{i}', start=now - (i + 1) * DAY, location='de', cause='ru_block', born=now - 60 * DAY)
-        store.block_close(prof['id'], f'x{i}', 'reip', end=now - (i + 1) * DAY + 3600)
+        store.block_open(prof['id'], f'd{i % 2}', start=now - (i + 1) * DAY, location='de', cause='ru_block', born=now - 60 * DAY)
+        store.block_close(prof['id'], f'd{i % 2}', 'reip', end=now - (i + 1) * DAY + 3600)
     cat = {'locations': [{'code': 'de', 'name': 'Германия', 'flag': '🇩🇪', 'offers': [{'idx': 0, 'price_kop': 500, 'cpu': 1, 'ram': 1, 'disk': 10}]},
                          {'code': 'nl', 'name': 'Нидерланды', 'flag': '🇳🇱', 'offers': [{'idx': 3, 'price_kop': 400, 'cpu': 1, 'ram': 1, 'disk': 10}]},
                          {'code': 'pl', 'name': 'Польша', 'flag': '🇵🇱', 'offers': []}]}

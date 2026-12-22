@@ -23,14 +23,16 @@ const epText = r => {
   return pl(n, 'блокировка', 'блокировки', 'блокировок') + (r.blocked_nodes && r.blocked_nodes < n ? ` у ${pl(r.blocked_nodes, 'ноды', 'нод', 'нод')}` : '')
     + (r.flaps ? `, мигали ещё ${pl(r.flaps, 'раз', 'раза', 'раз')}` : '');
 };
-const rate = r => r.rate == null ? 'мало данных' : r.rate === 0 ? 'не блокировали' : `${dec(r.rate)} в мес. на ноду`;
+const rate = r => r.rate == null ? 'мало данных' : `${r.rate === 0 ? 'не блокировали' : dec(r.rate) + ' в мес. на ноду'}`;
+/* частота по редким событиям неточна: показываем и пределы, в которых лежит настоящая */
+const rateSpan = r => r.rate == null || r.rate_hi == null ? '' : `от ${dec(r.rate_lo)} до ${dec(r.rate_hi)}`;
 function adviceNote(a) {
   if (!a) return null;
   const x = a.here, b = a.best;
   return h('div', { class: 'notice', style: 'background:var(--warn-soft);margin:0' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
     h('div', null, h('b', null, `${x.flag || ''} ${x.label}: ` + (x.subnet >= 2 ? 'режут подсети хостера' : 'ноды блокируют часто')),
-      `За ${D.stats.blocks.days} дней: ${rate(x)}` + (x.life_days != null ? `, до блокировки нода живёт около ${dec(x.life_days)} дн` : '') +
-      `. Для сравнения, ${b.flag || ''} ${b.label}: ${rate(b)}` + (b.life_days != null ? `, около ${dec(b.life_days)} дн` : '') + '.'
+      `За ${D.stats.blocks.days} дней: ${rate(x)}` + (x.alive30 != null ? `, 30 дней без блокировок доживают ${x.alive30}% нод` : '') +
+      `. Для сравнения, ${b.flag || ''} ${b.label}: ${rate(b)}` + (b.alive30 != null ? `, доживают ${b.alive30}%` : '') + '.'
       + (x.subnet ? ` Здесь ${pl(x.subnet, 'раз', 'раза', 'раз')} резали всю подсеть /24 — похоже на бан хостера.` : '')));
 }
 
@@ -42,7 +44,6 @@ function statsCards() {
   const steps = (D.mon && D.mon.steps) || {};
   const fixName = k => k === 'self' ? 'прошло само' : k === 'replace' ? 'новая нода' : k === 'removed' ? 'нода убрана' : steps[k] || k;
   const rows = B ? B[by].filter(r => r.nodes || r.blocks) : [];
-  const best = rows.filter(r => r.rate != null && r.months >= 1).sort((a, b) => a.rate - b.rate)[0];
   const blocksCard = h('section', { class: 'section' },
     h('div', { class: 'section-h', style: 'flex-wrap:wrap;row-gap:8px' }, h('h2', null, 'Где блокируют реже'), h('span', { class: 'faint', style: 'font-size:13px' }, (B ? B.days : UI.statsDays || 90) + ' дней'),
       h('select', { class: 'sel', 'aria-label': 'Разрез', style: 'margin-left:auto;max-width:200px', onchange: e => { UI.statsBy = e.target.value; render(); } },
@@ -55,12 +56,13 @@ function statsCards() {
         const top = Object.entries(r.fixes).sort((a, b) => b[1] - a[1])[0];
         return h('div', { class: 'li' },
           by === 'locations' ? h('span', { class: 'flag', style: 'font-size:20px;width:28px;text-align:center' }, r.flag || '🏳') : h('div', { class: 'ic-tile' }, ic('box')),
-          h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, r.label || 'не указано', r === best && rows.length > 1 ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'реже всех') : null),
-            h('div', { class: 's', style: 'white-space:normal' }, [pl(r.nodes, 'нода', 'ноды', 'нод'), epText(r),
-              r.life_days != null ? `живёт ~${dec(r.life_days)} дн` : '', r.hours != null ? `блокировка ~${dec(r.hours)} ч` : '', top ? 'чаще помогало: ' + fixName(top[0]) : '',
+          h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, r.label || 'не указано', r.mark ? h('span', { class: 'st ' + (r.mark === 'rare' ? 'ok' : 'warn'), style: 'margin-left:8px' }, r.mark === 'rare' ? 'реже остальных' : 'чаще остальных') : null),
+            h('div', { class: 's', style: 'white-space:normal' }, [pl(r.nodes, 'нода', 'ноды', 'нод'), epText(r), r.foreign ? `${r.foreign} из них не в частоте` : '', r.dirty ? `${pl(r.dirty, 'IP достался', 'IP достались', 'IP достались')} уже заблокированным` : '',
+              r.blips ? pl(r.blips, 'короткий сбой', 'коротких сбоя', 'коротких сбоев') : '',
+              r.alive30 != null ? `30 дней доживают ${r.alive30}%` : '', r.hours != null ? `блокировка ~${dec(r.hours)} ч` : '', top && !['self', 'removed'].includes(top[0]) ? 'чаще помогало: ' + fixName(top[0]) : '',
               r.outages ? pl(r.outages, 'падение сервера', 'падения сервера', 'падений сервера') : ''].filter(Boolean).join(' · '))),
-          r.rate ? h('div', { style: 'text-align:right;flex:none' }, h('b', { class: 'num', style: 'font-size:17px;' + (best && r.rate >= Math.max(best.rate * 2, best.rate + 0.5) ? 'color:var(--warn)' : '') }, dec(r.rate)),
-            h('div', { class: 's', style: 'font-size:12px;color:var(--ink-3)' }, 'в мес. на ноду')) : h('span', { class: 's', style: 'flex:none;font-size:13px;color:var(--ink-3)' }, rate(r)));
+          r.rate ? h('div', { style: 'text-align:right;flex:none' }, h('b', { class: 'num', style: 'font-size:17px;' + (r.mark === 'often' ? 'color:var(--warn)' : '') }, dec(r.rate)),
+            h('div', { class: 's', style: 'font-size:12px;color:var(--ink-3)' }, rateSpan(r) || 'в мес. на ноду')) : h('span', { class: 's', style: 'flex:none;font-size:13px;color:var(--ink-3)' }, rate(r)));
       })));
   const rent = groups().flatMap(p => D.rent[p.id] || []);
   const monthly = rent.filter(x => x.auto_renew !== false).reduce((s, x) => s + (x.price_kop || 0), 0);
@@ -91,17 +93,17 @@ function statsSection() {
 function vStats() {
   const { blocksCard, costCard, B } = statsCards(), o = B && B.overall, days = UI.statsDays || 90;
   const tile = (v, l, warn) => h('div', { class: 'sheet', style: 'padding:14px 16px;min-width:0' }, h('b', { class: 'num', style: 'font-size:22px;display:block;' + (warn ? 'color:var(--warn)' : '') }, v), h('div', { class: 'muted', style: 'font-size:13px' }, l));
-  const top = B && (B.hosters || []).filter(r => r.rate != null && r.blocks).sort((a, b) => b.rate - a.rate)[0];
+  const top = B && (B.hosters || []).filter(r => r.mark === 'often').sort((a, b) => b.rate - a.rate)[0];
   return [
     pageH('Статистика', 'Где и почему блокируют ноды, разбор нейросетью и расходы'),
     h('div', { class: 'toolbar' }, seg([[30, '30 дн'], [90, '90 дн'], [180, '180 дн'], [365, 'Год']].map(([v, l]) => ({ v, l })), days,
       v => { UI.statsDays = v; loadStats(true); render(); }, 'Период')),
     !B ? h('div', { class: 'sk', style: 'height:90px;margin-bottom:16px' }) : h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:20px' },
-      tile(o ? o.nodes : 0, 'нод под наблюдением'), tile(B.total_episodes ?? B.total, 'блокировок', B.total > 0),
-      tile(o && o.rate != null ? dec(o.rate) : '—', 'в мес. на ноду'), tile(o && o.life_days != null ? dec(o.life_days) + ' дн' : '—', 'живёт до блокировки'),
+      tile(o ? o.nodes : 0, 'нод под наблюдением'), tile(B.total_episodes ?? B.total, 'блокировок' + (B.foreign ? `, ${B.foreign} не в частоте` : ''), B.total > 0),
+      tile(o && o.rate != null ? dec(o.rate) : '—', 'в мес. на ноду' + (o && rateSpan(o) ? ', ' + rateSpan(o) : '')), tile(o && o.alive30 != null ? o.alive30 + '%' : '—', 'доживают 30 дней без блокировок'),
       top ? tile(top.label.length > 18 ? top.label.slice(0, 17) + '…' : top.label, `чаще всех: ${dec(top.rate)} в мес.`, true) : null),
-    B ? aiCard(B) : null,
     h('div', { class: 'grid2' }, blocksCard, B ? banSignals(B) || h('div') : h('div')),
+    B ? aiCard(B) : null,
     B ? recentBlocks(B) : null,
     costCard,
   ];
@@ -119,7 +121,7 @@ function recentBlocks(B) {
         h('div', { class: 's', style: 'white-space:normal' }, [new Date(b.start * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
           b.hoster || b.holder || '', b.net24 || '', b.port ? 'порт ' + b.port : '', b.stealth ? 'уникальные настройки' : '',
           b.users != null ? `${b.users} онлайн` : '', b.neigh ? NEIGH[b.neigh] : '', fixName(b.fix) ? 'помогло: ' + fixName(b.fix) : ''].filter(Boolean).join(' · '))),
-      h('span', { class: 'st ' + (b.end ? '' : 'bad'), style: 'flex:none' }, b.end ? dur(b) : 'идёт ' + dur(b))))),
+      h('span', { class: 'st ' + (b.end ? '' : 'bad'), style: 'flex:none' }, b.lost ? 'не проверяется' : b.end ? dur(b) : 'идёт ' + dur(b))))),
     rs.length > 10 ? h('div', { class: 'chips', style: 'margin-top:10px' }, btn(UI.recentAll ? 'Свернуть' : `Показать все (${rs.length})`, () => { UI.recentAll = !UI.recentAll; render(); }, 's ghost')) : null);
 }
 const STATS_BY = [['locations', 'Локации'], ['hosters', 'Хостеры'], ['asns', 'Сети (ASN)'], ['nets', 'Подсети /24'], ['configs', 'Тарифы'],
@@ -129,9 +131,21 @@ const NEIGH = { subnet: 'режут и соседей — бан подсети 
 /* сигналы из истории: пачки блокировок в одной сети за сутки и итоги проверок соседей по /24 */
 function banSignals(B) {
   const cl = B.clusters || [], nb = Object.entries(B.neighbors || {});
-  if (!cl.length && !nb.length) return null;
+  const mass = B.mass || [];
+  if (!cl.length && !nb.length && !mass.length && !B.blips) return null;
   return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, 'Почему блокируют'), h('span', { class: 'faint', style: 'font-size:13px' }, B.days + ' дней')),
     h('div', { class: 'list' },
+      mass.slice(0, 4).map(m => h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('alert')), h('div', { class: 'grow', style: 'min-width:0' },
+        h('div', { class: 't', style: 'white-space:normal' }, `${pl(m.n, 'нода', 'ноды', 'нод')} из ${m.nets} разных сетей пропали разом`),
+        h('div', { class: 's', style: 'white-space:normal' }, new Date(m.start * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' · '
+          + (m.lost ? 'после этого группу перестали проверять: похоже на сбой самой проверки — посмотрите подписку для чекеров' : 'общая причина: подписка чекеров, сбой проверки или утечка списка нод')
+          + ' · в частоту не входят · ' + m.nodes.join(', '))))),
+      B.foreign ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('info')), h('div', { class: 'grow', style: 'min-width:0' },
+        h('div', { class: 't' }, `${B.foreign} не в частоте`),
+        h('div', { class: 's', style: 'white-space:normal' }, 'Блокировки нод, о времени работы которых бот не знает: их ставили не через него. Теперь он следит и за ними'))) : null,
+      B.blips ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('clock')), h('div', { class: 'grow', style: 'min-width:0' },
+        h('div', { class: 't' }, pl(B.blips, 'короткий сбой', 'коротких сбоя', 'коротких сбоев')),
+        h('div', { class: 's', style: 'white-space:normal' }, 'меньше часа и прошли сами: скорее маршрут, чем бан. В частоту не входят'))) : null,
       nb.length ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, 'Проверка соседей по /24 из России'),
         h('div', { class: 's', style: 'white-space:normal' }, nb.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} — ${NEIGH[k] || k}`).join(' · ')))) : null,
       cl.slice(0, 6).map(c => h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('alert')), h('div', { class: 'grow', style: 'min-width:0' },
@@ -149,12 +163,12 @@ function aiCard(B) {
   return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, 'Разбор нейросетью'),
       r ? h('span', { class: 'faint', style: 'font-size:13px' }, ago(r.ts * 1000) + ' · по ' + pl(r.blocks, 'блокировке', 'блокировкам', 'блокировкам')) : null),
     h('div', { class: 'sheet', style: 'padding:16px;display:grid;gap:12px' },
-      r ? [h('div', null, r.summary),
-        r.findings.length ? h('div', { class: 'list' }, r.findings.map(f => h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' },
-          h('div', { class: 't', style: 'white-space:normal' }, f.factor), h('div', { class: 's', style: 'white-space:normal' }, f.evidence)),
-          h('span', { class: 'st ' + CONF[f.confidence][0], style: 'flex:none' }, CONF[f.confidence][1])))) : null,
+      r ? [r.calc !== 2 ? h('div', { class: 'notice info', style: 'margin:0' }, h('span', { class: 'i' }, ic('info')), h('div', null, 'Этот разбор сделан по старому расчёту, частоты в нём завышены. ', isAdmin() ? 'Нажмите «Разобрать заново».' : 'Новый бот сделает сам.')) : null, h('div', null, r.summary),
         r.actions.length ? h('div', null, h('b', null, 'Что сделать'), h('ul', { style: 'margin:6px 0 0;padding-left:20px' }, r.actions.map(a => h('li', null, a)))) : null,
-        r.need_data.length ? h('div', { class: 'muted' }, 'Для уверенного вывода не хватает: ' + r.need_data.join('; ')) : null]
+        r.findings.length || r.need_data.length ? h('details', { class: 'more-opts' }, h('summary', null, 'На чём основано'),
+          r.findings.map(f => h('div', { style: 'padding:10px 0;border-top:1px solid var(--rule)' }, h('span', { class: 'st ' + CONF[f.confidence][0] }, CONF[f.confidence][1]),
+            h('b', { style: 'display:block;margin:6px 0 2px' }, f.factor), h('div', { class: 'muted' }, f.evidence))),
+          r.need_data.length ? h('div', { class: 'muted', style: 'padding-top:10px;border-top:1px solid var(--rule)' }, 'Для уверенного вывода не хватает: ' + r.need_data.join('; ')) : null) : null]
         : h('div', { class: 'muted' }, 'Нейросеть посмотрит частоту блокировок по хостерам, подсетям, настройкам и нагрузке, пачки банов и проверки соседей — и скажет, что сильнее всего связано с блокировками. Раз в неделю бот делает такой разбор сам и присылает итог.'),
       isAdmin() ? (B.ai_ready ? [h('textarea', { class: 'inp', rows: 2, placeholder: 'Свой вопрос (необязательно): например, стоит ли уходить от этого хостера?', value: UI.aiQ || '',
           oninput: e => { UI.aiQ = e.target.value; } }),
