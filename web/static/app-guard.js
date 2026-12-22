@@ -6,6 +6,7 @@ const GU = { list: null, grp: {}, card: {}, q: {}, found: {}, lvl: {} };
 const gbs = b => b == null ? '—' : (b / 2 ** 30).toFixed(b >= 10 * 2 ** 30 ? 0 : 1).replace('.', ',') + ' ГБ';
 const tsAgo = t => t ? ago(t * 1000) : '—';
 const STATUS_RU = { ACTIVE: 'активен', DISABLED: 'отключён', LIMITED: 'лимит трафика', EXPIRED: 'истёк' };
+const TRUST_RU = { new: 'новый клиент', trusted: 'давний, без нарушений' };
 const lvlChip = l => h('span', { class: 'st ' + (l === 'crit' ? 'bad' : l === 'warn' ? 'warn' : 'ok') }, l === 'crit' ? 'критично' : l === 'warn' ? 'внимание' : 'чисто');
 const netTag = n => n ? h('span', { class: 's', style: 'color:' + (n.own ? 'var(--muted)' : n.hosting ? 'var(--air-red)' : 'inherit') },
   n.own ? 'своя нода или вход' : (n.holder || 'сеть неизвестна') + (n.hosting ? ' · хостинг' : n.relay ? ' · WARP или iCloud Private Relay' : '')) : null;
@@ -53,11 +54,14 @@ function guardGroup(pid, force) {
 function guardAct(pid, f, what, after) {
   const T = { revoke: ['Перевыпустить подписку?', 'Старая ссылка и ключи перестанут работать — пользователю нужно будет заново добавить подписку из бота продаж.', 'Перевыпустить', 'primary'],
     disable: ['Отключить пользователя?', 'Пользователь будет отключён в панели Remnawave. Включить обратно можно в самой панели.', 'Отключить', 'danger solid'],
+    limit: ['Ограничить подписчика?', 'Бот переведёт его в ограниченный сквад и запомнит прежние. Когда сутки не будет признаков, вернёт сам.', 'Ограничить', 'primary'],
+    free: ['Снять ограничение?', 'Подписчику вернутся прежние сквады.', 'Снять', 'primary'],
     ok: ['Всё в порядке?', 'Бот больше не будет писать об этом пользователе — только если появится что-то критичное.', 'Да, всё в порядке', 'primary'] }[what];
   confirmAct({ title: T[0], text: T[1], ok: T[2], cls: T[3], icon: ['shield', what === 'disable' ? 'bad' : what === 'ok' ? 'run' : 'warn'],
     fn: async () => { const r = await api(`profiles/${pid}/guard/users/${encodeURIComponent(f.key)}/${what}`, 'POST', {}); toast(r.msg); if (what === 'ok') f.ok = true; after && after(); render(); } });
 }
 const actBtns = (pid, f, after) => h('div', { class: 'chips' },
+  f.limited ? btn('Снять ограничение', () => guardAct(pid, f, 'free', after), 's') : f.can_limit ? btn('Ограничить', () => guardAct(pid, f, 'limit', after), 's') : null,
   btn('Перевыпустить', () => guardAct(pid, f, 'revoke', after), 's', 'refresh'), btn('Отключить', () => guardAct(pid, f, 'disable', after), 's danger'),
   f.ok ? null : btn('Всё в порядке', () => guardAct(pid, f, 'ok', after), 's'));
 
@@ -149,6 +153,9 @@ function guardGroupView(pid) {
       h('div', { class: 'stats' }, stat(last.users ?? '—', 'подписчиков'), stat(last.devices ?? '—', 'устройств'), stat(last.online ?? '—', 'подключены сейчас'),
         stat(last.ips ?? '—', 'IP подключений'), stat(crit, 'критично', crit ? 'bad' : ''), stat(warn, 'внимание', warn ? 'warn' : '')),
       dailyBars((GU.list && (GU.list.groups || []).find(x => x.pid === pid) || {}).daily)),
+    (a.limited || []).length ? section('Сейчас ограничены', h('div', { class: 'list', style: 'margin-bottom:18px' }, a.limited.map(x => h('div', { class: 'li' },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, `${ago(x.at * 1000)} · чистых проверок ${x.clean} из 24`)),
+      btn('Снять', () => guardAct(pid, x, 'free', () => guardGroup(pid, true)), 's'))))) : null,
     nightBlock(pid, a),
     h('div', { class: 'chips', style: 'margin-bottom:10px;align-items:center' },
       seg([{ v: 'all', l: 'Все' }, { v: 'crit', l: 'Критично' }, { v: 'warn', l: 'Внимание' }], lvl, v => { GU.lvl[pid] = v; render(); }, 'Уровень'),
@@ -160,7 +167,7 @@ function guardGroupView(pid) {
       lvlChip(f.level),
       h('div', { class: 'grow', style: 'min-width:0' },
         h('div', { class: 't' }, f.name + (f.ok ? ' · «всё в порядке»' : '')),
-        h('div', { class: 's' }, `баллов ${f.score} · устройств ${f.devices}` + (f.limit ? ` из ${f.limit}` : '') + (f.ips ? ` · IP сейчас ${f.ips}` : '') + (f.handle ? ` · ${f.handle}` : '')),
+        h('div', { class: 's' }, `баллов ${f.score} · устройств ${f.devices}` + (f.limit ? ` из ${f.limit}` : '') + (f.ips ? ` · IP сейчас ${f.ips}` : '') + (TRUST_RU[f.trust] ? ` · ${TRUST_RU[f.trust]}` : '') + (f.handle ? ` · ${f.handle}` : '')),
         f.reasons.slice(0, 3).map(r => h('div', { class: 's' }, '• ' + r))),
       h('span', { class: 'chev' }, ic('chevR')))))
       : last.at ? empty('shield', lvl === 'all' ? 'Подозрительных нет' : 'Таких нет', 'Бот напишет, если кто-то начнёт раздавать или перепродавать подписку.') : null];
