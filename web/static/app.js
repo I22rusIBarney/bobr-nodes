@@ -4,6 +4,13 @@
 
 const D = { st: null, err: null, loading: true, nodes: {}, nerr: {}, mon: null, jobs: [], rent: {}, wallet: null, detail: {}, job: {}, diag: {}, hist: {} };
 const UI = { base: null, lastKey: '', ovKey: '', tabs: {}, nf: { status: 'all', group: 'all', q: '', sort: 'attn', cc: null }, sel: new Set(), selMode: false };
+/* группа в «Нодах»: выбор в списке помнит устройство. Переходы с обзора («Все ноды», страна, «Показать») его не меняют:
+   они открывают то, что нажали, а вкладка «Ноды» возвращает к своей группе */
+const NG_KEY = 'bn:nodes-group';
+const ngSaved = () => { try { return localStorage.getItem(NG_KEY) || 'all'; } catch (e) { return 'all'; } };
+const ngSave = v => { try { localStorage.setItem(NG_KEY, v); } catch (e) { /* без хранилища */ } };
+UI.nf.group = ngSaved();
+const navGo = id => { if (id === 'nodes') { const g = ngSaved(); UI.nf = { ...UI.nf, ...(UI.nf.group === g ? {} : { status: 'all', q: '' }), group: g, cc: null }; } go(id); };
 const isAdmin = () => D.st && D.st.role === 'admin';
 const groups = () => (D.st ? D.st.profiles : []);
 const G = pid => groups().find(p => p.id === pid) || { name: '—' };
@@ -227,7 +234,7 @@ const SECTION_OF = { node: 'nodes', task: 'activity', group: 'groups', look: 'se
 function shell(base, changed) {
   const cur = SECTION_OF[base.name] || base.name;
   const navBtn = x => { const c = x.cnt && x.cnt();
-    return h('button', { type: 'button', class: 'nav-a', 'aria-current': cur === x.id ? 'page' : null, onclick: () => go(x.id), title: x.l },
+    return h('button', { type: 'button', class: 'nav-a', 'aria-current': cur === x.id ? 'page' : null, onclick: () => navGo(x.id), title: x.l },
       ic(x.i), h('span', { class: 'lbl' }, x.l), c ? h('span', { class: 'cnt', 'aria-label': `требуют внимания: ${c}` }, c) : null); };
   const unread = D.st ? D.st.notif_unread : 0, name = (D.st && D.st.me) || (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name) || 'Вы';
   const bal = D.wallet && D.wallet.balance_kop != null ? D.wallet.balance_kop : null;
@@ -257,7 +264,7 @@ function shell(base, changed) {
 }
 function tabBtn(x, cur) {
   const c = x.cnt && x.cnt();
-  return h('button', { type: 'button', 'aria-current': cur === x.id ? 'page' : null, onclick: () => go(x.id) }, ic(x.i), x.l, c ? h('span', { class: 'cnt' }, c) : null);
+  return h('button', { type: 'button', 'aria-current': cur === x.id ? 'page' : null, onclick: () => navGo(x.id) }, ic(x.i), x.l, c ? h('span', { class: 'cnt' }, c) : null);
 }
 function skeleton() {
   const bar = (w, ht = 14, mb = 10) => h('div', { class: 'sk', style: `width:${w};height:${ht}px;margin-bottom:${mb}px` });
@@ -577,9 +584,10 @@ function vNodes() {
   if (!all.length) return [pageH('Ноды'), nodesTabs(), nodesErrors(), loadingNodes ? skeleton() : empty('server', 'Нод пока нет', gs.length ? 'Выберите страны и тариф — бот купит серверы, поставит ноды и пропишет DNS.' : 'Сначала подключите панель Remnawave.', gs.length ? add : btn('Подключить панель', newGroup, 'primary', 'plus'))];
   const scoped = all.filter(n => (f.group === 'all' || String(n.pid) === f.group) && (!f.cc || (n.country || '—') === f.cc));
   const list = filtered(all, f);
+  const mine = f.group === 'all' ? all : all.filter(n => String(n.pid) === f.group), others = all.length - mine.length ? all.filter(n => String(n.pid) !== f.group && urgent(n)).length : 0;
   const set = p => { UI.nf = { ...UI.nf, ...p }; render(); };
   return [
-    pageH(signalOn() ? pl(all.length, 'нода', 'ноды', 'нод') : 'Ноды', signalOn() ? null : `${pl(all.length, 'нода', 'ноды', 'нод')} во всех группах · строка открывает карточку`),
+    pageH(signalOn() ? pl(mine.length, 'нода', 'ноды', 'нод') : 'Ноды', signalOn() ? null : `${pl(mine.length, 'нода', 'ноды', 'нод')} ${f.group === 'all' ? 'во всех группах' : 'в группе «' + G(+f.group).name + '»'} · строка открывает карточку`),
     nodesTabs(),
     nodesErrors(),
     h('div', { class: 'toolbar' },
@@ -587,10 +595,11 @@ function vNodes() {
       h('label', { class: 'field-s' }, ic('search'), h('span', { class: 'sr' }, 'Поиск'),
         h('input', { 'data-k': 'nq', placeholder: 'Имя, домен, страна', value: f.q, oninput: e => set({ q: e.target.value }) }),
         f.q ? h('button', { type: 'button', class: 'icon-btn', style: 'width:24px;height:24px;border:0', 'aria-label': 'Очистить', onclick: () => set({ q: '' }) }, ic('x')) : null),
-      gs.length > 1 ? h('select', { class: 'sel', 'aria-label': 'Группа', value: f.group, onchange: e => set({ group: e.target.value }) },
+      gs.length > 1 ? h('select', { class: 'sel', 'aria-label': 'Группа', value: f.group, onchange: e => { ngSave(e.target.value); set({ group: e.target.value }); } },
         h('option', { value: 'all' }, 'Все группы'), gs.map(p => h('option', { value: String(p.id) }, p.name))) : null,
       h('select', { class: 'sel hide-m', 'aria-label': 'Сортировка', value: f.sort, onchange: e => set({ sort: e.target.value }) }, Object.entries(SORTS).map(([v, l]) => h('option', { value: v }, l))),
       h('button', { type: 'button', class: 'btn show-m', 'aria-pressed': String(UI.selMode), onclick: () => { UI.selMode = !UI.selMode; if (!UI.selMode) UI.sel.clear(); render(); } }, UI.selMode ? 'Готово' : 'Выбрать')),
+    others ? h('button', { type: 'button', class: 'btn s', style: 'margin:0 0 12px', onclick: () => set({ status: 'attn', group: 'all', cc: null, q: '' }) }, ic('alert'), `В других группах требуют внимания: ${others}`) : null,
     f.cc ? h('div', { style: 'margin:-2px 0 12px' }, h('button', { type: 'button', class: 'chip', 'aria-pressed': 'true', onclick: () => set({ cc: null }) },
       flag(f.cc) ? h('span', { class: 'flag' }, flag(f.cc)) : null, f.cc, ic('x'))) : null,
     list.length ? [nodesTable(list, gs.length > 1 && f.group === 'all'), nodeCards(list)]
