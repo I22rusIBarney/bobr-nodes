@@ -29,6 +29,7 @@ from .diagnose import REGION_NAMES
 from .notify import Notifier
 from .pcache import CACHE
 from .runner import cf_token_of
+from .spare import Spares
 from .store import ACTIVE, Store
 from .viaexit import is_chain, is_copy
 
@@ -181,6 +182,7 @@ class Monitor:
         self.polled_at = 0.0
         self._lock = asyncio.Lock()
         self._bg: set[asyncio.Task] = set()
+        self.spares = Spares(store, lambda prof, text: self.say(prof, text, type_='node.spare'), lambda ip, **k: self.ip_check(ip, **k), self.ip_of)
         self.ru_first, self.ru_every = 75.0, 60.0  # проверка новой ноды: первый опрос и дальше
 
     # ───────── чекеры ─────────
@@ -643,6 +645,14 @@ class Monitor:
                                         st.get('status') == 'replaced' and now - (st.get('checked_at') or 0) < 86400):
                 self.store.set_mon(key, None)
                 self.store.block_close(prof['id'], st.get('addr') or key.split(':', 1)[1], 'removed')
+        if count:
+            self._bg_task(self.spares.tick(prof, panel, nodes))
+
+    def ip_of(self, prof: dict, n: dict) -> str:
+        """IP ноды: из задач бота, из панели или по DNS."""
+        a = n.get('address') or ''
+        ip = (svc.bot_jobs_by_ip(self.store, prof['id']).get(a) or {}).get('ip') or ''
+        return ip or (a if engine.is_ip(a) else next(iter(sorted(engine.resolve_many([a]).get(a) or ())), ''))
 
     # ───────── сообщения ─────────
     def recipients(self, prof: dict) -> list[int]:

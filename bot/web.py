@@ -764,7 +764,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if activity is not None:
             await asyncio.to_thread(activity.book.wipe, p['id'])
         store.set(f'tbhook:{p["id"]}', '')   # вебхук Torrent Blocker группы
-        for k in ('look', 'ab', 'routing:orig'):
+        for k in ('look', 'ab', 'routing:orig', 'spare'):
             store.set(f'{k}:{p["id"]}', '')
         for key in store.mon_all(f'{p["id"]}:'):
             store.set_mon(key, None)
@@ -3150,6 +3150,35 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             finally:
                 look_busy.discard(p['id'])
         return J(lk.view(p))
+
+    @r.get('/api/profiles/{pid}/spares')
+    async def spares_get(request):
+        from . import spare
+        p = profile_or_404(request.match_info['pid'], request)
+        (nodes,), _ = await cached(p, 'nodes')
+        return J({**spare.view(store, p['id'], nodes), 'sub': bool(p.get('mon_sub'))})
+
+    @r.post('/api/profiles/{pid}/spares')
+    async def spares_set(request):
+        """{uuid, on} — убрать ноду в запас или вернуть в обычные."""
+        from . import spare
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        if b.get('on') and not p.get('mon_sub'):
+            raise ApiError('Сначала включите проверку из России: без неё бот не узнает о блокировке')
+        lines: list[str] = []
+
+        def run():
+            with engine.PANEL_LOCK:
+                (spare.mark if b.get('on') else spare.unmark)(panel_of(p), store, p['id'], str(b.get('uuid') or ''), lines.append)
+        try:
+            await asyncio.to_thread(run)
+        except engine.StepError as e:
+            raise ApiError(f'Не получилось: {e}') from None
+        finally:
+            PC.drop(p['id'])
+        (nodes,), _ = await cached(p, 'nodes')
+        return J({**spare.view(store, p['id'], nodes), 'sub': bool(p.get('mon_sub')), 'log': lines})
 
     def ab_view(p: dict, nodes: list) -> dict:
         from . import abtest

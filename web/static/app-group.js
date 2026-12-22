@@ -187,7 +187,7 @@ function groupMon(g) {
       fld('Группы подписки (балансировщики)', h('input', { class: 'inp', 'data-k': 'mskip', value: S.skip, placeholder: 'АВТО-ВЫБОР, NORMAL', oninput: e => { S.skip = e.target.value; } }),
         'Через запятую, достаточно части названия: общий балансировщик повторяет ноды, которые и так проверяются.'))),
     h('div', { class: 'chips' }, btn('Сохранить', save, 'primary'), btn('Сбросить', () => { delete GD[key]; render(); }), btn('Чекеры', () => go('settings/checkers'), 'ghost', 'radar')),
-    m.sub_hint ? h('div', { style: 'margin-top:28px' }, compareCard(g.id)) : null);
+    m.sub_hint ? h('div', { style: 'margin-top:28px' }, spareCard(g.id), compareCard(g.id)) : null);
 }
 
 /* ═════════ Плагины нод ═════════ */
