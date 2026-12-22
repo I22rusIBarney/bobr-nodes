@@ -284,6 +284,8 @@ class Autopilot:
         self._pload_at = 0.0
         self._rent_at = 0.0
         self._shield_at = 0.0
+        self._look_at = 0.0
+        self._looking = False
         self._preset_at = 0.0
         self._bg: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
@@ -381,6 +383,9 @@ class Autopilot:
         if now - self._load_at >= LOAD_EVERY:
             self._load_at = now
             self._bg_task(self.check_load())
+        if now - self._look_at >= 5 * 60:
+            self._look_at = now
+            self._bg_task(self.client_checks(now))
         if now - self._shield_at >= 3600:
             self._shield_at = now
             self._bg_task(self.keep_shield())
@@ -700,6 +705,24 @@ class Autopilot:
                 await self.online_drop(prof, nodes, t)
             except Exception:  # noqa: BLE001
                 log.exception('online drop %s', prof.get('id'))
+
+    async def client_checks(self, now: float) -> None:
+        """Подписка глазами клиента и итоги сравнений. Панель молчит — об этом уже есть своё сообщение."""
+        from . import abtest, sublook
+        if self._looking:
+            return
+        self._looking = True
+        try:
+            look = sublook.Looker(self.store, self.notify, self.access.admins if self.access is not None else ())
+            for prof in self.profiles():
+                try:
+                    if not self.get(f'ap:pdown:{prof["id"]}'):
+                        await look.tick(prof, now, self.button())
+                    await abtest.tick(self.store, self.notify, prof, now, self.button())
+                except Exception:  # noqa: BLE001 — одна группа не мешает остальным
+                    log.exception('client checks %s', prof['id'])
+        finally:
+            self._looking = False
 
     async def keep_shield(self) -> None:
         """Появился новый профиль (поставили ноду, добавили дополнение) — и на нём закрываем российские сайты."""

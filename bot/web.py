@@ -27,7 +27,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -764,6 +764,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if activity is not None:
             await asyncio.to_thread(activity.book.wipe, p['id'])
         store.set(f'tbhook:{p["id"]}', '')   # вебхук Torrent Blocker группы
+        for k in ('look', 'ab', 'routing:orig'):
+            store.set(f'{k}:{p["id"]}', '')
         for key in store.mon_all(f'{p["id"]}:'):
             store.set_mon(key, None)
         if p.get('mon_sub') and monitor is not None:  # подписку группы — убрать с чекеров
@@ -3118,6 +3120,66 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return J(await asyncio.to_thread(look))
         except ValueError as e:
             raise ApiError(str(e)) from None
+
+    # ── подписка глазами клиента и сравнение настроек ──
+    look_busy: set = set()
+
+    @r.get('/api/profiles/{pid}/look')
+    async def look_get(request):
+        from .sublook import Looker
+        p = profile_or_404(request.match_info['pid'], request)
+        return J(Looker(store, None, admins).view(p))
+
+    @r.post('/api/profiles/{pid}/look')
+    async def look_set(request):
+        """{hwid?, off?} — настройки; {run: 1} — проверить сейчас (без сообщений)."""
+        from .sublook import Looker
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        lk = Looker(store, None, admins)
+        if 'hwid' in b or 'off' in b:
+            lk.tune(p['id'], b.get('hwid'), b.get('off'))
+        if b.get('run'):
+            if not p.get('mon_sub'):
+                raise ApiError('Сначала сохраните подписку для проверки')
+            if p['id'] in look_busy:
+                raise ApiError('Уже проверяю — подождите')
+            look_busy.add(p['id'])
+            try:
+                await asyncio.to_thread(lk.look, p)
+            finally:
+                look_busy.discard(p['id'])
+        return J(lk.view(p))
+
+    def ab_view(p: dict, nodes: list) -> dict:
+        from . import abtest
+        t = abtest.load(store, p['id'])
+        rows = [{'addr': n['address'], 'name': n.get('name') or n['address'], 'cc': n.get('countryCode') or ''} for n in nodes if n.get('address')]
+        return {'test': {**t, 'res': abtest.result(store, p['id'], t, time.time())} if t else None, 'nodes': rows, 'sub': bool(p.get('mon_sub'))}
+
+    @r.get('/api/profiles/{pid}/compare')
+    async def ab_get(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        (nodes,), _ = await cached(p, 'nodes')
+        return J(ab_view(p, nodes))
+
+    @r.post('/api/profiles/{pid}/compare')
+    async def ab_set(request):
+        """{a: {name, addrs}, b: {…}, days} — начать; {stop: 1} — убрать."""
+        from . import abtest
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        (nodes,), _ = await cached(p, 'nodes')
+        if b.get('stop'):
+            abtest.save(store, p['id'], None)
+        else:
+            if not p.get('mon_sub'):
+                raise ApiError('Сначала включите проверку из России: без неё блокировок не видно')
+            try:
+                abtest.save(store, p['id'], abtest.clean(b, {n['address'] for n in nodes if n.get('address')}, time.time()))
+            except ValueError as e:
+                raise ApiError(str(e)) from None
+        return J(ab_view(p, nodes))
 
     @r.post('/api/profiles/{pid}/shield')
     async def shield_set(request):
