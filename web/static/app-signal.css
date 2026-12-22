@@ -125,3 +125,44 @@ button.sg-c { cursor: pointer; }
   .signal[data-theme="dark"] .sg-tabbar .cnt { background: var(--sg); color: #0D0F0A; }
   .signal .seg { width: 100%; }
 }
+
+/* ── группы и «Ещё» ── */
+.sg-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.sg-group { display: grid; gap: 12px; padding: 16px 18px; border: 0; color: inherit; text-align: left; cursor: pointer; align-content: start; }
+.sg-group .hd { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .sg-group .hd b { font-size: 19px; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
+.sg-group .ft { font-size: 14px; color: var(--ink-2); }
+.sg-mini { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 4px; max-width: 460px; } .sg-mini .sg-c { height: 22px; border-radius: 6px; }
+.sg-mini .sg-c.bad { background: #FF6A4D; border-color: #FF6A4D; }
+.sg-page-mini { margin: -6px 0 20px; } .sg-page-mini .sg-c.bad { background: #FFFFFF; border-color: var(--ink); }
+.signal .li .s:not(.btn) { white-space: normal; font-size: 14px; }
+.signal .li .t { font-size: 16px; }
+.sg-dark { margin-top: 16px; padding: 20px; border-radius: 24px; background: var(--sg-card); color: #FFFFFF; } .sg-dark h2 { margin: 0 0 12px; font-size: 19px; } .sg-dark p { margin: 12px 0 0; font-size: 14px; color: #C3C8BC; }
+.signal .sg-dark .seg button { flex: 1; justify-content: center; border-color: transparent; background: #33382C; color: #FFFFFF; }
+.signal .sg-dark .seg button[aria-pressed="true"] { background: var(--sg); color: #0D0F0A; }
+
+/* ── мастер покупки ── */
+.signal .wiz-top { background: none; border: 0; }
+.signal .wiz-in { padding-top: 10px; }
+.signal .wiz-in h3 { font-family: "Unbounded", var(--font); font-weight: 700; font-size: 28px; line-height: 1.1; letter-spacing: -.05em; word-spacing: .12em; margin-bottom: 8px; }
+.signal[data-theme="dark"] .wiz-in h3 { color: var(--sg); }
+.signal .block > h4 { font-size: 17px; }
+.signal .steps .sep { background: var(--ink); } .signal .steps .stp { color: var(--ink); } .signal .steps .stp i { border-color: var(--ink); }
+.signal .steps .stp.done i { background: var(--btn); border-color: var(--btn); }
+.signal .opt, .signal .loc-card .opt { border-width: 2px; border-radius: 20px; }
+.signal .opt[aria-pressed="true"] { border-color: var(--ink); background: var(--btn); color: var(--sg-on); --ink-2: currentColor; --ink-3: currentColor; }
+.signal .opt[aria-pressed="true"] .ck { color: currentColor; }
+.signal .chip { height: 44px; border-radius: 22px; border: 2px solid transparent; padding: 0 16px; }
+.signal .chip[aria-pressed="true"] { background: var(--btn); border-color: var(--btn); color: var(--sg-on); } .signal .chip[aria-pressed="true"] .s { color: inherit; }
+.signal .chips.sg-locs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.signal .sg-locs .chip { height: auto; min-height: 84px; border-radius: 20px; padding: 12px 14px; display: grid; grid-template-columns: auto 1fr; justify-content: start; align-content: space-between; gap: 6px 8px; text-align: left; font-size: 16px; line-height: 1.2; }
+.signal .sg-locs .chip .s { grid-column: 1 / -1; font-size: 14px; }
+.signal .inp, .signal .name-in, .signal select.sel { border-radius: 16px; } .signal .inp:not(textarea) { height: 46px; } .signal .name-in { height: 42px; }
+.signal .stepper { border-radius: 22px; } .signal .stepper button { width: 44px; height: 42px; color: var(--ink); }
+.signal .wiz-foot { margin: 0 12px calc(12px + var(--sa-bottom)); padding: 16px 18px; border: 0; border-radius: 26px; background: var(--sg-card); color: #FFFFFF; --ink: #FFFFFF; --ink-2: #C3C8BC; --ink-3: #C3C8BC; --sheet: #33382C; --sheet-2: #3A4033; --rule-2: transparent; --btn: var(--sg); --btn-hi: var(--sg); --sg-on: #0D0F0A; }
+.signal .wiz-foot .btn { height: 50px; border-radius: 25px; font-size: 16px; }
+.signal .wiz-foot .sum { display: grid; gap: 4px; } .signal .wiz-foot .sg-total { font: 700 28px/1 "Unbounded", var(--font); letter-spacing: -.05em; word-spacing: .12em; }
+.signal .modal { border-radius: 28px; } .signal .palette, .signal .popover { border-radius: 24px; }
+.signal .modal .airmail { background: none; }
+.signal[data-theme="dark"] .sg-mini .sg-c.bad { background: #FFFFFF; border-color: #FFFFFF; }
+.signal .wiz-in .li > .num { max-width: 68%; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+@media (max-width: 720px) { .signal .wiz-foot .sp { display: none; } .signal .wiz-foot { gap: 10px; } .signal .wiz-foot .sum { margin-bottom: 4px; } }

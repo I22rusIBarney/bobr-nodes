@@ -36,8 +36,7 @@ function sgHero() {
     : off.length && blk.length ? `${off.length} без связи, ${blk.length} ${blkText}` : off.length ? 'не на связи' : blkText;
   const cnt = { on: 0, bad: 0, run: 0, off: 0 };
   // проблемные — первыми, выключенные — последними: «дырки» видно сразу
-  const order = { bad: 0, run: 1, on: 2, off: 3 };
-  const cells = ns.map(n => ({ n, c: sgCell(n) })).sort((a, b) => order[a.c] - order[b.c] || a.n.name.localeCompare(b.n.name));
+  const cells = ns.map(n => ({ n, c: sgCell(n) })).sort((a, b) => SG_ORDER[a.c] - SG_ORDER[b.c] || a.n.name.localeCompare(b.n.name));
   cells.forEach(x => { cnt[x.c]++; });
   const leg = (c, text) => cnt[c] ? h('span', null, h('i', { class: 'sg-c ' + c }), `${cnt[c]} ${text}`) : null;
   return h('section', { class: 'sg-hero' },
@@ -83,4 +82,29 @@ function sgTabbar(cur) {
     tab('overview', 'Обзор', null, cur === 'overview'), tab('nodes', 'Ноды', by('nodes').cnt, cur === 'nodes'), tab('groups', 'Группы', null, cur === 'groups'),
     tab('more', 'Ещё', by('activity').cnt, ['more', 'activity', 'settings', 'stats', 'guard'].includes(cur)),
     h('button', { type: 'button', class: 'plus', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, ic('plus')));
+}
+
+/* ── группы: у каждой свои клеточки, проблемная видна без открытия ── */
+const SG_ORDER = { bad: 0, run: 1, on: 2, off: 3 };
+const sgMini = ns => h('div', { class: 'sg-mini', 'aria-hidden': 'true' }, ns.map(sgCell).sort((a, b) => SG_ORDER[a] - SG_ORDER[b]).map(c => h('i', { class: 'sg-c ' + c })));
+function sgGroupRow(p) {
+  const ns = allNodes().filter(n => n.pid === p.id), bad = ns.filter(urgent).length, online = ns.reduce((a, n) => a + (n.online || 0), 0);
+  const who = p.kind === 'user' ? p.created_by_label : p.kind === 'shared' ? 'от администратора' : '';
+  const word = D.nerr[p.id] ? 'панель не отвечает' : bad ? `${bad} требуют внимания` : '';
+  return h('button', { type: 'button', class: 'sheet sg-group', onclick: () => go('group/' + p.id) },
+    h('span', { class: 'hd' }, h('b', null, p.name), word ? h('span', { class: 'st bad' }, bad === 1 && !D.nerr[p.id] ? '1 требует внимания' : word) : null),
+    ns.length ? sgMini(ns) : null,
+    h('span', { class: 'ft' }, [D.nodes[p.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : D.nerr[p.id] ? '' : 'загружаю…', online ? `${online.toLocaleString('ru-RU')} онлайн` : '', who].filter(Boolean).join(' · ')));
+}
+const sgGroups = gs => h('div', { class: 'sg-groups' }, gs.map(sgGroupRow));
+
+/* «Ещё»: тема под рукой, без похода в настройки */
+const sgThemeCard = () => h('div', { class: 'sg-dark' }, h('h2', null, 'Тема'),
+  seg([{ v: 'auto', l: 'Сама' }, { v: 'light', l: 'День' }, { v: 'dark', l: 'Ночь' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
+  h('p', null, 'Ночью фон чёрный, цветом светятся только цифры и клеточки. «Сама» — как в Telegram.'));
+
+/* итог в мастере: крупная сумма и сразу — хватает ли баланса */
+function sgWizSum(cost, total, bal, why) {
+  if (!cost) return total ? pl(total, 'нода', 'ноды', 'нод') : h('span', { class: 'faint' }, why);
+  return [h('b', { class: 'sg-total' }, rubK(cost)), h('span', null, pl(total, 'нода', 'ноды', 'нод') + (bal == null ? '' : bal < cost ? ` · не хватает ${rubK(cost - bal)}` : ` · на балансе ${rubK(bal)}`))];
 }
