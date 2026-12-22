@@ -4,17 +4,24 @@
 со своим ключом из панели. Цепочку строит приложение клиента (Xray, sockopt.dialerProxy) — на серверах ничего не меняется.
 
 В панели для этого нужны:
-- скрытая копия хоста нашей ноды, которая подключается не напрямую, а через outbound ENTRY;
-- в шаблоне сервера продавца — remnawave.injectHosts с этой копией: панель ставит её первым outbound с тегом EXIT
-  и подставляет ключ того клиента, который забирает подписку."""
+- скрытые копии хостов наших нод, которые подключаются не напрямую, а через outbound ENTRY;
+- в шаблоне сервера продавца — remnawave.injectHosts с этими копиями: панель ставит их первыми outbound'ами с тегами
+  EXIT, EXIT-2, … и подставляет ключ того клиента, который забирает подписку.
+
+Какая из нод жива, раз в минуту проверяет само приложение (observatory): из живых берётся самая быстрая, не отвечает ни
+одна — клиент выходит в интернет прямо с сервера продавца, чтобы не остаться без связи."""
 from __future__ import annotations
 
 import copy
 import json
+import re
 
 from .engine import StepError, is_ip
 
 EXIT, ENTRY, LOOP = 'bn-exit', 'bn-entry', 'bn-entry-in'
+FAST, ANY, LAST, LAST_IN = 'bn-fast', 'bn-any', 'bn-last', 'bn-last-in'   # балансировщики выходов и переход между ними
+PROBE = 'https://www.gstatic.com/generate_204'
+MAX_EXITS = 8
 PROXY = ('vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'wireguard', 'socks', 'http')
 NETS = ('raw', 'tcp', 'ws', 'grpc', 'xhttp', 'splithttp', 'httpupgrade')
 # поля хоста, которые определяют подключение. Без finalMask: фрагментация нужна от своего провайдера, а его видит вход продавца
@@ -24,7 +31,12 @@ OTHER_FORMATS = ['XRAY_BASE64', 'MIHOMO', 'STASH', 'CLASH', 'SINGBOX']
 
 
 class NoExit(StepError):
-    """Свой сервер выходом быть не может (в отличие от сбоя связи с панелью) — серверы продавца надо пустить напрямую."""
+    """Свой сервер выходом быть не может (в отличие от сбоя связи с панелью) — серверы продавца надо пустить напрямую.
+    off — выбранные хосты, которых нет или они выключены: вернутся — цепочку можно будет собрать снова."""
+
+    def __init__(self, text: str, off=()):
+        super().__init__(text)
+        self.off = list(off)
 
 
 def is_copy(h: dict) -> bool:
@@ -33,14 +45,18 @@ def is_copy(h: dict) -> bool:
 
 
 # ───────── конфиг клиента ─────────
+def is_exit(tag) -> bool:
+    return bool(re.fullmatch(EXIT + r'(-\d+)?', str(tag or '')))
+
+
 def is_chain(tj) -> bool:
     inj = ((tj or {}).get('remnawave') or {}).get('injectHosts') if isinstance((tj or {}).get('remnawave'), dict) else None
     return any(isinstance(e, dict) and e.get('tagPrefix') == EXIT for e in inj or [])
 
 
-def chain(cfg: dict, copy_uuid: str) -> dict:
-    """Конфиг продавца → цепочка через нашу ноду: всё, что шло в прокси продавца, идёт в EXIT, а EXIT подключается через
-    прокси продавца. Правила «напрямую» и «заблокировать», DNS и остальное остаются как у продавца. StepError — такой
+def chain(cfg: dict, copies: list[str]) -> dict:
+    """Конфиг продавца → цепочка через наши ноды: всё, что шло в прокси продавца, идёт в живой EXIT, а EXIT подключается
+    через прокси продавца. Правила «напрямую» и «заблокировать», DNS и остальное остаются как у продавца. StepError — такой
     конфиг в цепочку не превратить (сервер остаётся как был)."""
     out = copy.deepcopy(cfg)
     outs = [o for o in out.get('outbounds') or [] if isinstance(o, dict)]
@@ -52,7 +68,7 @@ def chain(cfg: dict, copy_uuid: str) -> dict:
     for i, o in enumerate(outs, 1):
         o.setdefault('tag', f'bn-out-{i}')
     tags = [o['tag'] for o in outs]
-    if len(set(tags)) != len(tags) or {EXIT, ENTRY} & set(tags):
+    if len(set(tags)) != len(tags) or any(t.startswith('bn-') and not t.startswith('bn-out-') for t in tags):
         raise StepError('у серверов в конфиге продавца повторяются теги')
     routing = out.get('routing') if isinstance(out.get('routing'), dict) else {}
     rules = [r for r in routing.get('rules') or [] if isinstance(r, dict)]
@@ -60,7 +76,7 @@ def chain(cfg: dict, copy_uuid: str) -> dict:
     ptags = {o['tag'] for o in proxies}
     used = [r['balancerTag'] for r in rules if r.get('balancerTag')]
     for b in balancers:  # пустой или слишком общий выбор захватил бы и нашу ноду — получилось бы кольцо
-        if any(EXIT.startswith(str(s)) or ENTRY.startswith(str(s)) for s in b.get('selector') or []):
+        if any(t.startswith(str(s)) for t in (EXIT, ENTRY, LAST) for s in b.get('selector') or []):
             raise StepError('балансировщик продавца выбирает серверы слишком широко')
     direct_first = outs[0].get('protocol') not in PROXY
     if used:   # серверов несколько: вход выбирает балансировщик продавца. dialerProxy умеет только outbound — отсюда loopback
@@ -77,27 +93,60 @@ def chain(cfg: dict, copy_uuid: str) -> dict:
                 so['dialerProxy'] = ENTRY
             if (o.get('proxySettings') or {}).get('tag') == old:
                 o['proxySettings']['tag'] = ENTRY
+    many = len(copies) > 1
+    target = FAST if many else ANY
     for r in rules:
         if r.get('balancerTag') or r.get('outboundTag') in ptags:
-            r.pop('balancerTag', None)
-            r['outboundTag'] = EXIT
+            r.pop('outboundTag', None)
+            r['balancerTag'] = target
+    # нет данных проверки (приложение только запустилось) — ANY считает выходы живыми; не отвечает ни один — ENTRY, то есть
+    # сервер продавца напрямую. FAST без данных пуст и передаёт выбор ANY через loopback
+    balancers.append({'tag': ANY, 'selector': [EXIT], 'strategy': {'type': 'random'}, 'fallbackTag': ENTRY})
+    head = []
+    if many:
+        balancers.append({'tag': FAST, 'selector': [EXIT], 'strategy': {'type': 'leastPing'}, 'fallbackTag': LAST})
+        outs.append({'tag': LAST, 'protocol': 'loopback', 'settings': {'inboundTag': LAST_IN}})
+        head.append({'type': 'field', 'inboundTag': [LAST_IN], 'balancerTag': ANY})
     if used:
-        rules.insert(0, {'type': 'field', 'inboundTag': [LOOP], 'balancerTag': entry})
-    if direct_first:  # у продавца «по умолчанию» — не прокси, а у нас первым встанет EXIT: сохраняем прежнее поведение
-        rules.append({'type': 'field', 'network': 'tcp,udp', 'outboundTag': outs[0]['tag']})
+        head.append({'type': 'field', 'inboundTag': [LOOP], 'balancerTag': entry})
+    # остальное: у продавца оно шло в первый outbound
+    last = rules[-1] if rules else {}
+    covers = str(last.get('port') or '0-65535') in ('0-65535', '1-65535') and set(last) <= {'port', 'type', 'network', 'balancerTag', 'outboundTag', 'ruleTag', 'domainMatcher'} \
+        and set(str(last.get('network') or '').split(',')) >= {'tcp', 'udp'}
+    if not covers:
+        rules.append({'type': 'field', 'network': 'tcp,udp', **({'outboundTag': outs[0]['tag']} if direct_first else {'balancerTag': target})})
         if routing.get('domainStrategy') == 'IPIfNonMatch':
             routing['domainStrategy'] = 'IPOnDemand'  # иначе до правил по IP дело бы не дошло
+    watch = next((out[k] for k in ('observatory', 'burstObservatory') if isinstance(out.get(k), dict)), None)
+    if watch is not None:  # два измерителя сразу Xray не нужны: дополняем тот, что у продавца
+        watch['subjectSelector'] = [*(watch.get('subjectSelector') or []), EXIT]
+    else:
+        out['observatory'] = {'subjectSelector': [EXIT], 'probeUrl': PROBE, 'probeInterval': '60s', 'enableConcurrency': True}
     out['outbounds'] = outs
-    if rules or routing:
-        out['routing'] = {**routing, 'rules': rules}
+    out['routing'] = {**routing, 'rules': head + rules, 'balancers': balancers}
     out['remnawave'] = {'addVirtualHostAsOutbound': False, 'injectHosts': [
-        {'selector': {'type': 'uuids', 'values': [copy_uuid]}, 'tagPrefix': EXIT, 'selectFrom': 'HIDDEN'}]}
+        {'selector': {'type': 'uuids', 'values': list(copies)}, 'tagPrefix': EXIT, 'selectFrom': 'HIDDEN'}]}
     return out
 
 
 # ───────── панель ─────────
 def tag_of(sid: int) -> str:
     return f'BN_VIA_{int(sid)}'
+
+
+def src_tag(host_uuid: str) -> str:
+    """Чья это копия: тег панели — до 36 знаков из A-Z, 0-9, _ и :."""
+    return 'BNS_' + re.sub(r'[^A-Z0-9]', '', str(host_uuid).upper())[:32]
+
+
+def hosts_of(src: dict) -> list[str]:
+    """Хосты своих нод, выбранные выходами."""
+    via = src.get('via') or {}
+    return list(via.get('hosts') or ([via['host']] if via.get('host') else []))
+
+
+def _copies(hosts, sid: int) -> list[dict]:
+    return [h for h in hosts if tag_of(sid) in (h.get('tags') or [])]
 
 
 def _inbounds(profiles: list[dict]) -> dict[str, dict]:
@@ -174,7 +223,7 @@ def body_of(sid: int, h: dict, xhttp: bool) -> dict:
             ('tag', 'streamSettings.sockopt.dialerProxy', 'proxySettings')))]
     sock = {**(h.get('sockoptParams') or {}), 'dialerProxy': ENTRY, **({'penetrate': True} if xhttp else {})}
     return {**b, 'inbound': {k: h['inbound'][k] for k in ('configProfileUuid', 'configProfileInboundUuid')},
-            'remark': ('↪ ' + (h.get('remark') or ''))[:40], 'tags': [tag_of(sid)], 'isHidden': True, 'isDisabled': False,
+            'remark': ('↪ ' + (h.get('remark') or ''))[:40], 'tags': [tag_of(sid), src_tag(h['uuid'])], 'isHidden': True, 'isDisabled': False,
             'sockoptParams': sock, 'excludeFromSubscriptionTypes': OTHER_FORMATS}
 
 
@@ -186,59 +235,75 @@ def _same(cur, want) -> bool:
     return cur == want
 
 
-def ensure(panel, src: dict, log) -> str:
-    """Скрытая копия выбранного хоста — есть и совпадает с оригиналом. Возвращает её UUID; NoExit — цепочку строить нельзя,
-    остальные StepError — сбой связи с панелью."""
+def ensure(panel, src: dict, log) -> dict:
+    """Скрытые копии выбранных хостов — есть и совпадают с оригиналами: {'copies': {хост: копия}, 'bad': {хост: причина},
+    'off': [хост, которого нет или он выключен]}.
+    NoExit — не годится ни один и цепочку строить нельзя, остальные StepError — сбой связи с панелью."""
     hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
-    h = hosts.get((src.get('via') or {}).get('host') or '')
-    if not h:
-        raise NoExit('хоста вашего сервера больше нет в панели')
     ibs = _inbounds(panel.call('GET', '/api/config-profiles')['configProfiles'])
-    why = why_not(h, ibs)
-    if why:
-        raise NoExit(f'«{h.get("remark", "")}»: {why}')
     mine = {ln['host'] for ln in src.get('links') or []}
-    lack = missing_squads(panel, _ib(h), {_ib(x) for x in hosts.values() if x['uuid'] in mine} - {''})
-    if lack:
-        raise NoExit('вашего сервера нет в сквадах: ' + ', '.join(s['name'] for s in lack))
-    want = body_of(src['id'], h, (ibs[_ib(h)].get('streamSettings') or {}).get('network') in ('xhttp', 'splithttp'))
-    cur = next((x for x in hosts.values() if tag_of(src['id']) in (x.get('tags') or [])), None)
-    if cur is None:
-        cur = panel.call('POST', '/api/hosts', want)
-        log(f'панель: скрытый выход «{want["remark"]}» создан')
-    elif any(not _same(cur.get(k), v) for k, v in want.items()):
-        cur = panel.call('PATCH', '/api/hosts', {'uuid': cur['uuid'], **want}) or cur
-        log(f'панель: скрытый выход «{want["remark"]}» обновлён')
-    if (cur.get('sockoptParams') or {}).get('dialerProxy') != ENTRY:
-        # панель не сохранила цепочку: такая копия подключалась бы напрямую, мимо продавца
-        panel.call('DELETE', f'/api/hosts/{cur["uuid"]}')
-        raise NoExit('панель не поддерживает цепочки у хостов — обновите Remnawave')
-    return cur['uuid']
+    host_ibs = {_ib(x) for x in hosts.values() if x['uuid'] in mine} - {''}
+    names = (src.get('via') or {}).get('names') or {}
+    have = {t: h for h in _copies(hosts.values(), src['id']) for t in h.get('tags') or [] if t.startswith('BNS_')}
+    out: dict = {'copies': {}, 'bad': {}, 'off': [hu for hu in hosts_of(src) if hu not in hosts or hosts[hu].get('isDisabled')]}
+    for hu in hosts_of(src):
+        h = hosts.get(hu)
+        why = why_not(h, ibs) if h else 'больше нет в панели'
+        if not why:
+            lack = missing_squads(panel, _ib(h), host_ibs)
+            why = 'нет в сквадах: ' + ', '.join(s['name'] for s in lack) if lack else ''
+        if not why:
+            want = body_of(src['id'], h, (ibs[_ib(h)].get('streamSettings') or {}).get('network') in ('xhttp', 'splithttp'))
+            cur = have.get(src_tag(hu))
+            if cur is None:
+                cur = panel.call('POST', '/api/hosts', want)
+                log(f'панель: скрытый выход «{want["remark"]}» создан')
+            elif any(not _same(cur.get(k), v) for k, v in want.items()):
+                cur = panel.call('PATCH', '/api/hosts', {'uuid': cur['uuid'], **want}) or cur
+                log(f'панель: скрытый выход «{want["remark"]}» обновлён')
+            if (cur.get('sockoptParams') or {}).get('dialerProxy') != ENTRY:
+                # панель не сохранила цепочку: такая копия подключалась бы напрямую, мимо продавца
+                panel.call('DELETE', f'/api/hosts/{cur["uuid"]}')
+                raise NoExit('панель не поддерживает цепочки у хостов — обновите Remnawave')
+            out['copies'][hu] = cur['uuid']
+        else:
+            out['bad'][hu] = f'«{(h or {}).get("remark") or names.get(hu) or "ваш сервер"}»: {why}'
+            log(f'выход {out["bad"][hu]}')
+    if not out['copies']:
+        raise NoExit('; '.join(out['bad'].values()) or 'не выбран ни один ваш сервер', out['off'])
+    return out
 
 
-def cleanup(panel, sid: int, log) -> bool:
-    """Убрать скрытую копию, если на неё больше не ссылается ни один шаблон."""
-    cur = [h for h in panel.call('GET', '/api/hosts') if tag_of(sid) in (h.get('tags') or [])]
+def cleanup(panel, sid: int, log, keep=()) -> None:
+    """Убрать скрытые копии, кроме keep, если на них больше не ссылается ни один шаблон."""
+    cur = [h for h in _copies(panel.call('GET', '/api/hosts'), sid) if h['uuid'] not in set(keep)]
     if not cur:
-        return True
+        return
     text = json.dumps([t.get('templateJson') for t in panel.templates()])
     for h in cur:
-        if h['uuid'] in text:
-            return False
-        panel.call('DELETE', f'/api/hosts/{h["uuid"]}')
-        log(f'панель: скрытый выход «{h.get("remark", "")}» убран')
-    return True
+        if h['uuid'] not in text:
+            panel.call('DELETE', f'/api/hosts/{h["uuid"]}')
+            log(f'панель: скрытый выход «{h.get("remark", "")}» убран')
 
 
 def drift(panel, src: dict) -> bool:
-    """Выход убрали, выключили или изменили (новый порт, SNI, адрес), а у клиентов ещё прежняя цепочка."""
-    hosts = panel.call('GET', '/api/hosts')
-    h = next((x for x in hosts if x['uuid'] == src['via']['host']), None)
-    cur = next((x for x in hosts if tag_of(src['id']) in (x.get('tags') or [])), None)
-    if not h or h.get('isDisabled') or not cur:
-        return not (src.get('via_state') or {}).get('via_error')  # уже вернули напрямую — повторять незачем
-    want = body_of(src['id'], h, bool((cur.get('sockoptParams') or {}).get('penetrate')))
-    return any(not _same(cur.get(k), v) for k, v in want.items())
+    """Выход убрали, выключили, изменили (новый порт, SNI, адрес) или вернули, а у клиентов ещё прежняя цепочка."""
+    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+    have = {t: h for h in _copies(hosts.values(), src['id']) for t in h.get('tags') or [] if t.startswith('BNS_')}
+    st = src.get('via_state') or {}
+    for hu in hosts_of(src):
+        h, cur = hosts.get(hu), have.get(src_tag(hu))
+        alive = bool(h) and not h.get('isDisabled')
+        if not cur:
+            if alive and hu in (st.get('off') or []) or hu in (st.get('used') or []) or 'used' not in st:
+                return True
+            continue
+        if not alive:
+            return True
+        want = body_of(src['id'], h, bool((cur.get('sockoptParams') or {}).get('penetrate')))
+        if any(not _same(cur.get(k), v) for k, v in want.items()):
+            return True
+    return False
 
 
 def unchain(panel, raw: dict, log) -> None:
@@ -250,18 +315,31 @@ def unchain(panel, raw: dict, log) -> None:
             log(f'шаблон «{t.get("name", "")}»: снова напрямую')
 
 
-def rescue(panel, src: dict, log) -> str:
-    """Подписка продавца не прочиталась, а цепочка уже не нужна или сломана: чиним её по сохранённым конфигам. Итог — причина."""
-    why = ''
-    if (src.get('via') or {}).get('host'):
+def rechain(panel, raw: dict, copies: list[str], log) -> None:
+    """Состав выходов сменился — обновить цепочки, до которых не дошла очередь по свежей подписке продавца."""
+    for t in panel.templates():
+        if t['uuid'] in raw and is_chain(t.get('templateJson')):
+            new = chain(raw[t['uuid']], copies)
+            if new != t['templateJson']:
+                panel.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': new})
+                log(f'шаблон «{t.get("name", "")}»: выходы обновлены')
+
+
+def rescue(panel, src: dict, log) -> tuple[str, list[str]]:
+    """Подписка продавца не прочиталась, а цепочка уже не нужна или сломана: чиним её по сохранённым конфигам. Итог —
+    почему напрямую ('' — цепочка цела) и каких выходов не было."""
+    why, off = '', []
+    if hosts_of(src):
         try:
-            ensure(panel, src, log)
-            return ''
+            got = ensure(panel, src, log)
+            rechain(panel, src.get('via_raw') or {}, list(got['copies'].values()), log)
+            cleanup(panel, src['id'], log, got['copies'].values())
+            return '', []
         except NoExit as e:
-            why = str(e)
+            why, off = str(e), e.off
     unchain(panel, src.get('via_raw') or {}, log)
     cleanup(panel, src['id'], log)
-    return why
+    return why, off
 
 
 def check_client(url: str, remarks: set[str], public_only: bool) -> str:
@@ -278,20 +356,18 @@ def check_client(url: str, remarks: set[str], public_only: bool) -> str:
         obs = {o.get('tag'): o for o in c.get('outbounds') or [] if isinstance(o, dict)}
         if c.get('remarks') not in remarks or ENTRY not in obs:
             continue
-        sock = ((obs.get(EXIT) or {}).get('streamSettings') or {}).get('sockopt') or {}
-        if sock.get('dialerProxy') != ENTRY or (c['outbounds'][0] or {}).get('tag') != EXIT:
+        ex = [o for t, o in obs.items() if is_exit(t)]
+        if not ex or any(((o.get('streamSettings') or {}).get('sockopt') or {}).get('dialerProxy') != ENTRY for o in ex):
             return 'bad'
         seen = 'ok'
     return seen
 
 
 def add_squads(panel, src: dict, log) -> None:
-    """Добавить inbound нашего сервера в сквады, где есть серверы продавца (по согласию человека)."""
-    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
-    h = hosts.get(src['via']['host'])
-    if not h:
-        raise StepError('хоста вашего сервера больше нет в панели')
-    mine = {ln['host'] for ln in src.get('links') or []}
+    """Добавить inbound'ы своих серверов в сквады, где есть серверы продавца (по согласию человека)."""
     from .upstream import ensure_squads
-    lack = missing_squads(panel, _ib(h), {_ib(x) for x in hosts.values() if x['uuid'] in mine} - {''})
-    ensure_squads(panel, _ib(h), [s['uuid'] for s in lack], log)
+    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+    mine = {ln['host'] for ln in src.get('links') or []}
+    host_ibs = {_ib(x) for x in hosts.values() if x['uuid'] in mine} - {''}
+    for ib in dict.fromkeys(_ib(hosts[hu]) for hu in hosts_of(src) if hu in hosts):
+        ensure_squads(panel, ib, [s['uuid'] for s in missing_squads(panel, ib, host_ibs)], log)

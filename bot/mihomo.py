@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import yaml
 
-from .viaexit import ENTRY, EXIT
+from .viaexit import ENTRY, is_exit
 
 PROXY = ('vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'wireguard', 'socks', 'http')
 TEST_URL = 'https://www.gstatic.com/generate_204'
@@ -157,6 +157,7 @@ def merge(base_yaml: str, xray_configs: list[dict], skip: str = '') -> tuple[str
     names = {p.get('name') for p in proxies} | {g.get('name') for g in groups}
     skipped: list[str] = []
     added_top: list[str] = []
+    chained = False
     for cfg in xray_configs or []:
         if not isinstance(cfg, dict):
             continue
@@ -165,24 +166,29 @@ def merge(base_yaml: str, xray_configs: list[dict], skip: str = '') -> tuple[str
         if not remark or not obs or _skipped(remark, skip):
             continue
         bal = _balancer(cfg)
-        end = next((o for o in obs if o.get('tag') == EXIT), None)
-        if end is not None:  # цепочка «сервер продавца → ваша нода»: выход подключается через вход
+        ends = [o for o in obs if is_exit(o.get('tag'))]
+        if ends:  # цепочка «сервер продавца → ваша нода»: выходы подключаются через вход, не отвечает ни один — вход напрямую
+            entry = f'{remark} · вход'
+            loop = not any(o.get('tag') == ENTRY for o in obs)   # вход выбирает балансировщик продавца
             try:
-                px, ins = {**outbound_to_proxy(end, remark), 'dialer-proxy': f'{remark} · вход'}, []
-                for i, ob in enumerate([o for o in obs if o is not end and (bal or o.get('tag') == ENTRY)], 1):
-                    ins.append(outbound_to_proxy(ob, f'{remark} · вход {i}' if bal else f'{remark} · вход'))
+                outs = [{**outbound_to_proxy(o, f'{remark} · выход {i}'), 'dialer-proxy': entry} for i, o in enumerate(ends, 1)]
+                src = [o for o in obs if o not in ends and (loop or o.get('tag') == ENTRY)]
+                ins = [outbound_to_proxy(o, f'{entry} {i}' if loop else entry) for i, o in enumerate(src, 1)]
                 if not ins:
                     raise ValueError('нет входа')
             except (ValueError, TypeError) as e:
                 skipped.append(f'{remark}: {e}')
                 continue
-            proxies = [p for p in proxies if p.get('name') != remark] + ins + [px]
-            if bal:
-                groups.append({'name': f'{remark} · вход', 'type': 'url-test', 'url': TEST_URL, 'interval': 300, 'tolerance': 150,
-                               'hidden': True, 'proxies': [p['name'] for p in ins]})
+            proxies = [p for p in proxies if p.get('name') != remark] + ins + outs
+            test = {'url': TEST_URL, 'interval': 60, 'hidden': True}
+            if loop:
+                groups.append({'name': entry, 'type': 'url-test', **test, 'tolerance': 150, 'proxies': [p['name'] for p in ins]})
+            grp = {'name': remark, 'type': 'fallback', **test, 'proxies': [*(p['name'] for p in outs), entry]}
+            groups = [g for g in groups if g.get('name') != remark] + [grp]
             if remark not in names:
                 added_top.append(remark)
-            names |= {remark, f'{remark} · вход', *(p['name'] for p in ins)}
+            chained = True
+            names |= {remark, entry, *(p['name'] for p in ins + outs)}
             continue
         if len(obs) == 1 and not bal:
             try:
@@ -227,7 +233,7 @@ def merge(base_yaml: str, xray_configs: list[dict], skip: str = '') -> tuple[str
         sel = next((g for g in groups if g.get('type') == 'select' and g.get('name') not in added_top), None)
         if sel is not None:
             sel['proxies'] = list(sel.get('proxies') or []) + [n for n in added_top if n not in (sel.get('proxies') or [])]
-        elif all(str(g.get('name')).endswith(' · вход') for g in groups):  # входы цепочек — не для выбора руками
+        elif not groups or chained and not any(not g.get('hidden') for g in groups):
             groups.insert(0, {'name': 'PROXY', 'type': 'select', 'proxies': added_top})
     proxies, groups = _drop(proxies, groups, skip)
     base['proxies'] = proxies

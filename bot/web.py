@@ -1221,6 +1221,76 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except ValueError:
             return None
 
+    # ── отдельный IP для выхода ноды ──
+    exit_ip_busy: set = set()
+
+    async def exit_ip_run(request, fn):
+        """SSH к ноде и fn(remote, main_ip, занятые входами адреса) → состояние; сохраняем для страницы ноды."""
+        p = profile_or_404(request.match_info['pid'], request)
+        uuid = request.match_info['uuid']
+        key = (p['id'], uuid)
+        if key in exit_ip_busy:
+            raise ApiError('Уже настраиваю выход этой ноды — подождите', 409)
+        if any(j['data'].get('node_uuid') == uuid for j in store.active_jobs() if j['profile_id'] == p['id']):
+            raise ApiError('По ноде идёт задача — дождитесь её окончания')
+        exit_ip_busy.add(key)
+        try:
+            n = await asyncio.to_thread(node_of, p, uuid)
+            await ssh_auto(p, n)
+
+            def work():
+                a = n['address']
+                bd = svc.bot_jobs_by_ip(store, p['id']).get(a) or {}
+                ip = bd.get('ip') or (a if engine.is_ip(a) else resolve(a))
+                ssh = node_ssh(p['id'], uuid, a)
+                if not ssh:
+                    raise ApiError('Нужен доступ по SSH к ноде — укажите его на этой странице')
+                if not ip:
+                    raise ApiError('Не знаю IP ноды')
+                hosts = {h.get('address') for h in panel_of(p).call('GET', '/api/hosts')}
+                used = set(store.entry_ips(p['id'], uuid)) | {h for h in hosts if h and engine.is_ip(h)}
+                rr = engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
+                return fn(rr, ip, used)
+            try:
+                info = await asyncio.wait_for(asyncio.to_thread(work), 420)
+            except engine.StepError as e:
+                raise ApiError(str(e)) from None
+            except (asyncio.TimeoutError, OSError):
+                raise ApiError('Нода не ответила по SSH') from None
+        finally:
+            exit_ip_busy.discard(key)
+        store.set(f'exitip:{p["id"]}:{uuid}', json.dumps({**info, 'at': int(time.time())}))
+        return info
+
+    @r.get('/api/profiles/{pid}/nodes/{uuid}/exit-ip')
+    async def node_exit_ip(request):
+        """Какой IP видят сайты: последнее известное, {?check=1} — спросить ноду."""
+        from . import exitip
+        p = profile_or_404(request.match_info['pid'], request)
+        if request.query.get('check'):
+            return J({'info': await exit_ip_run(request, lambda rr, _ip, _used: exitip.status(rr))})
+        try:
+            return J({'info': json.loads(store.get(f'exitip:{p["id"]}:{request.match_info["uuid"]}') or 'null')})
+        except ValueError:
+            return J({'info': None})
+
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/exit-ip')
+    async def node_exit_ip_set(request):
+        """{on, ip — адрес для выхода, пусто — найти второй на сервере}"""
+        from . import exitip
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        ip, lines = str(b.get('ip') or '').strip(), []
+        if ip and not engine.public_v4(ip):
+            raise ApiError('Нужен публичный IPv4')
+        if ip and not is_admin(request) and svc.tenant_group(store, p, admins):
+            whose = svc.foreign_server(store, p['id'], ip)
+            if whose:
+                raise ApiError(f'{ip} — {whose}, а не этот сервер. Проверьте адрес у хостера')
+        info = await exit_ip_run(request, (lambda rr, main, used: exitip.turn_on(rr, main, ip, used, lines.append)) if b.get('on')
+                                 else lambda rr, _m, _u: exitip.turn_off(rr, lines.append))
+        return J({'ok': True, 'info': info, 'log': lines})
+
     @r.get('/api/profiles/{pid}/nodes/{uuid}/decoy')
     async def panel_node_decoy_get(request):
         """Что сейчас стоит на ноде как страница-приманка и ход идущей установки ({?check=1} — спросить ноду)."""
@@ -2968,7 +3038,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     def ups_view(x: dict) -> dict:
         keep = ('name', 'hwid', 'ua', 'os', 'os_ver', 'model', 'every', 'paused', 'squads', 'inbound', 'prefix', 'last_try',
-                'last_ok', 'error', 'info', 'count', 'last', 'kind', 'skipped', 'ignored', 'log', 'via', 'via_state')
+                'last_ok', 'error', 'info', 'count', 'last', 'kind', 'skipped', 'ignored', 'log', 'via', 'via_state', 'auto')
         return {'id': x['id'], 'pid': x['pid'], 'url': ups.mask_url(x['url']), **{k: x.get(k) for k in keep},
                 'links': [{k: ln.get(k) for k in ('key', 'remark', 'host', 'created')} for ln in x.get('links') or []]}
 
@@ -3087,7 +3157,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             last['new'], last['new_keys'] = [n for n, _ in pairs], [k for _, k in pairs]
         store.save_upstream(cur)
         PC.drop(p['id'])
-        if (cur.get('via') or {}).get('host') and new:  # новые серверы — тоже через вашу ноду
+        if (cur.get('via') or {}) and new:  # новые серверы — тоже через вашу ноду
             ups_bg(ups_run().refresh(cur['id'], by_user=True))
         return {'ok': not errors, 'added': len(new), 'errors': errors, 'log': lines, 'upstream': ups_view(cur)}
 
@@ -3169,6 +3239,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             x['ignored'] = [str(k)[:200] for k in (b.get('ignored') or [])][:500]
         if b.get('unlink'):  # перестать обновлять хост из подписки; сам хост остаётся в панели
             drop = set(b['unlink'])
+            if (x.get('auto') or {}).get('on'):  # отвязали сами — автодобавление не вернёт
+                x['ignored'] = list(dict.fromkeys([*(x.get('ignored') or []), *drop]))[-500:]
             x['links'] = [ln for ln in x.get('links') or [] if ln['key'] not in drop]
         store.save_upstream(x)
         return J({'ok': True, 'upstream': ups_view(x)})
@@ -3216,46 +3288,117 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         res = await ups_run().refresh(x['id'], by_user=True)
         return J({**res, 'upstream': ups_view(store.upstream(x['id']) or x)})
 
+    @r.get('/api/upstreams/{sid}/sections')
+    async def ups_sections(request):
+        """Разделы подписки продавца — откуда добавлять новые серверы самому."""
+        x, p = ups_or_404(request.match_info['sid'], request)
+        _data, items = await ups_fetch(x, p)
+        by = {it['key']: it['remark'] for it in items}
+        have = {ln['key'] for ln in x.get('links') or []}
+        ib = x.get('inbound') or {}
+        return J({'auto': x.get('auto') or {}, 'ready': bool(ib.get('profile') and ib.get('inbound')),
+                  'sections': [{'key': s['key'], 'name': s['name'], 'servers': [by[k] for k in s['keys']],
+                                'new': sum(1 for k in s['keys'] if k not in have)} for s in ups.sections(items)]})
+
+    @r.post('/api/upstreams/{sid}/auto')
+    async def ups_auto(request):
+        """Автодобавление: {on, section — ключ заголовка ('' — вся подписка), title — «Белый список» → «Белый список 1»…,
+        rename — назвать так и уже добавленные}."""
+        x, p = ups_or_404(request.match_info['sid'], request)
+        b = await body(request)
+        ups_hold(('auto', x['id']), 'Уже сохраняю — подождите')
+        lines: list[str] = []
+        try:
+            title = re.sub(r'[\x00-\x1f]', '', str(b.get('title') or '')).strip()[:60]
+            au = {}
+            if b.get('on'):
+                ib = x.get('inbound') or {}
+                if not (ib.get('profile') and ib.get('inbound')):
+                    raise ApiError('Сначала добавьте хотя бы один сервер новым хостом: так бот узнает inbound и сквады')
+                _data, items = await ups_fetch(x, p)
+                sec = next((s for s in ups.sections(items) if s['key'] == str(b.get('section') or '')), None)
+                if not sec:
+                    raise ApiError('Такого раздела в подписке нет — обновите список')
+                au = {'on': True, 'section': sec['key'], 'name': sec['name'], 'title': title}
+                if title and b.get('rename'):
+                    order = {k: i for i, k in enumerate(sec['keys'])}
+                    mine = sorted((ln for ln in x.get('links') or [] if ln['key'] in order), key=lambda ln: order[ln['key']])
+
+                    def rename():
+                        with engine.PANEL_LOCK:
+                            pl = panel_of(p)
+                            own = {ln['host'] for ln in mine}
+                            taken = {h.get('remark') for h in pl.call('GET', '/api/hosts') if h['uuid'] not in own}
+                            names, n = [], 0
+                            for ln in mine:
+                                n += 1
+                                while f'{title} {n}' in taken:
+                                    n += 1
+                                names.append({'host': ln['host'], 'name': f'{title} {n}'})
+                            return ups.rename_hosts(pl, x, names, lines.append)
+                    try:
+                        await asyncio.to_thread(rename)
+                    except engine.StepError as e:
+                        raise ApiError(f'Панель: {e}') from None
+            cur = store.upstream(x['id'])
+            if not cur:
+                raise ApiError('Подписки нет', 404)
+            cur['auto'] = au
+            store.save_upstream(cur)
+            res = await ups_run().refresh(x['id'], by_user=True) if au else {'ok': True}
+        finally:
+            ups_busy.discard(('auto', x['id']))
+        PC.drop(p['id'])
+        return J({**res, 'log': lines + (res.get('log') or []), 'upstream': ups_view(store.upstream(x['id']) or cur)})
+
     @r.get('/api/upstreams/{sid}/via')
     async def ups_via_list(request):
         """Через какой свой сервер можно пустить серверы продавца, чтобы ваша нода считала трафик каждого клиента."""
         from . import viaexit
         x, p = ups_or_404(request.match_info['sid'], request)
         try:
-            return J({'exits': await asyncio.to_thread(viaexit.exits, panel_of(p), x), 'host': (x.get('via') or {}).get('host') or ''})
+            return J({'exits': await asyncio.to_thread(viaexit.exits, panel_of(p), x), 'hosts': viaexit.hosts_of(x)})
         except engine.StepError as e:
             raise ApiError(f'Панель: {e}') from None
 
     @r.post('/api/upstreams/{sid}/via')
     async def ups_via_set(request):
-        """host — UUID хоста вашей ноды ('' — снова напрямую); squads — добавить ноду в сквады, где её не хватает."""
+        """hosts — UUID хостов ваших нод ([] — снова напрямую); squads — добавить ноду в сквады, где её не хватает."""
         from . import viaexit
         x, p = ups_or_404(request.match_info['sid'], request)
         b = await body(request)
-        host = str(b.get('host') or '')[:64]
-        name, lines = '', []
+        hosts = [str(h)[:64] for h in b.get('hosts') or [] if h]
+        hosts = list(dict.fromkeys(hosts))
+        if len(hosts) > viaexit.MAX_EXITS:
+            raise ApiError(f'Не больше {viaexit.MAX_EXITS} серверов сразу')
+        names, lines = {}, []
         ups_hold(('via', x['id']), 'Уже переключаю — подождите')
         try:
-            if host:
-                def prepare() -> str:
+            if hosts:
+                def prepare() -> dict:
                     pl = panel_of(p)
-                    e = next((e for e in viaexit.exits(pl, x) if e['uuid'] == host), None)
-                    if not e or e['why']:
-                        raise engine.StepError(f'этот сервер не подходит: {e["why"]}' if e else 'этого сервера нет в панели')
-                    if e['squads']:
+                    known = {e['uuid']: e for e in viaexit.exits(pl, x)}
+                    if any(h not in known for h in hosts):
+                        raise engine.StepError('этого сервера нет в панели')
+                    pick = [known[h] for h in hosts]
+                    for e in pick:
+                        if e['why']:
+                            raise engine.StepError(f'«{e["name"]}» не подходит: {e["why"]}')
+                    lack = sorted({s for e in pick for s in e['squads']})
+                    if lack:
                         if not b.get('squads'):
-                            raise engine.StepError('сервера нет в сквадах: ' + ', '.join(e['squads']))
+                            raise engine.StepError('серверов нет в сквадах: ' + ', '.join(lack))
                         with engine.PANEL_LOCK:
-                            viaexit.add_squads(pl, {**x, 'via': {'host': host}}, lines.append)
-                    return e['name']
+                            viaexit.add_squads(pl, {**x, 'via': {'hosts': hosts}}, lines.append)
+                    return {e['uuid']: e['name'] for e in pick}
                 try:
-                    name = await asyncio.to_thread(prepare)
+                    names = await asyncio.to_thread(prepare)
                 except engine.StepError as e:
                     raise ApiError(str(e)) from None
             cur = store.upstream(x['id'])
             if not cur:
                 raise ApiError('Подписки нет', 404)
-            cur['via'] = {'host': host, 'name': name} if host else {}
+            cur['via'] = {'hosts': hosts, 'names': names} if hosts else {}
             store.save_upstream(cur)
             res = await ups_run().refresh(x['id'], by_user=True)
         finally:
