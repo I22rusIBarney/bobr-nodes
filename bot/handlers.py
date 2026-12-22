@@ -832,7 +832,7 @@ async def scale_button(c: CallbackQuery, store: Store, autopilot=None, access: A
 
 # ───────────────────────── страж подписок ─────────────────────────
 
-@router.callback_query(F.data.regexp(r'^gd:[rdo]:\d+:[0-9a-f]{8}$'))
+@router.callback_query(F.data.regexp(r'^gd:[rdol]:\d+:[0-9a-f]{8}$'))
 async def guard_button(c: CallbackQuery, store: Store, guard=None, access: Access | None = None,
                        role: str = 'admin', uid: int = 0, username: str = ''):
     if guard is None:

@@ -4763,7 +4763,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import guard as gd
         last = guard_of().get(f'guard:last:{p["id"]}', {})
         admin = request is not None and is_admin(request)
-        return {**gd.cfg(p), 'actions': gd.ACTIONS, 'last': last, 'admin': admin,
+        from . import guardx as gx
+        fp = guard_of().get(f'guard:fp:{p["id"]}', {})
+        box = guard_of().get(f'guard:limited:{p["id"]}', {})
+        gov = guard_of().get('guard:gov', {})
+        return {**gd.cfg(p), 'actions': gd.ACTIONS, 'last': last, 'signs': gx.SIGNS, 'fp': {k: n for k, n in fp.items() if n >= 3},
+                'limited': [{'key': k, 'name': x['name'], 'at': x['at'], 'clean': x.get('clean', 0)} for k, x in box.items()],
+                'gov': {'n': len(gov.get('nets') or []), 'at': gov.get('at')}, 'admin': admin,
                 'ai_ready': admin and bool(store.get('gemini_key')), 'running': guard_of().running.get(p['id']),
                 'nights': guard_of().get(f'guard:nights:{p["id"]}', [])[:7], 'night_running': p['id'] in guard_of().nightly}
 
@@ -4785,6 +4791,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(str(e)) from None
         store.save_profile({**p, 'guard': g})
         return J(guard_view(store.profile(p['id']), request))
+
+    @r.get('/api/profiles/{pid}/guard/squads')
+    async def guard_squads(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        try:
+            raw = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/internal-squads'))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+        return J({'squads': [{'uuid': x['uuid'], 'name': x.get('name') or ''} for x in raw.get('internalSquads', [])]})
 
     @r.post('/api/profiles/{pid}/guard/check')
     async def guard_check(request):
@@ -4835,7 +4850,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     async def guard_act(request):
         p = profile_or_404(request.match_info['pid'], request)
         what, key = request.match_info['what'], request.match_info['key']
-        if what not in ('revoke', 'disable', 'ok', 'ai') or not re.fullmatch(r'[\w-]{1,64}', key):
+        if what not in ('revoke', 'disable', 'ok', 'ai', 'limit', 'free') or not re.fullmatch(r'[\w-]{1,64}', key):
             raise ApiError('Неизвестное действие')
         if what == 'ai':  # разбор нейросетью (только администратор — см. ADMIN_ONLY)
             try:

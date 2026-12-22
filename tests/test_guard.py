@@ -148,9 +148,12 @@ def test_guard_check_alerts_once_and_auto_revokes(tmp_path, monkeypatch):
     d = data([user('u1', 'reseller')], [device('3x-ui-server-0001', 'u1', ua='3x-ui-outbound-sub/1.0', platform='', model='')])
     found = asyncio.run(g.check(prof, NOW, d))
     assert found and n.sent and n.sent[0][0] == 'security.guard' and 'reseller' in n.sent[0][1]
-    assert ('POST', '/api/users/u1/actions/revoke') in panel.calls and 'перевыпущена' in n.sent[0][1]
+    assert not panel.calls and 'повторится' in n.sent[0][1]                          # с первого раза не наказываем
     asyncio.run(g.check(prof, NOW + 3600, d))
-    assert len(n.sent) == 1  # тот же набор признаков — не повторяем
+    assert panel.calls == [('POST', '/api/users/u1/actions/revoke')] and 'перевыпущена' in n.sent[1][1]
+    for h in (2, 3):
+        asyncio.run(g.check(prof, NOW + h * 3600, d))
+    assert len(n.sent) == 2 and len(panel.calls) == 1  # тот же набор признаков — не повторяем
     last = g.get(f'guard:last:{pid}', {})
     assert last['found'][0]['name'] == 'reseller' and last['users'] == 1
     tok = next(iter(g.get(f'guard:tok:{pid}', {})))

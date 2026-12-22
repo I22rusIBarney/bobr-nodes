@@ -22,8 +22,12 @@
 - устройство или компьютер отключённого подписчика из другой группы того же владельца.
 Делиться подпиской в пределах лимита устройств можно: разные города и сети сами по себе не признак.
 
+- сканер: подписку забирают день за днём, а VPN не пользуются — так собирают адреса нод; госсети (см. guardx);
+- повторные нарушения за месяц. Давний клиент без нарушений получает запас, новый — проверяется строже.
+
 Каждый признак даёт баллы. От WARN — сообщение тем, кто ведёт группу, с кнопками «перевыпустить подписку»,
-«отключить», «всё в порядке». Автодействие (по настройке группы) — только для критичных признаков.
+«отключить», «всё в порядке». Автодействие (по настройке группы) — только для критичных признаков, только
+если они повторились в следующей проверке и панель отдала все данные; давних клиентов без нарушений бот сам не наказывает.
 Тот же набор признаков второй раз не присылаем; «всё в порядке» — белый список, но критичное новое всё равно придёт.
 """
 from __future__ import annotations
@@ -37,6 +41,8 @@ import logging
 import re
 import secrets
 import time
+
+from . import guardx as gx
 
 log = logging.getLogger(__name__)
 
@@ -112,7 +118,8 @@ def hosting(h: str) -> bool:
 
 
 LEVELS = {'warn': '🟡', 'crit': '🔴'}
-ACTIONS = {'off': 'только сообщать', 'revoke': 'перевыпускать подписку', 'disable': 'отключать пользователя'}
+ACTIONS = {'off': 'только сообщать', 'limit': 'переводить в ограниченный сквад',
+           'revoke': 'перевыпускать подписку', 'disable': 'отключать пользователя'}
 
 
 # ───────── настройки группы ─────────
@@ -124,6 +131,11 @@ def cfg(prof: dict) -> dict:
             'day_gb': int(g.get('day_gb', 50)),       # трафик за сутки выше — подозрительно (0 — не смотреть)
             'spike': int(g.get('spike', 5)),          # во сколько раз выше обычного (0 — не смотреть)
             'burst': int(g.get('burst', 4)),          # столько новых устройств за сутки (0 — не смотреть)
+            'hour_gb': int(g.get('hour_gb', 40)),     # расход быстрее, ГБ в час (0 — не смотреть); только подписки без лимита
+            'scout': bool(g.get('scout', True)),      # искать сканеры и госсети
+            'nets': str(g.get('nets') or ''),         # свои сети: IP, подсети и слова из названий — не признак
+            'squad': str(g.get('squad') or ''),       # ограниченный сквад для автодействия limit
+            'mute': [x for x in g.get('mute') or [] if x in gx.SIGNS],   # признаки, которые не учитывать
             'ai': bool(g.get('ai')),
             'night': bool(g.get('night')),            # итог дня от нейросети в полночь (ключ Gemini администратора)
             # какие подписки проверять ('' — все); прежний шаблон по умолчанию (с $) — на новый
@@ -148,11 +160,27 @@ def clean(raw: dict, prof: dict) -> dict:
         except re.error as e:
             raise ValueError(f'Шаблон имён — не регулярное выражение: {e}') from None
         g['names'] = v
+    if 'scout' in raw:
+        g['scout'] = bool(raw['scout'])
+    if 'nets' in raw:
+        g['nets'] = gx.clean_nets(raw['nets'])
+    if 'mute' in raw:
+        if not isinstance(raw['mute'], list) or any(x not in gx.SIGNS for x in raw['mute']):
+            raise ValueError('Неизвестный признак')
+        g['mute'] = list(dict.fromkeys(raw['mute']))
+    if 'squad' in raw:
+        g['squad'] = str(raw['squad'] or '')
+        if g['squad'] and not re.fullmatch(r'[\w-]{8,64}', g['squad']):
+            raise ValueError('Выберите сквад из списка')
+        if not g['squad'] and g['auto'] == 'limit':
+            g['auto'] = 'off'
     if 'auto' in raw:
         if raw['auto'] not in ACTIONS:
-            raise ValueError('Автодействие: только сообщать, перевыпускать или отключать')
+            raise ValueError('Автодействие: только сообщать, ограничивать, перевыпускать или отключать')
+        if raw['auto'] == 'limit' and not g['squad']:
+            raise ValueError('Сначала выберите ограниченный сквад')
         g['auto'] = raw['auto']
-    for k, lo, hi, what in (('day_gb', 0, 10_000, 'Трафик за сутки: от 0 до 10 000 ГБ'), ('spike', 0, 100, 'Всплеск: от 0 до 100 раз'),
+    for k, lo, hi, what in (('day_gb', 0, 10_000, 'Трафик за сутки: от 0 до 10 000 ГБ'), ('hour_gb', 0, 1000, 'Трафик в час: от 0 до 1000 ГБ'), ('spike', 0, 100, 'Всплеск: от 0 до 100 раз'),
                             ('burst', 0, 100, 'Новых устройств за сутки: от 0 до 100')):
         if k in raw:
             v = raw[k]
@@ -203,7 +231,7 @@ def norm_user(u: dict) -> dict | None:
     return {'key': key, 'ids': ids, 'name': str(u.get('username') or key)[:64], 'status': str(u.get('status') or '').upper(),
             'tg': u.get('telegramId'), 'limit': u.get('hwidDeviceLimit'), 'used': int(float(used or 0)),
             'expire': _ts(u.get('expireAt')), 'created': _ts(u.get('createdAt')),
-            'handle': handle_of(u.get('description'))}
+            'handle': handle_of(u.get('description')), 'cap': int(float(u.get('trafficLimitBytes') or 0))}
 
 
 def norm_device(d: dict) -> dict | None:
@@ -482,7 +510,7 @@ def remember_conc(mem: dict, ix: dict, ipinfo: dict, now: float) -> dict:
     out = {}
     for k in ix['users']:
         cur = [e for e in (mem.get(k) or []) if e[0] >= now - 25 * 3600 and e[0] < now]
-        conc = concurrent(ix, k)
+        conc = [c for c in concurrent(ix, k) if not RELAY_NET.search(holder(ipinfo, c['ip']))]
         nets = len({net_of(ipinfo, c['ip']) for c in conc})
         hosts = sorted(c['ip'] for c in conc if hosting(holder(ipinfo, c['ip'])))[:3]
         if nets >= 2 or hosts:
@@ -580,10 +608,15 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     # подключения на нодах. Число IP — не признак (вышки, CGNAT, Wi-Fi). Признак — из скольких СЕТЕЙ подключён
     # одновременно: одно устройство не бывает в двух сетях сразу (в трёх — тем более), и повторяется ли это
     lim = int(u.get('limit') or 0) or max(len(devs), 3)
-    ips = concurrent(ix, k)
+    ips = [c for c in concurrent(ix, k) if not RELAY_NET.search(holder(ipinfo, c['ip']))]  # за CDN и WARP сети клиента не видно
     nets = len({net_of(ipinfo, c['ip']) for c in ips})
     past = [e for e in ((ex.get('conc') or {}).get(k) or []) if now - 86400 <= e[0] <= now]
-    if nets > lim:
+    pts = sorted(p for p in ((ex.get('hourly') or {}).get(k) or []) if p[0] >= now - 25 * 3600)
+    day_used = pts[-1][1] - pts[0][1] if len(pts) > 1 and pts[-1][0] - pts[0][0] >= 20 * 3600 else None
+    if nets > lim and day_used is not None and day_used < gx.QUIET_BYTES:
+        add('nets-limit', 15, f'одновременно подключён из {nets} разных сетей при лимите {lim} устройств, но за сутки всего '
+                              f'{day_used / 2**20:.0f} МБ — на раздачу не похоже')
+    elif nets > lim:
         times = max(sum(1 for e in past if e[1] > lim), 1)
         if times >= CONC_CHECKS:
             add('nets-limit!', 80, f'одновременно подключён из {nets} разных сетей при лимите {lim} устройств — так уже в '
@@ -632,6 +665,22 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     tor = [t for t in ix['torrent'].get(k, []) if t >= now - 7 * 86400]
     if len(tor) >= 3:
         add('torrent', 20, f'торренты: {len(tor)} срабатываний Torrent Blocker за неделю')
+    if conf.get('hour_gb') and not u.get('cap'):   # с лимитом трафика человек расходует своё
+        n, top = gx.fast_hours(pts, now, conf['hour_gb'])
+        if n:
+            add('rate', 50 if n >= 3 else 20, f'расход до {top:.0f} ГБ в час — быстрее порога {conf["hour_gb"]} ГБ/ч, часов за сутки: {n}')
+    # сканер и госсети
+    if conf.get('scout', True):
+        seen_ips = {ip for ip, t in ((ex.get('subip') or {}).get(k) or {}).items() if t >= now - 2 * 86400} | mine_ips
+        gov = sorted(seen_ips & set(ex.get('gov') or ()))
+        h = hist.get(k) or {}
+        spent = u['used'] - h[min(h)] if len(h) >= 5 and u['used'] >= h[min(h)] else None
+        sc = gx.scout(u, (ex.get('fetch') or {}).get(k) or {}, spent, bool(ix['conn'].get(k)),
+                      [r['ua'] for r in (ix['subs'].get(k) or [])], gov, now)
+        if sc:
+            add('scout!' if sc['strong'] else 'scout', 80 if sc['strong'] else 20, sc['text'], ip=gov[0] if gov else None)
+        if gov and not (sc and sc['strong']):
+            add('gov', 20, f'IP из госсети: {gov[0]} — так бывает и у клиента на работе', ip=gov[0])
     y, base = traffic(hist.get(k) or {}, now, conf['tz'])
     if y is not None:
         if conf['day_gb'] and y > conf['day_gb'] * 2**30:
@@ -641,16 +690,24 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     uniq = {}
     for r in reasons:  # одна и та же причина — один раз
         uniq.setdefault(r['code'], r)
-    reasons = sorted(uniq.values(), key=lambda r: -r['w'])
+    mute = set(conf.get('mute') or ())
+    reasons = sorted((r for r in uniq.values() if r['crit'] or gx.sign_of(r['code']) not in mute), key=lambda r: -r['w'])
     score = sum(r['w'] for r in reasons)
     crit = any(r['crit'] for r in reasons)
-    level = 'crit' if crit or score >= CRIT else 'warn' if score >= WARN else ''
+    strikes = (ex.get('strike') or {}).get(k) or {}
+    before = len([d for d in strikes if d != day_of(now, conf['tz'])])
+    if before >= 2 and score >= 30:
+        reasons.append({'code': 'repeat', 'w': 20, 'text': 'за последний месяц уже попадался, и не один день', 'crit': False})
+        score += 20
+    level_of = gx.trust(u, hist.get(k), strikes, now)
+    warn = WARN + 25 if level_of == 'trusted' else WARN - 10 if level_of == 'new' else WARN   # критичное видно при любом доверии
+    level = 'crit' if crit or score >= CRIT else 'warn' if score >= warn else ''
     return {'key': k, 'name': u['name'], 'tg': u['tg'], 'handle': u.get('handle', ''), 'status': u['status'], 'score': score,
             'crit': crit, 'level': level, 'dev_list': [dev_brief(d, ipinfo) for d in devs][:12],
             'reasons': reasons, 'devices': len(devs), 'ips': len(ips), 'nets': nets, 'sub_nets': subnets,
             'nets_checks': sum(1 for e in past if e[1] > lim), 'limit': u['limit'], 'yesterday': y, 'usual': base,
             'week_devices': len(week), 'sub_ips': len(subips), 'active_hours': hours['active'] if hours else None,
-            'torrents': len(tor)}
+            'torrents': len(tor), 'trust': level_of, 'strikes': len(strikes)}
 
 
 def analyze(data: dict, conf: dict, hist: dict, ipinfo: dict, now: float, ix: dict | None = None, ex: dict | None = None) -> list[dict]:
@@ -714,7 +771,8 @@ def text(prof: dict, f: dict, done: str = '', ai: dict | None = None) -> str:
     who = f'<code>{e(f["name"])}</code>' + (f' · <code>{e(f["handle"])}</code>' if f.get('handle') else '')
     lines = [f'{LEVELS[f["level"]]} <b>Подозрительная подписка</b> · {e(prof["name"])}', who,
              f'Устройств: {f["devices"]}' + (f' из {f["limit"]}' if f.get('limit') else '')
-             + (f' · сейчас подключён из {f["nets"]} сет{"и" if f["nets"] == 1 else "ей"} ({f["ips"]} IP)' if f.get('ips') else ''), '']
+             + (f' · сейчас подключён из {f["nets"]} сет{"и" if f["nets"] == 1 else "ей"} ({f["ips"]} IP)' if f.get('ips') else '')
+             + (' · давний клиент без нарушений' if f.get('trust') == 'trusted' else ' · новый клиент' if f.get('trust') == 'new' else ''), '']
     shown = set()
     for r in f['reasons'][:8]:
         lines.append(('🔴 ' if r.get('crit') else '• ') + copyable(r['text']))
@@ -1027,9 +1085,16 @@ def unsnap(snap: dict) -> dict:
             'own': set(snap.get('own') or ())}
 
 
+def _http_text(url: str) -> str:
+    import httpx
+    r = httpx.get(url, timeout=20, follow_redirects=True)
+    r.raise_for_status()
+    return r.text
+
+
 # ───────── страж ─────────
 class Guard:
-    def __init__(self, store, notify, ipinfo=None, gemini=None):
+    def __init__(self, store, notify, ipinfo=None, gemini=None, fetch=None):
         self.store, self.notify = store, notify
         self._ipinfo = ipinfo  # для тестов: функция ip → {'holder': …}
         self._gemini = gemini  # для тестов: свой Gemini
@@ -1038,6 +1103,8 @@ class Guard:
         self.running: dict[int, dict] = {}   # идущие проверки: {pid: {started, stage}}
         self.nightly: set[int] = set()       # идущие итоги дня по кнопке
         self._tasks: set = set()
+        self._gov: tuple | None = None       # (когда, госсети) — разобранный список
+        self._fetch = fetch or (_http_text if ipinfo is None else lambda url: '')
         self.panel_button = None             # кнопка «Панель управления» (задаёт автопилот)
 
     def get(self, key: str, default):
@@ -1179,32 +1246,71 @@ class Guard:
         hourly = remember_hourly(self.get(f'guard:hourly:{pid}', {}), data['users'], now)
         ban = remember_bans(self.get(self.ban_key(prof), {}), ix, pid, now)
         conc = remember_conc(self.get(f'guard:conc:{pid}', {}), ix, info or {}, now)
+        tz = cfg(prof)['tz']
+        fetch = gx.remember_fetch(self.get(f'guard:fetch:{pid}', {}), ix, now, lambda t: day_of(t, tz))
+        self.put(f'guard:fetch:{pid}', fetch)
         for key, val in ((f'guard:hw:{pid}', hw), (f'guard:subip:{pid}', subip), (f'guard:hourly:{pid}', hourly), (self.ban_key(prof), ban),
                          (f'guard:conc:{pid}', conc)):
             self.put(key, val)
-        return {'hw': hw, 'subip': subip, 'hourly': hourly, 'ban': others(ban, pid), 'conc': conc}
+        return {'hw': hw, 'subip': subip, 'hourly': hourly, 'ban': others(ban, pid), 'conc': conc, 'fetch': fetch,
+                'strike': self.get(f'guard:strike:{pid}', {}), 'gov': self.gov_hits(ix, subip)}
 
     def recall(self, prof: dict) -> dict:
         """Память для карточки — только чтение."""
         pid = prof['id']
         return {'hw': self.get(f'guard:hw:{pid}', {}), 'subip': self.get(f'guard:subip:{pid}', {}),
                 'hourly': self.get(f'guard:hourly:{pid}', {}), 'ban': others(self.get(self.ban_key(prof), {}), pid),
-                'conc': self.get(f'guard:conc:{pid}', {})}
+                'conc': self.get(f'guard:conc:{pid}', {}), 'fetch': self.get(f'guard:fetch:{pid}', {}),
+                'strike': self.get(f'guard:strike:{pid}', {})}
+
+    # ───────── сети: свои и государственные ─────────
+    def gov_nets(self, now: float | None = None) -> gx.Nets:
+        """Список госсетей (общий для всех групп): раз в сутки обновляем, не вышло — живём со старым."""
+        now = now or time.time()
+        if self._gov is not None and now - self._gov[0] < 3600:
+            return self._gov[1]
+        box = self.get('guard:gov', {})
+        if now - box.get('at', 0) >= gx.GOV_EVERY and now - box.get('tried', 0) >= 2 * 3600:
+            try:
+                box = {'at': now, 'nets': gx.gov_list(self._fetch(gx.GOV_URL))}
+            except Exception as e:  # noqa: BLE001 — без свежего списка страж работает дальше
+                log.info('guard gov list: %s', e)
+                box = {**box, 'tried': now}
+            self.put('guard:gov', box)
+        self._gov = (now, gx.Nets(box.get('nets') or ()))
+        return self._gov[1]
+
+    def gov_hits(self, ix: dict, subip: dict, keys=None) -> list[str]:
+        nets = self.gov_nets()
+        if not nets:
+            return []
+        ks = keys if keys is not None else ix['users']
+        ips = {ip for k in ks for ip in (subip.get(k) or {})} | {ip for k in ks for ip in (ix['conn'].get(k) or {})} \
+            | {d['ip'] for k in ks for d in ix['dev'].get(k, []) if d['ip']}
+        return sorted(ip for ip in ips - set(ix['own']) if ip in nets)
 
     def crunch(self, prof: dict, data: dict, now: float) -> tuple[list[dict], dict, set]:
         """Тяжёлая часть проверки (в потоке, чтобы не задерживать бота): трафик, сети IP, разбор, срез для карточек."""
         conf, pid = cfg(prof), prof['id']
         hist = remember_traffic(self.get(f'guard:traf:{pid}', {}), data['users'], now, conf['tz'])
         self.put(f'guard:traf:{pid}', hist)
+        mine, words = gx.split_nets(conf['nets'])
+        if mine:
+            data['own'] = set(data['own']) | {x['ip'] for part in ('devices', 'conn', 'subs') for x in data.get(part) or [] if x['ip'] and x['ip'] in mine}
         ix = index(data, conf['names'])
         conn_ips = {c['ip'] for k in ix['conn'] for c in live_ips(ix, k, now)}
         dev_ips = {d['ip'] for d in data['devices'] if d['ip'] and d['ip'] not in data['own']}
         self.stage(pid, 'Узнаю, чьи сети у IP')
         sub_ips = {r['ip'] for rs in ix['subs'].values() for r in rs if r['ip'] and r['ip'] not in data['own'] and r['at'] >= now - 86400}
         info = self.lookup(sorted(conn_ips | dev_ips) + sorted(sub_ips - conn_ips - dev_ips))  # сначала важные: запас запросов не бесконечен
+        named = {ip for ip, i in info.items() if words and any(w in str(i.get('holder') or '').lower() for w in words)}
+        if named:      # сеть названа своей по имени — узнали это только сейчас
+            data['own'] = set(data['own']) | named
+            ix = index(data, conf['names'])
         self.stage(pid, 'Разбираю признаки')
         ex = self.memory(prof, ix, data, now, info)
         found = analyze(data, conf, hist, info, now, ix, ex)
+        self.put(f'guard:strike:{pid}', gx.remember_strikes(ex['strike'], found, now, lambda t: day_of(t, conf['tz'])))
         self.put(f'guard:snap:{pid}', snapshot(data, now))  # до сообщений: разбор нейросетью берёт карточку из среза
         return found, ix, conn_ips
 
@@ -1215,23 +1321,46 @@ class Guard:
         found, ix, conn_ips = await asyncio.to_thread(self.crunch, prof, data, now)
         seen = self.get(f'guard:seen:{pid}', {})
         ok = set(self.get(f'guard:ok:{pid}', []))
-        acted = {'revoke': 0, 'disable': 0}
+        acted = {'limit': 0, 'revoke': 0, 'disable': 0}
         todo = fresh(found, seen, ok, now)
+        # автодействие: признак повторился в следующей проверке, данные полные, клиент не из давних и чистых
+        whole = not (data.get('dev_err') or data.get('conn_err') or data.get('subs_err'))
+        pend, punish = self.get(f'guard:pend:{pid}', {}), {}
+        done_before = {k: v for k, v in self.get(f'guard:acted:{pid}', {}).items() if now - v.get('at', 0) < REMIND}
+        nxt = {}
+        for f in found:
+            codes = [r['code'] for r in f['reasons'] if r['crit']]
+            if not codes or conf['auto'] == 'off' or f['key'] in ok or f['trust'] == 'trusted' \
+                    or set(codes) <= set((done_before.get(f['key']) or {}).get('codes') or []):
+                continue
+            if whole and gx.confirmed(pend.get(f['key']), codes, now):
+                punish[f['key']] = codes
+            else:
+                nxt[f['key']] = {'at': now, 'codes': codes} if whole or f['key'] not in pend else pend[f['key']]
+        self.put(f'guard:pend:{pid}', nxt)
+        todo += [f for f in found if f['key'] in punish and f not in todo]
         if todo:
             self.stage(pid, f'Отправляю сообщения: {len(todo)}')
         rest = []
         for i, f in enumerate(todo):
             seen[f['key']] = {'sig': signature(f), 'ts': now, 'codes': [r['code'] for r in f['reasons']]}
             done = ''
-            if f['crit'] and conf['auto'] != 'off' and f['key'] not in ok:
+            if f['key'] in punish:
                 done = await self.act(prof, f['key'], conf['auto'])
-                acted[conf['auto']] += not done.startswith('❌')
-            if i < ALERTS_EACH or done:
+                if not done.startswith('❌'):
+                    acted[conf['auto']] += 1
+                    done_before[f['key']] = {'at': now, 'codes': punish[f['key']]}
+                    self.put(f'guard:acted:{pid}', done_before)
+            elif f['key'] in nxt and f['crit']:
+                done = '⏳ Если признак повторится в следующей проверке, бот сделает сам: ' + ACTIONS[conf['auto']]
+            if i < ALERTS_EACH or f['key'] in punish:
                 await self.alert(prof, f, done, await self.ai_auto(prof, f['key'], now) if conf['ai'] else None)
             else:
                 rest.append(f)
         if rest:  # первая проверка большой панели — не заваливать сообщениями
             await self.digest(prof, rest)
+        if whole:
+            await self.release(prof, {f['key'] for f in found}, now)
         live = {f['key'] for f in found}
         seen = {k: v for k, v in seen.items() if k in live or now - v.get('ts', 0) < REMIND}
         self.put(f'guard:seen:{pid}', seen)
@@ -1242,8 +1371,9 @@ class Guard:
                                        'ips': len(conn_ips), 'online': sum(1 for k in ix['conn'] if live_ips(ix, k, now)),
                                        'dev_err': data.get('dev_err', ''), 'conn_err': data.get('conn_err', ''),
                                        'subs_err': data.get('subs_err', ''), 'error': '',
-                                       'found': [{k: f[k] for k in ('key', 'name', 'tg', 'handle', 'score', 'level', 'devices', 'ips', 'limit')}
-                                                 | {'reasons': [r['text'] for r in f['reasons']], 'ok': f['key'] in ok}
+                                       'found': [{k: f[k] for k in ('key', 'name', 'tg', 'handle', 'score', 'level', 'devices', 'ips', 'limit', 'trust')}
+                                                 | {'reasons': [r['text'] for r in f['reasons']], 'ok': f['key'] in ok,
+                                                    'signs': sorted({gx.sign_of(r['code']) for r in f['reasons'] if not r['crit']})}
                                                  for f in found[:100]]})
         return found
 
@@ -1284,6 +1414,7 @@ class Guard:
         info = self.cached(ips)
         hist = self.get(f'guard:traf:{pid}', {})
         ex = self.recall(prof)
+        ex['gov'] = self.gov_hits(ix, ex['subip'], [key])
         at = snap.get('at') or now
         subips = sorted(((ip, t) for ip, t in (ex['subip'].get(key) or {}).items() if t >= at - 86400), key=lambda x: -x[1])
         info.update(self.cached([ip for ip, _ in subips if ip not in info]))
@@ -1323,6 +1454,7 @@ class Guard:
                 'links': [{'key': o, 'name': ix['users'][o]['name'], 'status': ix['users'][o]['status'], 'via': sorted(v)}
                           for o, v in sorted(links.items()) if o in ix['users']][:20],
                 'conn_err': snap.get('conn_err', ''), 'dev_err': snap.get('dev_err', ''),
+                'trust': f['trust'], 'strikes': f['strikes'], 'limited': key in self.get(f'guard:limited:{pid}', {}), 'can_limit': bool(conf['squad']),
                 'week_devices': f['week_devices'], 'active_hours': f['active_hours'], 'torrents': f['torrents'],
                 'device_history': [{'hwid': h, 'first': v[0], 'last': v[1], 'current': h in cur}
                                    for h, v in sorted((ex['hw'].get(key) or {}).items(), key=lambda x: -x[1][1])][:40],
@@ -1458,7 +1590,8 @@ class Guard:
     def markup(self, pid: int, tok: str):
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         b = lambda label, a: InlineKeyboardButton(text=label, callback_data=f'gd:{a}:{pid}:{tok}')  # noqa: E731
-        return InlineKeyboardMarkup(inline_keyboard=[[b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')],
+        soft = [[b('🐢 Ограничить', 'l')]] if cfg(self.store.profile(pid) or {})['squad'] else []
+        return InlineKeyboardMarkup(inline_keyboard=[*soft, [b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')],
                                                      [b('✅ Всё в порядке', 'o')]])
 
     async def alert(self, prof: dict, f: dict, done: str = '', ai: dict | None = None) -> None:
@@ -1470,9 +1603,21 @@ class Guard:
         await self.notify.emit('security.guard', text(prof, f, done, ai), prof, mk)
 
     async def act(self, prof: dict, key: str, what: str) -> str:
-        """revoke | disable | ok. Возвращает строку для пользователя."""
+        """revoke | disable | limit | free | ok. Возвращает строку для пользователя."""
         pid = prof['id']
+        if what in ('limit', 'free'):
+            try:
+                return await asyncio.to_thread(self._limit if what == 'limit' else self._free, prof, key)
+            except Exception as e:  # noqa: BLE001
+                return f'❌ Не получилось: {str(e)[:200]}'
         if what == 'ok':
+            hit = next((f for f in self.get(f'guard:last:{pid}', {}).get('found') or [] if f['key'] == key), None)
+            if hit and key not in self.get(f'guard:ok:{pid}', []):   # какие признаки чаще всего ошибаются
+                fp = self.get(f'guard:fp:{pid}', {})
+                for x in hit.get('signs') or []:
+                    if x in gx.SIGNS:
+                        fp[x] = fp.get(x, 0) + 1
+                self.put(f'guard:fp:{pid}', fp)
             ok = self.get(f'guard:ok:{pid}', [])
             if key not in ok:
                 self.put(f'guard:ok:{pid}', (ok + [key])[-2000:])
@@ -1488,9 +1633,64 @@ class Guard:
         return ('🔄 Подписка перевыпущена: старая ссылка и ключи больше не работают' if what == 'revoke'
                 else '⛔ Пользователь отключён в панели')
 
+    def _limit(self, prof: dict, key: str) -> str:
+        """Перевести в ограниченный сквад: прежние сквады запоминаем, чтобы вернуть."""
+        from .xbridge import _squad_ids, user_ref
+        pid, squad = prof['id'], cfg(prof)['squad']
+        if not squad:
+            raise ValueError('не выбран ограниченный сквад — он задаётся в настройках стража')
+        box = self.get(f'guard:limited:{pid}', {})
+        if key in box:
+            return '🐢 Уже ограничен'
+        p = self.panel(prof)
+        u = p.call('GET', f'/api/users/{key}')
+        was = sorted(x for x in _squad_ids(u) if x)
+        self.put(f'guard:limited:{pid}', {**box, key: {'was': was, 'to': squad, 'name': str(u.get('username') or key)[:64], 'at': int(time.time()), 'clean': 0}})
+        try:
+            p.call('PATCH', '/api/users', {**user_ref(u), 'activeInternalSquads': [squad]})
+        except Exception:
+            self.put(f'guard:limited:{pid}', box)
+            raise
+        return '🐢 Переведён в ограниченный сквад. Когда сутки не будет признаков, верну сам'
+
+    def _free(self, prof: dict, key: str) -> str:
+        from .xbridge import _squad_ids, user_ref
+        pid = prof['id']
+        box = self.get(f'guard:limited:{pid}', {})
+        x = box.get(key)
+        if not x:
+            return 'Ограничений нет'
+        p = self.panel(prof)
+        try:
+            u = p.call('GET', f'/api/users/{key}')
+        except Exception as e:
+            if 'HTTP 404' not in str(e):
+                raise
+            u = None         # подписчика удалили — возвращать нечего
+        if u and _squad_ids(u) == {x['to']}:     # сквады меняли руками — не трогаем
+            p.call('PATCH', '/api/users', {**user_ref(u), 'activeInternalSquads': x['was']})
+        self.put(f'guard:limited:{pid}', {k: v for k, v in self.get(f'guard:limited:{pid}', {}).items() if k != key})
+        return '✅ Ограничение снято, прежние сквады возвращены'
+
+    async def release(self, prof: dict, bad: set[str], now: float) -> None:
+        """Сутки без признаков — ограничение снимаем сами."""
+        pid = prof['id']
+        box = self.get(f'guard:limited:{pid}', {})
+        if not box:
+            return
+        for k, x in box.items():
+            x['clean'] = 0 if k in bad else x.get('clean', 0) + 1
+        self.put(f'guard:limited:{pid}', box)
+        for k, x in list(box.items()):
+            if x['clean'] >= gx.RELEASE_CHECKS:
+                msg = await self.act(prof, k, 'free')
+                if not msg.startswith('❌'):
+                    await self.notify.emit('security.guard', f'✅ <code>{html.escape(x["name"])}</code> · {html.escape(prof["name"])}\n'
+                                                             'сутки без подозрительных признаков — ограничение снято.', prof)
+
     async def button(self, pid: int, tok: str, what: str) -> str:
         prof = self.store.profile(pid)  # из базы: настройки группы могли поменяться
         hit = self.find(pid, tok)
         if not prof or not hit:
             raise ValueError('Кнопка устарела — откройте группу в панели управления')
-        return await self.act(prof, hit['key'], {'r': 'revoke', 'd': 'disable', 'o': 'ok'}[what])
+        return await self.act(prof, hit['key'], {'r': 'revoke', 'd': 'disable', 'o': 'ok', 'l': 'limit'}[what])
