@@ -70,6 +70,22 @@ def plain(text: str) -> str:
     return html.unescape(re.sub(r'<[^>]+>', '', text)).strip()
 
 
+def chunks(text: str, limit: int = 4096) -> list[str]:
+    """Длинное сообщение — частями по строкам: больше 4096 знаков Telegram не принимает, и раньше оно терялось целиком."""
+    if len(text) <= limit:
+        return [text]
+    out, cur = [], ''
+    for line in text.split('\n'):
+        if len(line) > limit:  # одна огромная строка: без разметки, чтобы не разрезать тег
+            line = plain(line)[:limit - 1] + '…'
+        if cur and len(cur) + 1 + len(line) > limit:
+            out.append(cur)
+            cur = line
+        else:
+            cur = f'{cur}\n{line}' if cur else line
+    return out + [cur]
+
+
 class Notifier:
     def __init__(self, store, bot, access=None, admins=None):
         self.store, self.bot, self.access = store, bot, access
@@ -162,8 +178,10 @@ class Notifier:
                     await self.bot.send_document(uid, self.file(document), caption=text[:1024], parse_mode='HTML',
                                                  reply_markup=markup, disable_notification=silent)
                 else:
-                    await self.bot.send_message(uid, text, parse_mode='HTML', reply_markup=markup,
-                                                disable_web_page_preview=True, disable_notification=silent)
+                    parts = chunks(text)
+                    for i, part in enumerate(parts, 1):
+                        await self.bot.send_message(uid, part, parse_mode='HTML', reply_markup=markup if i == len(parts) else None,
+                                                    disable_web_page_preview=True, disable_notification=silent)
                 sent.append(uid)
             except Exception as e:  # noqa: BLE001 — получатель мог не запускать бота или заблокировать его
                 log.info('notify %s %s: %s', type_, uid, e)

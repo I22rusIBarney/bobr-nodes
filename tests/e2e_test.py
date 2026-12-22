@@ -547,6 +547,10 @@ async def main():
     ok(st == 200 and cv['buyer'] == '@Vasya_Client', 'покупки в группе Васи — с его баланса')
     # своя группа пользователя: клиент bcloud — всегда он сам, Cloudflare — только свой
     own_in = {**prof_in, 'name': 'Своя', 'base_domain': 'example.com', 'owner': '1'}
+    st, js = await vwapi('profiles', 'POST', {**own_in, 'cf_token': 'cf-token-123456'})
+    ok(st == 400 and 'внутреннюю сеть' in js['detail'], 'адрес панели внутри сети бота пользователь указать не может')
+    from bot import services as svc_mod
+    svc_mod.internal_host = lambda url: False  # дальше — поддельная панель сценария на 127.0.0.1
     st, js = await vwapi('profiles', 'POST', {**own_in, 'cf_token': ''})
     ok(st == 400 and 'Cloudflare' in js['detail'], 'своя группа пользователя — только со своим токеном Cloudflare')
     st, js = await vwapi('profiles', 'POST', {**own_in, 'cf_token': 'cf-token-123456'})

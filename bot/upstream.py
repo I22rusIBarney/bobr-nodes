@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import ipaddress
 import json
 import re
@@ -684,6 +685,19 @@ class Upstreams:
         from . import services as svc
         return svc.tenant_group(self.store, prof, self.admins)
 
+    def save_result(self, base: dict, src: dict) -> None:
+        """Записать итог обновления поверх нынешней записи: пока подписка читалась (до минуты), её могли переименовать,
+        поставить на паузу, привязать новые серверы или отвязать старые."""
+        cur = self.store.upstream(src['id'])
+        if not cur:
+            return
+        out = {**cur, **{k: v for k, v in src.items() if k != 'links' and base.get(k) != v}}
+        if src.get('links') != base.get('links'):
+            was, new = {ln['host'] for ln in base.get('links') or []}, {ln['host']: ln for ln in src.get('links') or []}
+            out['links'] = [new.get(ln['host']) if ln['host'] in was else ln for ln in cur.get('links') or []
+                            if ln['host'] in new or ln['host'] not in was]
+        self.store.save_upstream(out)
+
     async def refresh(self, sid: int, by_user: bool = False) -> dict:
         """Забрать подписку и обновить привязанные хосты. Итог: {ok, error | updated, same, missing, new, …, log}."""
         import asyncio
@@ -699,6 +713,7 @@ class Upstreams:
             now = time.time()
             src['last_try'] = now
             self.store.save_upstream(src)
+            base = copy.deepcopy(src)
             lines: list[str] = []
             head = f'🧾 Подписка <b>{html.escape(src.get("name") or mask_url(src["url"]))}</b> · {html.escape(prof["name"])}'
             try:
@@ -715,7 +730,7 @@ class Upstreams:
                 err = str(e)
                 said = src.get('error')
                 src.update(error=err, log=lines[-30:])
-                self.store.save_upstream(src)
+                self.save_result(base, src)
                 if said != err and not by_user:
                     await self.notify.emit('upstream.problem', f'{head}\n⚠️ {html.escape(err)}\nХосты не тронуты — у клиентов прежние серверы.', prof)
                 return {'ok': False, 'error': err, 'log': lines}
@@ -735,7 +750,7 @@ class Upstreams:
                 if cur and cur != sorted(src.get('said_' + key) or []):
                     msgs.append(text + ', '.join(cur))
                 src['said_' + key] = cur
-            self.store.save_upstream(src)
+            self.save_result(base, src)
             if msgs and not by_user:
                 await self.notify.emit('upstream.problem', head + '\n' + '\n'.join(html.escape(m) for m in msgs), prof)
             if res['updated'] or res['gone']:

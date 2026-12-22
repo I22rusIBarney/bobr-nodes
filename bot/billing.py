@@ -17,7 +17,7 @@ import json
 import logging
 import time
 
-from .bcloud import BcloudError, NoMoney
+from .bcloud import BcloudError, BcloudUnavailable, NoMoney
 from .runner import bcloud_from
 
 log = logging.getLogger(__name__)
@@ -136,9 +136,18 @@ class Billing:
             raise ValueError('Пользователь не найден')
         amount = price_kop(c, u)
         start = max(now, u.get('access_until') or now)
-        ref = f'bn:{uid}:{int(start) // 3600}'  # один период — одно списание, даже если кнопку нажали дважды
+        # один период — одно списание, даже если кнопку нажали дважды. Ответ на прошлую попытку не дошёл — деньги могли
+        # списаться: повторяем с тем же ключом, сколько бы времени ни прошло
+        ref = u.get('pay_ref') or f'bn:{uid}:{int(start) // 3600}'
         if amount:
-            r = await bcloud_from(self.store, uid).charge(amount, ref, f'BobrNet: подписка на {c["period_days"]} дн.')
+            self.store.save_user({**u, 'pay_ref': ref})
+            try:
+                r = await bcloud_from(self.store, uid).charge(amount, ref, f'BobrNet: подписка на {c["period_days"]} дн.')
+            except BcloudUnavailable:
+                raise
+            except BcloudError:  # отказ (нет денег и т. п.): ничего не списано, ключ больше не нужен
+                self.store.save_user({k: v for k, v in (self.store.user(int(uid)) or u).items() if k != 'pay_ref'})
+                raise
             repeat = bool(r.get('repeat'))
         else:
             repeat = False
@@ -149,6 +158,7 @@ class Billing:
         u['payments'] = ((u.get('payments') or []) + [{'at': int(now), 'kop': amount, 'days': c['period_days'], 'how': how, 'ref': ref}])[-50:]
         u.pop('reminded', None)
         u.pop('paused_told', None)
+        u.pop('pay_ref', None)
         self.store.save_user(u)
         if how == 'auto':
             from . import audit
@@ -170,6 +180,9 @@ class Billing:
                 log.exception('billing %s', u.get('tg_id'))
 
     async def check_user(self, c: dict, u: dict, now: float) -> None:
+        u = self.store.user(int(u['tg_id']))  # список взят в начале обхода: за это время человек мог заплатить
+        if not u or u.get('blocked') or u.get('free') or not u.get('access_until'):
+            return
         uid, until = int(u['tg_id']), int(u['access_until'])
         amount = price_kop(c, u)
         auto = u.get('autorenew', True) is not False
