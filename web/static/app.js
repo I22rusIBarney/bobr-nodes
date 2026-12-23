@@ -114,8 +114,10 @@ function allNodes() {
   return (memo = out);
 }
 const N = id => allNodes().find(n => n.id === id);
-const ruState = n => { const s = n.mon && n.mon.status; return !s || !n.mon.total ? 'none' : s === 'ok' ? 'ok' : ['down', 'gave_up', 'confirm'].includes(s) ? 'bad' : ['repairing', 'replaced'].includes(s) ? 'run' : 'ign'; };
-const waitsMe = n => !!(n.mon && n.mon.status === 'confirm' && n.mon.tok);  // починка остановилась перед платным шагом
+/* последняя проверка из России прошла, но бот ждёт ещё одну — пока не «недоступна», а «оживает» */
+const ruBack = n => !!(n.mon && ['down', 'gave_up', 'confirm', 'repairing'].includes(n.mon.status) && n.mon.data > 0 && n.mon.fail * 2 <= n.mon.data);
+const ruState = n => { const s = n.mon && n.mon.status; return !s || !n.mon.total ? 'none' : s === 'ok' ? 'ok' : ruBack(n) ? 'back' : ['down', 'gave_up', 'confirm'].includes(s) ? 'bad' : ['repairing', 'replaced'].includes(s) ? 'run' : 'ign'; };
+const waitsMe = n => !!(n.mon && n.mon.status === 'confirm' && n.mon.tok && !ruBack(n));  // починка остановилась перед платным шагом
 const outdated = n => !!(n.version && n.target && n.version !== n.target && !n.disabled && !n.busy);
 const rentSoon = n => !!(n.rent && (n.rent.risk || (n.rent.days_left <= 3 && !n.rent.auto_renew)));
 const offline = n => !n.connected && !n.disabled;
@@ -126,6 +128,7 @@ function conn(n) {
   if (!n.connected) return { cls: 'bad', word: 'Нет связи', short: 'НЕТ СВЯЗИ' };
   if (waitsMe(n)) return { cls: 'warn', word: 'Ждёт решения', short: 'РЕШЕНИЕ' };
   if (ruState(n) === 'bad') return { cls: 'warn', word: 'Не из России', short: 'БЛОК РФ' };
+  if (ruState(n) === 'back') return { cls: 'run', word: 'Оживает', short: 'ОЖИВАЕТ' };
   if (ruState(n) === 'run') return { cls: 'run', word: 'Чинится', short: 'ЧИНИТСЯ' };
   return { cls: 'ok', word: 'На связи', short: 'НА СВЯЗИ' };
 }
@@ -611,7 +614,7 @@ function ruCell(n) {
   const s = ruState(n);
   if (!n.connected || n.disabled || s === 'none') return h('span', { class: 'faint', title: s === 'none' ? 'Чекеры ещё не проверяли эту ноду' : null }, '—');
   return s === 'bad' ? h('span', { class: 'ru bad' }, ic('shieldX'), 'не проходит') : s === 'run' ? h('span', { class: 'ru', style: 'color:var(--run)' }, ic('refresh'), 'чинится')
-    : s === 'ign' ? h('span', { class: 'faint' }, 'не чиним') : h('span', { class: 'ru ok' }, ic('check'), 'проходит');
+    : s === 'back' ? h('span', { class: 'ru', style: 'color:var(--run)' }, ic('refresh'), 'оживает') : s === 'ign' ? h('span', { class: 'faint' }, 'не чиним') : h('span', { class: 'ru ok' }, ic('check'), 'проходит');
 }
 function loadBar(l) {
   const v = l && l.cpu;
@@ -699,6 +702,7 @@ function nodeOverview(n, det) {
     waitsMe(n) ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('wallet')), h('div', { class: 'grow' }, h('b', null, 'Нужно ваше решение'),
         n.mon.step === 'replace' ? 'Бесплатные шаги не помогли. Бот готов купить новую ноду — выберите домен, тариф и сквады.' : 'Бесплатные шаги не помогли. Следующий шаг — платная смена IP.'),
       btn(n.mon.step === 'replace' ? 'Выбрать и купить' : 'Сменить IP', () => n.mon.step === 'replace' ? replaceNode(n, true) : confirmReip(n), 's primary')) : null,
+    !n.disabled && ruState(n) === 'back' ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, 'Снова открывается из России'), 'Жду ещё одну удачную проверку, обычно это до 5 минут. Потом отметка снимется сама.')) : null,
     running ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, jobTitle(running)), 'Идёт сейчас'), btn('Подробнее', () => go('task/' + running.id), 's')) : null,
     h('div', { class: 'chips', style: 'margin-bottom:16px' },
       outdated(n) ? btn(`Обновить до ${n.target}`, () => updateNodes([n]), 's primary', 'up') : null,

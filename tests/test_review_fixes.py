@@ -191,6 +191,36 @@ def test_extra_checks_do_not_speed_up_alarm(tmp_path, monkeypatch):
     assert alerts == [3]
 
 
+def test_recovery_seen_by_manual_check(tmp_path, monkeypatch):
+    """Нода ожила: вторая удачная проверка через OK_GAP снимает отметку, даже если её запустили кнопкой; подряд — нет."""
+    s, ids, mon = monitor(tmp_path)
+    prof, said, clock = s.profile(ids[0]), [], [2e9]
+    key = f'{prof["id"]}:a.example.com'
+    vote = {'uuid': 'u', 'name': 'A', 'address': 'a.example.com', 'data': 2, 'fail': 0, 'pos': 0, 'hosts': [], 'cdn_hosts': [], 'kind': 'node',
+            'up': 1, 'total': 1, 'connected': True, 'country': 'DE'}
+    monkeypatch.setattr(M.engine.Panel, 'call', lambda self, m, p, b=None: [{'uuid': 'u', 'name': 'A', 'address': 'a.example.com'}] if 'nodes' in p else [])
+    monkeypatch.setattr(M.engine.Panel, 'templates', lambda self: [])
+    monkeypatch.setattr(M, 'resolve_all', lambda names: {})
+    monkeypatch.setattr(M.time, 'time', lambda: clock[0])
+    mon.votes = lambda *a, **k: {'a.example.com': dict(vote)}
+
+    async def recovered(p, st):
+        said.append(clock[0])
+    mon.recovered = recovered
+
+    def poll(dt, count, fail=0):
+        clock[0] += dt
+        vote['fail'] = fail
+        asyncio.run(mon.check_group(prof, {}, count=count))
+        return s.mon(key)['status']
+    s.set_mon(key, {'status': 'down', 'uuid': 'u', 'addr': 'a.example.com', 'fails': 5})
+    assert [poll(0, False), poll(30, False), poll(30, False)] == ['down'] * 3
+    assert poll(M.OK_GAP, False) == 'ok' and len(said) == 1 and 'ok_at' not in s.mon(key)
+    s.set_mon(key, {'status': 'down', 'uuid': 'u', 'addr': 'a.example.com', 'fails': 5})
+    assert [poll(60, False), poll(60, False, fail=2), poll(M.OK_GAP, False)] == ['down'] * 3      # между удачами была неудача — счёт заново
+    assert [poll(10, True), poll(10, True)] == ['down', 'ok']                                     # две плановые подряд — как раньше
+
+
 # ───────── подписки продавцов ─────────
 def test_refresh_keeps_edits_made_meanwhile(tmp_path, monkeypatch):
     s = Store(str(tmp_path / 'b.db'))

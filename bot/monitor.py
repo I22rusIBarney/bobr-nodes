@@ -48,7 +48,9 @@ DEFAULTS = {'mon_buy': [{'type': 'same'}], 'mon_buy_last': 'cheapest', 'mon_skip
             'mon_sub': '', 'mon_mode': 'ask', 'mon_steps': list(STEPS), 'mon_script': None, 'mon_port': 8443,
             'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop'}
 FAILS_TO_ALERT = 3
+OK_GAP = 270  # две удачные проверки с таким перерывом — разные замеры чекеров (они обновляются раз в 5 минут)
 UP_TO_CLEAR = 2  # столько проверок подряд нода проходит — тогда «снова доступна» (одна удачная — ещё не возврат)
+TROUBLE = ('down', 'repairing', 'gave_up', 'ignored', 'confirm')
 FLAP_WINDOW = 24 * 3600
 FLAP_ALERTS = 3  # столько пропаданий за FLAP_WINDOW — нода «мигает»: дальше о ней только в ленте, пока не успокоится
 DEGRADE_HIST = 288  # задержек на ноду для «обычной» (сутки при опросе раз в 5 минут)
@@ -591,7 +593,13 @@ class Monitor:
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
                       by=v.get('by') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
             down = v['data'] > 0 and v['fail'] * 2 > v['data']
-            if not count and v['data']:  # внеочередной опрос: свежие цифры показываем, решения — по расписанию
+            if v['data'] and down:
+                st.pop('ok_at', None)
+            elif v['data'] and st.get('status') in TROUBLE and not st.get('ok_at'):
+                st['ok_at'] = int(now)
+            # ожила и держится: внеочередной опрос тоже видит это, если с первой удачи чекеры успели замерить заново
+            back = v['data'] > 0 and not down and st.get('status') in TROUBLE and now - st['ok_at'] >= OK_GAP
+            if not count and v['data'] and not back:  # внеочередной опрос: свежие цифры показываем, решения — по расписанию
                 self.store.set_mon(key, st)
                 continue
             if v['data'] == 0:  # ни один исправный чекер ноду не видит — нет данных, ничего не решаем
@@ -606,12 +614,13 @@ class Monitor:
                 except Exception:  # noqa: BLE001 — продавец не должен ломать мониторинг
                     log.exception('upstream on_host_down')
             if not down:
-                if st.get('status') in ('down', 'repairing', 'gave_up', 'ignored', 'confirm'):
+                if st.get('status') in TROUBLE:
                     st['oks'] = int(st.get('oks') or 0) + 1
-                    if st['oks'] < UP_TO_CLEAR:  # одна удачная проверка после блокировки — ещё не возврат
+                    if st['oks'] < UP_TO_CLEAR and not back:  # одна удачная проверка после блокировки — ещё не возврат
                         self.store.set_mon(key, st)
                         continue
                     await self.recovered(prof, st)
+                st.pop('ok_at', None)
                 st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[])
                 if st.get('kind', 'node') == 'node':
                     await self.degradation(prof, st, cfg, now)
