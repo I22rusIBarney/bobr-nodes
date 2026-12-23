@@ -20,6 +20,7 @@ from .hosttpl import PROXY
 BASE = json.loads((Path(__file__).parent / 'routing_ru.json').read_text(encoding='utf-8'))
 LISTS = ('direct', 'proxy', 'block')
 MAX_OWN = 300
+FAKE = '198.18.0.0/15'
 WHERE = {'direct': 'напрямую', 'proxy': 'через VPN', 'block': 'заблокирован'}
 
 
@@ -101,7 +102,9 @@ def steps(c: dict) -> list[dict]:
                 out.append({'to': to, key: part, **({'own': True} if own else {}), **kw})
     for k in ('block', 'proxy', 'direct'):
         add(k, c[k], own=True)
-    out.append({'to': 'block', 'domain': BASE['quic_block'], 'network': 'udp', 'port': '443'})
+    # HTTP/3 выключаем: в нём приложение часто не видит имя сайта, и правила по именам не срабатывают (так Claude уходил
+    # напрямую). Браузеры и приложения сами переходят на обычный HTTPS
+    out.append({'to': 'block', 'network': 'udp', 'port': '443'})
     # нейросети — всегда через ноду и выше российских правил: по имени сайта, чтобы ошибка в IP (подмена DNS роутером,
     # неточная база стран) не увела их напрямую. Рядом — сайт, которым проверяют IP для Claude: он показывает, что видит Claude
     add('proxy', [*BASE['ai'], *BASE['ai_check']])
@@ -111,6 +114,8 @@ def steps(c: dict) -> list[dict]:
     add('direct', ['geosite:private', *BASE['ru'], *BASE['ipcheck']])
     out.append({'to': 'direct', 'network': 'udp', 'port': '19302'})
     add('proxy', BASE['proxy_ip'])
+    # подменные адреса (fake-ip роутера или приложения) входят в geoip:private — без этого зарубежные сайты шли бы напрямую
+    out.append({'to': 'proxy', 'ip': [FAKE], 'fake': True})
     add('direct', BASE['direct_ip'])
     out.append({'to': 'proxy', 'network': 'tcp,udp'})
     return out
@@ -158,7 +163,7 @@ def merge(tj: dict, c: dict) -> dict:
     else:
         proxy = {'outboundTag': 'proxy'}                     # обычный шаблон: сервер добавит панель
     to = {'direct': {'outboundTag': _tag(outs, 'freedom', 'direct')}, 'block': {'outboundTag': _tag(outs, 'blackhole', 'block')}, 'proxy': proxy}
-    new = [{'type': 'field', **{k: v for k, v in s.items() if k not in ('to', 'own')}, **to[s['to']]} for s in steps(c)]
+    new = [{'type': 'field', **{k: v for k, v in s.items() if k not in ('to', 'own', 'fake')}, **to[s['to']]} for s in steps(c)]
     out['outbounds'] = outs
     out['routing'] = {**old, 'domainStrategy': 'IPOnDemand', 'rules': keep + new}
     out['routing'].pop('domainMatcher', None)
@@ -308,7 +313,7 @@ def mihomo_rules(c: dict, target: str) -> list[str]:
     to, out = {'direct': 'DIRECT', 'proxy': target, 'block': 'REJECT'}, []
     names = {'domain': 'DOMAIN-SUFFIX', 'full': 'DOMAIN', 'keyword': 'DOMAIN-KEYWORD', 'geosite': 'GEOSITE'}
     for s in steps(c):
-        if s.get('protocol') or s.get('port'):
+        if s.get('protocol') or s.get('port') or s.get('fake'):   # mihomo сам знает имя за своим подменным адресом
             continue
         for x in s.get('domain') or []:
             k, _, v = x.partition(':')

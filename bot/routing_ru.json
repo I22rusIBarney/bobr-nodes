@@ -78,13 +78,6 @@
    "domain:moex.com"
   ]
  },
- "quic_block": [
-  "domain:rutracker.org",
-  "domain:rutracker.net",
-  "domain:rutracker.cc",
-  "domain:rutracker.wiki",
-  "domain:t-ru.org"
- ],
  "ai": [
   "domain:ant.dev",
   "domain:anthropic.com",
