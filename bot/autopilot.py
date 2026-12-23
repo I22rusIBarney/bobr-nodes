@@ -46,6 +46,7 @@ HIGH = {'cpu': 85, 'mem': 90, 'disk': 90}
 HIGH_CYCLES = 3              # подряд высоких замеров до сообщения (~45 минут)
 REALERT = 12 * 3600
 RENT_DAYS = 3
+LUX_FIX_EVERY = 6 * 3600     # сам перезапускает сервер LuxHost не чаще
 SCALE_COOLDOWN = 24 * 3600   # одна докупка на перегруженную ноду в сутки
 FILL_WARN, FILL_OK = 0.9, 0.75  # онлайн от 90% предела — «заполняется»; ниже 75% — «снова свободно»
 FILL_CYCLES = 5              # подряд замеров из панели (~15 минут), чтобы не дёргаться от пиков
@@ -55,6 +56,18 @@ MARK = 'BNODES_LOAD'
 LOAD_CMD = (f': {MARK}; a=$(head -1 /proc/stat); sleep 1; b=$(head -1 /proc/stat); echo "CPU1 $a"; echo "CPU2 $b"; '
             "free -b | awk '/^Mem:/{print \"MEM\",$2,$7}'; df -P / | awk 'NR==2{print \"DISK\",$5}'; "
             "awk 'NR>2{gsub(\":\",\" \"); print \"NET\",$1,$2,$10}' /proc/net/dev; echo \"NPROC $(nproc)\"")
+
+
+async def port_open(ip: str, port: int, wait: float = 6) -> bool:
+    """Отвечает ли порт сервера с машины бота (две попытки)."""
+    for _ in range(2):
+        try:
+            _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), wait)
+            w.close()
+            return True
+        except (OSError, asyncio.TimeoutError):
+            pass
+    return False
 
 
 # ───────── настройки ─────────
@@ -70,7 +83,9 @@ def auto_cfg(prof: dict) -> dict:
             'scale': 'ask' if a.get('scale') == 'auto' else a.get('scale') if a.get('scale') in ('off', 'ask') else 'off',
             'scale_max': int(a.get('scale_max', 2)), 'scale_floor': int(a.get('scale_floor', 500)),
             # заполнение по онлайну: сколько пользователей одновременно нода тянет (0 — не следить)
-            'online_max': int(a.get('online_max', 0))}
+            'online_max': int(a.get('online_max', 0)),
+            # LuxHost: перезапустить сам, если сервер не отвечает, и включить, если выключен
+            'lux_restart': bool(a.get('lux_restart'))}
 
 
 def clean_auto(raw: dict, cur: dict) -> dict:
@@ -91,6 +106,8 @@ def clean_auto(raw: dict, cur: dict) -> dict:
         a['tz'] = tz_of(raw['tz'])
     if 'load' in raw:
         a['load'] = bool(raw['load'])
+    if 'lux_restart' in raw:
+        a['lux_restart'] = bool(raw['lux_restart'])
     if 'renew' in raw:
         a['renew'] = None if raw['renew'] is None else bool(raw['renew'])
     for k, lo, hi, what in (('bal_days', 0, 60, 'Предупреждать за: 0–60 дней'), ('scale_max', 1, 20, 'Лимит нод: от 1 до 20'),
@@ -917,8 +934,10 @@ class Autopilot:
             names = ', '.join(f'<b>{html.escape(n.get("name", ""))}</b>' for n in down[:15])
             more = f' и ещё {len(down) - 15}' if len(down) > 15 else ''
             head = '🔴 Нода потеряла связь с панелью' if len(down) == 1 else f'🔴 {len(down)} нод потеряли связь с панелью'
-            await self.say(prof, f'{head} · {g}\n{names}{more}\n\nБольше {NODE_DOWN // 60} мин без связи: сервер выключен, '
-                                 'завис или до него нет сети. Пользователи этих нод, скорее всего, без VPN.', self.button(),
+            notes = await self.lux_down(prof, down, len(by_uuid))
+            await self.say(prof, f'{head} · {g}\n{names}{more}\n\n' + ''.join(f'{x}\n' for x in notes) + ('\n' if notes else '')
+                                 + f'Больше {NODE_DOWN // 60} мин без связи' + ('' if len(notes) == len(down) else ': сервер выключен, завис или до него нет сети') +
+                                 '. Пользователи этих нод, скорее всего, без VPN.', self.button(),
                            type_='node.down')
         if back:
             parts = []
@@ -1043,6 +1062,44 @@ class Autopilot:
                 if not self.store.get(k):
                     self.store.set(k, v)
         return {'servers': out, 'error': ''}
+
+    async def lux_down(self, prof: dict, down: list, total: int) -> list[str]:
+        """Почему нода пропала — по данным LuxHost, строкой на ноду. Разрешено в настройках группы — завис или выключен:
+        перезапускаем, не чаще раза в LUX_FIX_EVERY. Пропали все ноды сразу — дело, скорее всего, в панели, серверы не трогаем."""
+        from . import luxhost as lx
+        self.lux_forget()
+        try:
+            rows = (await asyncio.wait_for(self.lux_rent(prof), 40))['servers']
+        except asyncio.TimeoutError:
+            return []
+        out = []
+        for n in down:
+            x = next((x for x in rows if n.get('address') in x['addrs']), None)
+            if not x:
+                continue
+            sid, kind = x['id'][len(lx.PRE):], x['state']
+            text = {'on': 'сервер включён, но по сети не отвечает', 'off': 'сервер выключен'}.get(kind, 'сервер ' + x['state_text'])
+            ssh = svc.node_ssh(self.store, self.runner, prof['id'], n['uuid'], n['address']) or {}
+            alive = kind == 'on' and await port_open(x['ip'], int(ssh.get('port') or 22))
+            if alive:
+                text = 'сервер включён и отвечает — не работает сама нода'
+            elif kind in ('on', 'off') and auto_cfg(prof)['lux_restart'] and not (total > 1 and len(down) == total):
+                k = f'ap:luxfix:{sid}'
+                if self.get(k).get('stopped'):
+                    text += ' (вы выключили его сами)'
+                elif time.time() - float(self.get(k).get('at') or 0) > LUX_FIX_EVERY:
+                    self.put(k, {'at': time.time()})
+                    try:
+                        await lx.Lux(self.store.get('luxhost_key')).power(sid, 'restart' if kind == 'on' else 'start')
+                        text += ' — ' + ('перезапускаю' if kind == 'on' else 'включаю') + ', обычно хватает пары минут'
+                    except lx.LuxError as e:
+                        text += f' — перезапустить не вышло: {html.escape(str(e))}'
+                else:
+                    text += ' — недавно уже перезапускал, больше сам не трогаю'
+            elif kind in ('on', 'off'):
+                text += ' — ' + ('перезапустить' if kind == 'on' else 'включить') + ' можно в карточке ноды'
+            out.append(f'🖥 {html.escape(n.get("name", ""))}: {text}.')
+        return out
 
     def lux_forget(self) -> None:
         self._lux = None

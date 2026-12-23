@@ -436,6 +436,62 @@ class Runner:
                   'rm -rf /etc/nginx; systemctl daemon-reload; '
                   'command -v nginx >/dev/null 2>&1 && echo WIPE_NGINX_LEFT; ')
 
+    LUX_CLEAN = ('{ [ -e /root/.bnodes-old ] || ls -d /opt/remnanode* >/dev/null 2>&1; } && echo BN_OLD || echo BN_CLEAN')
+
+    async def _lux_reinstall(self, jid: int, d: dict, rb: dict, say) -> dict:
+        """Чистая система через LuxHost. Запрос — один раз; потом ждём, пока сервер пустит с паролем из LuxHost и
+        на нём не будет следов прежней ноды: статуса «переустановка закончена» в API нет."""
+        from . import luxhost as lx, sshaccess
+        c, sid = lx.Lux(self.store.get('luxhost_key')), rb['lux']
+        kh = self.known_hosts()
+        remote = lambda acc: engine.Remote({'ip': d['ip'], **sshaccess.to_node(acc, self.bot_key()[0]), 'known_hosts': kh}, None)  # noqa: E731
+        if not rb.get('reinstall_at'):
+            try:  # метка старой системы; входа может и не быть — тогда смотрим только на файлы ноды
+                await asyncio.to_thread(remote(d.get('ssh') or {}).run, 'touch /root/.bnodes-old', 25)
+            except Exception:  # noqa: BLE001
+                pass
+            await say('переустанавливаю систему через LuxHost, обычно 3–15 минут')
+            rb = {**rb, 'reinstall_at': int(time.time())}
+            d = self.store.patch_job_data(jid, rebuild=rb)
+            try:
+                await c.reinstall(sid)
+            except lx.LuxError as e:
+                if not e.sent:
+                    d = self.store.patch_job_data(jid, rebuild={k: v for k, v in rb.items() if k != 'reinstall_at'})
+                    raise Fail(str(e)) from None
+                await say('LuxHost долго отвечает — переустановка, скорее всего, уже идёт, жду её')
+        else:
+            await say('переустановка системы уже запущена — жду, пока LuxHost её закончит')
+        end, last = rb['reinstall_at'] + 40 * 60, ''
+        while True:
+            await asyncio.sleep(self.poll_every)
+            try:
+                s = await c.server(sid)
+                acc = lx.access(s)
+                kind = lx.view(s)['state']
+                if str(s.get('status') or '').lower() in ('failed', 'error', 'deleted'):
+                    raise Fail(f'переустановка системы в LuxHost не удалась (статус {s["status"]})')
+                if kind == 'on':
+                    ssh = {'user': acc['user'], 'port': acc['port'], 'password': acc['password'], 'key': ''}
+                    if acc['ip'] != d['ip']:
+                        d = self.store.patch_job_data(jid, ip=acc['ip'])
+                    engine.forget_host(kh, d['ip'], acc['port'])  # у новой системы новый ключ SSH
+                    _, out = await asyncio.to_thread(remote(ssh).run, self.LUX_CLEAN, 30)
+                    if 'BN_CLEAN' in out:
+                        d = self.store.patch_job_data(jid, ssh=ssh)
+                        break
+                    last = 'на сервере ещё прежняя система'
+                else:
+                    last = 'сервер ' + lx.view(s)['state_text']
+            except (lx.LuxError, engine.StepError) as e:
+                last = str(e)
+            if time.time() > end:
+                self.store.patch_job_data(jid, rebuild={k: v for k, v in rb.items() if k != 'reinstall_at'})
+                raise Fail(f'система переустанавливается дольше 40 минут ({last}) — проверьте сервер в кабинете LuxHost, потом нажмите «Переустановить систему»')
+        await say('система переустановлена, жду SSH')
+        await asyncio.to_thread(engine.wait_ssh, remote(d['ssh']), lambda t: None)
+        return d
+
     async def _rebuild(self, jid: int, d: dict, prof: dict, bc) -> dict:
         """Нода заново на том же сервере: убрать с сервера прежнюю (как при переделке в мост — каталог ноды
         уезжает в /opt/remnanode.bridge-<время>); не вышло — переустановить систему через Bobr Cloud.
@@ -475,10 +531,16 @@ class Runner:
                            else 'порт 443 так и не освободился' if 'CONVERT_BUSY' in out else out.strip()[-160:] or 'нет ответа')
                 except engine.StepError as e:
                     why = f'SSH: {e}'
-            if rb.get('reinstall') or why:
+            if rb.get('lux') and rb.get('reinstall'):
+                d = await self._lux_reinstall(jid, d, rb, say)
+                rb = d['rebuild']
+            elif rb.get('reinstall') or why:
                 if bc is None or not sid:
                     if why.startswith('SSH'):
                         raise Fail(f'не удалось войти на сервер по SSH ({why}) — укажите новый доступ ниже, бот повторит сам')
+                    if rb.get('lux'):
+                        raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}). Нажмите «Переустановить систему» — '
+                                   'бот сделает это через LuxHost и поставит ноду на чистый сервер')
                     # свой сервер: переустановить систему может только хостер — дальше бот ставит на чистую
                     self.store.patch_job_data(jid, rebuild={**rb, 'fresh': True})
                     raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}). Переустановите систему у хостера '

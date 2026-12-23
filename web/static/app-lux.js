@@ -56,3 +56,49 @@ function luxBlock(w) {
     h('div', { class: 'chips', style: 'margin-bottom:18px' }, btn(LX.shop ? 'Скрыть тарифы' : 'Купить новый', () => { LX.shop = !LX.shop; render(); }, 's', LX.shop ? null : 'plus'), btn('Обновить', () => luxLoad(true), 's ghost', 'refresh'))];
 }
 const LUX_UNIT = p => { const u = { month: ['месяц', 'месяца', 'месяцев'], day: ['день', 'дня', 'дней'], year: ['год', 'года', 'лет'], hour: ['час', 'часа', 'часов'] }[p.unit]; return 'срок ' + (u ? pl(p.term, ...u) : `${p.term} ${p.unit}`); };
+
+/* сервер LuxHost на странице ноды: состояние, питание, имя */
+const LXS = {};
+function luxState(n, force) {
+  const id = n.rent.id, c = LXS[id];
+  if (c && (c.loading || (!force && Date.now() - c.at < 45000))) return c;
+  LXS[id] = { ...(c || {}), loading: true, at: Date.now() };
+  api(`profiles/${n.pid}/rent/${id}/state`).then(r => { LXS[id] = { d: r, at: Date.now() }; }).catch(e => { LXS[id] = { ...(c || {}), err: e.message, at: Date.now() }; }).then(() => render(true));
+  return LXS[id];
+}
+const luxNode = n => isAdmin() && n.rent && n.rent.src === 'lux';
+function luxPower(n, what) {
+  const T = { restart: ['Перезапустить сервер?', 'Перезапустить', 'Нода пропадёт на 1–2 минуты, клиенты переподключатся сами.'],
+    stop: ['Выключить сервер?', 'Выключить', 'Нода перестанет работать, пока вы не включите сервер снова. Аренда при этом идёт дальше.'],
+    start: ['Включить сервер?', 'Включить', 'Сервер загрузится за 1–2 минуты, нода запустится сама.'] }[what];
+  confirmAct({ title: T[0], ok: T[1], cls: what === 'stop' ? 'danger solid' : 'primary', icon: ['server', what === 'start' ? 'run' : 'warn'], text: `${n.name} · ${n.rent.ip}. ${T[2]}`,
+    fn: async () => { const r = await api(`profiles/${n.pid}/rent/${n.rent.id}/power`, 'POST', { do: what }); toast(n.name, r.message); delete LXS[n.rent.id]; setTimeout(() => { delete LXS[n.rent.id]; refreshSoon(); }, 15000); render(); } });
+}
+function luxServerRow(n) {
+  if (!luxNode(n)) return null;
+  const S = luxState(n), s = S.d || { state: n.rent.state, state_text: n.rent.state_text, name: n.rent.name };
+  const cls = { on: 'ok', off: 'bad', unpaid: 'bad', busy: 'run', other: 'warn' }[s.state] || '';
+  const rename = async () => { try { await api(`profiles/${n.pid}/rent/${n.rent.id}/rename`, 'POST', { name: n.name }); n.rent.name = n.name; if (S.d) S.d.name = n.name; toast('Сервер переименован', n.name); render(); } catch (x) { toast('Не получилось', x.message, 'bad'); } };
+  return kv('Сервер', h('span', { style: 'display:grid;gap:8px;min-width:0' },
+    h('span', null, h('span', { class: 'st ' + cls }, s.state_text || 'неизвестно'), s.cpu != null ? h('span', { class: 'faint' }, ` · процессор ${dec(s.cpu)}%`) : null),
+    S.err ? h('span', { class: 'faint', style: 'font-size:13px' }, S.err) : null,
+    s.name && s.name !== n.name ? h('span', { class: 'faint', style: 'overflow-wrap:anywhere' }, `в LuxHost: ${s.name}`) : null,
+    h('span', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+      s.state === 'off' ? btn('Включить', () => luxPower(n, 'start'), 's primary') : s.state === 'on' ? [btn('Перезапустить', () => luxPower(n, 'restart'), 's'), btn('Выключить', () => luxPower(n, 'stop'), 's ghost')] : null,
+      s.name && s.name !== n.name ? btn('Назвать как ноду', rename, 's ghost') : null)));
+}
+/* бот не может войти по SSH: сначала проверяем вход, пароль меняем, только если сервер его не принимает */
+async function luxAccess(n, then) {
+  const call = change => api(`profiles/${n.pid}/rent/${n.rent.id}/password`, 'POST', { uuid: n.uuid, change });
+  const done = r => { toast(r.ok ? 'Доступ есть' : 'Входа пока нет', r.message, r.ok ? 'ok' : 'bad'); D.detail[n.id] = null; if (r.ok && then) then(); render(); };
+  let r; try { r = await call(false); } catch (x) { return toast('Не получилось', x.message, 'bad'); }
+  if (r.state !== 'bad') return done(r);
+  confirmAct({ title: 'Сменить пароль root?', ok: 'Сменить пароль', cls: 'danger solid', icon: ['key', 'warn'],
+    text: r.message + '. LuxHost поставит новый пароль, бот сохранит его у себя. Прежний пароль перестанет подходить, если вы заходите с ним сами. Нода продолжит работать.', fn: async () => done(await call(true)) });
+}
+const luxAccessBtn = n => luxNode(n) ? h('div', { class: 'chips', style: 'margin:-2px 0 12px' }, btn('Проверить вход', e => busyBtn(e, () => luxAccess(n)), 's', 'key')) : null;
+function luxAccessNote(n, d) {
+  if (!luxNode(n) || !d || !d.ssh || !d.ssh.bad) return null;
+  return h('div', { class: 'notice', style: 'flex-wrap:wrap;margin-bottom:16px' }, h('span', { class: 'i' }, ic('key')), h('div', { class: 'grow', style: 'flex:1 1 200px' }, h('b', null, 'Бот не может войти на сервер'),
+    'Сервер отвечает, но не принимает сохранённый доступ. Нода работает, но обновлять и чинить её бот не сможет.'), btn('Восстановить доступ', e => busyBtn(e, () => luxAccess(n)), 's primary'));
+}

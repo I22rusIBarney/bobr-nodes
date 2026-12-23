@@ -37,6 +37,8 @@ function groupAuto(g) {
         (a.online || []).length ? h('div', { class: 'list', style: 'background:var(--sheet-2)' }, a.online.slice(0, 6).map(x => h('div', { class: 'li' },
           flag(x.country) ? h('span', { class: 'flag' }, flag(x.country)) : null, h('div', { class: 'grow' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, `сейчас ${x.now ?? '—'} · пик за сутки ${x.peak}`)),
           a.online_max && x.peak >= a.online_max * 0.9 ? h('span', { class: 'st ' + (x.peak >= a.online_max ? 'bad' : 'warn') }, x.peak >= a.online_max ? 'полна' : 'почти полна') : null))) : null)),
+    luxOn() ? section('Серверы LuxHost',
+      h('div', { class: 'list', style: 'margin-bottom:22px' }, switchRow('Автоматический перезапуск', 'Нода пропала, а сервер не отвечает или выключен — бот перезапустит его через LuxHost и напишет вам. Не чаще раза в 6 часов. Серверы, которые вы выключили в боте, не трогает', a.lux_restart, v => save({ lux_restart: v })))) : null,
     section('Деньги',
       sheet(fld('Автопродление серверов', seg([{ v: null, l: 'Не трогать' }, { v: true, l: 'Включать всем' }], a.renew === true ? true : null, x => save({ renew: x }), 'Автопродление'),
           'Раз в 6 часов бот проверяет аренду и пишет, если сервер кончится через 3 дня и сам не продлится.'),
