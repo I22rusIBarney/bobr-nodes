@@ -68,7 +68,7 @@ function nodeDiag(n, det) {
         f.domain ? tick(proxied ? 'warn' : f.ip ? (f.dns || []).includes(f.ip) : (f.dns || []).length > 0, 'DNS', `${f.domain} → ${(f.dns || []).join(', ') || 'нет записи'}` + (proxied ? ' (через прокси Cloudflare)' : f.ip ? `, сервер ${f.ip}` : '')) : null,
         f.udp ? tick(f.panel ? true : null, `Порт ${f.port}/UDP (Hysteria2)`, 'по TCP не проверить — о работе ноды судим по панели') :
         tick(f.tcp, `Порт ${f.port} из-за рубежа`, f.tcp == null ? 'не проверялся — нет публичного адреса' : f.tcp ? 'открывается с сервера бота' : 'не открывается с сервера бота'),
-        f.tls ? tick(f.tls.tls === 'ok' ? true : f.tls.tls === 'cert' ? 'warn' : false, 'TLS', f.tls.tls === 'ok' ? `сертификат проверен${f.tls.days != null ? `, ещё ${f.tls.days} дн.` : ''}` : f.tls.tls === 'cert' ? 'рукопожатие есть, сертификат не свой (у REALITY так и должно быть)' : 'рукопожатия нет') : null,
+        f.tls ? tick(f.tls.tls === 'ok' ? true : f.tls.tls === 'cert' ? 'warn' : false, 'TLS', f.tls.tls === 'ok' ? `сертификат проверен${f.tls.days != null ? `, ещё ${pl(f.tls.days, 'день', 'дня', 'дней')}` : ''}` : f.tls.tls === 'cert' ? 'рукопожатие есть, сертификат не свой (у REALITY так и должно быть)' : 'рукопожатия нет') : null,
         f.ssh !== null && f.ssh !== undefined ? tick(f.ssh, 'SSH', f.ssh ? 'сервер отвечает' : 'не отвечает') : null,
         tick(!ruAll.length ? null : ruAll.every(x => x === 'ok') ? true : ruAll.some(x => x === 'ok') ? 'warn' : false, 'Из России',
           !ruAll.length ? 'чекеры ещё не проверяли' : `${ruAll.filter(x => x === 'ok').length} из ${ruAll.length} чекеров пропускают` + (f.checked_at ? ` · ${ago(f.checked_at * 1000)}` : ''))))];
