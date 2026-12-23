@@ -300,7 +300,7 @@ class Autopilot:
         self._load_at = 0.0
         self._pload_at = 0.0
         self._rent_at = 0.0
-        self._lux: tuple | None = None       # (ключ, когда, серверы, баланс) — на минуту
+        self._lux: dict = {}                 # ключ → (когда, серверы, баланс) — на минуту
         self._shield_at = 0.0
         self._look_at = 0.0
         self._looking = False
@@ -1037,26 +1037,28 @@ class Autopilot:
         return {'servers': out, 'balance_kop': bal, 'buyer': prof.get('owner_label') or 'ваш аккаунт', 'forecast': forecast(out, bal)}
 
     async def lux_rent(self, prof: dict) -> dict:
-        """Серверы LuxHost, на которых стоят ноды группы: {servers, error}. Ключ — администратора, поэтому группам
-        пользователей их не показываем."""
+        """Серверы LuxHost, на которых стоят ноды группы: {servers, error}. Ключ — того, кто ведёт группу:
+        в группах пользователей — их собственный."""
         from . import luxhost as lx
         from .monitor import resolve_all
-        key = self.store.get('luxhost_key')
-        if not key or svc.tenant_group(self.store, prof, self.access.admins if self.access is not None else ()):
+        key = self.lux_key(prof)
+        if not key:
             return {'servers': [], 'error': ''}
         now = time.time()
         try:
-            if self._lux is None or self._lux[0] != key or now - self._lux[1] > 60:
+            hit = self._lux.get(key)
+            if not hit or now - hit[0] > 60:
                 c = lx.Lux(key)
                 srv, bal = await asyncio.gather(c.servers(), c.balance(), return_exceptions=True)
                 if isinstance(srv, BaseException):
                     raise srv
-                self._lux = (key, now, srv, None if isinstance(bal, BaseException) else bal)
+                self._lux = {k: v for k, v in self._lux.items() if now - v[0] < 60}
+                hit = self._lux[key] = (now, srv, None if isinstance(bal, BaseException) else bal)
             nodes, _ = await CACHE.get(prof, 'nodes')
         except (lx.LuxError, engine.StepError) as e:
             return {'servers': [], 'error': str(e)}
         dns = await asyncio.to_thread(resolve_all, {n.get('address') or '' for n in nodes})
-        out = lx.link(self._lux[2], nodes, dns, self._lux[3], now)
+        out = lx.link(hit[1], nodes, dns, hit[2], now)
         for a in {a for x in out for a in x['addrs']}:  # хостер известен точно — подписываем, если не подписан вручную
             for k, v in ((f'hoster:{prof["id"]}:{a}', 'LuxHost'), (f'hosterurl:{prof["id"]}:{a}', lx.CABINET)):
                 if not self.store.get(k):
@@ -1090,7 +1092,7 @@ class Autopilot:
                 elif time.time() - float(self.get(k).get('at') or 0) > LUX_FIX_EVERY:
                     self.put(k, {'at': time.time()})
                     try:
-                        await lx.Lux(self.store.get('luxhost_key')).power(sid, 'restart' if kind == 'on' else 'start')
+                        await lx.Lux(self.lux_key(prof)).power(sid, 'restart' if kind == 'on' else 'start')
                         text += ' — ' + ('перезапускаю' if kind == 'on' else 'включаю') + ', обычно хватает пары минут'
                     except lx.LuxError as e:
                         text += f' — перезапустить не вышло: {html.escape(str(e))}'
@@ -1101,8 +1103,11 @@ class Autopilot:
             out.append(f'🖥 {html.escape(n.get("name", ""))}: {text}.')
         return out
 
+    def lux_key(self, prof: dict) -> str:
+        return svc.lux_key(self.store, svc.lux_who(self.store, prof, self.access.admins if self.access is not None else ()))
+
     def lux_forget(self) -> None:
-        self._lux = None
+        self._lux = {}
 
     async def check_lux(self, prof: dict) -> None:
         """Скоро конец аренды в LuxHost: предупредить за 3 дня, за день и когда срок вышел."""

@@ -93,6 +93,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/wallet/topup', 'wallet', 'Пополнение Bobr Cloud'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/renew', 'rent.renew', 'Продлил аренду сервера'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/autorenew', 'rent.autorenew', 'Изменил автопродление сервера'),
+    ('POST', r'/api/lux/key', 'lux.key', 'Изменил свой ключ LuxHost'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/power', 'rent.power', 'Перезапустил, включил или выключил сервер LuxHost'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/password', 'rent.password', 'Восстановил доступ к серверу LuxHost'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/rename', 'rent.rename', 'Переименовал сервер LuxHost'),

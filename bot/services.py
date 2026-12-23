@@ -81,6 +81,28 @@ def tenant_group(store: Store, prof: dict | None, admins) -> bool:
     return False
 
 
+def lux_who(store: Store, prof: dict | None, admins) -> str:
+    """Чей LuxHost у группы: '' — администратора, иначе id пользователя, который её ведёт. Ключом администратора
+    в чужой группе не пользуемся никогда — даже если своего у пользователя нет."""
+    if not tenant_group(store, prof, admins):
+        return ''
+    adm = {str(a) for a in admins}
+    if prof.get('created_by'):
+        by = str(prof['created_by'])
+        return '' if by in adm else by
+    tg, owner = str(prof.get('owner_tg_id') or '').strip(), str(prof.get('owner') or '').strip()
+    tg = tg or (owner if owner.isdigit() else '')
+    if tg:
+        return tg
+    name = owner[1:].lower()
+    return next((str(u.get('tg_id', u.get('id'))) for u in store.users() if (u.get('username') or '').lower() == name), '?')
+
+
+def lux_key(store: Store, who: str) -> str:
+    """Ключ LuxHost: администратора (who пусто) или пользователя."""
+    return store.get(f'luxhost_key:{who}' if who else 'luxhost_key')
+
+
 def internal_host(url: str) -> bool:
     """Адрес ведёт внутрь сервера бота или его сети (127.0.0.1, 10.…, docker). Пользователю такой адрес панели не нужен,
     а бот по нему ходил бы туда, куда снаружи не попасть. Имя не нашлось — не внутренний: об этом скажет проверка панели."""

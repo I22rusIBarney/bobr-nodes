@@ -441,8 +441,8 @@ class Runner:
     async def _lux_reinstall(self, jid: int, d: dict, rb: dict, say) -> dict:
         """Чистая система через LuxHost. Запрос — один раз; потом ждём, пока сервер пустит с паролем из LuxHost и
         на нём не будет следов прежней ноды: статуса «переустановка закончена» в API нет."""
-        from . import luxhost as lx, sshaccess
-        c, sid = lx.Lux(self.store.get('luxhost_key')), rb['lux']
+        from . import luxhost as lx, services, sshaccess
+        c, sid = lx.Lux(services.lux_key(self.store, d.get('lux_by') or '')), rb['lux']
         kh = self.known_hosts()
         remote = lambda acc: engine.Remote({'ip': d['ip'], **sshaccess.to_node(acc, self.bot_key()[0]), 'known_hosts': kh}, None)  # noqa: E731
         if not rb.get('reinstall_at'):
