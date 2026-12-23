@@ -392,7 +392,7 @@ function jobAccess(j) {
     F.user && F.user !== 'root' ? fld('Пароль sudo', inp('sudo_password', 'если sudo спрашивает пароль', { attrs: { type: 'password' } })) : null,
     F.res && !F.res.ok ? h('div', { class: 'err', role: 'alert' }, F.res.message) : null,
     h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Проверить и повторить', send, 'primary', 'retry'), btn('Повторить как есть', () => retryJob(j), 's ghost'),
-      j.lux && isAdmin() ? btn('Переустановить через LuxHost', () => retryJob(j, true), 's ghost') : null));
+      luxJobMine(j) ? btn('Переустановить через LuxHost', () => retryJob(j, true), 's ghost') : null));
 }
 
 /* ── «Требует внимания» ── */
@@ -422,7 +422,7 @@ function attention() {
     acts: [{ l: 'Показать', p: 1, fn: () => { UI.af = 'failed'; go('activity'); } }] });
   else for (const j of failed) out.push({ key: 'job:' + j.id, sev: 'bad', icon: 'alert', title: `${jobTitle(j)} — ошибка`, text: j.error || `остановилась на шаге «${j.stage}»`,
     acts: [{ l: 'Повторить', p: 1, fn: () => retryJob(j) }, { l: 'Подробнее', fn: () => go('task/' + j.id) }] });
-  for (const n of ns.filter(rentSoon))
+  for (const n of ns.filter(n => rentSoon(n) && n.rent.mine !== false))
     out.push({ key: 'rent:' + n.id, sev: 'warn', icon: 'clock', title: n.rent.src === 'lux' && !(n.rent.days_left > 0) ? `${n.name}: сервер отключают` : `Аренда ${n.name} кончится через ${pl(Math.max(0, Math.round(n.rent.days_left)), 'день', 'дня', 'дней')}`,
       text: (n.rent.src === 'lux' ? `LuxHost · ${n.rent.price_text} · ` : '') + (n.rent.risk || `Автопродление выключено · ${rubK(n.rent.price_kop)} за 30 дней`), acts: [{ l: 'Продлить', p: 1, fn: () => renew(n) }, { l: 'Открыть', fn: () => go('node/' + n.id) }] });
   const old = ns.filter(outdated);
@@ -735,8 +735,8 @@ function nodeOverview(n, det) {
       r ? kv('Аренда', h('span', { style: 'display:grid;gap:8px' },
         h('span', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' },
           h('span', { class: rentSoon(n) ? 'tag warn' : '' }, 'ещё ' + pl(Math.max(0, Math.round(r.days_left)), 'день', 'дня', 'дней')),
-          h('span', { class: 'faint' }, r.src === 'lux' ? `LuxHost · ${r.price_text}` : rubK(r.price_kop) + ' за 30 дней'), btn('Продлить', () => renew(n), 's ghost')),
-        h('label', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer' }, toggle(r.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление'), h('span', { class: 'muted' }, 'Продлевать автоматически')))) : null),
+          h('span', { class: 'faint' }, r.src === 'lux' ? `LuxHost · ${r.price_text}` : rubK(r.price_kop) + ' за 30 дней'), r.mine === false ? null : btn('Продлить', () => renew(n), 's ghost')),
+        r.mine === false ? null : h('label', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer' }, toggle(r.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление'), h('span', { class: 'muted' }, 'Продлевать автоматически')))) : null),
     det.loading && !d ? h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:16px' }, h('div', { class: 'sk', style: 'height:120px' })) : null,
     det.err ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Подробности не загрузились'), det.err),
       btn('Повторить', () => { D.detail[n.id] = null; render(); }, 's')) : null,
@@ -840,7 +840,7 @@ function drawerTask(id) {
               btn('Ставить всё равно', () => retryJob(j, false, true), 's ghost'), j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)
           : j.retry_kind === 'reinstall'
           ? h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Переустановить систему и повторить', () => retryJob(j, true), 's primary', 'refresh'), btn('Просто повторить', () => retryJob(j), 's ghost'))
-          : h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null,
+          : h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall && (!j.lux || luxJobMine(j)) ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null,
             j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)) : null,
       j.status === 'failed' && j.access ? jobAccess(j) : null,
       h('div', { class: 'list', style: 'margin-bottom:16px' }, j.stages.map((s, i) => {

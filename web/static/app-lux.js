@@ -2,7 +2,8 @@
 /* LuxHost в мастере установки: выбрать уже купленный сервер или купить новый — дальше обычная установка по SSH. */
 
 const LX = { d: null, err: '', loading: false, buy: null };
-const luxOn = () => isAdmin() && !!((D.st.settings || {}).luxhost_key || {}).set;
+/* у каждого свой ключ: у администратора — в «Подключениях», у пользователя — в «Настройки → LuxHost» */
+const luxOn = () => isAdmin() ? !!((D.st.settings || {}).luxhost_key || {}).set : !!(D.st.lux || {}).set;
 function luxLoad(force) {
   if (LX.loading || (LX.d && !force)) return;
   LX.loading = true; LX.err = '';
@@ -39,7 +40,8 @@ function luxBuy(p) {
     } }] });
 }
 function luxBlock(w) {
-  if (!luxOn() || w.rebuild) return null;
+  if (w.rebuild) return null;
+  if (!luxOn()) return isAdmin() ? null : h('div', { class: 'chips', style: 'margin-bottom:14px' }, btn('Серверы в LuxHost? Подключите свой ключ', () => { closeOverlay(); setTimeout(() => go('settings/luxhost')); }, 's ghost', 'key'));
   const x = w.ssh, row = (t, s, act, dim) => h('div', { class: 'li', style: dim ? 'opacity:.6' : '' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, t), h('div', { class: 's', style: 'white-space:normal' }, s)), act);
   if (x.lux) return [h('h4', null, 'Сервер LuxHost'), h('div', { class: 'list', style: 'margin-bottom:16px' }, row(x.lux.name || x.lux.ip, [x.lux.place, x.lux.ip].filter(Boolean).join(' · ') + '. Доступ по SSH бот возьмёт у LuxHost сам.',
     btn('Другой', () => { Object.assign(x, { lux: null, ip: '', hoster: '', cc: '', other: '' }); render(); }, 's')))];
@@ -66,7 +68,8 @@ function luxState(n, force) {
   api(`profiles/${n.pid}/rent/${id}/state`).then(r => { LXS[id] = { d: r, at: Date.now() }; }).catch(e => { LXS[id] = { ...(c || {}), err: e.message, at: Date.now() }; }).then(() => render(true));
   return LXS[id];
 }
-const luxNode = n => isAdmin() && n.rent && n.rent.src === 'lux';
+const luxNode = n => n.rent && n.rent.src === 'lux' && n.rent.mine !== false;
+const luxJobMine = j => j.lux && (j.lux_by || '') === (isAdmin() ? '' : String(D.st.me_id));
 function luxPower(n, what) {
   const T = { restart: ['Перезапустить сервер?', 'Перезапустить', 'Нода пропадёт на 1–2 минуты, клиенты переподключатся сами.'],
     stop: ['Выключить сервер?', 'Выключить', 'Нода перестанет работать, пока вы не включите сервер снова. Аренда при этом идёт дальше.'],
@@ -101,4 +104,26 @@ function luxAccessNote(n, d) {
   if (!luxNode(n) || !d || !d.ssh || !d.ssh.bad) return null;
   return h('div', { class: 'notice', style: 'flex-wrap:wrap;margin-bottom:16px' }, h('span', { class: 'i' }, ic('key')), h('div', { class: 'grow', style: 'flex:1 1 200px' }, h('b', null, 'Бот не может войти на сервер'),
     'Сервер отвечает, но не принимает сохранённый доступ. Нода работает, но обновлять и чинить её бот не сможет.'), btn('Восстановить доступ', e => busyBtn(e, () => luxAccess(n)), 's primary'));
+}
+
+/* свой LuxHost пользователя: ключ, проверка, отключение */
+function setLux() {
+  const st = GD.lux || (GD.lux = { val: '', res: null }), L = D.st.lux || {};
+  const fresh = r => { D.st.lux = r.lux; LX.d = null; LX.err = ''; D.rent = {}; D.detail = {}; loadAll(); };
+  const go_ = e => busyBtn(e, async () => {
+    try {
+      if (st.val) { fresh(await api('lux/key', 'POST', { key: st.val })); st.val = ''; toast('Ключ сохранён'); }
+      st.res = luxOn() ? await api('check/luxhost', 'POST') : { ok: false, message: 'Вставьте ключ' };
+    } catch (x) { st.res = { ok: false, message: x.message }; }
+    render();
+  });
+  const off = () => confirmAct({ title: 'Отключить LuxHost?', ok: 'Отключить', cls: 'danger solid', icon: ['key', 'warn'], text: 'Бот забудет ваш ключ. Серверы и ноды останутся работать, но срок аренды, продление и перезапуск из бота пропадут.',
+    fn: async () => { fresh(await api('lux/key', 'POST', { key: '' })); st.res = null; toast('LuxHost отключён'); render(); } });
+  return h('div', { style: 'max-width:680px' },
+    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Подключите свой аккаунт LuxHost: бот покажет срок аренды ваших нод, предупредит об оплате, продлит, перезапустит или купит сервер. Деньги списываются только с вашего баланса.'),
+    h('div', { class: 'sheet form', style: 'padding:16px' },
+      fld('Ключ API LuxHost', h('input', { class: 'inp mono', type: 'password', 'data-k': 'lux-key', autocomplete: 'off', value: st.val, placeholder: L.set ? `сохранён ${L.hint} · введите новый, чтобы заменить` : 'lux_…', oninput: e => { st.val = e.target.value.trim(); } }),
+        'Создаётся в кабинете LuxHost. Если там включён список разрешённых IP, добавьте адрес сервера бота — его подскажет администратор. Ключ хранится на сервере бота, с ним можно тратить ваш баланс.'),
+      h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить и проверить', go_, 'primary', 'refresh'), L.set ? btn('Отключить', off, 'ghost') : null),
+      st.res ? h('div', { class: st.res.ok ? 'ru ok' : 'ru bad', role: 'status', style: 'font-weight:500' }, ic(st.res.ok ? 'check' : 'alert'), h('span', null, st.res.message)) : null));
 }

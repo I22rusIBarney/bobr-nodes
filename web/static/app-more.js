@@ -716,8 +716,8 @@ function groupRent(g) {
       h('div', { class: 'grow', style: 'flex:1 1 200px;min-width:0' }, h('div', { class: 't' }, s.name || s.domain), h('div', { class: 's', style: 'white-space:normal' },
         `${s.domain || s.ip} · ${s.src === 'lux' ? `LuxHost · ${s.price_text.replace(' ', '\u00a0')}` : `${rubK(s.price_kop)} за 30 дней`}` + (s.risk ? ' · ' + s.risk : ''))),
       h('span', { class: soon ? 'tag warn' : 'num muted' }, 'ещё ' + pl(Math.max(0, Math.round(s.days_left)), 'день', 'дня', 'дней')),
-      h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, toggle(s.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление ' + s.name), h('span', { class: 'muted' }, 'автопродление')),
-      btn('Продлить', () => renew(n), 's'));
+      s.mine === false ? null : h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, toggle(s.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление ' + s.name), h('span', { class: 'muted' }, 'автопродление')),
+      s.mine === false ? null : btn('Продлить', () => renew(n), 's'));
   }))];
 }
 
@@ -744,6 +744,7 @@ const SETTINGS = () => [
   { g: 'Пользователи и деньги', id: 'users', l: 'Пользователи', i: 'users', s: 'Приглашения и доступ', admin: 1 },
   { g: 'Пользователи и деньги', id: 'tariff', l: 'Подписка для пользователей', i: 'wallet', s: 'Цена, период, бесплатный срок', admin: 1 },
   { g: 'Пользователи и деньги', id: 'reports', l: 'Отзывы и ошибки', i: 'alert', s: 'Обращения пользователей и сбои задач', admin: 1 },
+  { g: 'Основное', id: 'luxhost', l: 'LuxHost', i: 'server', s: 'Свой ключ: аренда и покупка серверов', member: 1 },
   { g: 'Основное', id: 'subscription', l: 'Подписка', i: 'wallet', s: 'Срок доступа и автопродление', member: 1, billing: 1 },
   { g: 'Основное', id: 'problem', l: 'Сообщить о проблеме', i: 'alert', s: 'Администратор ответит здесь же', member: 1 },
   { g: 'Сервер бота', id: 'bot', l: 'Обновление', i: 'up', s: 'Версия, автообновление', admin: 1 },
@@ -767,7 +768,7 @@ function vSettings(sec) {
   if (!cur) return [pageH('Настройки'), nav];
   const S_ = list.find(s => s.id === cur);
   const content = { health: setHealth, scripts: setScripts, reports: setReports, audit: setAudit, tariff: setTariff, subscription: setSubscription, problem: setProblem,
-    connections: setConnections, notifications: setNotif, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
+    connections: setConnections, luxhost: setLux, notifications: setNotif, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('settings') }, ic('chevL'), 'Настройки'), pageH(S_.l), content]
     : [pageH('Настройки'), h('div', { class: 'set-grid' }, nav, h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
 }
