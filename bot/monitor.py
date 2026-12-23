@@ -1308,7 +1308,7 @@ class Monitor:
             suggest = best['loc']
             why = ('соседей этой ноды по подсети тоже режут — у того же хостера новая нода, скорее всего, получит IP из забаненной сети'
                    if subnet else 'в этой локации блокируют заметно чаще')
-            why += f'; в {best["flag"]} {best["loc_name"]} — {str(best["rate"]).replace(".", ",")} в мес. на ноду'
+            why += f'; в {best["flag"]} {best["loc_name"]} — {str(best["rate"]).replace(".", ",")} в месяц на ноду'
         alts.sort(key=lambda a: (a['loc'] != loc, a['loc'] != suggest, a['rate'] is None, a['rate'] or 0))
         return alts[:8], suggest, why
 

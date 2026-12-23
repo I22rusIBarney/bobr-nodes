@@ -1059,7 +1059,7 @@ class Autopilot:
             if st.get('stage', 0) >= stage and st.get('exp') == x['expires_at']:
                 continue
             self.put(k, {'stage': stage, 'exp': x['expires_at']})
-            when = f'осталось {max(0, int(left))} дн.: ' if left is not None and left > 0 else ''
+            when = f'осталось {engine.days_ru(max(0, int(left)))}: ' if left is not None and left > 0 else ''
             await self.say(prof, f'💳 <b>{"Скоро конец аренды" if when else "Сервер отключают"}</b> · LuxHost · {html.escape(prof["name"])}\n'
                                  f'{html.escape(x["node"] or x["name"])} · <code>{x["ip"]}</code> — {when}{html.escape(x["risk"])}.\n\n'
                                  'Продлить можно в «Аренде» группы, пополнить баланс — в кабинете LuxHost.', self.button(), type_='money.rent')
@@ -1372,7 +1372,7 @@ class Autopilot:
                 lines += [f'• {html.escape(x["flag"])} {html.escape(x["name"])} — {x["why"]}, {x["price_kop"] // 100} ₽/мес' for x in c['servers'][:10]]
             if c['dead']:
                 lines.append(f'\nНоды без связи больше {DEAD_DAYS} дней:')
-                lines += [f'• {html.escape(x["name"])} — {x["days"]} дн.' for x in c['dead'][:10]]
+                lines += [f'• {html.escape(x["name"])} — {engine.days_ru(x["days"])}' for x in c['dead'][:10]]
             lines.append('\nУдалить можно в панели управления: группа → «Уборка».')
             await self.say(prof, '\n'.join(lines), self.button(), type_='money.cleanup')
 
@@ -1407,7 +1407,7 @@ class Autopilot:
                 self.put(k, {'stage': stage, 'exp': x['expires_at']})
                 await self.say(prof, f'💳 <b>Скоро конец аренды</b> · {html.escape(prof["name"])}\n'
                                      f'{x["flag"]} {html.escape(x["domain"] or x["name"])} · <code>{x["ip"]}</code> — '
-                                     f'осталось {max(0, int(x["days_left"]))} дн.: {html.escape(x["why"])}.\n\n'
+                                     f'осталось {engine.days_ru(max(0, int(x["days_left"])))}: {html.escape(x["why"])}.\n\n'
                                      'Продлите в «Аренде» группы или пополните баланс Bobr Cloud.', self.button(), type_='money.rent')
         for buyer, items in by_buyer.items():
             await self.balance_warn(buyer, items, now)
@@ -1430,7 +1430,7 @@ class Autopilot:
         to = list(dict.fromkeys(u for p, _ in items for u in self.notify.recipients(p, 'money.balance')))
         groups = ', '.join(html.escape(p.get('name', '')) for p, _ in items)
         await self.notify.emit('money.balance',
-                               f'💰 <b>Денег на Bobr Cloud хватит на ~{f["days"]} дн.</b> · {groups}\n'
+                               f'💰 <b>Денег на Bobr Cloud хватит на ~{engine.days_ru(f["days"])}</b> · {groups}\n'
                                f'На балансе {f["balance_kop"] // 100} ₽, продления — {f["monthly_kop"] // 100} ₽ в месяц. '
                                f'Первым не продлится {html.escape(f["server"])}: не хватит {f["need_kop"] // 100} ₽.\n\n'
                                'Пополните баланс — кошелёк в панели управления.', items[0][0], self.button(), to=to)
@@ -1534,7 +1534,7 @@ class Autopilot:
                 risks = self.rent_risks(await self.rent(prof))
                 if risks:
                     lines.append('💳 скоро конец аренды: ' + ', '.join(
-                        f'{html.escape(x["domain"] or x["name"])} через {max(0, int(x["days_left"]))} дн.' for x in risks)[:300])
+                        f'{html.escape(x["domain"] or x["name"])} через {engine.days_ru(max(0, int(x["days_left"])))}' for x in risks)[:300])
             except BcloudError:
                 pass
             blocks.append(head_g + ('\n' + '\n'.join('   ' + x for x in lines) if lines else '\n   ✅ всё в порядке'))

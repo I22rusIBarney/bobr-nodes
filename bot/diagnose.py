@@ -200,7 +200,7 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
     if ru_ok:
         tls = f.get('tls') or {}
         if tls.get('tls') == 'ok' and tls.get('days') is not None and tls['days'] < 10:
-            return {'code': 'cert', 'severity': 'warn', 'title': f'Сертификат истекает через {tls["days"]} дн.',
+            return {'code': 'cert', 'severity': 'warn', 'title': f'Сертификат истекает через {engine.days_ru(tls["days"])}',
                     'text': 'Нода работает, но сертификат скоро кончится — клиенты перестанут подключаться.',
                     'fixes': [{'id': 'upgrade', 'label': 'Переустановить контейнер', 'paid': False, 'why': 'установщик выпустит сертификат заново'}]}
         return {'code': 'ok', 'severity': 'ok', 'title': 'Всё в порядке',

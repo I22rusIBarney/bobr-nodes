@@ -42,7 +42,7 @@ function compareCard(pid) {
       h('b', { class: 'num', style: 'font-size:26px;display:block' }, r[k].bans),
       h('div', { class: 'muted', style: 'font-size:13px' }, plural(r[k].bans, 'блокировка', 'блокировки', 'блокировок')),
       h('div', { class: 'muted', style: 'font-size:13px;margin-top:6px' }, `${pl(r[k].nodes, 'нода', 'ноды', 'нод')} · ${dec(Math.round(r[k].days))} нодо-дней`),
-      r[k].rate != null ? h('div', { class: 'muted', style: 'font-size:13px' }, `${dec(r[k].rate)} в мес. на ноду`) : null);
+      r[k].rate != null ? h('div', { class: 'muted', style: 'font-size:13px' }, `${dec(r[k].rate)} в месяц на ноду`) : null);
     const stop = () => confirmAct({ title: 'Убрать сравнение?', icon: ['trash', 'warn'], ok: 'Убрать', text: ['Подсчёт пропадёт. Ноды и их настройки не меняются.'],
       fn: async () => { S.d = await api(url, 'POST', { stop: 1 }); S.f = null; render(true); } });
     return section('Сравнение настроек',

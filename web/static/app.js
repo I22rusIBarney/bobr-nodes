@@ -123,7 +123,7 @@ const rentSoon = n => !!(n.rent && (n.rent.risk || (n.rent.days_left != null && 
 const offline = n => !n.connected && !n.disabled;
 const urgent = n => offline(n) || ruState(n) === 'bad' || rentSoon(n);
 function conn(n) {
-  if (n.disabled) return { cls: 'off', word: 'Выключена', short: 'ВЫКЛ' };
+  if (n.disabled) return { cls: 'off', word: 'Выключена', short: 'ВЫКЛЮЧЕНА' };
   if (n.busy) return { cls: 'run', word: 'Идёт задача', short: 'В РАБОТЕ' };
   if (!n.connected) return { cls: 'bad', word: 'Нет связи', short: 'НЕТ СВЯЗИ' };
   if (waitsMe(n)) return { cls: 'warn', word: 'Ждёт решения', short: 'РЕШЕНИЕ' };
@@ -733,7 +733,7 @@ function nodeOverview(n, det) {
         h('span', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' },
           h('span', { class: rentSoon(n) ? 'tag warn' : '' }, 'ещё ' + pl(Math.max(0, Math.round(r.days_left)), 'день', 'дня', 'дней')),
           h('span', { class: 'faint' }, r.src === 'lux' ? `LuxHost · ${r.price_text}` : rubK(r.price_kop) + ' за 30 дней'), btn('Продлить', () => renew(n), 's ghost')),
-        h('label', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer' }, toggle(r.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление'), h('span', { class: 'muted' }, 'продлевать само')))) : null),
+        h('label', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer' }, toggle(r.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление'), h('span', { class: 'muted' }, 'Продлевать автоматически')))) : null),
     det.loading && !d ? h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:16px' }, h('div', { class: 'sk', style: 'height:120px' })) : null,
     det.err ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Подробности не загрузились'), det.err),
       btn('Повторить', () => { D.detail[n.id] = null; render(); }, 's')) : null,

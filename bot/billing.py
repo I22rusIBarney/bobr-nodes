@@ -17,6 +17,7 @@ import json
 import logging
 import time
 
+from . import engine
 from .bcloud import BcloudError, BcloudUnavailable, NoMoney
 from .runner import bcloud_from
 
@@ -142,7 +143,7 @@ class Billing:
         if amount:
             self.store.save_user({**u, 'pay_ref': ref})
             try:
-                r = await bcloud_from(self.store, uid).charge(amount, ref, f'BobrNet: подписка на {c["period_days"]} дн.')
+                r = await bcloud_from(self.store, uid).charge(amount, ref, f'BobrNet: подписка на {engine.days_ru(c["period_days"])}')
             except BcloudUnavailable:
                 raise
             except BcloudError:  # отказ (нет денег и т. п.): ничего не списано, ключ больше не нужен
@@ -200,7 +201,7 @@ class Billing:
             self.store.save_user(u)
             try:
                 await self.renew(uid, 'auto', now)
-                await self.say(uid, f'✅ <b>Подписка продлена</b> на {c["period_days"]} дн.: списано {amount // 100} ₽ с баланса Bobr Cloud. '
+                await self.say(uid, f'✅ <b>Подписка продлена</b> на {engine.days_ru(c["period_days"])}: списано {amount // 100} ₽ с баланса Bobr Cloud. '
                                     f'Следующее продление — {self.date(self.store.user(uid)["access_until"])}.')
                 return
             except NoMoney as e:
@@ -228,7 +229,7 @@ class Billing:
             bal = None
         enough = bal is not None and bal >= amount
         text = (f'📅 <b>Доступ к BobrNet до {self.date(until)}</b>\n\n'
-                f'Дальше бот работает по подписке: {amount // 100} ₽ за {c["period_days"]} дн.'
+                f'Дальше бот работает по подписке: {amount // 100} ₽ за {engine.days_ru(c["period_days"])}'
                 + (f' (скидка {u["discount"]}%)' if u.get('discount') else '') + '. ')
         if auto:
             text += ('Спишу автоматически с баланса Bobr Cloud в день окончания — ' +

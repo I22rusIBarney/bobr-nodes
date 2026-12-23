@@ -232,13 +232,13 @@ function setSubscription() {
   if (B.error) return failBox('sub', B.error);
   return h('div', { style: 'max-width:680px' },
     kvRows([['Доступ', B.state === 'paused' ? h('span', { class: 'st bad' }, 'на паузе') : 'до ' + dt(B.until) + (B.days_left != null ? ` · осталось ${pl(B.days_left, 'день', 'дня', 'дней')}` : '')],
-      ['Стоимость', `${rubsK(B.price_kop)} за ${B.period_days} дн.` + (B.discount ? ` · скидка ${B.discount}%` : '')],
+      ['Стоимость', `${rubsK(B.price_kop)} за ${pl(B.period_days, 'день', 'дня', 'дней')}` + (B.discount ? ` · скидка ${B.discount}%` : '')],
       ['Баланс Bobr Cloud', B.balance_kop != null ? rubsK(B.balance_kop) : '—']]),
     h('div', { class: 'list', style: 'margin-bottom:16px' }, switchRow('Автопродление', 'В день окончания — с баланса Bobr Cloud. Не хватит денег — доступ встанет на паузу, ноды продолжат работать', B.autorenew,
       async v => { try { D.sub = { ...B, ...(await api('billing/autorenew', 'POST', { value: v })) }; toast('Сохранено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); })),
     h('div', { class: 'chips', style: 'margin-bottom:20px' }, btn(`Продлить сейчас за ${rubsK(B.price_kop)}`, e => busyBtn(e, billPay), 'primary'), btn('Пополнить баланс', topUp, '', 'wallet')),
     B.payments.length ? [...section('Оплаты'), h('div', { class: 'list' }, B.payments.map(p => h('div', { class: 'li' }, h('div', { class: 'grow' }, h('div', { class: 't' }, rubsK(p.kop)),
-      h('div', { class: 's' }, `${dt(p.at)} · ${p.days} дн. · ${p.how === 'auto' ? 'автопродление' : 'вручную'}`)))))] : null);
+      h('div', { class: 's' }, `${dt(p.at)} · ${pl(p.days, 'день', 'дня', 'дней')} · ${p.how === 'auto' ? 'автопродление' : 'вручную'}`)))))] : null);
 }
 function paywall() {
   const B = D.st.billing || {};
@@ -246,7 +246,7 @@ function paywall() {
     h('div', { style: 'max-width:640px' },
       h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('clock')),
         h('div', null, h('b', null, 'Срок закончился ' + dt(B.until)), 'Ваши ноды работают как прежде, но бот ими сейчас не управляет: нет мониторинга, починки и уведомлений. Продлите — всё вернётся сразу.')),
-      kvRows([['Подписка', `${rubsK(B.price_kop)} за ${B.period_days} дн.` + (B.discount ? ` · скидка ${B.discount}%` : '')], ['Оплата', 'с баланса Bobr Cloud — того же, с которого покупаются серверы']]),
+      kvRows([['Подписка', `${rubsK(B.price_kop)} за ${pl(B.period_days, 'день', 'дня', 'дней')}` + (B.discount ? ` · скидка ${B.discount}%` : '')], ['Оплата', 'с баланса Bobr Cloud — того же, с которого покупаются серверы']]),
       h('div', { class: 'chips' }, btn(`Продлить за ${rubsK(B.price_kop)}`, e => busyBtn(e, billPay), 'primary'), btn('Пополнить баланс', () => { if (!D.wallet) api('wallet').then(w => { D.wallet = w; topUp(); }).catch(x => toast('Bobr Cloud не ответил', x.message, 'bad')); else topUp(); }, '', 'wallet')))];
 }
 /* доступ пользователя: подписка, скидка, бесплатно — у администратора в «Пользователях» */
@@ -255,8 +255,8 @@ function userAccess(u) {
   const act = async (body, msg) => { try { await api(`users/${u.tg_id}/access`, 'POST', body); toast(msg || 'Сохранено'); D.users = null; close(); render(); } catch (x) { toast('Не получилось', x.message, 'bad'); } };
   const st = !B.on ? 'платный режим выключен' : B.free ? 'бесплатно навсегда' : !B.until ? 'бессрочно' : B.state === 'paused' ? 'на паузе с ' + dt(B.until) : 'до ' + dt(B.until);
   const close = modal({ title: 'Доступ: ' + u.label, icon: ['users', 'run'], body: h('div', { class: 'form' },
-    kvRows([['Сейчас', st], B.on && !B.free ? ['Цена для него', `${rubsK(B.price_kop)} / ${B.period_days} дн.`] : null]),
-    fld('Продлить бесплатно', h('div', { class: 'chips' }, [7, 30, 90].map(d => btn('+' + d + ' дн.', () => act({ add_days: d }, `+${d} дн.`), 's')), btn('Бессрочно', () => act({ until: null }, 'Бессрочно'), 's'))),
+    kvRows([['Сейчас', st], B.on && !B.free ? ['Цена для него', `${rubsK(B.price_kop)} / ${pl(B.period_days, 'день', 'дня', 'дней')}`] : null]),
+    fld('Продлить бесплатно', h('div', { class: 'chips' }, [7, 30, 90].map(d => btn('+' + pl(d, 'день', 'дня', 'дней'), () => act({ add_days: d }, '+' + pl(d, 'день', 'дня', 'дней')), 's')), btn('Бессрочно', () => act({ until: null }, 'Бессрочно'), 's'))),
     fld('Скидка, %', numIn(B.discount || 0, x => act({ discount: Math.min(100, x) }))),
     h('div', { class: 'list', style: 'background:var(--sheet-2)' }, switchRow('Бесплатно навсегда', null, !!B.free, v => act({ free: v }, v ? 'Бесплатно' : 'По тарифу'))),
     (B.payments || []).length ? fld('Оплаты', h('div', { class: 'muted' }, B.payments.slice(0, 5).map(p => `${rubsK(p.kop)} · ${dt(p.at)}`).join('; '))) : null) });

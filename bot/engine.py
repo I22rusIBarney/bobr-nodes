@@ -74,6 +74,13 @@ XHTTP_XMUX = {'maxConnections': 2, 'cMaxReuseTimes': 0, 'hMaxRequestTimes': '600
 XHTTP_EXTRA = {'xmux': XHTTP_XMUX}
 
 
+def days_ru(n) -> str:
+    """«1 день», «3 дня», «12 дней»."""
+    n = int(n or 0)
+    a, b = abs(n) % 10, abs(n) % 100
+    return f"{n} " + ('день' if a == 1 and b != 11 else 'дня' if 2 <= a <= 4 and not 12 <= b <= 14 else 'дней')
+
+
 def xhttp_mode(v) -> str:
     """Режим запасного XHTTP: both (по умолчанию, как раньше), direct или cdn."""
     v = str(v or 'both').strip().lower()

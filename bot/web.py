@@ -5894,7 +5894,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         data = await asyncio.to_thread(banlab.export, store, store.profiles(), days)
         raw = json.dumps(data, ensure_ascii=False, indent=1, default=str).encode()
         name = time.strftime('blocks-%Y%m%d-%H%M.json')
-        caption = (f'📊 Статистика блокировок за {days} дн.: {data["stats"].get("total", 0)} блокировок, '
+        caption = (f'📊 Статистика блокировок за {engine.days_ru(days)}: {data["stats"].get("total", 0)} блокировок, '
                    f'{len(data["blocks"])} записей' + (', с последним разбором нейросети' if data['ai']['last_answer'] else ''))
         try:
             async with httpx.AsyncClient(timeout=60) as c:
@@ -5906,7 +5906,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             ok = False
         if not ok:
             raise ApiError('Telegram не принял файл — откройте личку с ботом (/start) и попробуйте ещё раз', 502)
-        audit.log(store, uid_of(request), 'stats.export', f'Выгрузил статистику блокировок за {days} дн.', who=audit.who_of(request['user']))
+        audit.log(store, uid_of(request), 'stats.export', f'Выгрузил статистику блокировок за {engine.days_ru(days)}', who=audit.who_of(request['user']))
         return J({'ok': True, 'file': name, 'bytes': len(raw)})
 
     # ── советник: что поменять, чтобы реже блокировали, — одной кнопкой ──

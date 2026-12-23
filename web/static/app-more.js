@@ -713,7 +713,7 @@ function groupRent(g) {
       h('div', { class: 'grow', style: 'flex:1 1 200px;min-width:0' }, h('div', { class: 't' }, s.name || s.domain), h('div', { class: 's', style: 'white-space:normal' },
         `${s.domain || s.ip} · ${s.src === 'lux' ? `LuxHost · ${s.price_text.replace(' ', '\u00a0')}` : `${rubK(s.price_kop)} за 30 дней`}` + (s.risk ? ' · ' + s.risk : ''))),
       h('span', { class: soon ? 'tag warn' : 'num muted' }, 'ещё ' + pl(Math.max(0, Math.round(s.days_left)), 'день', 'дня', 'дней')),
-      h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, toggle(s.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление ' + s.name), h('span', { class: 'muted hide-m' }, 'авто')),
+      h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, toggle(s.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление ' + s.name), h('span', { class: 'muted' }, 'автопродление')),
       btn('Продлить', () => renew(n), 's'));
   }))];
 }
@@ -797,7 +797,7 @@ function setConnections() {
         st.res[chk] ? h('span', { class: st.res[chk].ok ? 'ru ok' : 'ru bad', style: 'font-weight:500' }, ic(st.res[chk].ok ? 'check' : 'alert'), st.res[chk].message) : null) : null)),
     h('div', { class: 'chips' }, btn('Сохранить', save, 'primary')));
 }
-const NMODE = [{ v: 'tg', l: 'Telegram' }, { v: 'bell', l: 'Колокольчик' }, { v: 'off', l: 'Выкл.' }];
+const NMODE = [{ v: 'tg', l: 'Telegram' }, { v: 'bell', l: 'Колокольчик' }, { v: 'off', l: 'Нет' }];
 function setNotif() {
   if (!D.np) { D.np = { loading: true }; api('notify/prefs?tz=' + -new Date().getTimezoneOffset()).then(r => { D.np = r; }).catch(e => { D.np = { error: e.message }; }).then(() => render(true)); }
   const P = D.np;
@@ -873,7 +873,7 @@ async function panelRelease(pid) {
       h('ul', { style: 'margin:6px 0 12px;padding-left:20px' }, x.changes.map(c => h('li', { style: 'margin:3px 0' }, c)))] : null,
     h('div', { class: 'list', style: 'margin-bottom:12px' },
       line('Работа этого бота', x.bot_risk, x.bot_why),
-      x.api_risk ? line('Интеграции по API (боты продажи подписок и т.п.)', x.api_risk, x.api_why) : null,
+      x.api_risk ? line('Интеграции по API (боты продажи подписок и другие)', x.api_risk, x.api_why) : null,
       x.plain ? null : h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, 'Ноды'),
         x.node_why ? h('div', { class: 's', style: 'white-space:normal' }, x.node_why) : null), h('span', { class: 'st ' + (x.node_update ? 'warn' : 'ok'), style: 'flex:none' }, x.node_update ? 'обновить' : 'не обязательно'))),
     x.actions.length ? [h('b', null, 'Что сделать'), h('ol', { style: 'margin:6px 0 12px;padding-left:20px' }, x.actions.map(a => h('li', { style: 'margin:3px 0' }, a)))] : null,

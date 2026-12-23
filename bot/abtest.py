@@ -9,7 +9,7 @@ import html
 import json
 import math
 
-from . import blockstats as bs
+from . import blockstats as bs, engine
 
 DAY = 86400
 DAYS = (7, 14, 30)
@@ -90,7 +90,7 @@ def result(store, pid: int, t: dict, now: float) -> dict:
 
 def report(t: dict, r: dict, group: str) -> str:
     rows = [f'<b>{html.escape(t[k]["name"])}</b>: блокировок {r[k]["bans"]}, нод {r[k]["nodes"]}' for k in 'ab']
-    return f'⚖️ <b>Сравнение настроек</b> · {html.escape(group)}\nПрошло {t["days"]} дн.\n' + '\n'.join(rows) + '\n\n' + html.escape(r['text'])
+    return f'⚖️ <b>Сравнение настроек</b> · {html.escape(group)}\nПрошло {engine.days_ru(t["days"])}\n' + '\n'.join(rows) + '\n\n' + html.escape(r['text'])
 
 
 async def tick(store, notify, prof: dict, now: float, markup=None) -> None:

@@ -35,7 +35,7 @@ const jsonOk = t => { try { return typeof JSON.parse(t) === 'object'; } catch (e
 function extrasFields(on) {  // on: { psi, warp, mask } — какие поля показать
   const o = XO(), area = (k, rows, ph) => h('textarea', { class: 'inp mono', rows: String(rows), spellcheck: 'false', placeholder: ph, oninput: e => { o[k] = e.target.value; xoSave(); } }, o[k]);
   const out = [];
-  if (on.psi) out.push(fld('Psiphon: страна выхода', h('input', { class: 'inp mono', style: 'max-width:200px', value: o.region, placeholder: 'авто, или DE, NL',
+  if (on.psi) out.push(fld('Psiphon: страна выхода', h('input', { class: 'inp mono', style: 'max-width:200px', value: o.region, placeholder: 'любая или DE, NL',
       oninput: e => { o.region = e.target.value.toUpperCase().trim(); xoSave(); } })),
     fld('Psiphon: какие сайты через него', area('psi', 4, PSI_DEF), 'По одному домену в строке.'));
   if (on.warp) out.push(fld('WARP: какие сайты через него', area('warp', 3, WARP_DEF), 'Домены или geosite:, по одному в строке.'));

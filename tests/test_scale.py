@@ -129,7 +129,7 @@ def test_balance_warning_once_a_day_per_account(env):
     asyncio.run(pilot.balance_warn(1, [(prof, r)], now))
     asyncio.run(pilot.balance_warn(1, [(prof, r)], now + 60))
     warns = [t for _, t, _ in bot.sent if 'хватит' in t]
-    assert len(warns) == 1 and '~4 дн.' in warns[0]
+    assert len(warns) == 1 and '~4 дня' in warns[0]
     r2 = {'servers': [srv(30000, 2, name='a')], 'balance_kop': 0}   # ≤ 3 дней — это уже «Скоро конец аренды»
     store.set('ap:balwarn:2', '')
     asyncio.run(pilot.balance_warn(2, [(prof, r2)], now))
