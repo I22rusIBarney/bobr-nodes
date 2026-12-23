@@ -283,6 +283,7 @@ class Autopilot:
         self._load_at = 0.0
         self._pload_at = 0.0
         self._rent_at = 0.0
+        self._lux: tuple | None = None       # (ключ, когда, серверы, баланс) — на минуту
         self._shield_at = 0.0
         self._look_at = 0.0
         self._looking = False
@@ -1016,6 +1017,48 @@ class Autopilot:
         out.sort(key=lambda x: (x['days_left'] is None, x['days_left'] or 0))
         return {'servers': out, 'balance_kop': bal, 'buyer': prof.get('owner_label') or 'ваш аккаунт', 'forecast': forecast(out, bal)}
 
+    async def lux_rent(self, prof: dict) -> dict:
+        """Серверы LuxHost, на которых стоят ноды группы: {servers, error}. Ключ — администратора, поэтому группам
+        пользователей их не показываем."""
+        from . import luxhost as lx
+        from .monitor import resolve_all
+        key = self.store.get('luxhost_key')
+        if not key or svc.tenant_group(self.store, prof, self.access.admins if self.access is not None else ()):
+            return {'servers': [], 'error': ''}
+        now = time.time()
+        try:
+            if self._lux is None or self._lux[0] != key or now - self._lux[1] > 60:
+                c = lx.Lux(key)
+                srv, bal = await asyncio.gather(c.servers(), c.balance(), return_exceptions=True)
+                if isinstance(srv, BaseException):
+                    raise srv
+                self._lux = (key, now, srv, None if isinstance(bal, BaseException) else bal)
+            nodes, _ = await CACHE.get(prof, 'nodes')
+        except (lx.LuxError, engine.StepError) as e:
+            return {'servers': [], 'error': str(e)}
+        dns = await asyncio.to_thread(resolve_all, {n.get('address') or '' for n in nodes})
+        return {'servers': lx.link(self._lux[2], nodes, dns, self._lux[3], now), 'error': ''}
+
+    def lux_forget(self) -> None:
+        self._lux = None
+
+    async def check_lux(self, prof: dict) -> None:
+        """Скоро конец аренды в LuxHost: предупредить за 3 дня, за день и когда срок вышел."""
+        for x in (await self.lux_rent(prof))['servers']:
+            if not x['risk']:
+                continue
+            left = x['days_left']
+            stage = 3 if left is None or left <= 0 else 2 if left <= 1 else 1
+            k = f'ap:rent:{x["id"]}'
+            st = self.get(k)
+            if st.get('stage', 0) >= stage and st.get('exp') == x['expires_at']:
+                continue
+            self.put(k, {'stage': stage, 'exp': x['expires_at']})
+            when = f'осталось {max(0, int(left))} дн.: ' if left is not None and left > 0 else ''
+            await self.say(prof, f'💳 <b>{"Скоро конец аренды" if when else "Сервер отключают"}</b> · LuxHost · {html.escape(prof["name"])}\n'
+                                 f'{html.escape(x["node"] or x["name"])} · <code>{x["ip"]}</code> — {when}{html.escape(x["risk"])}.\n\n'
+                                 'Продлить можно в «Аренде» группы, пополнить баланс — в кабинете LuxHost.', self.button(), type_='money.rent')
+
     @staticmethod
     def rent_risks(r: dict) -> list[dict]:
         """Серверы, которые кончатся в ближайшие дни и сами не продлятся (выключено или не хватит денег)."""
@@ -1331,6 +1374,10 @@ class Autopilot:
     async def check_rent(self, now: float | None = None) -> None:
         by_buyer: dict[int, list[tuple[dict, dict]]] = {}
         for prof in self.profiles():
+            try:
+                await self.check_lux(prof)
+            except Exception:  # noqa: BLE001 — LuxHost не должен мешать проверке Bobr Cloud
+                log.exception('luxhost rent %s', prof['id'])
             try:
                 r = await self.rent(prof)
             except BcloudError as e:

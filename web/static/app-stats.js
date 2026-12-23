@@ -64,7 +64,7 @@ function statsCards() {
           r.rate ? h('div', { style: 'text-align:right;flex:none' }, h('b', { class: 'num', style: 'font-size:17px;' + (r.mark === 'often' ? 'color:var(--warn)' : '') }, dec(r.rate)),
             h('div', { class: 's', style: 'font-size:12px;color:var(--ink-3)' }, rateSpan(r) || 'в мес. на ноду')) : h('span', { class: 's', style: 'flex:none;font-size:13px;color:var(--ink-3)' }, rate(r)));
       })));
-  const rent = groups().flatMap(p => D.rent[p.id] || []);
+  const rent = groups().flatMap(p => D.rent[p.id] || []).filter(x => x.src !== 'lux');
   const monthly = rent.filter(x => x.auto_renew !== false).reduce((s, x) => s + (x.price_kop || 0), 0);
   const costCard = h('section', { class: 'section' },
     h('div', { class: 'section-h' }, h('h2', null, 'Расходы'), h('span', { class: 'faint', style: 'font-size:13px' }, '30 дней')),
