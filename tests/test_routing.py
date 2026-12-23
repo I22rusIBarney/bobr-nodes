@@ -198,3 +198,16 @@ def test_web(tmp_path, monkeypatch):
         finally:
             await c.close()
     asyncio.run(go())
+
+
+def test_ai_always_via_vpn():
+    sets = {'category-ru': [], 'private': [], 'telegram': [], 'apple': []}.get
+    for fake, cc in (('198.18.0.7', None), ('5.5.5.5', 'RU')):       # роутер подменил адрес; база стран ошиблась
+        w = lambda s: R.where(C, s, sets, ips=[fake], country=lambda i: cc)['to']  # noqa: E731,B023
+        for s in ('claude.ai', 'www.anthropic.com', 'chatgpt.com', 'gemini.google.com', 'grok.com', 'ip.net.coffee', '2026.ip138.com', 'my.ip.cn'):
+            assert w(s) == 'proxy', s
+        assert w('some-foreign-site.com') == 'direct'                # без правила по имени решает IP — так они и утекали
+        assert w('2ip.ru') == w('ipinfo.io') == w('gosuslugi.ru') == 'direct'
+    own = R.clean({'direct': ['chatgpt.com']}, {})
+    assert R.where(own, 'chatgpt.com', sets)['to'] == 'direct'       # свой список важнее
+    assert 'DOMAIN-SUFFIX,claude.ai,G' in R.mihomo_rules(C, 'G')
