@@ -16,7 +16,7 @@ function openDeploy(pid) {
   const p = parse();
   UI.wiz = { step: 0, pid: pid || (p.name === 'group' && +p.arg) || groups()[0].id, src: noBc ? 'ssh' : 'buy', locs: [], offer: {}, count: {}, period: '1m', sel: new Set(),
     domains: {}, err: '', extras: { psi: false, warp: false, xh: false, xhMode: 'direct', xhEnc: false, hy: false, hyHop: false }, port: '', ids: null,
-    ssh: { ip: '', cc: '', other: '', hoster: '', user: 'root', port: '22', auth: 'password', password: '', key_text: '' } };
+    ssh: { ip: '', cc: '', other: '', hoster: '', user: 'root', port: '22', auth: 'password', password: '', key_text: '', lux: null } };
   wizLoad(); go('deploy');
 }
 /* нода заново на сервере другого хостера: бот чистит сервер сам по SSH или ставит на систему, которую переустановили у хостера */
@@ -166,7 +166,7 @@ function closeWizard() {
 }
 const L = code => ((UI.wiz.cat && UI.wiz.cat.locations) || []).find(l => l.code === code) || { code, name: code, flag: '', offers: [] };
 const sshCC = w => (w.ssh.cc === 'other' ? w.ssh.other : w.ssh.cc).trim().toLowerCase();
-const sshReady = w => /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) && /^[a-z]{2}$/.test(sshCC(w)) && (w.ssh.auth === 'saved' || !!(w.ssh.auth === 'key' ? w.ssh.key_text.trim() : w.ssh.password));
+const sshReady = w => /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) && /^[a-z]{2}$/.test(sshCC(w)) && (!!w.ssh.lux || w.ssh.auth === 'saved' || !!(w.ssh.auth === 'key' ? w.ssh.key_text.trim() : w.ssh.password));
 function wizItems(w) {  // [{loc, n}] — сколько нод в какой локации
   if (w.src === 'ssh') return sshCC(w) ? [{ loc: sshCC(w), n: 1 }] : [];
   if (w.src === 'own') { const by = {}; (w.own || []).filter(s => w.sel.has(s.id)).forEach(s => { by[s.location] = (by[s.location] || 0) + 1; }); return Object.entries(by).map(([loc, n]) => ({ loc, n })); }
@@ -267,7 +267,7 @@ function wizWhere(w) {
     h('div', { class: 'block' }, h('h4', null, 'Серверы'), h('div', { class: 'choice' },
       w.cat ? opt(w.src === 'buy', 'Купить в Bobr Cloud', `Бот купит серверы (${cat.buyer}), поставит ноды, пропишет DNS и добавит в панель`, () => { w.src = 'buy'; render(); }) : null,
       w.cat ? opt(own, 'Уже купленные', 'Свободные серверы в Bobr Cloud — без новой покупки', () => { w.src = 'own'; render(); }) : null,
-      opt(w.src === 'ssh', 'Свой сервер', 'Купили у другого хостера — укажите IP и доступ по SSH', () => { w.src = 'ssh'; render(); }))),
+      opt(w.src === 'ssh', 'Свой сервер', luxOn() ? 'LuxHost — выбрать или купить, другой хостер — по IP и SSH' : 'Купили у другого хостера — укажите IP и доступ по SSH', () => { w.src = 'ssh'; render(); }))),
     w.src === 'ssh' ? wizSsh(w, cat) : null,
     own ? h('div', { class: 'block' }, h('h4', null, 'Свободные серверы'),
       w.own == null ? h('div', { class: 'sk', style: 'height:120px' }) : w.ownErr ? h('div', { class: 'err' }, w.ownErr)
@@ -281,17 +281,23 @@ function wizWhere(w) {
         l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name, l.offers.length ? h('span', { class: 's' }, 'от ' + rubK(minPrice(l))) : null)))) : null,
     h('div', { class: 'block' }, wizIpHint(w), wizScriptField(w))];
 }
+function wizCountry(w, cat) {
+  const x = w.ssh;
+  return fld('Страна', h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Страна', onchange: e => { x.cc = e.target.value; render(); } },
+      h('option', { value: '', selected: !x.cc || null }, 'Выберите страну'),
+      cat.locations.map(l => h('option', { value: l.code, selected: x.cc === l.code || null }, `${l.flag || ''} ${l.name}`)),
+      h('option', { value: 'other', selected: x.cc === 'other' || null }, 'Другая — ввести код')),
+      x.cc === 'other' ? h('input', { class: 'inp', 'data-k': 'ssh-other', value: x.other, placeholder: 'Код страны, например DE', maxlength: 2, style: 'margin-top:8px;max-width:160px;text-transform:uppercase', oninput: e => { x.other = e.target.value; render(); } }) : 'Для флага, имени хоста и статистики по странам.');
+}
 /* свой сервер: IP, страна (как в Bobr Cloud или любой код), хостер и доступ по SSH */
 function wizSsh(w, cat) {
   const x = w.ssh, set = (k, rerender) => e => { x[k] = e.target.value; if (rerender) render(); };
   const inp = (k, ph, extra) => h('input', { class: 'inp' + (extra && extra.mono ? ' mono' : ''), 'data-k': 'ssh-' + k, value: x[k], placeholder: ph, oninput: set(k, true), ...(extra || {}), mono: null });
-  return h('div', { class: 'block' }, h('h4', null, 'Сервер'), h('div', { class: 'sheet form', style: 'padding:16px' },
+  const L = luxBlock(w);
+  if (x.lux) return h('div', { class: 'block' }, L, h('div', { class: 'sheet form', style: 'padding:16px' }, wizCountry(w, cat)));
+  return h('div', { class: 'block' }, L, h('h4', null, 'Сервер'), h('div', { class: 'sheet form', style: 'padding:16px' },
     fld('IP сервера', inp('ip', '203.0.113.10', { mono: true, inputmode: 'decimal' }), 'Публичный IPv4. Систему лучше свежую: Ubuntu или Debian.'),
-    fld('Страна', h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Страна', onchange: set('cc', true) },
-      h('option', { value: '', selected: !x.cc || null }, 'Выберите страну'),
-      cat.locations.map(l => h('option', { value: l.code, selected: x.cc === l.code || null }, `${l.flag || ''} ${l.name}`)),
-      h('option', { value: 'other', selected: x.cc === 'other' || null }, 'Другая — ввести код')),
-      x.cc === 'other' ? inp('other', 'Код страны, например DE', { maxlength: 2, style: 'margin-top:8px;max-width:160px;text-transform:uppercase' }) : 'Для флага, имени хоста и статистики по странам.'),
+    wizCountry(w, cat),
     fld('Хостер', inp('hoster', 'например, Aeza'), 'Необязательно: подпись для статистики блокировок по хостерам.'),
     h('div', { style: 'display:grid;grid-template-columns:1fr 110px;gap:12px' }, fld('Пользователь', inp('user', 'root')), fld('SSH-порт', inp('port', '22', { mono: true, inputmode: 'numeric' }))),
     fld('Вход', seg([...(w.rebuild && w.rebuild.hasSsh ? [{ v: 'saved', l: 'Как раньше' }] : []), { v: 'password', l: 'Пароль' }, { v: 'key', l: 'Ключ' }], x.auth, v => { x.auth = v; render(); }, 'Вход'),
@@ -517,7 +523,7 @@ async function wizSubmit(w, items) {
 async function wizSubmitSsh(w, items) {
   const x = w.ssh, loc = items[0].loc;
   const payload = { pid: w.pid, ip: x.ip.trim(), country: loc, hoster: x.hoster.trim(), user: x.user.trim() || 'root', port: x.port || 22,
-    ...(x.auth === 'saved' ? { use_saved: true } : x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
+    ...(x.lux ? { lux_id: x.lux.id } : x.auth === 'saved' ? { use_saved: true } : x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
     ...(w.rebuild && w.rebuild.own ? { rebuild: { uuid: w.rebuild.uuid, mode: w.rebuild.fresh ? 'fresh' : 'wipe' } } : {}),
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
@@ -698,13 +704,13 @@ const WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 function groupRent(g) {
   const rs = D.rent[g.id];
   if (rs == null) return h('div', { class: 'sk', style: 'height:200px' });
-  if (!rs.length) return empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud для этой группы.');
+  if (!rs.length) return empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud, и ноды на серверах LuxHost, если вы его подключили.');
   return h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
     const n = allNodes().find(x => x.pid === g.id && x.rent && x.rent.id === s.id) || { pid: g.id, name: s.name, rent: s };
     const soon = s.risk || (s.days_left <= 3 && !s.auto_renew);
     return h('div', { class: 'li', style: 'flex-wrap:wrap' }, h('span', { class: 'flag' }, s.flag || ''),
       h('div', { class: 'grow', style: 'flex:1 1 200px;min-width:0' }, h('div', { class: 't' }, s.name || s.domain), h('div', { class: 's', style: 'white-space:normal' },
-        `${s.domain || s.ip} · ${rubK(s.price_kop)} за 30 дней` + (s.risk ? ' · ' + s.risk : ''))),
+        `${s.domain || s.ip} · ${s.src === 'lux' ? `LuxHost · ${s.price_text.replace(' ', '\u00a0')}` : `${rubK(s.price_kop)} за 30 дней`}` + (s.risk ? ' · ' + s.risk : ''))),
       h('span', { class: soon ? 'tag warn' : 'num muted' }, 'ещё ' + pl(Math.max(0, Math.round(s.days_left)), 'день', 'дня', 'дней')),
       h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, toggle(s.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление ' + s.name), h('span', { class: 'muted hide-m' }, 'авто')),
       btn('Продлить', () => renew(n), 's'));
@@ -763,7 +769,7 @@ function vSettings(sec) {
 }
 function setConnections() {
   const st = GD.set || (GD.set = { val: {}, res: {} }), S = D.st.settings || {};
-  const groupsOf = [['Bobr Cloud', 'bcloud', ['bcloud_url', 'bcloud_token', 'bcloud_tg_id']], ['Cloudflare', 'cloudflare', ['cf_token']],
+  const groupsOf = [['Bobr Cloud', 'bcloud', ['bcloud_url', 'bcloud_token', 'bcloud_tg_id']], ['LuxHost — серверы и аренда', 'luxhost', ['luxhost_key']], ['Cloudflare', 'cloudflare', ['cf_token']],
     ['Gemini — разбор своих скриптов', 'gemini', ['gemini_key', 'gemini_model', 'gemini_proxy']],
     ['GitHub — обновления бота, версии Xray и панели', 'github', ['github_token']], ['Установка', null, ['parallel', 'ssh_pubkey']]];
   const input = k => { const f = S[k]; if (!f) return null;

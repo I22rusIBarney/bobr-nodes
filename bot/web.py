@@ -27,7 +27,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -95,7 +95,8 @@ FAIL_LIMIT, FAIL_WINDOW = 20, 600   # 20 запросов без доступа 
 # пользователи и приглашения
 ADMIN_ONLY = [
     (r'.*', r'/api/settings'),
-    (r'.*', r'/api/check/(bcloud|cloudflare|gemini)'),
+    (r'.*', r'/api/check/(bcloud|cloudflare|gemini|luxhost)'),
+    (r'.*', r'/api/lux(/.*)?'),
     (r'.*', r'/api/gemini/.*'),
     (r'POST|PUT|DELETE', r'/api/scripts(/.*)?'),
     (r'GET', r'/api/scripts/.+'),
@@ -589,6 +590,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             bal = await bc_ui(store).balance()
             return J({'ok': True, 'message': f'Подключено. Баланс: {bal / 100:,.0f} ₽'.replace(',', ' ')})
         except BcloudError as e:
+            return J({'ok': False, 'message': str(e)})
+
+    @r.post('/api/check/luxhost')
+    async def check_lux(_):
+        from . import luxhost as lx
+        try:
+            c = lx.Lux(store.get('luxhost_key'))
+            bal, srv = await c.balance(), await c.servers()
+            return J({'ok': True, 'message': f'Подключено. Баланс: {bal["text"]}, серверов: {len(srv)}'})
+        except lx.LuxError as e:
             return J({'ok': False, 'message': str(e)})
 
     @r.post('/api/check/cloudflare')
@@ -3907,6 +3918,18 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import sshaccess
         b = await body(request)
         p = profile_or_404(b.get('pid', 0), request)
+        if b.get('lux_id'):   # сервер LuxHost: доступ берём у него сами, в браузер пароль не попадает
+            from . import luxhost as lx
+            if not is_admin(request):
+                raise ApiError('Серверы LuxHost доступны только администратору', 403)
+            lid = str(b['lux_id'])[len(lx.PRE):]
+            if not str(b['lux_id']).startswith(lx.PRE) or not re.fullmatch(r'[\w-]{1,64}', lid):
+                raise ApiError('Непонятный сервер LuxHost')
+            try:
+                b = {**{k: v for k, v in b.items() if k not in ('key', 'key_text', 'sudo_password', 'use_saved')},
+                     **lx.access(await lx.Lux(store.get('luxhost_key')).server(lid)), 'hoster': 'LuxHost'}
+            except lx.LuxError as e:
+                raise ApiError(str(e), 502) from None
         ip = str(b.get('ip') or '').strip()
         if not engine.is_ip(ip) or ':' in ip:
             raise ApiError('IP сервера: адрес IPv4, например 203.0.113.10')
@@ -5612,13 +5635,18 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/api/profiles/{pid}/rent')
     async def rent_get(request):
         p = profile_or_404(request.match_info['pid'], request)
+        lux = await pilot().lux_rent(p)
         try:
             r = await pilot().rent(p)
         except BcloudError as e:
-            raise ApiError(str(e)) from None
+            if not lux['servers']:
+                raise ApiError(str(e)) from None
+            r = {'servers': [], 'balance_kop': 0, 'buyer': '', 'forecast': None}
         risky = {x['id']: x['why'] for x in pilot().rent_risks(r)}
         for x in r['servers']:
             x['risk'] = risky.get(x['id'], '')
+        r['servers'] += lux['servers']
+        r['lux_error'] = lux['error']
         return J(r)
 
     async def rent_server(request) -> tuple[dict, int]:
@@ -5628,8 +5656,44 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Сервер не из этой группы', 404)
         return p, sid
 
+    lux_busy: set = set()
+
+    async def lux_server(request) -> str | None:
+        """id сервера LuxHost из адреса запроса, если он на ноде этой группы; None — это сервер Bobr Cloud."""
+        from .luxhost import PRE
+        sid = request.match_info['sid']
+        if not sid.startswith(PRE):
+            return None
+        p = profile_or_404(request.match_info['pid'], request)
+        if not is_admin(request):
+            raise ApiError('Серверами LuxHost управляет администратор', 403)
+        r = await pilot().lux_rent(p)
+        if r['error']:
+            raise ApiError(r['error'], 502)
+        if sid not in {x['id'] for x in r['servers']}:
+            raise ApiError('Сервер не из этой группы', 404)
+        return sid[len(PRE):]
+
+    async def lux_do(sid: str, fn):
+        """Платное и переключатели LuxHost — по одному на сервер: второе нажатие не должно списать деньги ещё раз."""
+        from . import luxhost as lx
+        if sid in lux_busy:
+            raise ApiError('Уже выполняю — подождите')
+        lux_busy.add(sid)
+        try:
+            return await fn(lx.Lux(store.get('luxhost_key')))
+        except lx.LuxError as e:
+            raise ApiError(str(e), 502) from None
+        finally:
+            lux_busy.discard(sid)
+            pilot().lux_forget()
+
     @r.post('/api/profiles/{pid}/rent/{sid}/renew')
     async def rent_renew(request):
+        if lid := await lux_server(request):
+            s = await lux_do(lid, lambda c: c.renew(lid))
+            till = str(s.get('expiresAt') or '')[:10]
+            return J({'ok': True, 'message': 'Продлено' + (f' до {till}' if till else '')})
         p, sid = await rent_server(request)
         try:
             await bcloud_from(store, buyer_of(store, p)).renew(sid)
@@ -5637,8 +5701,118 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(str(e)) from None
         return J({'ok': True, 'message': 'Продлено на 30 дней'})
 
+    # ── LuxHost: свои серверы и покупка (только администратор — см. ADMIN_ONLY) ──
+    lux_tasks: set = set()
+
+    def lux_buys() -> dict:
+        try:
+            return json.loads(store.get('lux:buys') or '{}')
+        except ValueError:
+            return {}
+
+    def lux_buy_put(tok: str, **kw) -> None:
+        box = {k: v for k, v in lux_buys().items() if time.time() - v.get('at', 0) < 7 * 86400}
+        box[tok] = {**box.get(tok, {}), **kw}
+        store.set('lux:buys', json.dumps(box, ensure_ascii=False))
+
+    @r.get('/api/lux')
+    async def lux_all(_):
+        """Тарифы и уже купленные серверы LuxHost (без доступов); busy — на сервере уже стоит нода."""
+        from . import luxhost as lx
+        try:
+            c = lx.Lux(store.get('luxhost_key'))
+            prods, srv, bal = await asyncio.gather(c.products(), c.servers(), c.balance())
+        except lx.LuxError as e:
+            raise ApiError(str(e), 502) from None
+        used = {}
+        for p in store.profiles():
+            for a, d in bot_jobs_by_ip(p['id']).items():
+                used[d.get('ip') or a] = d.get('name') or a
+            for n in PC.peek(p, 'nodes') or []:
+                used.setdefault(n.get('address') or '', n.get('name') or '')
+        rows = [lx.view(s) for s in srv]
+        for x in rows:
+            x['busy'] = next((used[ip] for ip in x['ips'] if ip in used), '')
+        return J({'products': prods, 'servers': rows, 'balance': bal})
+
+    @r.post('/api/lux/buy')
+    async def lux_buy(request):
+        """{id, term, unit, price, currency, auto} — купить один сервер. Цена — та, что видел человек: изменилась — не покупаем.
+        Покупка идёт в фоне: LuxHost отвечает до двух минут, а телефон за это время может заснуть."""
+        from . import luxhost as lx
+        b = await body(request)
+        if 'buy' in lux_busy or any(v.get('state') in ('sent', 'unsure') and time.time() - v.get('at', 0) < 15 * 60 for v in lux_buys().values()):
+            raise ApiError('Предыдущая покупка ещё не завершилась — дождитесь её')
+        lux_busy.add('buy')
+        try:
+            c = lx.Lux(store.get('luxhost_key'))
+            p = next((x for x in await c.products() if (x['id'], x['term'], x['unit']) == (str(b.get('id')), b.get('term'), b.get('unit'))), None)
+            if not p:
+                raise ApiError('Такого тарифа в LuxHost больше нет — обновите список')
+            if (p['price'], p['currency']) != (b.get('price'), b.get('currency')):
+                raise ApiError(f'Цена изменилась: теперь {p["price_text"]}. Обновите список и подтвердите заново')
+            bal = await c.balance()
+            if bal['currency'] == p['currency'] and bal['minor'] < p['price']:
+                raise ApiError(f'На балансе LuxHost {bal["text"]}, нужно {p["price_text"]}')
+            tok = secrets.token_hex(4)
+            lux_buy_put(tok, state='sent', at=time.time(), name='bnodes-' + tok, title=f'{p["name"]} · {p["place"]}', price=p['price_text'])
+        except lx.LuxError as e:
+            lux_busy.discard('buy')
+            raise ApiError(str(e), 502) from None
+        except BaseException:
+            lux_busy.discard('buy')
+            raise
+        audit.log(store, uid_of(request), 'lux.buy', f'Купил сервер LuxHost: {p["name"]}, {p["place"]}, {p["price_text"]}', who=audit.who_of(request['user']))
+
+        async def go():
+            try:
+                s = await c.buy(p, 'bnodes-' + tok, bool(b.get('auto')))
+                lux_buy_put(tok, state='ok', sid=str(s.get('id') or ''))
+            except lx.LuxError as e:
+                lux_buy_put(tok, state='unsure' if e.sent else 'failed', error=str(e))
+            except Exception as e:  # noqa: BLE001 — ответ пришёл, но непонятный: деньги могли списаться
+                lux_buy_put(tok, state='unsure', error=str(e)[:200])
+            finally:
+                lux_busy.discard('buy')
+        t = asyncio.create_task(go())
+        lux_tasks.add(t)
+        t.add_done_callback(lux_tasks.discard)
+        return J({'ok': True, 'tok': tok})
+
+    @r.get('/api/lux/buy/{tok}')
+    async def lux_buy_state(request):
+        """Как покупка: {state: wait | ready | failed, server, note}. Ответ LuxHost потерялся — ищем сервер по имени."""
+        from . import luxhost as lx
+        x = lux_buys().get(request.match_info['tok'])
+        if not x:
+            raise ApiError('Покупка не найдена', 404)
+        if x['state'] == 'failed':
+            return J({'state': 'failed', 'note': x.get('error') or 'LuxHost отказал в покупке'})
+        try:
+            srv = await lx.Lux(store.get('luxhost_key')).servers()
+        except lx.LuxError as e:
+            return J({'state': 'wait', 'note': str(e)})
+        s = next((s for s in srv if (x.get('sid') and str(s['id']) == x['sid']) or s.get('name') == x['name']), None)
+        old = time.time() - x['at'] > 15 * 60
+        if not s:
+            if x['state'] != 'ok' and old:
+                lux_buy_put(request.match_info['tok'], state='failed', error='LuxHost не создал сервер. Проверьте баланс и заказы в кабинете')
+            return J({'state': 'wait', 'note': 'LuxHost создаёт сервер' if not old else 'Сервер всё ещё не появился — проверьте заказ в кабинете LuxHost'})
+        if x['state'] != 'ok':
+            lux_buy_put(request.match_info['tok'], state='ok', sid=str(s['id']))
+        try:
+            lx.access(s)
+            ready = (s.get('status') or 'active').lower() in ('active', 'running') and s.get('isRunning') is not False
+        except lx.LuxError:
+            ready = False
+        return J({'state': 'ready' if ready else 'wait', 'server': lx.view(s), 'note': '' if ready else 'Сервер создан, жду, пока LuxHost его запустит'})
+
     @r.post('/api/profiles/{pid}/rent/{sid}/autorenew')
     async def rent_auto(request):
+        if lid := await lux_server(request):
+            v = bool((await body(request)).get('value'))
+            await lux_do(lid, lambda c: c.set_autorenew(lid, v))
+            return J({'ok': True, 'auto_renew': v})
         p, sid = await rent_server(request)
         v = bool((await body(request)).get('value'))
         try:

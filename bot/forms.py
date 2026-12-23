@@ -149,6 +149,8 @@ SETTINGS = {
     'bcloud_url': ('Адрес Bobr Cloud', 'Адрес бота Bobr Cloud, как PUBLIC_URL, например https://bobr-cloud.online', False, v_url),
     'bcloud_token': ('Токен Bobr Cloud', 'На сервере Bobr Cloud выполните: <code>bcloud api-token</code>', True, v_nonempty),
     'bcloud_tg_id': ('Ваш аккаунт в Bobr Cloud (Telegram ID)', 'С его баланса покупаются серверы групп без своего клиента.', False, v_int),
+    'luxhost_key': ('Ключ API LuxHost', 'Создаётся в кабинете LuxHost. Если там включён список разрешённых IP, добавьте адрес сервера бота. '
+                    'С ключом можно тратить баланс — никому его не присылайте', True, v_nonempty),
     'cf_token': ('Токен Cloudflare', 'Права: Zone → DNS → Edit и Zone → Zone → Read', True, v_nonempty),
     'ssh_pubkey': ('Мой SSH-ключ', 'Публичный ключ (содержимое .pub) — добавим на каждый сервер. «-» — не добавлять', False, v_pubkey),
     'parallel': ('Параллельных установок', 'Сколько нод ставить одновременно, 1–10', False, v_parallel),

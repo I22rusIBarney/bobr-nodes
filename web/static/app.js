@@ -119,7 +119,7 @@ const ruBack = n => !!(n.mon && ['down', 'gave_up', 'confirm', 'repairing'].incl
 const ruState = n => { const s = n.mon && n.mon.status; return !s || !n.mon.total ? 'none' : s === 'ok' ? 'ok' : ruBack(n) ? 'back' : ['down', 'gave_up', 'confirm'].includes(s) ? 'bad' : ['repairing', 'replaced'].includes(s) ? 'run' : 'ign'; };
 const waitsMe = n => !!(n.mon && n.mon.status === 'confirm' && n.mon.tok && !ruBack(n));  // починка остановилась перед платным шагом
 const outdated = n => !!(n.version && n.target && n.version !== n.target && !n.disabled && !n.busy);
-const rentSoon = n => !!(n.rent && (n.rent.risk || (n.rent.days_left <= 3 && !n.rent.auto_renew)));
+const rentSoon = n => !!(n.rent && (n.rent.risk || (n.rent.days_left != null && n.rent.days_left <= 3 && !n.rent.auto_renew)));
 const offline = n => !n.connected && !n.disabled;
 const urgent = n => offline(n) || ruState(n) === 'bad' || rentSoon(n);
 function conn(n) {
@@ -336,6 +336,9 @@ function updateNodes(list, pick) {  // pick — выбрать версию са
 }
 function renew(n) {
   const r = n.rent;
+  if (r.src === 'lux') return confirmAct({ title: `Продлить ${n.name}?`, icon: ['clock', 'warn'], ok: `Продлить за ${r.price_text}`,
+    text: `Сервер в LuxHost продлится на срок тарифа, ${r.price_text} спишется с баланса LuxHost.`,
+    fn: async () => { const x = await api(`profiles/${n.pid}/rent/${r.id}/renew`, 'POST'); toast(`${n.name}: аренда продлена`, x.message); D.rent[n.pid] = null; refreshSoon(); } });
   confirmAct({ title: `Продлить ${n.name}?`, icon: ['clock', 'warn'], ok: `Продлить за ${rubK(r.price_kop)}`,
     text: `Ещё 30 дней аренды. ${rubK(r.price_kop)} спишется с баланса Bobr Cloud` + (D.wallet && D.wallet.balance_kop != null ? `, сейчас там ${rubK(D.wallet.balance_kop)}.` : '.'),
     fn: async () => { const x = await api(`profiles/${n.pid}/rent/${r.id}/renew`, 'POST'); toast(`${n.name}: аренда продлена`, x.message); D.rent[n.pid] = null; refreshSoon(); } });
@@ -419,8 +422,8 @@ function attention() {
   else for (const j of failed) out.push({ key: 'job:' + j.id, sev: 'bad', icon: 'alert', title: `${jobTitle(j)} — ошибка`, text: j.error || `остановилась на шаге «${j.stage}»`,
     acts: [{ l: 'Повторить', p: 1, fn: () => retryJob(j) }, { l: 'Подробнее', fn: () => go('task/' + j.id) }] });
   for (const n of ns.filter(rentSoon))
-    out.push({ key: 'rent:' + n.id, sev: 'warn', icon: 'clock', title: `Аренда ${n.name} кончится через ${pl(Math.max(0, Math.round(n.rent.days_left)), 'день', 'дня', 'дней')}`,
-      text: n.rent.risk || `Автопродление выключено · ${rubK(n.rent.price_kop)} за 30 дней`, acts: [{ l: 'Продлить', p: 1, fn: () => renew(n) }, { l: 'Открыть', fn: () => go('node/' + n.id) }] });
+    out.push({ key: 'rent:' + n.id, sev: 'warn', icon: 'clock', title: n.rent.src === 'lux' && !(n.rent.days_left > 0) ? `${n.name}: сервер отключают` : `Аренда ${n.name} кончится через ${pl(Math.max(0, Math.round(n.rent.days_left)), 'день', 'дня', 'дней')}`,
+      text: (n.rent.src === 'lux' ? `LuxHost · ${n.rent.price_text} · ` : '') + (n.rent.risk || `Автопродление выключено · ${rubK(n.rent.price_kop)} за 30 дней`), acts: [{ l: 'Продлить', p: 1, fn: () => renew(n) }, { l: 'Открыть', fn: () => go('node/' + n.id) }] });
   const old = ns.filter(outdated);
   if (old.length) out.push({ key: 'old:' + old[0].target + ':' + old.length, sev: 'run', icon: 'up', title: `${pl(old.length, 'нода', 'ноды', 'нод')} на старой версии`, text: `Есть ${old[0].target}`,
     acts: [{ l: 'Обновить все', p: 1, fn: () => updateNodes(old) }, { l: 'Показать', fn: () => { UI.nf = { ...UI.nf, status: 'old', cc: null, q: '', group: 'all' }; go('nodes'); } }] });
@@ -729,7 +732,7 @@ function nodeOverview(n, det) {
       r ? kv('Аренда', h('span', { style: 'display:grid;gap:8px' },
         h('span', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' },
           h('span', { class: rentSoon(n) ? 'tag warn' : '' }, 'ещё ' + pl(Math.max(0, Math.round(r.days_left)), 'день', 'дня', 'дней')),
-          h('span', { class: 'faint' }, rubK(r.price_kop) + ' за 30 дней'), btn('Продлить', () => renew(n), 's ghost')),
+          h('span', { class: 'faint' }, r.src === 'lux' ? `LuxHost · ${r.price_text}` : rubK(r.price_kop) + ' за 30 дней'), btn('Продлить', () => renew(n), 's ghost')),
         h('label', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer' }, toggle(r.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление'), h('span', { class: 'muted' }, 'продлевать само')))) : null),
     det.loading && !d ? h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:16px' }, h('div', { class: 'sk', style: 'height:120px' })) : null,
     det.err ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Подробности не загрузились'), det.err),
