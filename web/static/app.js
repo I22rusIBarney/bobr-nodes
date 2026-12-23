@@ -79,7 +79,7 @@ async function loadAll(force) {
   D.loading = false; D.cachedAt = 0; render(true); cacheSave();
   // аренда — из Bobr Cloud (по 2 запроса на группу): после первой отрисовки, раз в 10 минут или если её сбросили (продление)
   const rentFor = groups().filter(p => due('rent', first) || D.rent[p.id] == null);
-  if (rentFor.length) { if (due('rent', first)) mark('rent'); Promise.all(rentFor.map(p => api(`profiles/${p.id}/rent`).then(r => { D.rent[p.id] = r.servers || []; }).catch(() => {}))).then(() => { render(true); cacheSave(); }); }
+  if (rentFor.length) { if (due('rent', first)) mark('rent'); Promise.all(rentFor.map(p => api(`profiles/${p.id}/rent`).then(r => { D.rent[p.id] = r.servers || []; (D.rentErr = D.rentErr || {})[p.id] = r.lux_error || ''; }).catch(() => {}))).then(() => { render(true); cacheSave(); }); }
   pollTimer = setTimeout(loadAll, UI.updating ? 5000 : activeJobs().length ? 6000 : 30000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && D.st) loadAll(); });
@@ -108,7 +108,7 @@ function allNodes() {
       out.push({ ...n, id: p.id + '~' + n.uuid, pid: p.id, group: p.name, target: (L.versions || {}).target || '',
         mon: mg ? (mg.nodes || []).find(x => x.uuid === n.uuid && (x.kind || 'node') === 'node') || null : null,
         // сервер ноды — по домену или адресу; по имени — только сервер без домена: имена нод в группах совпадают
-        rent: rent.find(s => s.domain === host || s.domain === n.address) || rent.find(s => !s.domain && s.name === n.name) || null });
+        rent: rent.find(s => s.domain === host || s.domain === n.address || (s.src === 'lux' && [...(s.addrs || []), ...(s.ips || [])].includes(n.address))) || rent.find(s => !s.domain && s.name === n.name) || null });
     }
   }
   return (memo = out);

@@ -204,7 +204,7 @@ def test_rent_web(env, fake, tmp_path):
         assert (await call('POST', url + '/lux-a/autorenew', {'value': True}))[1]['auto_renew'] and fake.srv['a']['isAutoprolong']
         assert (await call('GET', url))[1]['servers'][0]['risk'] == ''
         s, d = await call('POST', '/api/check/luxhost')
-        assert d['ok'] and '50 $' in d['message'] and 'серверов: 2' in d['message']
+        assert d['ok'] and '50 $' in d['message'] and 'серверов: 2. С нодами: 1. Не совпали ни с одной нодой: 45.0.0.7' in d['message']
         assert (await call('GET', '/api/lux', headers={'X-Init-Data': init_data(999)}))[0] in (401, 403)
     web(store, Runner(store, None, tmp_path / 'logs'), ap, tmp_path, fn)
 
@@ -271,3 +271,16 @@ def test_buy_lost_without_server(env, fake, tmp_path):
         assert (await call('GET', '/api/lux/buy/t2'))[1]['state'] == 'failed'
         assert (await call('GET', '/api/lux/buy/zz'))[0] == 404
     web(store, Runner(store, None, tmp_path / 'logs'), ap, tmp_path, fn)
+
+
+def test_match_installed_before(env, fake):
+    """Ноды стояли до подключения LuxHost: узнаём по IP, даже если список ipv4 пуст; хостер подписываем, ручное не трогаем."""
+    store, pid, ap, nodes = env
+    nodes.append({'uuid': 'w', 'name': 'Two', 'address': '45.0.0.2', 'isConnected': True})
+    fake.add('a', '45.0.0.1', 9, ipv4=[])
+    fake.add('b', '45.0.0.2', 9, ipv4=['45.0.0.2/24'])
+    store.set(f'hoster:{pid}:45.0.0.2', 'Моё')
+    r = run(ap.lux_rent(store.profile(pid)))['servers']
+    assert {x['id']: x['addrs'] for x in r} == {'lux-a': ['45.0.0.1'], 'lux-b': ['45.0.0.2']}
+    assert store.get(f'hoster:{pid}:45.0.0.1') == 'LuxHost' and store.get(f'hoster:{pid}:45.0.0.2') == 'Моё'
+    assert lx.ips_of({'ipv4': None}) == [] and lx.ips_of({'ipv4': [{'ip': '1.2.3.4'}], 'credentials': {'host': 'не-ip'}}) == ['1.2.3.4']

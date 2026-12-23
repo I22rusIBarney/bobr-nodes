@@ -13,7 +13,10 @@ from pathlib import Path
 
 import httpx
 
+from . import engine
+
 BASE = 'https://api.luxhost.net/public/api'
+CABINET = 'https://app.luxhost.net'
 PAGE = 100
 PRE = 'lux-'           # id сервера LuxHost в интерфейсе: у Bobr Cloud они числовые
 SIGN = {'RUB': '₽', 'USD': '$', 'EUR': '€'}
@@ -43,7 +46,12 @@ def code_of(country: str) -> str:
 
 
 def ips_of(s: dict) -> list[str]:
-    return [str(x['ipAddress']) for x in s.get('ipv4') or [] if isinstance(x, dict) and x.get('ipAddress')]
+    """Адреса сервера: список ipv4 и адрес из доступа по SSH — список у хостера бывает пустым."""
+    raw = s.get('ipv4') or []
+    raw = raw if isinstance(raw, list) else [raw]
+    out = [str((x.get('ipAddress') or x.get('ip') or x.get('address') or '') if isinstance(x, dict) else x) for x in raw]
+    out.append(str((s.get('credentials') or {}).get('host') or ''))
+    return list(dict.fromkeys(ip for ip in (x.strip().split('/')[0] for x in out) if engine.is_ip(ip)))
 
 
 def _exp(s: dict) -> dt.datetime | None:
@@ -219,13 +227,14 @@ def link(servers: list[dict], nodes: list[dict], dns: dict[str, set[str]], bal: 
     for n in nodes:
         a = n.get('address') or ''
         for ip in {a} | set(dns.get(a) or ()):
-            by.setdefault(ip, n)
+            by.setdefault(ip, []).append(n)
     out = []
     for s in servers:
         x = view(s, now)
-        n = next((by[ip] for ip in x['ips'] if ip in by), None)
-        if n:
-            out.append({**x, 'domain': n.get('address') or '', 'node': n.get('name') or '', 'flag': ''})
+        on = [n for ip in x['ips'] for n in by.get(ip, ())]
+        if on:
+            n = on[0]
+            out.append({**x, 'addrs': sorted({m.get('address') or '' for m in on}), 'domain': n.get('address') or '', 'node': n.get('name') or '', 'flag': ''})
     need: dict[str, int] = {}
     for x in out:
         if x['auto_renew'] and x['days_left'] is not None and x['days_left'] <= 3:
