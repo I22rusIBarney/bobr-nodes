@@ -783,8 +783,15 @@ function setConnections() {
   return h('div', { style: 'max-width:680px' }, D.st.issues && D.st.issues.length ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('sliders')),
     h('div', { class: 'grow' }, h('b', null, 'Чтобы начать'), D.st.issues.join(', '))) : null,
     groupsOf.map(([title, chk, keys]) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, h('b', { style: 'font-size:15px' }, title), keys.map(input),
-      chk ? h('div', { class: 'chips', style: 'align-items:center' }, btn('Проверить', e => busyBtn(e, async () => {
-        try { st.res[chk] = await api('check/' + chk, 'POST'); } catch (x) { st.res[chk] = { ok: false, message: x.message }; } render(); }), 's', 'refresh'),
+      chk ? h('div', { class: 'chips', style: 'align-items:center' }, btn('Сохранить и проверить', e => busyBtn(e, async () => {
+        try {  // проверяется сохранённое — поэтому сначала сохраняем введённое в этой карточке
+          const mine = Object.fromEntries(keys.filter(k => k in st.val && (st.val[k] || !S[k].secret)).map(k => [k, st.val[k]]));
+          if (Object.keys(mine).length) {
+            const r = await api('settings', 'POST', { values: mine }); D.st.settings = r.settings; D.st.issues = r.issues;
+            Object.keys(mine).forEach(k => { if (st.val[k] === mine[k]) delete st.val[k]; }); toast('Сохранено');
+          }
+          st.res[chk] = await api('check/' + chk, 'POST');
+        } catch (x) { st.res[chk] = { ok: false, message: x.message }; } render(); }), 's', 'refresh'),
         st.res[chk] ? h('span', { class: st.res[chk].ok ? 'ru ok' : 'ru bad', style: 'font-weight:500' }, ic(st.res[chk].ok ? 'check' : 'alert'), st.res[chk].message) : null) : null)),
     h('div', { class: 'chips' }, btn('Сохранить', save, 'primary')));
 }
