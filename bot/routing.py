@@ -102,6 +102,9 @@ def steps(c: dict) -> list[dict]:
     for k in ('block', 'proxy', 'direct'):
         add(k, c[k], own=True)
     out.append({'to': 'block', 'domain': BASE['quic_block'], 'network': 'udp', 'port': '443'})
+    # нейросети — всегда через ноду и выше российских правил: по имени сайта, чтобы ошибка в IP (подмена DNS роутером,
+    # неточная база стран) не увела их напрямую. Рядом — сайт, которым проверяют IP для Claude: он показывает, что видит Claude
+    add('proxy', [*BASE['ai'], *BASE['ai_check']])
     add('proxy', BASE['proxy'])
     if c.get('apple', True):
         add('direct', BASE['apple'])
