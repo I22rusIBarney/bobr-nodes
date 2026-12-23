@@ -21,7 +21,7 @@ function openDeploy(pid) {
 }
 /* нода заново на сервере другого хостера: бот чистит сервер сам по SSH или ставит на систему, которую переустановили у хостера */
 function openRebuildOwn(n, t) {
-  const st = { fresh: false, url: t.hoster_url || '', opened: false }, box = h('div', { class: 'form' });
+  const st = { fresh: false, lux: false, url: t.hoster_url || '', opened: false }, box = h('div', { class: 'form' });
   let next = null;
   const openCab = e => busyBtn(e, async () => {
     try {
@@ -32,17 +32,19 @@ function openRebuildOwn(n, t) {
   });
   const draw = () => {
     box.replaceChildren(
-      h('p', { class: 'muted', style: 'margin:0' }, `Сервер ${t.ip} не из Bobr Cloud — систему на нём бот переустановить не может, но поставит ноду заново с доменом, как новую: `
+      h('p', { class: 'muted', style: 'margin:0' }, (t.lux ? `Сервер ${t.ip} останется тем же. Бот поставит на него ноду заново` : `Сервер ${t.ip} не из Bobr Cloud — систему на нём бот переустановить не может, но поставит ноду заново`) + ` с доменом, как новую: `
         + 'установщик, домен, сквады и дополнения выберете в мастере. Прежняя нода уйдёт из панели. Пока ставится — 5–15 минут — нода не работает.'),
-      fld('Сервер', seg([{ v: false, l: 'Почистит бот' }, { v: true, l: 'Переустановлю у хостера' }], st.fresh, v => { st.fresh = v; draw(); }, 'Сервер'),
-        st.fresh ? null : 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — подскажет переустановить систему у хостера и продолжит, когда она будет готова.'),
+      fld('Сервер', t.lux ? seg([{ v: false, l: 'Почистить' }, { v: true, l: 'Чистая система' }], st.lux, v => { st.lux = v; draw(); }, 'Сервер')
+          : seg([{ v: false, l: 'Почистит бот' }, { v: true, l: 'Переустановлю у хостера' }], st.fresh, v => { st.fresh = v; draw(); }, 'Сервер'),
+        st.lux ? 'LuxHost сотрёт все программы и файлы на сервере и заново поставит систему. Новый доступ бот возьмёт сам. Дольше на 3–15 минут.'
+          : t.lux ? 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — предложит переустановить систему через LuxHost.' : st.fresh ? null : 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — подскажет переустановить систему у хостера и продолжит, когда она будет готова.'),
       st.fresh ? h('div', { class: 'sheet', style: 'padding:12px;display:grid;gap:10px' },
         h('b', null, st.opened ? '2. Когда система переустановится — вернитесь сюда' : '1. Переустановите систему у хостера'),
         h('div', { class: 'muted', style: 'font-size:13px' }, 'В кабинете хостера запросите переустановку ОС (Ubuntu 24.04 или Debian 12) и дождитесь, пока сервер включится. '
           + 'Новый пароль, если хостер его выдаст, понадобится в мастере.'),
         h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
           h('input', { class: 'inp mono', style: 'flex:1;min-width:180px', placeholder: 'https://… — кабинет хостера', value: st.url, oninput: e => { st.url = e.target.value.trim(); } }),
-          btn('Открыть кабинет', openCab, 's' + (st.opened ? '' : ' primary'), 'globe'))) : null);
+          btn('Открыть кабинет', openCab, 's' + (st.opened ? '' : ' primary'), 'globe'))) : '');
     if (next) next.textContent = st.fresh ? 'Систему переустановил — дальше' : 'Дальше';
   };
   draw();
@@ -54,7 +56,8 @@ function openRebuildOwn(n, t) {
       if (!w) return;
       w.src = 'ssh';
       Object.assign(w.ssh, { ip: t.ip, cc: t.country || '', hoster: t.hoster || '', auth: t.has_ssh && !st.fresh ? 'saved' : 'password' });
-      w.rebuild = { uuid: n.uuid, own: true, fresh: st.fresh, hasSsh: !!t.has_ssh, from: n.name };
+      if (st.lux) w.ssh.lux = { id: t.lux, ip: t.ip, name: n.name, place: '' };
+      w.rebuild = { uuid: n.uuid, own: true, fresh: st.fresh, lux: st.lux, hasSsh: !!t.has_ssh, from: n.name };
       render();
     } }] });
 }
@@ -244,7 +247,7 @@ function wizard() {
     h('div', { class: 'wiz-body', 'data-keep': 'wiz' + w.step }, h('div', { class: 'wiz-in' },
       w.rebuild && !w.ids ? h('div', { class: 'notice', style: 'margin:0 0 14px' }, h('span', { class: 'i' }, ic('refresh')),
         h('div', null, h('b', null, `Нода ${w.rebuild.from} — заново на своём сервере`),
-          (w.rebuild.own ? (w.rebuild.fresh ? 'Систему вы переустановили у хостера — бот поставит ноду на чистый сервер' : 'Бот уберёт прежнюю ноду с сервера по SSH (не выйдет — подскажет переустановить систему у хостера)')
+          (w.rebuild.own ? (w.rebuild.lux ? 'LuxHost сотрёт всё на сервере и поставит чистую систему, потом бот поставит ноду' : w.rebuild.fresh ? 'Систему вы переустановили у хостера — бот поставит ноду на чистый сервер' : 'Бот уберёт прежнюю ноду с сервера по SSH (не выйдет — подскажет переустановить систему у хостера)')
             : w.rebuild.reinstall ? 'Bobr Cloud переустановит систему' : 'Бот уберёт прежнюю ноду с сервера (не выйдет — переустановит систему)')
           + ', прежняя нода уйдёт из панели, новая встанет с доменом.')) : null,
       body,
@@ -524,7 +527,7 @@ async function wizSubmitSsh(w, items) {
   const x = w.ssh, loc = items[0].loc;
   const payload = { pid: w.pid, ip: x.ip.trim(), country: loc, hoster: x.hoster.trim(), user: x.user.trim() || 'root', port: x.port || 22,
     ...(x.lux ? { lux_id: x.lux.id } : x.auth === 'saved' ? { use_saved: true } : x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
-    ...(w.rebuild && w.rebuild.own ? { rebuild: { uuid: w.rebuild.uuid, mode: w.rebuild.fresh ? 'fresh' : 'wipe' } } : {}),
+    ...(w.rebuild && w.rebuild.own ? { rebuild: { uuid: w.rebuild.uuid, mode: w.rebuild.lux ? 'lux' : w.rebuild.fresh ? 'fresh' : 'wipe' } } : {}),
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct', enc: !!w.extras.xhEnc } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, ...wizHostsPayload(w, items) };

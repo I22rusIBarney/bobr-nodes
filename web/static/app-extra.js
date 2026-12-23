@@ -288,6 +288,8 @@ function nodeSsh(n, d, s) {
   return [h('div', { class: 'section-h' }, h('h2', null, 'Доступ SSH'), h('span', { class: 'faint', style: 'font-size:13px' }, d.ssh.summary)),
     d.ssh.source === 'bot' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, 'Сервер купил бот — он заходит паролем из покупки. Менять доступ нужно, только если вы сменили пароль сами.') : null,
     d.ssh.source === 'bcloud' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, 'Сервер из Bobr Cloud — бот сам взял оттуда пароль root по IP ноды. Менять нужно, только если вы сменили пароль или вход.') : null,
+    d.ssh.source === 'luxhost' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, 'Сервер в LuxHost — бот сам взял оттуда пароль.') : null,
+    luxAccessNote(n, d) || luxAccessBtn(n),
     d.ssh.source === 'history' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, 'Бот заходит с доступом, с которым ставил этот сервер раньше (мостом или нодой).') : null,
     !d.ssh.source && d.ssh.why ? h('p', { class: 'muted', style: 'margin:-4px 0 12px;color:var(--warn)' }, 'Из Bobr Cloud доступ не взял: ' + d.ssh.why) : null,
     h('div', { class: 'sheet form', style: 'padding:16px' },

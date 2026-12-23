@@ -355,7 +355,7 @@ async function retryJob(j, reinstall, force) {
   if (rebuy) confirmAct({ title: 'Купить сервер заново?', icon: ['wallet', 'warn'], ok: 'Повторить с покупкой', cls: 'danger solid',
     text: 'В прошлый раз сервер так и не был создан, поэтому повтор купит его снова и спишет оплату с баланса Bobr Cloud. Bobr Cloud сам возвращает деньги за несозданный сервер.', fn: run });
   else if (reinstall) confirmAct({ title: 'Переустановить систему?', icon: ['refresh', 'warn'], ok: 'Переустановить и повторить', cls: 'danger solid',
-    text: 'Bobr Cloud сотрёт всё на сервере и поставит чистую систему (3–10 минут), потом бот поставит ноду заново. Нужно, только если установке мешает то, что осталось на сервере.', fn: run });
+    text: (full.lux ? 'LuxHost' : 'Bobr Cloud') + ' сотрёт всё на сервере и поставит чистую систему (3–15 минут), потом бот поставит ноду заново. Нужно, только если установке мешает то, что осталось на сервере.', fn: run });
   else if (force) confirmAct({ title: 'Ставить на заблокированный IP?', icon: ['alert', 'warn'], ok: 'Ставить всё равно',
     text: 'Из России напрямую к этому IP не подключиться. Имеет смысл, если у ноды будет хост через Cloudflare CDN (установщик «XHTTP + VLESS Encryption») или вы скоро смените IP у хостера.', fn: run });
   else run().catch(e => toast('Не получилось', e.message, 'bad'));
@@ -391,7 +391,8 @@ function jobAccess(j) {
       : fld('Пароль', inp('password', 'новый пароль', { attrs: { type: 'password' } }), 'Пусто — оставить прежний.'),
     F.user && F.user !== 'root' ? fld('Пароль sudo', inp('sudo_password', 'если sudo спрашивает пароль', { attrs: { type: 'password' } })) : null,
     F.res && !F.res.ok ? h('div', { class: 'err', role: 'alert' }, F.res.message) : null,
-    h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Проверить и повторить', send, 'primary', 'retry'), btn('Повторить как есть', () => retryJob(j), 's ghost')));
+    h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Проверить и повторить', send, 'primary', 'retry'), btn('Повторить как есть', () => retryJob(j), 's ghost'),
+      j.lux && isAdmin() ? btn('Переустановить через LuxHost', () => retryJob(j, true), 's ghost') : null));
 }
 
 /* ── «Требует внимания» ── */
@@ -715,6 +716,7 @@ function nodeOverview(n, det) {
         b.classList.remove('busy'); }, 's', 'shield'),
       btn('Скопировать адрес', () => copy(n.domain || n.address, 'Адрес'), 's', 'copy')),
     signalOn() ? sgCpu(n) : null,
+    luxAccessNote(n, d),
     nodeDiag(n, det),
     h('div', { class: 'kv', style: 'margin-bottom:16px' },
       kv('Состояние', h('span', { class: 'st ' + c.cls }, c.word)),
@@ -729,6 +731,7 @@ function nodeOverview(n, det) {
         h('div', { style: 'display:grid;gap:4px;margin-top:6px' }, d.hosts.map(x => h('div', { style: 'min-width:0' }, h('div', null, x.remark), h('div', { class: 'mono faint', style: 'font-size:12.5px;overflow-wrap:anywhere' },
           `${x.address}:${x.port}` + (x.hidden ? ' · скрытый' : '') + (x.final_mask ? ' · Final Mask' : '')))))) : 'нет') : null,
       nodeNet(n, d),
+      luxServerRow(n),
       r ? kv('Аренда', h('span', { style: 'display:grid;gap:8px' },
         h('span', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' },
           h('span', { class: rentSoon(n) ? 'tag warn' : '' }, 'ещё ' + pl(Math.max(0, Math.round(r.days_left)), 'день', 'дня', 'дней')),

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
+import secrets
 import time
 from pathlib import Path
 
@@ -76,13 +78,46 @@ def view(s: dict, now: float | None = None) -> dict:
     """Сервер для интерфейса — без пароля и прочего доступа."""
     exp, p, loc = _exp(s), s.get('price') or {}, (s.get('server') or {}).get('location') or {}
     ips = ips_of(s)
-    return {'id': PRE + str(s.get('id')), 'src': 'lux', 'name': str(s.get('name') or '')[:80], 'ip': ips[0] if ips else '', 'ips': ips,
+    days = round((exp.timestamp() - (now or time.time())) / 86400, 1) if exp else None
+    kind, text = state_of(s, days)
+    return {'id': PRE + str(s.get('id')), 'src': 'lux', 'state': kind, 'state_text': text, 'name': str(s.get('name') or '')[:80], 'ip': ips[0] if ips else '', 'ips': ips,
             'country': code_of(loc.get('country')), 'place': ', '.join(x for x in (loc.get('country'), loc.get('city')) if x),
             'price': int(p.get('price') or 0), 'currency': p.get('currency') or '', 'price_kop': 0,
             'price_text': money(p.get('price'), p.get('currency')) if p.get('price') else '',
             'period': f'{p.get("period") or 1} {p.get("unit") or "month"}', 'auto_renew': bool(s.get('isAutoprolong')),
             'expires_at': s.get('expiresAt'), 'status': str(s.get('status') or ''), 'running': s.get('isRunning'),
-            'days_left': round((exp.timestamp() - (now or time.time())) / 86400, 1) if exp else None}
+            'days_left': days}
+
+
+OFF_STATUS = ('stopped', 'off', 'shutoff', 'shutdown', 'stop')
+BUSY_STATUS = ('pending', 'creating', 'installing', 'reinstalling', 'provisioning', 'restarting', 'rebooting', 'starting', 'stopping', 'processing')
+BAD_LOGIN = re.compile(r'не принял пароль|спрашивает пароль, а он не задан|Permission denied', re.I)  # сервер отвечает, но не пускает
+
+
+def state_of(s: dict, days_left: float | None) -> tuple[str, str]:
+    """Что с сервером по данным LuxHost: (on | off | unpaid | busy | other, словами)."""
+    st = str(s.get('status') or '').lower()
+    if days_left is not None and days_left <= 0 or st in ('expired', 'unpaid'):
+        return 'unpaid', 'не оплачен: срок аренды вышел'
+    if st in BUSY_STATUS:
+        return 'busy', 'LuxHost ещё выполняет с ним операцию'
+    if st in OFF_STATUS or st in ('', 'active') and s.get('isRunning') is False:
+        return 'off', 'выключен'
+    if st and st not in ('active', 'running'):
+        return 'other', f'не активен (статус LuxHost: {st})'
+    return 'on', 'включён'
+
+
+def cpu_of(d) -> float | None:
+    """Последняя загрузка процессора, % — из ответа /metrics (один ряд или список рядов); не поняли — None."""
+    for x in d if isinstance(d, list) else [d]:
+        if isinstance(x, dict) and str(x.get('type') or '').lower().startswith('cpu'):
+            try:
+                v = float(x['datapoints'][-1][1])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            return round(v, 1) if 0 <= v <= 100 else None
+    return None
 
 
 def access(s: dict) -> dict:
@@ -196,6 +231,53 @@ class Lux:
             if bool((await self.server(sid)).get('isAutoprolong')) != bool(value):
                 raise LuxError('LuxHost не переключил автопродление — попробуйте в его кабинете')
         return bool(value)
+
+    async def power(self, sid: str, what: str) -> dict:
+        """restart | start | stop."""
+        if what not in ('restart', 'start', 'stop'):
+            raise ValueError(what)
+        return await self._call('POST', f'/servers/{sid}/{what}', timeout=130)
+
+    async def rename(self, sid: str, name: str) -> dict:
+        return await self._call('POST', f'/servers/{sid}/rename', json={'name': name})
+
+    async def cpu(self, sid: str) -> float | None:
+        return cpu_of(await self._call('GET', f'/servers/{sid}/metrics', timeout=15))
+
+    async def reinstall(self, sid: str) -> dict:
+        """Стереть сервер и поставить чистую систему (свежая Ubuntu, иначе Debian из списка тарифа)."""
+        s = await self.server(sid)
+        o = best_os((s.get('server') or {}).get('supportedOs'))
+        if not o:
+            raise LuxError('LuxHost не предлагает для этого сервера ни Ubuntu, ни Debian')
+        return await self._call('POST', f'/servers/{sid}/reinstall', timeout=130, json={'os': o['slug']})
+
+    async def set_password(self, sid: str) -> dict:
+        """Новый пароль root: {ip, user, port, password}. У части серверов (selfPasswordManage: false) пароль придумывает хостер."""
+        was = await self.server(sid)
+        old = access(was)
+        own = was.get('selfPasswordManage') is not False
+        pw = 'Bn7' + secrets.token_hex(12)
+        lost = False
+        try:
+            r = await self._call('POST', f'/servers/{sid}/change-password', timeout=130, **({'json': {'password': pw}} if own else {}))
+        except LuxError as e:
+            if not e.sent:
+                raise
+            r, lost = {}, True
+        if own and not lost:
+            return {**old, 'password': pw}
+        got = ''
+        for look in (lambda: r, lambda: self.server(sid)):
+            x = look()
+            try:
+                x = x if isinstance(x, dict) else await x
+            except LuxError:
+                continue
+            got = str((x.get('credentials') or {}).get('password') or '')
+            if got and got != old['password']:
+                return {**old, 'password': got}
+        raise LuxError('LuxHost не подтвердил смену пароля — посмотрите пароль сервера в его кабинете')
 
     async def buy(self, p: dict, name: str, auto: bool) -> dict:
         """Купить один сервер по тарифу p (из products). Имя уникальное: по нему найдём сервер, если ответ потеряется."""

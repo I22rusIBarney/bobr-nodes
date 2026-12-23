@@ -870,12 +870,19 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if p is None or ip not in svc.bot_key_ips(store, p['id']):
             raise ApiError('Ключ бота подходит только для серверов, которые бот сам купил или поставил в ваших группах. Укажите пароль или свой ключ.')
 
+    def ssh_bad(pid: int, uuid: str) -> bool:
+        """Последний плановый заход бота на ноду сервер отверг: пароль или ключ не подошёл."""
+        from .luxhost import BAD_LOGIN
+        return bool(autopilot is not None and BAD_LOGIN.search(str(autopilot.get(f'ap:load:{pid}:{uuid}').get('error') or '')))
+
     def ssh_view(pid: int, uuid: str, ip: str, why: str = '') -> dict:
         from . import sshaccess
         saved = runner.ssh_of(pid, uuid)
         if saved:
             if saved.get('from') == 'bcloud':
                 return {**sshaccess.view(saved), 'source': 'bcloud', 'summary': f'root, пароль из Bobr Cloud (сервер #{saved.get("server_id")})'}
+            if saved.get('from') == 'luxhost':
+                return {**sshaccess.view(saved), 'source': 'luxhost', 'summary': f'{saved.get("user")}, пароль из LuxHost'}
             return {**sshaccess.view(saved), 'source': 'saved', 'summary': sshaccess.describe(saved)}
         if bot_jobs_by_ip(pid).get(ip):  # нода куплена ботом: root-пароль известен из задачи покупки
             return {**sshaccess.view({'user': 'root', 'password': 'x'}), 'source': 'bot', 'summary': 'root, пароль из покупки'}
@@ -897,6 +904,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ssh = node_ssh(p['id'], n['uuid'], n['address'])
         if ssh:
             return ssh, ''
+        try:  # сервер в LuxHost: пароль — оттуда
+            from . import luxhost as lx
+            x = await asyncio.wait_for(lux_row(p, ip or (n['address'] if engine.is_ip(n['address']) else await asyncio.to_thread(resolve, n['address']))), 10)
+            if x:
+                a = lx.access(await lx.Lux(store.get('luxhost_key')).server(x['id'][len(lx.PRE):]))
+                ssh = {'user': a['user'], 'port': a['port'], 'password': a['password'], 'key': '', 'from': 'luxhost'}
+                store.set(f'node_ssh:{p["id"]}:{n["uuid"]}', json.dumps(ssh))
+                return ssh, ''
+        except (asyncio.TimeoutError, lx.LuxError):
+            pass
         if not (store.get('bcloud_url') and store.get('bcloud_token')):
             return {}, 'Bobr Cloud не подключён — доступ взять неоткуда'
         key = (p['id'], n['uuid'])
@@ -1155,7 +1172,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                             for h in hosts],
                   'entries': store.entry_ips(p['id'], uuid),
                   'ip': ip, 'domain': dom, 'address_is_ip': engine.is_ip(n['address']), 'bcloud': bc,
-                  'ssh': ssh_view(p['id'], uuid, n['address'], ssh_why), 'bot_key': runner.bot_key()[1],
+                  'ssh': {**ssh_view(p['id'], uuid, n['address'], ssh_why), 'bad': ssh_bad(p['id'], uuid)}, 'bot_key': runner.bot_key()[1],
                   'relays': [relay_view(x) for x in store.relays() if x['pid'] == p['id'] and x['node_uuid'] == uuid],
                   'version': up.node_version(n), 'xray': up.xray_version(n),
                   'relay_port': rl.target_port_of(hosts),
@@ -3749,6 +3766,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                      gone=nd.get('domain') or nd.get('ip') or '')
         return servers
 
+    PRE_LUX = 'lux-'
+
+    async def lux_row(p: dict, ip: str) -> dict | None:
+        """Сервер LuxHost ноды этой группы по IP; None — не там или LuxHost не подключён."""
+        if autopilot is None or not ip or not store.get('luxhost_key'):
+            return None
+        return next((x for x in (await autopilot.lux_rent(p))['servers'] if ip in x['ips']), None)
+
     async def rebuild_target(p: dict, uuid: str) -> dict:
         """Сервер Bobr Cloud, на котором стоит нода, — чтобы поставить её заново (с доменом).
         {server_id, name, location, ip, os} или {why}."""
@@ -3763,7 +3788,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         try:
             srvs = await svc.own_servers(store, p)
         except Exception as e:  # noqa: BLE001
-            return {'why': f'Bobr Cloud: {e}'}
+            if not await lux_row(p, ip):  # сервер LuxHost: Bobr Cloud для него не нужен
+                return {'why': f'Bobr Cloud: {e}'}
+            srvs = []
         srv = next((x for i in ids for x in srvs if int(x['id']) == i), None) or next((x for x in srvs if ip and x.get('ip') == ip), None)
         if not srv:  # сервер у другого хостера (или ставили не через бота): заново — по SSH, как «свой сервер»
             if not ip or not engine.is_ip(ip):
@@ -3796,7 +3823,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     async def node_rebuild_get(request):
         """Можно ли поставить ноду заново на её же сервере (например, с доменом вместо голого IP)."""
         p = profile_or_404(request.match_info['pid'], request)
-        return J(await rebuild_target(p, request.match_info['uuid']))
+        t = await rebuild_target(p, request.match_info['uuid'])
+        if t.get('own') and is_admin(request) and (x := await lux_row(p, t['ip'])):
+            t['lux'] = x['id']
+        return J(t)
 
     @r.get('/api/profiles/{pid}/zones')
     async def zones(request):
@@ -3927,6 +3957,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import sshaccess
         b = await body(request)
         p = profile_or_404(b.get('pid', 0), request)
+        lux_sid, rb_in = '', b.get('rebuild') if isinstance(b.get('rebuild'), dict) else {}
+        if rb_in.get('uuid') and is_admin(request):  # нода заново: её сервер в LuxHost находим сами
+            t0 = await rebuild_target(p, str(rb_in['uuid']))
+            x = await lux_row(p, t0.get('ip') or '') if t0.get('own') else None
+            lux_sid = x['id'] if x else ''
+        if rb_in.get('mode') == 'lux':
+            if not lux_sid:
+                raise ApiError('Сервер этой ноды в LuxHost не нашёлся — выберите другой способ')
+            b = {**b, 'lux_id': lux_sid}
+        elif rb_in.get('uuid'):
+            b.pop('lux_id', None)
         if b.get('lux_id'):   # сервер LuxHost: доступ берём у него сами, в браузер пароль не попадает
             from . import luxhost as lx
             if not is_admin(request):
@@ -3937,6 +3978,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             try:
                 b = {**{k: v for k, v in b.items() if k not in ('key', 'key_text', 'sudo_password', 'use_saved')},
                      **lx.access(await lx.Lux(store.get('luxhost_key')).server(lid)), 'hoster': 'LuxHost'}
+                lux_sid = PRE_LUX + lid
             except lx.LuxError as e:
                 raise ApiError(str(e), 502) from None
         ip = str(b.get('ip') or '').strip()
@@ -3951,7 +3993,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if not t.get('own'):
                 raise ApiError(t.get('why') or 'Это сервер Bobr Cloud — ставьте заново через «Уже купленные»')
             rebuild = {'uuid': str(b['rebuild']['uuid']), 'ip': t['ip'] if engine.is_ip(t['address']) else '',
-                       'own': True, 'fresh': b['rebuild'].get('mode') == 'fresh', 'from': t['node']}
+                       'own': True, 'fresh': b['rebuild'].get('mode') == 'fresh', 'from': t['node'],
+                       **({'lux': lux_sid[len(PRE_LUX):]} if lux_sid else {}), **({'reinstall': True} if b['rebuild'].get('mode') == 'lux' else {})}
             if b.get('use_saved'):  # доступ, с которым бот уже заходил на эту ноду
                 saved = node_ssh(p['id'], rebuild['uuid'], t['address'])
                 if not saved:
@@ -4013,7 +4056,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
                                     squads, str(b.get('remark') or '')[:100], host, 'en' if b.get('remark_lang') == 'en' else 'ru',
                                     extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script,
-                                    note={**xenc_note, **({'rebuild': rebuild} if rebuild else {})} or None)
+                                    note={**xenc_note, **({'rebuild': rebuild} if rebuild else {}), **({'lux': lux_sid[len(PRE_LUX):]} if lux_sid else {})} or None)
         return J({'ids': ids, 'domain': doms[0]})
 
     @r.post('/api/deploy')
@@ -4372,6 +4415,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['can_reinstall'] = j['status'] == 'failed' and bool(d.get('server_id')) and d.get('kind') not in SERVICE_KINDS
             out['ip_blocked'] = j['status'] == 'failed' and 'уже заблокирован в России' in (j['error'] or '') and bool(d.get('ip'))
             rb = d.get('rebuild') or {}
+            out['lux'] = bool(rb.get('lux') or d.get('lux'))
+            if out['lux'] and j['status'] == 'failed':
+                out['can_reinstall'] = True
             if rb.get('own') and j['status'] == 'failed':  # свой сервер: переустановка системы — в кабинете хостера
                 out['hoster_url'] = store.get(f'hosterurl:{j["profile_id"]}:{rb.get("ip") or d.get("ip")}') or ''
             if j['status'] == 'failed' and SSH_FAIL.search(j['error'] or ''):  # упала на входе — окно нового доступа
@@ -4427,12 +4473,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             store.patch_job_data(j['id'], ip_checked=d['ip'], ip_blocked=True)
             msg = 'Ставлю, хотя IP заблокирован в России'
         elif b.get('reinstall'):  # пользователь сам выбрал «переустановить систему и повторить»
-            if not d.get('server_id') or d.get('kind') in SERVICE_KINDS:
-                raise ApiError('Переустановить систему можно только у сервера из Bobr Cloud')
             rb = d.get('rebuild') or {'uuid': '', 'ip': ''}
-            store.patch_job_data(j['id'], rebuild={k: v for k, v in rb.items() if k not in ('reinstall_at', 'old_pw')}
+            lux = rb.get('lux') or d.get('lux')
+            if lux and not is_admin(request):
+                raise ApiError('Серверами LuxHost управляет администратор', 403)
+            if lux:
+                rb = {**rb, 'lux': lux, 'own': True}
+            elif not d.get('server_id') or d.get('kind') in SERVICE_KINDS:
+                raise ApiError('Переустановить систему можно только у сервера из Bobr Cloud или LuxHost')
+            store.patch_job_data(j['id'], rebuild={k: v for k, v in rb.items() if k not in ('reinstall_at', 'old_pw', 'fresh')}
                                  | {'reinstall': True, 'wiped': False, 'done': False})
-            msg = 'Bobr Cloud переустановит систему (3–10 минут), потом бот поставит ноду начисто'
+            msg = ('LuxHost' if lux else 'Bobr Cloud') + ' переустановит систему (3–10 минут), потом бот поставит ноду начисто'
         else:
             msg = 'Повторяю с места остановки — сервер не трогаю'
         store.update_job(j['id'], status='queued', error='')
@@ -5666,6 +5717,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return p, sid
 
     lux_busy: set = set()
+    lux_wait = 8  # секунд между проверками нового пароля
 
     async def lux_server(request) -> str | None:
         """id сервера LuxHost из адреса запроса, если он на ноде этой группы; None — это сервер Bobr Cloud."""
@@ -5815,6 +5867,90 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except lx.LuxError:
             ready = False
         return J({'state': 'ready' if ready else 'wait', 'server': lx.view(s), 'note': '' if ready else 'Сервер создан, жду, пока LuxHost его запустит'})
+
+    @r.get('/api/profiles/{pid}/rent/{sid}/state')
+    async def lux_state(request):
+        """Свежее состояние сервера LuxHost: включён ли, статус и загрузка процессора — без SSH."""
+        from . import luxhost as lx
+        lid = await lux_server(request)
+        if not lid:
+            raise ApiError('Только для серверов LuxHost')
+        c = lx.Lux(store.get('luxhost_key'))
+        s, cpu = await asyncio.gather(c.server(lid), c.cpu(lid), return_exceptions=True)
+        if isinstance(s, BaseException):
+            raise ApiError(str(s) if isinstance(s, lx.LuxError) else 'LuxHost ответил непонятно', 502)
+        v = lx.view(s)
+        return J({k: v[k] for k in ('state', 'state_text', 'name', 'status', 'days_left')} | {'cpu': None if isinstance(cpu, BaseException) else cpu})
+
+    @r.post('/api/profiles/{pid}/rent/{sid}/power')
+    async def lux_power(request):
+        lid, what = await lux_server(request), (await body(request)).get('do')
+        if not lid or what not in ('restart', 'start', 'stop'):
+            raise ApiError('Можно перезапустить, включить или выключить сервер LuxHost')
+        await lux_do(lid, lambda c: c.power(lid, what))
+        pilot().put(f'ap:luxfix:{lid}', {'stopped': True} if what == 'stop' else {'at': time.time()})  # выключили сами — бот не включит
+        return J({'ok': True, 'message': {'restart': 'Сервер перезапускается, обычно 1–2 минуты', 'start': 'Сервер включается', 'stop': 'Сервер выключается'}[what]})
+
+    @r.post('/api/profiles/{pid}/rent/{sid}/rename')
+    async def lux_rename(request):
+        lid, name = await lux_server(request), re.sub(r'\s+', ' ', str((await body(request)).get('name') or '')).strip()[:60]
+        if not lid or not name:
+            raise ApiError('Укажите имя сервера')
+        await lux_do(lid, lambda c: c.rename(lid, name))
+        return J({'ok': True, 'name': name})
+
+    @r.post('/api/profiles/{pid}/rent/{sid}/password')
+    async def lux_password(request):
+        """{uuid, change} — вернуть боту вход на ноду. Меняем пароль, только если сервер отвечает, но не пускает ни с
+        сохранённым доступом, ни с паролем из LuxHost, и человек подтвердил: {ok, state: works | found | down | bad | changed, message}."""
+        from . import luxhost as lx
+        lid, b = await lux_server(request), await body(request)
+        if not lid:
+            raise ApiError('Только для серверов LuxHost')
+        p = profile_or_404(request.match_info['pid'], request)
+        n = await asyncio.to_thread(node_of, p, str(b.get('uuid') or ''))
+        row = next(x for x in (await pilot().lux_rent(p))['servers'] if x['id'] == lx.PRE + lid)
+        if n['address'] not in row['addrs']:
+            raise ApiError('Эта нода стоит на другом сервере')
+        ip, cur = row['ip'], node_ssh(p['id'], n['uuid'], n['address']) or {}
+
+        def keep(acc: dict) -> dict:
+            store.set(f'node_ssh:{p["id"]}:{n["uuid"]}', json.dumps(
+                {'user': acc['user'], 'port': acc['port'], 'password': acc['password'], 'key': '', 'key_file': '', 'sudo_password': ''}))
+            lk = f'ap:load:{p["id"]}:{n["uuid"]}'
+            pilot().put(lk, {k: v for k, v in pilot().get(lk).items() if k not in ('error', 'error_at')})
+            return acc
+
+        def down(m: str):
+            return J({'ok': False, 'state': 'down', 'message': f'Дело не в пароле: {m}. Проверьте, включён ли сервер, или перезапустите его'})
+        if cur:
+            res = await ssh_check(ip, cur)
+            if res['ok']:
+                keep_err = f'ap:load:{p["id"]}:{n["uuid"]}'
+                pilot().put(keep_err, {k: v for k, v in pilot().get(keep_err).items() if k not in ('error', 'error_at')})
+                return J({'ok': True, 'state': 'works', 'message': 'Вход работает, пароль менять не нужно'})
+            if not lx.BAD_LOGIN.search(res['message']):
+                return down(res['message'])
+        try:
+            acc = {**lx.access(await lx.Lux(store.get('luxhost_key')).server(lid)), 'key': ''}
+        except lx.LuxError as e:
+            raise ApiError(str(e), 502) from None
+        if acc['password'] != cur.get('password') or acc['user'] != cur.get('user'):
+            res = await ssh_check(ip, acc)
+            if res['ok']:
+                keep(acc)
+                return J({'ok': True, 'state': 'found', 'message': 'Подошёл пароль из LuxHost — сохранил его, менять не пришлось'})
+            if not lx.BAD_LOGIN.search(res['message']):
+                return down(res['message'])
+        if not b.get('change'):
+            return J({'ok': False, 'state': 'bad', 'message': 'Сервер отвечает, но не принимает ни сохранённый пароль, ни пароль из LuxHost'})
+        acc = keep({**await lux_do(lid, lambda c: c.set_password(lid)), 'key': ''})  # сохраняем сразу: пароль уже новый
+        for i in range(5):  # хостер применяет пароль не мгновенно
+            await asyncio.sleep(0 if i == 0 else lux_wait)
+            res = await ssh_check(ip, acc)
+            if res['ok']:
+                return J({'ok': True, 'state': 'changed', 'message': 'Пароль root сменён, бот снова заходит на сервер'})
+        return J({'ok': False, 'state': 'changed', 'message': f'Пароль сменён и сохранён, но вход пока не проходит ({res["message"]}). Подождите пару минут или перезапустите сервер'})
 
     @r.post('/api/profiles/{pid}/rent/{sid}/autorenew')
     async def rent_auto(request):
