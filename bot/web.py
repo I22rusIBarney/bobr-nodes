@@ -598,7 +598,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         try:
             c = lx.Lux(store.get('luxhost_key'))
             bal, srv = await c.balance(), await c.servers()
-            return J({'ok': True, 'message': f'Подключено. Баланс: {bal["text"]}, серверов: {len(srv)}'})
+            text = f'Подключено. Баланс: {bal["text"]}, серверов: {len(srv)}'
+            if srv and autopilot is not None:  # какие ноды узнали — чтобы несовпадение было видно сразу
+                autopilot.lux_forget()
+                res = await asyncio.gather(*(asyncio.wait_for(autopilot.lux_rent(p), 20) for p in store.profiles()), return_exceptions=True)
+                hit = {x['id']: x for r_ in res if not isinstance(r_, BaseException) for x in r_['servers']}
+                rest = [v['ip'] or v['name'] or 'без IP' for v in map(lx.view, srv) if v['id'] not in hit]
+                text += f'. С нодами: {len(hit)}'
+                if rest:
+                    text += '. Не совпали ни с одной нодой: ' + ', '.join(rest[:8]) + ('…' if len(rest) > 8 else '')
+            return J({'ok': True, 'message': text})
         except lx.LuxError as e:
             return J({'ok': False, 'message': str(e)})
 
@@ -5639,7 +5648,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         try:
             r = await pilot().rent(p)
         except BcloudError as e:
-            if not lux['servers']:
+            if not lux['servers'] and not store.get('luxhost_key'):
                 raise ApiError(str(e)) from None
             r = {'servers': [], 'balance_kop': 0, 'buyer': '', 'forecast': None}
         risky = {x['id']: x['why'] for x in pilot().rent_risks(r)}

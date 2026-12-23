@@ -704,8 +704,9 @@ const WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 function groupRent(g) {
   const rs = D.rent[g.id];
   if (rs == null) return h('div', { class: 'sk', style: 'height:200px' });
-  if (!rs.length) return empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud, и ноды на серверах LuxHost, если вы его подключили.');
-  return h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
+  const lerr = (D.rentErr || {})[g.id], warn = lerr ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'LuxHost не ответил'), lerr)) : null;
+  if (!rs.length) return warn || empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud, и ноды на серверах LuxHost, если вы его подключили.');
+  return [warn, h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
     const n = allNodes().find(x => x.pid === g.id && x.rent && x.rent.id === s.id) || { pid: g.id, name: s.name, rent: s };
     const soon = s.risk || (s.days_left <= 3 && !s.auto_renew);
     return h('div', { class: 'li', style: 'flex-wrap:wrap' }, h('span', { class: 'flag' }, s.flag || ''),
@@ -714,7 +715,7 @@ function groupRent(g) {
       h('span', { class: soon ? 'tag warn' : 'num muted' }, 'ещё ' + pl(Math.max(0, Math.round(s.days_left)), 'день', 'дня', 'дней')),
       h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, toggle(s.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление ' + s.name), h('span', { class: 'muted hide-m' }, 'авто')),
       btn('Продлить', () => renew(n), 's'));
-  }));
+  }))];
 }
 
 /* ═════════ Задачи ═════════ */
@@ -776,7 +777,7 @@ function setConnections() {
     return fld(f.label, h('input', { class: 'inp' + (k === 'parallel' ? '' : ' mono'), 'data-k': 'st-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
       value: st.val[k] ?? (f.secret ? '' : f.value || ''), placeholder: f.secret && f.set ? `сохранён ${f.hint} · введите новый, чтобы заменить` : '', oninput: e => { st.val[k] = e.target.value; } }), rich(f.help)); };
   const save = e => busyBtn(e, async () => {
-    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; st.val = {}; toast('Сохранено'); }
+    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; if ('luxhost_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
     render();
   });
@@ -791,6 +792,7 @@ function setConnections() {
             Object.keys(mine).forEach(k => { if (st.val[k] === mine[k]) delete st.val[k]; }); toast('Сохранено');
           }
           st.res[chk] = await api('check/' + chk, 'POST');
+          if (chk === 'luxhost') { D.rent = {}; D.detail = {}; loadAll(); }  // аренда и хостер — сразу, а не через 10 минут
         } catch (x) { st.res[chk] = { ok: false, message: x.message }; } render(); }), 's', 'refresh'),
         st.res[chk] ? h('span', { class: st.res[chk].ok ? 'ru ok' : 'ru bad', style: 'font-weight:500' }, ic(st.res[chk].ok ? 'check' : 'alert'), st.res[chk].message) : null) : null)),
     h('div', { class: 'chips' }, btn('Сохранить', save, 'primary')));

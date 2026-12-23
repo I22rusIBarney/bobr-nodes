@@ -1037,7 +1037,12 @@ class Autopilot:
         except (lx.LuxError, engine.StepError) as e:
             return {'servers': [], 'error': str(e)}
         dns = await asyncio.to_thread(resolve_all, {n.get('address') or '' for n in nodes})
-        return {'servers': lx.link(self._lux[2], nodes, dns, self._lux[3], now), 'error': ''}
+        out = lx.link(self._lux[2], nodes, dns, self._lux[3], now)
+        for a in {a for x in out for a in x['addrs']}:  # хостер известен точно — подписываем, если не подписан вручную
+            for k, v in ((f'hoster:{prof["id"]}:{a}', 'LuxHost'), (f'hosterurl:{prof["id"]}:{a}', lx.CABINET)):
+                if not self.store.get(k):
+                    self.store.set(k, v)
+        return {'servers': out, 'error': ''}
 
     def lux_forget(self) -> None:
         self._lux = None
