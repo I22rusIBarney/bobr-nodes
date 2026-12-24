@@ -84,3 +84,25 @@ def test_personal(env, tmp_path):  # noqa: F811
         assert not s.get(admin)['pin']                                  # человек удалил сообщение — не навязываем
         assert s.get(77)['until'] > t + 80000
     asyncio.run(go())
+
+
+def test_background_group(env, tmp_path):  # noqa: F811
+    from bot import notify
+    from bot.access import Access
+    store, prof, pilot, *_ = env
+    pilot.data_dir, pilot.bot = tmp_path, Bot()
+    pilot.access = Access(store, {1})
+    n = notify.Notifier(store, pilot.bot, pilot.access)
+    store.set_mon(f'{prof["id"]}:a.x', {'status': 'down', 'name': 'a', 'addr': 'a.x'})
+    assert pilot.avatar.trouble() == ['a'] and pilot.status.trouble(1) == ['a']
+    notify.set_background(store, 1, prof['id'], True)
+    assert pilot.avatar.trouble() == [] and pilot.status.trouble(1) == []
+
+    async def go():
+        assert await n.emit('node.down', 'упала', prof) == [] and not pilot.bot.log
+        assert len(store.events_for(1)) == 1                            # в колокольчике осталась
+        assert await n.emit('money.balance', 'деньги', prof) == [1]     # баланс общий на все группы
+        assert await n.emit('node.down', 'упала', prof, to=[2]) == [2]  # у другого человека группа на виду
+        notify.set_background(store, 1, prof['id'], False)
+        assert await n.emit('node.down', 'упала', prof) == [1] and pilot.status.trouble(1) == ['a']
+    asyncio.run(go())

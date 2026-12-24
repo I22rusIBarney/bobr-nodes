@@ -607,7 +607,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                   'jobs': {'active': sum(1 for j in jobs if j['status'] in ACTIVE),
                            'done': sum(1 for j in jobs if j['status'] == 'done'),
                            'failed': sum(1 for j in jobs if j['status'] == 'failed')},
-                  'notif_unread': NT.unread(uid_of(request)),
+                  'notif_unread': NT.unread(uid_of(request)), 'bg': sorted(notify.background(store, uid_of(request))),
                   'tour_done': bool(store.get(f'tour_done:{uid_of(request)}')), 'search': searchrank.weights(store, uid_of(request)),
                   'billing': billing_state(request),
                   'reports_open': len(store.reports(status='open', limit=1000)) if admin else None,
@@ -5087,6 +5087,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not pilot().osup.start(p):
             raise ApiError('Обновление уже идёт')
         return J({'ok': True})
+
+    @r.post('/api/profiles/{pid}/background')
+    async def group_background(request):
+        """Группа «в фоне» — только для того, кто переключил: без сообщений и без влияния на светофор."""
+        p = profile_or_404(request.match_info['pid'], request)
+        notify.set_background(store, uid_of(request), p['id'], (await body(request)).get('on') is True)
+        return J({'ok': True, 'bg': sorted(notify.background(store, uid_of(request)))})
 
     # ── решения и «Минимум участия» ──
     @r.get('/api/decisions')

@@ -48,7 +48,9 @@ class Status:
 
     def trouble(self, uid: int) -> list[str]:
         # те же группы, об авариях которых ему пишут: чужая беда кнопку администратора не красит
-        return self.p.avatar.trouble([p for p in self.p.profiles() if uid in self.p.access.recipients(p)])
+        from .notify import background
+        back = background(self.store, uid)
+        return self.p.avatar.trouble([p for p in self.p.profiles() if p['id'] not in back and uid in self.p.access.recipients(p)])
 
     # ── кнопка ──
     async def button(self, uid: int, text: str) -> None:

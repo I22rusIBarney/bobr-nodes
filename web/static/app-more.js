@@ -561,7 +561,7 @@ const GD = {};  // подробности группы: профиль, авто
 // разделы группы — по задачам, а не по механизмам; старые названия вкладок ведут в новые разделы
 const GSEC_OLD = { conn: 'settings', clean: 'settings', guard: 'protect', plugins: 'protect', rent: 'auto' };
 const GSEC = (g, ns) => {
-  const bad = ns.filter(urgent).length, on = ns.reduce((s, n) => s + (n.online || 0), 0), rs = D.rent[g.id] || [];
+  const bad = ns.filter(ill).length, on = ns.reduce((s, n) => s + (n.online || 0), 0), rs = D.rent[g.id] || [];
   return [
     { id: 'nodes', l: 'Ноды', i: 'server', s: (D.nodes[g.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : 'загружаю…') + (on ? ` · ${on} онлайн` : ''), st: bad ? ['bad', `${bad} с проблемой`] : null },
     { id: 'hosts', l: 'Хосты', i: 'route', s: 'Подписки продавцов, балансировщик, роутинг, перенос' },
@@ -606,7 +606,7 @@ function vGroup(arg) {
   const content = { nodes: () => groupNodes(g, ns), hosts: () => groupHosts(g), mon: () => groupMon(g),
     protect: () => [groupPlugins(g), groupGuard(g), configCard(g.id)], map: () => groupMap(g),
     auto: () => [groupAuto(g), section('Аренда серверов', groupRent(g))],
-    settings: () => [groupConn(g), section('Уборка', groupCleanup(g)), section('Дубли в Cloudflare', groupCfClean(g))] }[sec]();
+    settings: () => [groupBg(g), groupConn(g), section('Уборка', groupCleanup(g)), section('Дубли в Cloudflare', groupCfClean(g))] }[sec]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]
     : [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head,
       h('div', { class: 'set-grid' }, h('div', { class: 'set-nav-wrap' }, nav), h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];

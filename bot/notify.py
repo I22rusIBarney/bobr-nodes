@@ -99,6 +99,23 @@ def chunks(text: str, limit: int = 4096) -> list[str]:
     return out + [cur]
 
 
+# о своих деньгах, отчётах и ответах пишем, даже если сообщение привязано к фоновой группе
+PERSONAL = {'money.balance', 'survey.ask', 'report.reply', 'report.new'}
+
+
+def background(store, uid) -> set[int]:
+    """Группы «в фоне» у этого человека: в Telegram о них не пишем, на светофор они не влияют."""
+    try:
+        return {int(x) for x in json.loads(store.get(f'bg:{uid}') or '[]')}
+    except (TypeError, ValueError):
+        return set()
+
+
+def set_background(store, uid, pid: int, on: bool) -> None:
+    s = background(store, uid)
+    store.set(f'bg:{uid}', json.dumps(sorted(s | {int(pid)} if on else s - {int(pid)})))
+
+
 class Notifier:
     def __init__(self, store, bot, access=None, admins=None):
         self.store, self.bot, self.access = store, bot, access
@@ -191,6 +208,8 @@ class Notifier:
         crit = TYPES[type_][3]
         for uid in feed:
             p = prefs[uid]
+            if prof and type_ not in PERSONAL and prof.get('id') in background(self.store, uid):
+                continue
             if p['calm'] and p['types'][type_] == TG and not silent and document is None:
                 q = ask or is_ask(type_, markup)
                 t = now if now is not None else time.time()
