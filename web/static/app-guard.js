@@ -182,7 +182,7 @@ function aiBlock(pid, key, d) {
     render(); });
   const a = d.ai;
   if (!a) return h('div', { class: 'sheet', style: 'padding:14px 16px' },
-    h('p', { style: 'margin:0 0 10px' }, 'Gemini посмотрит на всё, что есть в карточке, и скажет, похоже ли это на семью, раздачу, перепродажу или посредника. Имя, TG ID, HWID и полные IP ему не отправляются.'),
+    h('p', { style: 'margin:0 0 10px' }, 'Нейросеть посмотрит на всё, что есть в карточке, и скажет, похоже ли это на семью, раздачу, перепродажу или посредника. Имя, TG ID, HWID и полные IP ей не отправляются.'),
     btn('Разобрать', e => ask(e), 'primary', 'chart'));
   const V = VERDICT[a.verdict] || VERDICT.unclear, list = (t, xs) => xs && xs.length ? [h('div', { class: 's', style: 'margin-top:10px' }, h('b', null, t)), xs.map(x => h('div', { class: 's' }, '• ' + x))] : null;
   return h('div', { class: 'sheet', style: 'padding:14px 16px' },

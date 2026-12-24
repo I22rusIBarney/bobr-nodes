@@ -229,6 +229,7 @@ const NAV = [
   { id: 'nodes', l: 'Ноды', i: 'server', cnt: () => allNodes().filter(urgent).length },
   { id: 'groups', l: 'Группы', i: 'layers' },
   { id: 'activity', l: 'Задачи', i: 'activity', cnt: () => D.jobs.filter(j => j.status === 'failed' && Date.now() / 1000 - j.updated_at < 3 * 86400).length },
+  { id: 'agent', l: 'Помощник', i: 'zap', admin: 1 },
   { id: 'stats', l: 'Статистика', i: 'chart' },
   { id: 'guard', l: 'Страж', i: 'shield' },
   { id: 'settings', l: 'Настройки', i: 'sliders' },
@@ -244,7 +245,7 @@ function shell(base, changed) {
   return h('div', { class: 'app' },
     h('aside', { class: 'rail', 'aria-label': 'Разделы' },
       h('div', { class: 'brand' }, h('img', { src: '/static/logo.png', alt: '' }), h('span', null, 'Bobr Nodes')),
-      NAV.map(navBtn),
+      NAV.filter(x => !x.admin || isAdmin()).map(navBtn),
       h('div', { class: 'spacer' }),
       h('button', { type: 'button', class: 'me nav-a', style: 'height:auto', onclick: () => go('settings/look'), title: 'Интерфейс и тема' },
         avatar({ tg_id: D.st && D.st.me_id, first_name: name }, 32),
@@ -263,7 +264,7 @@ function shell(base, changed) {
       tabBtn(NAV[0], cur), tabBtn(NAV[1], cur),
       h('button', { type: 'button', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, h('span', { class: 'add' }, ic('plus'))),
       tabBtn(NAV[2], cur),
-      tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV[3].cnt }, ['activity', 'settings', 'stats', 'guard'].includes(cur) ? 'more' : cur)));
+      tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV[3].cnt }, ['activity', 'settings', 'stats', 'guard', 'agent'].includes(cur) ? 'more' : cur)));
 }
 function tabBtn(x, cur) {
   const c = x.cnt && x.cnt();
@@ -927,6 +928,7 @@ function vMore() {
   const row = (i, t, s, fn) => h('button', { type: 'button', class: 'li', onclick: fn }, h('div', { class: 'ic-tile' }, ic(i)),
     h('div', { class: 'grow' }, h('div', { class: 't' }, t), h('div', { class: 's' }, s)), h('span', { class: 'chev' }, ic('chevR')));
   return [pageH('Ещё'), h('div', { class: 'list' },
+    isAdmin() ? row('zap', 'Помощник', 'нейросеть посмотрит ноды и скажет, в чём дело', () => go('agent')) : null,
     row('activity', 'Задачи', 'установки, обновления, починка — ход и итог', () => go('activity')),
     row('chart', 'Статистика', 'блокировки, хостеры, разбор нейросетью, расходы', () => go('stats')),
     row('shield', 'Страж подписок', 'кто раздаёт или перепродаёт подписку — по всем группам', () => go('guard')),
@@ -960,7 +962,7 @@ function openBell() {
 function openPalette() {
   if ($('.palette')) return;
   // синонимы: по ним раздел находится, даже если в названии этих слов нет
-  const KW = { bot: 'обновить бота версия апдейт update автообновление', backup: 'бэкап копия восстановление пароль', connections: 'cloudflare токен gemini ключ bobr cloud подключить',
+  const KW = { bot: 'обновить бота версия апдейт update автообновление', backup: 'бэкап копия восстановление пароль', connections: 'cloudflare токен gemini deepseek kimi qwen claude нейросеть ии ключ bobr cloud подключить',
     notifications: 'телеграм оповещения тихие часы', checkers: 'чекер россия мониторинг проверка', health: 'ssh безопасность нагрузка ресурсы vps', audit: 'лог журнал история кто',
     scripts: 'установщик github скрипт', transfer: 'перенести хосты панель', routing: 'xray json шаблон архив zip', upstreams: 'подписка продавец happ hwid хосты автообновление', migrate: 'перенос сервер переезд',
     users: 'приглашение доступ инвайт', tariff: 'цена подписка оплата', look: 'тема тёмная светлая классический' };
@@ -973,7 +975,7 @@ function openPalette() {
   const hostCmds = () => groups().flatMap(p => (((D.hw || {})[p.id] || {}).hosts || []).map(x => [p, x])).slice(0, 500).map(([p, x]) => ({ g: 'Хосты', l: x.remark || x.address,
     s: x.address + (x.port ? ':' + x.port : '') + ' · ' + p.name, i: 'radar', fn: () => { UI.nodesTab = 'hosts'; UI.hg = p.id; UI.hq = x.remark || x.address; go('nodes'); }, q: [x.remark, x.address, p.name, ...(x.tags || [])].join(' ') }));
   const cmds = [
-    ...NAV.map(x => ({ g: 'Разделы', l: x.l, i: x.i, fn: () => go(x.id) })),
+    ...NAV.filter(x => !x.admin || isAdmin()).map(x => ({ g: 'Разделы', q: x.id === 'agent' ? 'ии ai чат агент нейросеть спросить deepseek kimi claude' : '', l: x.l, i: x.i, fn: () => go(x.id) })),
     { g: 'Действия', l: 'Добавить ноды', i: 'plus', fn: () => openDeploy(), q: 'купить установить новая нода' },
     { g: 'Действия', l: 'Поставить ноду на свой сервер', i: 'server', fn: () => { openDeploy(); if (UI.wiz) { UI.wiz.src = 'ssh'; render(); } }, q: 'свой сервер ssh другой хостер' },
     { g: 'Действия', l: 'Новая группа', i: 'layers', fn: () => newGroup(), q: 'панель remnawave подключить' },
@@ -1029,7 +1031,7 @@ function openPalette() {
   document.body.append(scrim, pal); layers.push(close); syncBack(); draw(); inp.focus();
 }
 
-const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
+const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
 render();
 loadAll();

@@ -1,7 +1,7 @@
 """Новые релизы панели Remnawave: разбор на русском — что поменялось, не сломает ли это бота, что делать.
 
 Релизы — с GitHub (remnawave/panel). Бот сравнивает изменения со списком методов API панели, которыми пользуется сам
-(собирает их из своего кода), и просит нейросеть оценить совместимость. Без ключа Gemini — краткие заметки релиза
+(собирает их из своего кода), и просит нейросеть оценить совместимость. Без ключа нейросети — краткие заметки релиза
 и простая проверка на «breaking»."""
 from __future__ import annotations
 
@@ -192,6 +192,7 @@ async def report(store, rels: list[dict], floor: str, versions: list[str]) -> tu
     Кэш в базе по паре «релиз + floor»: одна версия — один запрос к нейросети на всех. None — floor уже последний."""
     import asyncio
 
+    from . import ai
     from . import scripts as sc
     if not rels or (semver(floor) and semver(rels[0]['tag']) <= semver(floor)):
         return None
@@ -201,10 +202,9 @@ async def report(store, rels: list[dict], floor: str, versions: list[str]) -> tu
         return hit['rel'], hit['ex']
     rel = await asyncio.to_thread(gather, rels, floor)
     ex = None
-    if store.get('gemini_key'):
+    if ai.main(store):
         try:
-            g = sc.Gemini(store.get('gemini_key'), store.get('gemini_model'), store.get('gemini_proxy'), base=store.get('gemini_base') or None)
-            ex = clean(await g.ask(SYSTEM, [{'role': 'user', 'text': ai_input(rel, versions)}]))
+            ex = clean(await ai.client(store).ask(SYSTEM, [{'role': 'user', 'text': ai_input(rel, versions)}]))
         except sc.ScriptError:
             ex = None
     ex = ex or plain(rel)

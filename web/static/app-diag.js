@@ -43,7 +43,8 @@ function nodeDiag(n, det) {
   if (problem && !S) loadDiag(n);
   const head = h('div', { class: 'section-h' }, h('h2', null, 'Диагностика'),
     S && S.r ? h('span', { class: 'faint', style: 'font-size:13px' }, 'проверено ' + ago(S.r.at * 1000)) : null,
-    btn(S && S.loading ? 'Проверяю…' : S ? 'Проверить снова' : 'Проверить', () => loadDiag(n, true), 's ghost more', null, { disabled: S && S.loading }));
+    btn(S && S.loading ? 'Проверяю…' : S ? 'Проверить снова' : 'Проверить', () => loadDiag(n, true), 's ghost more', null, { disabled: S && S.loading }),
+    isAdmin() ? btn('Спросить помощника', () => askAgent(`Что с нодой ${n.name} (группа ${n.group})? В чём причина и что делать?`), 's ghost', 'zap') : null);
   if (!S) return [head, h('p', { class: 'muted', style: 'margin:0 0 20px' }, 'Бот проверит панель, Bobr Cloud, DNS, порт и сертификат из-за рубежа, SSH и итоги чекеров в России — и скажет, в чём дело.')];
   if (S.loading && !S.r) return [head, h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:20px' }, h('div', { class: 'sk', style: 'height:16px;width:60%;margin-bottom:10px' }), h('div', { class: 'sk', style: 'height:12px;width:85%' }))];
   if (S.err) return [head, h('div', { class: 'notice', style: 'margin-bottom:20px' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не получилось проверить'), S.err))];

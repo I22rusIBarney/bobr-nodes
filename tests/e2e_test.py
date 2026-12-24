@@ -326,7 +326,7 @@ async def main():
        and (await wapi('theme', 'POST', {'ui': 'classic'}))[1]['ui'] == 'classic', 'вид «Сигнал» включается, запоминается и выключается')
     app = await web.get('/app')
     ok(app.status == 200 and 'app-core.js' in await app.text(), 'страница нового интерфейса отдаётся')
-    ok(all([(await web.get(f'/static/{f}')).status == 200 for f in ('app.css', 'app-core.js', 'app-more.js', 'app-extra.js', 'app-group.js', 'app-admin.js', 'app-relay.js', 'app-tools.js', 'app-buy.js', 'app-map.js', 'app-diag.js', 'app-stats.js', 'app-signal.js', 'app-signal.css', 'golos.woff2', 'unbounded.woff2', 'app.js')]), 'файлы нового интерфейса отдаются')
+    ok(all([(await web.get(f'/static/{f}')).status == 200 for f in ('app.css', 'app-core.js', 'app-more.js', 'app-extra.js', 'app-group.js', 'app-admin.js', 'app-relay.js', 'app-tools.js', 'app-buy.js', 'app-map.js', 'app-diag.js', 'app-stats.js', 'app-agent.js', 'app-signal.js', 'app-signal.css', 'golos.woff2', 'unbounded.woff2', 'app.js')]), 'файлы нового интерфейса отдаются')
     ok((await wapi('theme', 'POST', {'hero': 'x'}))[0] == 400 and (await wapi('theme', 'POST', {'hero': 'winter-night'}))[1]['hero'] == 'winter-night'
        and (await wapi('theme', 'POST', {'hero': 'auto'}))[1]['hero'] == 'auto', 'картинка на главной: своя из восьми или по сезону')
     rh = await web.get('/static/hero-summer-day.webp')
@@ -533,7 +533,7 @@ async def main():
     ok(st == 200 and js['effect'] == 'snow' and (await vwapi('state'))[1]['theme']['effect'] == 'snow'
        and (await wapi('state'))[1]['theme']['effect'] != 'snow', 'оформление у пользователя своё, у администратора не меняется')
     for path, method in (('settings', 'POST'), ('check/bcloud', 'POST'), ('check/cloudflare', 'POST'),
-                         ('scripts', 'POST'), ('invites', 'POST'), ('users', 'GET'), ('gemini/models', 'GET')):
+                         ('scripts', 'POST'), ('invites', 'POST'), ('users', 'GET'), ('agent', 'GET')):
         ok((await vwapi(path, method, {}))[0] == 403, f'только администратору: {method} {path}')
     st, js = await vwapi('scripts')
     ok(st == 200 and all(x['status'] == 'approved' for x in js['scripts']), 'пользователю — только утверждённые скрипты')
@@ -1126,7 +1126,7 @@ async def main():
     st, js = await wapi('settings', 'POST', {'values': {'gemini_key': 'gem-key-123456', 'gemini_proxy': 'ftp://x'}})
     ok(st == 400 and 'socks5' in js['detail'], 'неверный прокси Gemini отклонён')
     await wapi('settings', 'POST', {'values': {'gemini_key': 'gem-key-123456'}})
-    st, js = await wapi('check/gemini', 'POST')
+    st, js = await wapi('check/ai/gemini', 'POST')
     ok(js['ok'] and 'gemini-3.0-pro' in js['message'], f'проверка Gemini выбирает свежую pro-модель: {js}')
     st, js = await wapi('scripts', 'POST', {'url': 'https://github.com/acme/node-scripts'})
     ok(st == 200 and [c['path'] for c in js['choose']] == ['remnanode.sh', 'remnawave.sh'], f'репозиторий: выбор .sh-файла: {js}')

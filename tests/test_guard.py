@@ -350,7 +350,7 @@ def test_ai_errors_and_daily_cap(tmp_path, monkeypatch):
     pid = store.save_profile({'name': 'Main', 'panel_url': 'https://p', 'panel_token': 't', 'guard': {'names': '', 'on': True}})
     prof = store.profile(pid)
     g = gd.Guard(store, FakeNotify())
-    with pytest.raises(ValueError, match='Gemini'):
+    with pytest.raises(ValueError, match='Нейросеть'):
         asyncio.run(g.ai(prof, 'u1'))
     g = gd.Guard(store, FakeNotify(), gemini=FakeGemini({'verdict': '???'}))
     with pytest.raises(ValueError, match='Проверить сейчас'):
@@ -660,5 +660,5 @@ def test_night_without_suspects_still_reports(tmp_path):
     g = gd.Guard(store, n, gemini=gem)
     rep = asyncio.run(g.night(store.profile(pid), NOW))
     assert rep['users'] == [] and gem.asked == [] and 'подозрительных не было' in n.sent[0][1]
-    with pytest.raises(ValueError, match='Gemini'):
+    with pytest.raises(ValueError, match='Нейросеть'):
         asyncio.run(gd.Guard(store, n).night(store.profile(pid), NOW))

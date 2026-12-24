@@ -621,3 +621,15 @@ body { overflow-wrap: break-word; }
 .um-p text { fill: var(--sg-on, #fff); text-anchor: middle; font-weight: 700; pointer-events: none; }
 .um-zs { position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
 .um-z { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--rule); background: var(--sheet, #222); color: inherit; font-size: 19px; line-height: 1; cursor: pointer; }
+
+/* ── помощник ── */
+.ag { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 760px; }
+.ag-me { justify-self: end; max-width: 88%; padding: 10px 14px; border-radius: var(--r-l); background: var(--air-blue-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-bot { padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ag-last { scroll-margin-top: calc(76px + var(--sa-top)); }
+.ag-who { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; line-height: 1.5; overflow-wrap: anywhere; }
+.ag-text p { margin: 0; } .ag-text ul, .ag-text ol { margin: 0; padding-left: 22px; } .ag-text li + li { margin-top: 4px; }
+.ag-steps { margin: 6px 0 0; padding-left: 20px; color: var(--ink-2); font-size: var(--fs-s); }
+.ag-foot { font-size: 13px; overflow-wrap: anywhere; }
+.ag-in { display: grid; gap: 8px; justify-items: start; } .ag-in .inp { min-height: 64px; font-size: 16px; }

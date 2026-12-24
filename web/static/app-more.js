@@ -736,7 +736,7 @@ function vActivity() {
 
 /* ═════════ Настройки ═════════ */
 const SETTINGS = () => [
-  { g: 'Основное', id: 'connections', l: 'Подключения', i: 'globe', s: 'Bobr Cloud, Cloudflare, Gemini', admin: 1 },
+  { g: 'Основное', id: 'connections', l: 'Подключения', i: 'globe', s: 'Bobr Cloud, Cloudflare, нейросети', admin: 1 },
   { g: 'Основное', id: 'notifications', l: 'Уведомления', i: 'bell', s: 'Что присылать в Telegram' },
   { g: 'Основное', id: 'summary', l: 'Утренняя сводка', i: 'clock', s: 'Итог по всем группам раз в день' },
   { g: 'Основное', id: 'checkers', l: 'Чекеры в России', i: 'radar', s: 'Кто проверяет ноды' },
@@ -775,30 +775,31 @@ function vSettings(sec) {
 function setConnections() {
   const st = GD.set || (GD.set = { val: {}, res: {} }), S = D.st.settings || {};
   const groupsOf = [['Bobr Cloud', 'bcloud', ['bcloud_url', 'bcloud_token', 'bcloud_tg_id']], ['LuxHost — серверы и аренда', 'luxhost', ['luxhost_key']], ['Cloudflare', 'cloudflare', ['cf_token']],
-    ['Gemini — разбор своих скриптов', 'gemini', ['gemini_key', 'gemini_model', 'gemini_proxy']],
     ['GitHub — обновления бота, версии Xray и панели', 'github', ['github_token']], ['Установка', null, ['parallel', 'ssh_pubkey']]];
   const input = k => { const f = S[k]; if (!f) return null;
     return fld(f.label, h('input', { class: 'inp' + (k === 'parallel' ? '' : ' mono'), 'data-k': 'st-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
       value: st.val[k] ?? (f.secret ? '' : f.value || ''), placeholder: f.secret && f.set ? `сохранён ${f.hint} · введите новый, чтобы заменить` : '', oninput: e => { st.val[k] = e.target.value; } }), rich(f.help)); };
   const save = e => busyBtn(e, async () => {
-    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; if ('luxhost_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
+    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; if ('luxhost_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
     render();
   });
-  return h('div', { style: 'max-width:680px' }, D.st.issues && D.st.issues.length ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('sliders')),
-    h('div', { class: 'grow' }, h('b', null, 'Чтобы начать'), D.st.issues.join(', '))) : null,
-    groupsOf.map(([title, chk, keys]) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, h('b', { style: 'font-size:15px' }, title), keys.map(input),
-      chk ? h('div', { class: 'chips', style: 'align-items:center' }, btn('Сохранить и проверить', e => busyBtn(e, async () => {
+  const checkRow = (chk, keys) => h('div', { class: 'chips', style: 'align-items:center' }, btn('Сохранить и проверить', e => busyBtn(e, async () => {
         try {  // проверяется сохранённое — поэтому сначала сохраняем введённое в этой карточке
           const mine = Object.fromEntries(keys.filter(k => k in st.val && (st.val[k] || !S[k].secret)).map(k => [k, st.val[k]]));
           if (Object.keys(mine).length) {
-            const r = await api('settings', 'POST', { values: mine }); D.st.settings = r.settings; D.st.issues = r.issues;
+            const r = await api('settings', 'POST', { values: mine }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null;
             Object.keys(mine).forEach(k => { if (st.val[k] === mine[k]) delete st.val[k]; }); toast('Сохранено');
           }
           st.res[chk] = await api('check/' + chk, 'POST');
           if (chk === 'luxhost') { D.rent = {}; D.detail = {}; loadAll(); }  // аренда и хостер — сразу, а не через 10 минут
         } catch (x) { st.res[chk] = { ok: false, message: x.message }; } render(); }), 's', 'refresh'),
-        st.res[chk] ? h('span', { class: st.res[chk].ok ? 'ru ok' : 'ru bad', style: 'font-weight:500' }, ic(st.res[chk].ok ? 'check' : 'alert'), st.res[chk].message) : null) : null)),
+        st.res[chk] ? h('span', { class: st.res[chk].ok ? 'ru ok' : 'ru bad', style: 'font-weight:500' }, ic(st.res[chk].ok ? 'check' : 'alert'), st.res[chk].message) : null);
+  return h('div', { style: 'max-width:680px' }, D.st.issues && D.st.issues.length ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('sliders')),
+    h('div', { class: 'grow' }, h('b', null, 'Чтобы начать'), D.st.issues.join(', '))) : null,
+    groupsOf.map(([title, chk, keys]) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, h('b', { style: 'font-size:15px' }, title), keys.map(input),
+      chk ? checkRow(chk, keys) : null)),
+    S.ai_provider ? aiConn(st, S, input, checkRow) : null,
     h('div', { class: 'chips' }, btn('Сохранить', save, 'primary')));
 }
 const NMODE = [{ v: 'tg', l: 'Telegram' }, { v: 'bell', l: 'Колокольчик' }, { v: 'off', l: 'Нет' }];

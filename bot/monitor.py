@@ -377,11 +377,12 @@ class Monitor:
     AI_EVERY = 7 * 86400
 
     def ai_watch(self, now: float | None = None) -> asyncio.Task | None:
-        """Раз в неделю нейросеть разбирает блокировки (если ключ Gemini задан и с прошлого разбора их было хотя бы 3)
+        """Раз в неделю нейросеть разбирает блокировки (если нейросеть подключена и с прошлого разбора их было хотя бы 3)
         и присылает администраторам итог. Неудачную попытку повторяем не чаще раза в сутки."""
+        from . import ai
         from .blockstats import OUTAGE
         now = now or time.time()
-        if not self.store.get('gemini_key') or self.store.get('banlab_auto') == 'off' or getattr(self, '_ai_task', None) and not self._ai_task.done():
+        if not ai.main(self.store) or self.store.get('banlab_auto') == 'off' or getattr(self, '_ai_task', None) and not self._ai_task.done():
             return None
         last = int((json.loads(self.store.get('banlab_ai') or 'null') or {}).get('ts') or 0)
         tried = int(self.store.get('banlab_ai_try') or 0)
@@ -394,12 +395,10 @@ class Monitor:
         return self._ai_task
 
     async def _ai_report(self) -> None:
-        from . import banlab
+        from . import ai, banlab
         from . import scripts as sc
         try:
-            g = sc.Gemini(self.store.get('gemini_key'), self.store.get('gemini_model'), self.store.get('gemini_proxy'),
-                          base=self.store.get('gemini_base') or None)
-            r = await banlab.ai_report(self.store, g, self.store.profiles())
+            r = await banlab.ai_report(self.store, ai.client(self.store), self.store.profiles())
         except sc.ScriptError as e:
             log.info('banlab ai: %s', e)
             return

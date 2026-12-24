@@ -1,0 +1,91 @@
+'use strict';
+/* Помощник: чат с нейросетью, которая сама смотрит данные бота. Отвечает бот в фоне — окно можно закрыть и вернуться. */
+
+const AG_ASK = ['Что сейчас не так с нодами?', 'Кого чаще всего блокируют и почему?', 'Где скоро кончится аренда или деньги?', 'Почему упали последние задачи?'];
+let agTimer = 0;
+const agOpen = () => parse().name === 'agent';
+function agLoad() {
+  clearTimeout(agTimer);
+  return api('agent').then(agSet).catch(e => { if (!D.agent) D.agent = { err: e.message }; render(true); if (D.agent.run && agOpen()) agTimer = setTimeout(agLoad, 4000); });
+}
+function agSet(r) {
+  const was = D.agent && D.agent.messages ? D.agent.messages.length : -1, end = agOpen() && was >= 0 && r.messages.length > was;
+  D.agent = r; render(!end);
+  clearTimeout(agTimer);
+  if (r.run && agOpen()) agTimer = setTimeout(agLoad, 1500);
+  if (end || (was < 0 && r.messages.length > 2)) agEnd();
+}
+function agEnd() { const el = agOpen() && document.querySelector('.ag-last'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+window.addEventListener('hashchange', () => { if (agOpen() && D.agent && D.agent.messages && D.agent.messages.length > 2) setTimeout(agEnd, 60); });  // вернулись в чат — сразу к последнему ответу
+const agUsd = v => (v >= 0.01 ? v.toFixed(2) : v > 0 ? v.toFixed(4) : '0') + ' $';
+
+/* разметка ответа: абзацы, списки, **жирный** и `код`; вставляем только как текст */
+function agText(s) {
+  const inl = t => t.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map(p => (/^\*\*[^*]+\*\*$/.test(p) ? h('b', null, p.slice(2, -2)) : /^`[^`]+`$/.test(p) ? h('span', { class: 'mono' }, p.slice(1, -1)) : p));
+  const out = []; let list = null, kind = '';
+  for (const raw of String(s || '').split('\n')) {
+    const l = raw.trim(), m = l.match(/^(?:([-•*])|(\d+)[.)])\s+(.*)$/);
+    if (m) {
+      const k = m[1] ? 'ul' : 'ol';
+      if (!list || kind !== k) { list = h(k, k === 'ol' ? { start: m[2] } : null); kind = k; out.push(list); }
+      list.append(h('li', null, inl(m[3])));
+    } else if (l) { list = null; out.push(h('p', null, inl(l.replace(/^#+\s*/, '')))); }
+  }
+  return h('div', { class: 'ag-text' }, out);
+}
+async function agAsk(body) {
+  try { const r = await api('agent', 'POST', { tz: -new Date().getTimezoneOffset(), ...body }); if (!body.second) UI.agQ = ''; agSet(r); }
+  catch (x) { toast('Не получилось', x.message, 'bad'); }
+}
+function askAgent(text) { UI.agQ = text; go('agent'); }
+function agMsg(m, last) {
+  if (m.role === 'user') return h('div', { class: 'ag-me' + (last ? ' ag-last' : '') }, m.text);
+  const steps = [...new Set(m.steps || [])];
+  return h('div', { class: 'sheet ag-bot' + (last ? ' ag-last' : '') },
+    h('div', { class: 'ag-who' }, h('b', null, m.name), m.second ? h('span', { class: 'tag' }, 'второе мнение') : null, m.error ? h('span', { class: 'st bad' }, 'без ответа') : null),
+    agText(m.text),
+    steps.length ? h('details', { class: 'more-opts' }, h('summary', null, 'Что посмотрел: ' + steps.length), h('ul', { class: 'ag-steps' }, steps.map(s => h('li', null, s)))) : null,
+    h('div', { class: 'faint ag-foot' }, [m.model, m.usd ? (m.about ? 'примерно ' : '') + agUsd(m.usd) : '', m.took ? m.took + ' с' : '', ago(m.at * 1000)].filter(Boolean).join(' · ')),
+    last && !m.error ? h('div', { class: 'chips' }, btn('Скопировать', () => copy(m.text, 'Ответ'), 's ghost', 'copy')) : null);
+}
+function vAgent() {
+  if (!isAdmin()) return [pageH('Помощник'), empty('zap', 'Только для администратора', 'Помощник работает на ключе администратора бота.')];
+  const A = D.agent;
+  if (!A) { agLoad(); return [pageH('Помощник'), sk(300)]; }
+  if (A.err) return [pageH('Помощник'), empty('alert', 'Не загрузилось', A.err, btn('Повторить', () => { D.agent = null; render(); }, 'primary'))];
+  if (A.run) { clearTimeout(agTimer); agTimer = setTimeout(agLoad, 1500); }
+  const ai = A.ai, ms = A.messages, last = ms[ms.length - 1], lost = last && last.role === 'user' && !A.run;
+  const send = () => { const t = (UI.agQ || '').trim(); if (t && !A.run) return agAsk({ text: t }); };
+  const head = pageH('Помощник', ai.main ? `${ai.main_name} · сегодня ${agUsd(ai.today)} из ${agUsd(ai.limit)}` : 'Сам смотрит ноды, проверки, журналы и аренду — и объясняет, что делать');
+  if (!ai.main) return [head, empty('zap', 'Подключите нейросеть', 'Нужен ключ DeepSeek, Kimi, Qwen, Claude или Gemini. Для начала хватит DeepSeek: вопрос стоит несколько центов.',
+    btn('Открыть «Подключения»', () => go('settings/connections'), 'primary', 'key'))];
+  return [head, h('div', { class: 'ag' },
+    !ms.length && !A.run ? [h('p', { class: 'muted', style: 'margin:0' }, 'Спросите своими словами. Помощник сам посмотрит ноды, проверки из России, журналы, сбои и аренду. Он только читает и советует: ничего не меняет и не покупает. Пароли, ключи и данные клиентов в нейросеть не уходят.'),
+      h('div', { class: 'chips' }, AG_ASK.map(q => btn(q, () => agAsk({ text: q }), 's')))] : null,
+    ms.map((m, i) => agMsg(m, i === ms.length - 1)),
+    lost ? h('div', { class: 'notice info', style: 'margin:0' }, h('span', { class: 'i' }, ic('info')), h('div', { class: 'grow' }, 'Ответ прервался: бот перезапускался.'), btn('Спросить снова', () => agAsk({ text: last.text }), 's')) : null,
+    A.run ? h('div', { class: 'sheet ag-bot', role: 'status' }, h('div', { class: 'ag-who' }, h('b', null, A.run.name), h('span', { class: 'st run' }, 'думает')),
+      A.run.steps.length ? h('ul', { class: 'ag-steps' }, [...new Set(A.run.steps)].map(s => h('li', null, s))) : h('div', { class: 'muted' }, 'Собираю данные о нодах…'),
+      h('div', { class: 'faint ag-foot' }, 'Обычно до минуты. Экран можно закрыть — ответ сохранится.'),
+      h('div', { class: 'chips' }, btn('Остановить', e => busyBtn(e, async () => agSet(await api('agent/stop', 'POST', {}))), 's', 'x'))) : null,
+    ms.length && !A.run && last.role === 'model' ? h('div', { class: 'chips' },
+      ai.second ? btn(`Второе мнение: ${ai.second_name}`, () => agAsk({ second: true }), 's', 'users') : btn('Второе мнение', () => { toast('Нужен ключ ещё одной нейросети', 'Добавьте его в «Подключениях»', 'info'); go('settings/connections'); }, 's', 'users'),
+      btn('Очистить чат', () => confirmAct({ title: 'Очистить чат?', icon: ['trash', 'warn'], ok: 'Очистить', text: 'Вопросы и ответы удалятся.', fn: async () => { agSet(await api('agent', 'DELETE')); } }), 's ghost')) : null,
+    h('div', { class: 'ag-in' }, h('textarea', { class: 'inp', rows: 2, 'data-k': 'agq', 'aria-label': 'Вопрос помощнику', placeholder: ms.length ? 'Спросите ещё' : 'Например: почему нода nl1 не открывается?', value: UI.agQ || '',
+        oninput: e => { UI.agQ = e.target.value; }, onkeydown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } } }),
+      btn('Спросить', send, 'primary', null, { disabled: !!A.run })))];
+}
+
+/* «Подключения»: какая нейросеть основная, вторая, лимит и ключи */
+const AI_NAMES = [['deepseek', 'DeepSeek', 'дёшево, советуем начать с неё'], ['kimi', 'Kimi', ''], ['qwen', 'Qwen', ''], ['claude', 'Claude', ''], ['gemini', 'Gemini', '']];
+function aiConn(st, S, input, checkRow) {
+  const has = p => S[p + '_key'] && S[p + '_key'].set, have = AI_NAMES.filter(([p]) => has(p));
+  const pick = (k, none) => fld(S[k].label, h('select', { class: 'sel', style: 'width:100%', 'data-k': 'st-' + k, onchange: e => { st.val[k] = e.target.value; } },
+    [['', none], ...have].map(([v, l]) => h('option', { value: v, selected: (st.val[k] ?? S[k].value ?? '') === v }, l))), S[k].help);
+  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, h('b', { style: 'font-size:15px' }, 'Нейросети'),
+    h('p', { class: 'muted', style: 'margin:0' }, 'Для «Помощника», разбора блокировок, Стража, «Моих скриптов» и новостей панели. Хватит одного ключа, второй нужен для второго мнения.'),
+    AI_NAMES.map(([p, l, note]) => h('details', { class: 'more-opts' }, h('summary', null, l, has(p) ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'ключ есть') : note ? h('span', { class: 'faint', style: 'margin-left:8px;font-weight:400' }, note) : null),
+      h('div', { class: 'form', style: 'margin-top:12px' }, [p + '_key', p + '_model', p + '_proxy'].map(input), checkRow('ai/' + p, [p + '_key', p + '_model', p + '_proxy'].filter(k => S[k]))))),
+    have.length ? [pick('ai_provider', 'Первая с ключом'), have.length > 1 ? pick('ai_second', 'Любая другая с ключом') : null] : null,
+    fld(S.ai_limit.label, h('input', { class: 'inp', inputmode: 'decimal', 'data-k': 'st-ai_limit', value: st.val.ai_limit ?? S.ai_limit.value ?? '', placeholder: '1', oninput: e => { st.val.ai_limit = e.target.value; } }), S.ai_limit.help));
+}
