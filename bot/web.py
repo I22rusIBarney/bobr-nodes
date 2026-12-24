@@ -34,7 +34,7 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           'logo.png': 'image/png',
           'world-map.json': 'application/json',  # карта мира (Natural Earth, общественное достояние; tools/build_world_map.py)
           'ru-map.json': 'application/json',  # карта округов России (Natural Earth, общественное достояние; tools/build_ru_map.py)
-          'flags.woff': 'font/woff',  # флаги стран для Windows и Telegram Desktop (Twemoji, CC-BY 4.0, web/static/flags-LICENSE.txt)
+          'flags2.woff2': 'font/woff2',  # круглые флаги стран (circle-flags, MIT, web/static/flags-LICENSE.txt)
           **{f'hero-{k}.webp': 'image/webp' for k in (f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night'))}}
 # картинка на главной: по сезону и времени суток (auto), одна из восьми или без картинки
 THEME_UIS = ('signal',)  # вид панели один — «Сигнал»; прежний обычный выключен
