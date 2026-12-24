@@ -279,6 +279,11 @@ class Migration:
             self.stage('prepare')
             await asyncio.to_thread(self.prepare, t, url, sha, img)
 
+            if HOOKS.get('allow'):   # на нодах вход открыт только нашему адресу — пустить и новый
+                bad = await HOOKS['allow']([x for x in {t['ip'], (st.get('facts') or {}).get('IP')} if x])
+                if bad:
+                    self.say('⚠️ новый адрес бота не добавился на нодах: ' + ', '.join(bad[:20]) + ' — они сами откроют вход через трое суток')
+
             self.stage('stop')
             if self.store.active_jobs():
                 raise MigrateError('появились задачи бота — переезд отменён, попробуйте позже')
@@ -330,6 +335,11 @@ class Migration:
                 except Exception:  # noqa: BLE001
                     pass
             self.put(status='failed', error=msg, finished=time.time())
+            if HOOKS.get('allow'):
+                try:
+                    await HOOKS['allow']([])
+                except Exception:  # noqa: BLE001
+                    pass
             if stopped and HOOKS.get('exit'):
                 self.say('старый бот перезапускается и продолжает работу как раньше')
                 asyncio.get_running_loop().call_later(3, HOOKS['exit'], 1)

@@ -87,7 +87,9 @@ def auto_cfg(prof: dict) -> dict:
             # LuxHost: перезапустить сам, если сервер не отвечает, и включить, если выключен
             'lux_restart': bool(a.get('lux_restart')),
             # пакеты самих серверов: раз в неделю, по одному; перезагрузка под новое ядро — отдельным разрешением
-            'os': bool(a.get('os')), 'os_day': int(a.get('os_day', 1)), 'os_hour': int(a.get('os_hour', 4)), 'os_reboot': bool(a.get('os_reboot'))}
+            'os': bool(a.get('os')), 'os_day': int(a.get('os_day', 1)), 'os_hour': int(a.get('os_hour', 4)), 'os_reboot': bool(a.get('os_reboot')),
+            # SSH на нодах — только для бота; ssh_ips — кого ещё пускать
+            'ssh_lock': bool(a.get('ssh_lock')), 'ssh_ips': list(a.get('ssh_ips') or [])}
 
 
 def clean_auto(raw: dict, cur: dict) -> dict:
@@ -108,9 +110,12 @@ def clean_auto(raw: dict, cur: dict) -> dict:
         a['tz'] = tz_of(raw['tz'])
     if 'load' in raw:
         a['load'] = bool(raw['load'])
-    for k in ('os', 'os_reboot'):
+    for k in ('os', 'os_reboot', 'ssh_lock'):
         if k in raw:
             a[k] = bool(raw[k])
+    if 'ssh_ips' in raw:
+        from .sshlock import clean_ips
+        a['ssh_ips'] = clean_ips(raw['ssh_ips'])
     if 'lux_restart' in raw:
         a['lux_restart'] = bool(raw['lux_restart'])
     if 'renew' in raw:
@@ -320,6 +325,10 @@ class Autopilot:
         self.guard.panel_button = self.button
         from .osup import OsUpdates
         self.osup = OsUpdates(self)          # пакеты самих серверов
+        from .peerwatch import PeerWatch
+        from .sshlock import SshLock
+        self.sshlock = SshLock(self)         # вход по SSH на ноды — только для бота
+        self.peer = PeerWatch(store, self.notify, public_url)   # Bobr Cloud сторожит нас, мы — его
         from .clients import Clients
         self.clients = self.guard.clients = Clients(store, self.notify, self.guard, self.button)   # почему не работает, пропавшие, кого задела авария
         self.feedback = None  # опросы после установки (задаётся в main)
@@ -406,6 +415,8 @@ class Autopilot:
                     await self.feedback.surveys(now)
                 except Exception:  # noqa: BLE001
                     log.exception('surveys')
+        self._bg_task(self.peer.tick(now))
+        self._bg_task(self.sshlock.tick(now))
         if now - self._pload_at >= PANEL_EVERY:
             self._pload_at = now
             self._bg_task(self.panel_load())

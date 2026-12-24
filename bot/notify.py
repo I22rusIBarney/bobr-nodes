@@ -59,6 +59,8 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'security.brute':   ('security', 'Подбор паролей к серверу бота', TG, False, True),
     'security.guard':   ('security', 'Страж подписок: подозрительные пользователи', TG, False, False),
     'security.guard_night': ('security', 'Страж подписок: итог дня от нейросети', TG, False, False),
+    'security.ssh':     ('security', 'SSH на нодах: закрыл для посторонних или не получилось', TG, False, False),
+    'system.peer':      ('system', 'Bobr Cloud не отвечает или снова работает', TG, True, True),
     'system.host':      ('system', 'Серверу бота не хватает ресурсов', TG, False, True),
     'system.update':    ('system', 'Бот обновился', TG, False, True),
     'system.update_available': ('system', 'Вышла новая версия бота', TG, False, True),

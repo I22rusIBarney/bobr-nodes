@@ -164,7 +164,7 @@ async def main():
         for t in (watch_task, sync_task, mon_task, pilot_task, host_task, ups_task, tb_task):
             t.cancel()
         await dp.stop_polling()
-    migrate.HOOKS.update(stop=stop_for_move, exit=os._exit)
+    migrate.HOOKS.update(stop=stop_for_move, exit=os._exit, allow=autopilot.sshlock.allow_move)
 
     resumed = await runner.resume_all()
     if resumed:

@@ -34,7 +34,7 @@ def test_clean_auto():
     a = ap.clean_auto({'update': True, 'hour': 4, 'weekday': None, 'tz': 420, 'load': False, 'renew': True}, {})
     assert a == {'update': True, 'hour': 4, 'weekday': None, 'tz': 420, 'load': False, 'renew': True,
                  'bal_days': 7, 'scale': 'off', 'scale_max': 2, 'scale_floor': 500, 'online_max': 0, 'lux_restart': False,
-                 'os': False, 'os_day': 1, 'os_hour': 4, 'os_reboot': False}
+                 'os': False, 'os_day': 1, 'os_hour': 4, 'os_reboot': False, 'ssh_lock': False, 'ssh_ips': []}
     for bad in ({'hour': 24}, {'weekday': 7}, {'tz': 9999}, {'hour': True}):
         with pytest.raises(ValueError):
             ap.clean_auto(bad, {})
