@@ -114,11 +114,15 @@ def text(prof: dict, names: dict, mem: dict, slow: list[str], back: list[str], m
     def line(u):
         x = mem[u]
         return f'• <b>{e(names.get(u, ""))}</b> — {x["h"][-1][1]:g} Мбит/с' + (f', обычно {x["usual"]:g}' if x.get('usual') else '') + (', соединение обрывается' if x.get('cut') else '')
+    ice = [u for u in slow if mem[u].get('ice')]
     if slow:
         out += [f'🐢 <b>Медленно из России</b> · {e(prof["name"])}', *(line(u) for u in slow[:15]), '']
         out.append('Медленно сразу у большинства нод: похоже, дело в канале или в операторе чекеров, а не в нодах.' if measured >= 3 and len(slow) * 2 > measured else
                    'Ноды открываются, но видео через них будет тормозить. Так уже два замера подряд. Проверьте загрузку сервера; если он свободен, '
                    'ноду могут замедлять по дороге — помогает другой протокол или порт.')
+        if ice:
+            out += ['', '🧊 До России доходят только первые 14–24 КБ, дальше данные пропадают: ' + ', '.join(e(names.get(u, '')) for u in ice) +
+                    '. Режут сеть хостера, протокол и порт не помогут — нужен сервер у другого хостера.']
     if back:
         out += ([''] if out else []) + [f'🐇 <b>Скорость вернулась</b> · {e(prof["name"])}', *(line(u) for u in back[:15])]
     return '\n'.join(out)
@@ -199,6 +203,10 @@ class Speed:
                 known = {u for pid, u in names if pid == p['id']}
                 mem, slow, back = merge({u: x for u, x in self.load(p['id']).items() if u in known or now - x['h'][-1][0] < 7 * 86400}, mine, now)
                 self.store.set(f'speed:{p["id"]}', json.dumps(mem))
+                for u in [u for u in slow if mem[u].get('cut')][:5]:   # обрывается сразу — не заморозка ли это сети хостера
+                    addr = next((st.get('addr') for st in self.store.mon_all(f'{p["id"]}:').values() if st.get('uuid') == u), '')
+                    r = await self.m.cut_node(p, u, addr) if addr else None
+                    mem[u]['ice'] = bool(r and r['state'] == 'frozen')
                 if slow or back:
                     label = {u: n for (pid, u), n in names.items() if pid == p['id']}
                     await self.m.notify.emit('node.slow', text(p, label, mem, slow, back, len(mine)), p, tg=not p.get('mon_quiet'))

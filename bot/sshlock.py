@@ -246,7 +246,7 @@ class SshLock:
             await asyncio.gather(*[go(t) for t in todo])
             live = {n['uuid'] for n in nodes}
             self.p.put(f'ssh:lock:{pid}', {k: v for k, v in self.mem(pid).items() if k in live})
-            return done
+            return sorted(done, key=lambda x: x['name'])
         finally:
             self.busy.discard(pid)
 

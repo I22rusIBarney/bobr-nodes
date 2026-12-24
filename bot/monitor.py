@@ -951,6 +951,11 @@ class Monitor:
         if outage:   # сервер лежит: что режут из России и открываются ли соседи — вопрос не о нём
             return None
         how = await self.probe_how(ip, port, sni)
+        if how in ('flow', 'tls'):   # открывается, но не работает: не морозят ли саму сеть хостера
+            uuid = (self.store.mon_all(f'{prof["id"]}:').get(f'{prof["id"]}:{addr}') or {}).get('uuid') or ''
+            r = await self.cut_node(prof, uuid, addr, ip) if uuid else None
+            if r and r['state'] == 'frozen':
+                how = 'freeze'
         if how:
             self.store.block_update(prof['id'], addr, how=how)
         v = await self.probe_neighbors(ip)
@@ -1049,6 +1054,34 @@ class Monitor:
         if not votes:
             return None
         return {'blocked': not any(votes), 'ports': abroad[ip], 'checkers': len(votes)}
+
+    async def cut_check(self, node: dict) -> dict | None:
+        """Замораживают ли соединение с сервером после первых 16 КБ (см. cut16). node — ip и вход по SSH; None — не проверить."""
+        from . import banlab, cut16
+        cks = [c for c in self.store.checkers() if c.get('status') == 'running'][:3]
+        if not cks or not banlab.is_public(node.get('ip') or ''):
+            return None
+        path, _, kh = self.keyfiles()
+        out = lambda r: (lambda cmd, t: engine.strip_ansi(r.run(cmd, t)[1]).replace('\r', ''))  # noqa: E731
+        try:
+            return await asyncio.to_thread(cut16.check, out(engine.Remote(node, None)), node['ip'],
+                                           [(c.get('name') or c['ip'], out(ck.remote(c, path, kh))) for c in cks], cut16.fetch)
+        except (engine.StepError, OSError) as e:
+            log.info('cut16 %s: %s', node.get('ip'), e)
+            return None
+
+    async def cut_node(self, prof: dict, uuid: str, addr: str, ip: str = '') -> dict | None:
+        """То же для ноды панели; итог запоминается для её карточки."""
+        from . import sshaccess
+        ip = ip or (svc.bot_jobs_by_ip(self.store, prof['id']).get(addr) or {}).get('ip') or (
+            addr if engine.is_ip(addr) else next(iter(sorted((await asyncio.to_thread(engine.resolve_many, [addr])).get(addr) or ())), ''))
+        ssh = svc.node_ssh(self.store, self.runner, prof['id'], uuid, addr) if ip else None
+        if not ssh:
+            return None
+        r = await self.cut_check({'ip': ip, **sshaccess.to_node(ssh, self.runner.bot_key()[0]), 'known_hosts': self.runner.known_hosts()})
+        if r:
+            self.store.set(f'cut:{prof["id"]}:{uuid}', json.dumps({**r, 'ip': ip}, ensure_ascii=False))
+        return r
 
     async def degradation(self, prof: dict, st: dict, cfg: dict, now: float) -> None:
         """Нода ещё проходит, но хуже обычного — и держится так полчаса (DEGRADE_RUN проверок подряд): каждая задержка
@@ -1234,6 +1267,14 @@ class Monitor:
             plan = sorted((x for x in plan if x not in PAID), key=lambda x: at.get(x, 99)) + [x for x in plan if x in PAID]
         if st.get('cause') == 'down':  # сервер не отвечает нигде: маскировка, XHTTP, переустановка и смена IP не помогут
             plan = [x for x in plan if x == 'replace']
+        elif self.how_of(prof, st) == 'freeze':
+            # данные застревают после 16 КБ и без VPN: дело в сети хостера, на этом сервере ничего не поможет
+            cut = [x for x in plan if x != 'replace']
+            plan = [x for x in plan if x == 'replace']
+            if cut and not st.get('cut_said'):
+                st['cut_said'] = True
+                await self.say(prof, f'🧊 {self.head(prof, st)}\nсервер отвечает, но из России доходят только первые 14–24 КБ: режут сеть хостера. '
+                                     f'Пропускаю: {", ".join(STEP_LABEL[x] for x in cut)}. Нужен сервер у другого хостера.', st=st)
         elif self.neigh_of(prof, st) == 'subnet':
             # режут всю /24: маскировка и переустановка на том же IP не помогут, новый IP у того же хостера — скорее
             # всего из той же подсети. Остаются вход через CDN и новая нода (лучше в другой локации)
@@ -1449,12 +1490,12 @@ class Monitor:
                                           key=lambda o: o['price_kop'])})
         known = [a for a in alts if a['rate'] is not None and a['months'] >= 1]  # советуем, только если разница не случайна (bs.advice)
         best = min(known, key=lambda a: a['rate']) if known else None
-        subnet = self.neigh_of(prof, st) == 'subnet'
+        subnet = self.neigh_of(prof, st) == 'subnet' or self.how_of(prof, st) == 'freeze'
         adv = bs.advice(stats, loc)
         suggest, why = '', ''
         if best and best['loc'] != loc and (subnet or adv):
             suggest = best['loc']
-            why = ('соседей этой ноды по подсети тоже режут — у того же хостера новая нода, скорее всего, получит IP из забаненной сети'
+            why = ('сеть этого сервера режут целиком — у того же хостера новая нода, скорее всего, получит IP из забаненной сети'
                    if subnet else 'в этой локации блокируют заметно чаще')
             why += f'; в {best["flag"]} {best["loc_name"]} — {str(best["rate"]).replace(".", ",")} в месяц на ноду'
         alts.sort(key=lambda a: (a['loc'] != loc, a['loc'] != suggest, a['rate'] is None, a['rate'] or 0))
