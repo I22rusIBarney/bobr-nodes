@@ -160,6 +160,29 @@ def test_json_answer_and_model_choice(store, monkeypatch):
     assert asyncio.run(ai.client(store, 'kimi').ensure_model()) == 'kimi-k3.2-flash'
 
 
+def test_model_list(store, monkeypatch):
+    data = [{'id': x} for x in ('deepseek-v4-pro', 'deepseek-flash', 'deepseek-embed', 'Bad Id')]
+    code = [200]
+    serve(monkeypatch, lambda b, n: (code[0], {'data': data, 'error': {'message': 'x'}}))
+    d = asyncio.run(ai.choices(store, 'deepseek'))
+    assert d['live'] and d['auto'] == 'deepseek-flash'
+    assert {m['id']: m['price'] for m in d['models']} == {'deepseek-v4-pro': '0.66 / 1.98 $', 'deepseek-flash': '0.15 / 0.6 $'}
+    code[0] = 404                                                                     # список не отдают — известные боту модели
+    d = asyncio.run(ai.choices(store, 'deepseek'))
+    assert not d['live'] and 'deepseek-flash' in [m['id'] for m in d['models']]
+    code[0] = 401
+    with pytest.raises(ai.AIError, match='не принял ключ'):
+        asyncio.run(ai.choices(store, 'deepseek'))
+
+    async def gem(self):
+        return ['gemini-3.8-flash', 'gemini-3.1-pro', 'gemini-embedding-001', 'gemini-3-pro-image', 'gemini-4-argon']
+    monkeypatch.setattr(ai.sc.Gemini, 'models', gem)
+    store.set('gemini_key', 'gem-key-123')
+    d = asyncio.run(ai.choices(store, 'gemini'))
+    assert d['auto'] == 'gemini-3.1-pro' and [m['id'] for m in d['models']] == ['gemini-3.8-flash', 'gemini-4-argon', 'gemini-3.1-pro']
+    assert ai.price_of('gemini', 'gemini-3.8-flash', ai.GEMINI_HALF - 9) == '0.75 / 3.75 $' and ai.price_of('gemini', 'gemini-3.8-flash', ai.GEMINI_HALF) == '1.5 / 7.5 $'
+
+
 def test_cost():
     u = {'fresh': 1_000_000, 'cached': 0, 'out': 0}
     night, noon = 1_798_146_000 - 1_798_146_000 % 86400 + 12 * 3600, None
@@ -253,7 +276,7 @@ def test_web_admin_only(store, tmp_path, monkeypatch):
                 t = await r.text()
                 assert 'sk-deep' not in t
                 return r.status, json.loads(t)
-            for m, path in (('GET', '/api/agent'), ('POST', '/api/agent'), ('POST', '/api/agent/stop'), ('DELETE', '/api/agent'), ('POST', '/api/check/ai/deepseek')):
+            for m, path in (('GET', '/api/agent'), ('POST', '/api/agent'), ('POST', '/api/agent/stop'), ('DELETE', '/api/agent'), ('POST', '/api/check/ai/deepseek'), ('GET', '/api/ai/deepseek/models')):
                 assert (await call(m, path, 999, {}))[0] == 403
             assert (await call('POST', '/api/agent', body={'text': ' '}))[0] == 400
             s, d = await call('POST', '/api/check/ai/deepseek')

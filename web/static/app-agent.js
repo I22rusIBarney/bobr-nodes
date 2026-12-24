@@ -82,10 +82,22 @@ function aiConn(st, S, input, checkRow) {
   const has = p => S[p + '_key'] && S[p + '_key'].set, have = AI_NAMES.filter(([p]) => has(p));
   const pick = (k, none) => fld(S[k].label, h('select', { class: 'sel', style: 'width:100%', 'data-k': 'st-' + k, onchange: e => { st.val[k] = e.target.value; } },
     [['', none], ...have].map(([v, l]) => h('option', { value: v, selected: (st.val[k] ?? S[k].value ?? '') === v }, l))), S[k].help);
+  const L = D.aiModels || (D.aiModels = {});
+  /* модели — списком от самого провайдера; загружаем, когда раскрыли пункт с ключом */
+  const load = p => { if (!has(p) || L[p]) return; L[p] = { loading: true };
+    api(`ai/${p}/models`).then(r => { L[p] = r; }, e => { L[p] = { err: e.message }; }).then(() => render(true)); };
+  const model = p => { const k = p + '_model', x = L[p] || {}, cur = st.val[k] ?? S[k].value ?? '';
+    if (!has(p)) return fld(S[k].label, h('div', { class: 'muted' }, 'Список появится, когда сохраните ключ'));
+    const ms = x.models || [], opts = cur && !ms.some(m => m.id === cur) ? [{ id: cur, price: '' }, ...ms] : ms;
+    return fld(S[k].label, h('select', { class: 'sel', style: 'width:100%', 'data-k': 'st-' + k, onchange: e => { st.val[k] = e.target.value; } },
+        h('option', { value: '', selected: !cur }, x.auto ? `Автоматически: ${x.auto}` : 'Автоматически'),
+        opts.map(m => h('option', { value: m.id, selected: m.id === cur }, m.id + (m.price ? ` · ${m.price}` : '')))),
+      x.loading ? 'Загружаю список моделей…' : x.err ? h('span', null, 'Список не загрузился: ' + x.err + ' ', btn('Повторить', () => { L[p] = null; load(p); render(); }, 's ghost'))
+        : (x.live === false ? 'Провайдер не отдал список, здесь известные боту модели. ' : '') + 'Цена — за 1 млн токенов, вопрос / ответ. Без цены — бот её не знает и считает расход с запасом. ' + (S[k].help || '')); };
   return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, h('b', { style: 'font-size:15px' }, 'Нейросети'),
     h('p', { class: 'muted', style: 'margin:0' }, 'Для «Помощника», разбора блокировок, Стража, «Моих скриптов» и новостей панели. Хватит одного ключа, второй нужен для второго мнения.'),
-    AI_NAMES.map(([p, l, note]) => h('details', { class: 'more-opts' }, h('summary', null, l, has(p) ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'ключ есть') : note ? h('span', { class: 'faint', style: 'margin-left:8px;font-weight:400' }, note) : null),
-      h('div', { class: 'form', style: 'margin-top:12px' }, [p + '_key', p + '_model', p + '_proxy'].map(input), checkRow('ai/' + p, [p + '_key', p + '_model', p + '_proxy'].filter(k => S[k]))))),
+    AI_NAMES.map(([p, l, note]) => h('details', { class: 'more-opts', ontoggle: e => { if (e.target.open) load(p); } }, h('summary', null, l, has(p) ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'ключ есть') : note ? h('span', { class: 'faint', style: 'margin-left:8px;font-weight:400' }, note) : null),
+      h('div', { class: 'form', style: 'margin-top:12px' }, input(p + '_key'), model(p), input(p + '_proxy'), checkRow('ai/' + p, [p + '_key', p + '_model', p + '_proxy'].filter(k => S[k]))))),
     have.length ? [pick('ai_provider', 'Первая с ключом'), have.length > 1 ? pick('ai_second', 'Любая другая с ключом') : null] : null,
     fld(S.ai_limit.label, h('input', { class: 'inp', inputmode: 'decimal', 'data-k': 'st-ai_limit', value: st.val.ai_limit ?? S.ai_limit.value ?? '', placeholder: '1', oninput: e => { st.val.ai_limit = e.target.value; } }), S.ai_limit.help));
 }

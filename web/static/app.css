@@ -474,8 +474,9 @@ button.stat:hover { background: var(--sheet-2); }
 .name-in.bad { border-color: var(--air-red); }
 .more-opts summary { cursor: pointer; font-weight: 650; padding: 8px 0; list-style: none; }
 .more-opts summary::-webkit-details-marker { display: none; }
-.more-opts summary::before { content: "›"; display: inline-block; width: 16px; color: var(--ink-3); transition: transform var(--t); }
-.more-opts[open] summary::before { transform: rotate(90deg); }
+/* стрелка нарисована, а не буквой: буква при повороте уезжала вверх */
+.more-opts summary::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 10px 0 1px; border: solid var(--ink-3); border-width: 1.8px 1.8px 0 0; vertical-align: middle; transform: rotate(45deg); transition: transform var(--t); }
+.more-opts[open] summary::before { transform: translateY(-2px) rotate(135deg); }
 .tabs.page-tabs { background: none; padding: 0; margin: -4px 0 18px; }
 .set-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
 .set-nav .li[aria-current="page"] { background: var(--air-blue-soft); }

@@ -615,7 +615,7 @@ function profileForm(F, val, locked, hints, required, keys, zones) {
   return keys.map(k => { const f = F.profile[k]; if (!f) return null;
     if (k === 'more_domains' && zones && zones.length) return domainPick(f, val, zones, locked.includes(k));
     const inp = h('input', { class: 'inp' + (['name', 'email'].includes(k) ? '' : ' mono'), 'data-k': 'pf-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
-      disabled: locked.includes(k), value: val[k] ?? '', placeholder: f.secret && hints[k] ? `сохранён ${hints[k]} · введите новый, чтобы заменить` : '', oninput: e => { val[k] = e.target.value; } });
+      disabled: locked.includes(k), value: val[k] ?? '', placeholder: f.secret && hints[k] ? `сохранён ${hints[k]} · можно заменить` : '', oninput: e => { val[k] = e.target.value; } });
     return fld(f.label + (required.includes(k) ? '' : ' (необязательно)'), inp, rich(f.help)); });
 }
 /* «Ещё домены»: кнопки с доменами из Cloudflare; вписанные раньше руками тоже остаются в списке */
@@ -778,9 +778,9 @@ function setConnections() {
     ['GitHub — обновления бота, версии Xray и панели', 'github', ['github_token']], ['Установка', null, ['parallel', 'ssh_pubkey']]];
   const input = k => { const f = S[k]; if (!f) return null;
     return fld(f.label, h('input', { class: 'inp' + (k === 'parallel' ? '' : ' mono'), 'data-k': 'st-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
-      value: st.val[k] ?? (f.secret ? '' : f.value || ''), placeholder: f.secret && f.set ? `сохранён ${f.hint} · введите новый, чтобы заменить` : '', oninput: e => { st.val[k] = e.target.value; } }), rich(f.help)); };
+      value: st.val[k] ?? (f.secret ? '' : f.value || ''), placeholder: f.secret && f.set ? `сохранён ${f.hint} · можно заменить` : '', oninput: e => { st.val[k] = e.target.value; } }), rich(f.help)); };
   const save = e => busyBtn(e, async () => {
-    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; if ('luxhost_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
+    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; D.aiModels = {}; if ('luxhost_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
     render();
   });
@@ -788,7 +788,7 @@ function setConnections() {
         try {  // проверяется сохранённое — поэтому сначала сохраняем введённое в этой карточке
           const mine = Object.fromEntries(keys.filter(k => k in st.val && (st.val[k] || !S[k].secret)).map(k => [k, st.val[k]]));
           if (Object.keys(mine).length) {
-            const r = await api('settings', 'POST', { values: mine }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null;
+            const r = await api('settings', 'POST', { values: mine }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; D.aiModels = {};
             Object.keys(mine).forEach(k => { if (st.val[k] === mine[k]) delete st.val[k]; }); toast('Сохранено');
           }
           st.res[chk] = await api('check/' + chk, 'POST');
