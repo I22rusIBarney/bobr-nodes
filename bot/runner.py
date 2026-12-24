@@ -175,6 +175,7 @@ class Runner:
         self.ip_timeout = ip_timeout
         self.rebuy_wait = min(5.0, poll_every)
         self.feedback = None  # отзывы и ошибки: отчёт при падении задачи, опрос после установки (задаётся в main)
+        self.cut_check = None  # async ({ip, вход}) -> {'state': 'frozen'…} | None: не застревают ли данные из России (мониторинг)
         self.ip_check = None  # async (ip) -> {'blocked': bool} | None: открывается ли IP из России (мониторинг, задаётся в main)
         self.after_deploy = None  # (jid) -> None: мониторинг проверяет новую ноду из России  # Bobr Cloud возвращает деньги за несозданный сервер сразу
         self.edit_every = edit_every
@@ -605,6 +606,33 @@ class Runner:
             self.store.set(f'{k}:{prof["id"]}:{rb["uuid"]}', '')
         return self.store.patch_job_data(jid, rebuild={**rb, 'done': True})
 
+    def _login(self, d: dict, prof: dict) -> dict:
+        """Вход на сервер задачи: купленный — root с паролем, свой — как указал человек."""
+        if not d.get('own'):
+            return {'ssh_user': 'root', 'ssh_password': d.get('password') or ''}
+        from . import services, sshaccess
+        return sshaccess.to_node(services.guard_bot_key(self.store, prof, d.get('ssh') or {}, d['ip'], self.admins), self.bot_key()[0])
+
+    async def _frozen(self, jid: int, d: dict, prof: dict) -> None:
+        """Порт открывается, но данные из России застревают после 16 КБ — ставить ноду незачем. Сменой IP у того же хостера
+        это обычно не лечится, поэтому сами ничего не покупаем и не меняем."""
+        from .monitor import settings_of
+        if self.cut_check is None or settings_of(prof)['mon_precheck'] == 'off' or d.get('installer') == 'xenc':
+            return
+        self.last[jid] = f'проверяю, доходят ли данные с {d["ip"]} до России целиком'
+        await self.render(jid)
+        try:
+            res = await self.cut_check({'ip': d['ip'], **self._login(d, prof), 'known_hosts': self.known_hosts()})
+        except Exception:  # noqa: BLE001 — проверка вспомогательная, установку не роняет
+            log.exception('cut_check %s', d['ip'])
+            return
+        if res and res['state'] == 'frozen':
+            if not d.get('own'):
+                self.store.patch_job_data(jid, ip=None)
+            raise Fail(f'Сервер {d["ip"]} открывается, но из России доходят только первые {res["kb"]} КБ, дальше данные пропадают. Это режут сеть хостера: '
+                       'маскировка и смена протокола не помогут, VPN будет «подключён», а сайты не загрузятся. Возьмите сервер у другого хостера или в другой локации. '
+                       'Поставить всё равно — выключите в мониторинге группы проверку нового IP и нажмите «Повторить»')
+
     async def _precheck(self, jid: int, d: dict, prof: dict, bc) -> dict:
         """Новый сервер: IP не заблокирован ли уже в России. По настройке группы — остановиться или один раз сменить IP."""
         from .monitor import settings_of
@@ -612,6 +640,7 @@ class Runner:
             return d
         res = await self._ip_blocked(jid, d['ip'], prof)
         if not res:
+            await self._frozen(jid, d, prof)
             return self.store.patch_job_data(jid, ip_checked=d['ip'])
         if d.get('installer') == 'xenc':  # у этой ноды есть хост через Cloudflare CDN: ему блок IP не мешает
             self.last[jid] = (f'⚠️ IP {d["ip"]} уже заблокирован в России — прямой хост там работать не будет, '
@@ -838,11 +867,7 @@ class Runner:
             await self.render(jid)
             async with self.sem():
                 await self._set(jid, status='deploying', stage='dns')
-                login = {'ssh_user': 'root', 'ssh_password': d['password']}
-                if d.get('own'):
-                    from . import services, sshaccess
-                    acc = services.guard_bot_key(self.store, prof, d.get('ssh') or {}, d['ip'], self.admins)
-                    login = sshaccess.to_node(acc, self.bot_key()[0])
+                login = self._login(d, prof)
                 node = {'name': d['name'], 'ip': d['ip'], 'domain': d['domain'], 'country': d.get('country', ''),
                         'remark': d.get('remark', ''), **login,
                         'host': d.get('host'), 'squads': d.get('squads'), 'place': d.get('place'),

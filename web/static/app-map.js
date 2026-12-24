@@ -37,7 +37,10 @@ function nodeSpeed(n) {
         s.hist.length > 2 ? h('div', { style: 'display:flex;align-items:flex-end;gap:3px;height:48px;margin-top:12px', role: 'img', 'aria-label': 'Скорость по замерам' }, s.hist.map(([t, v]) =>
           h('div', { title: `${new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}: ${mb(v)} Мбит/с`, style: `flex:1;border-radius:2px;height:${Math.max(4, v / mx * 100)}%;background:${v < 5 ? 'var(--warn)' : 'var(--sg)'}` }))) : null]
         : h('div', { class: 'muted' }, g.speed_note ? 'Последний замер не удался: ' + g.speed_note + '.' : 'Замеров ещё нет. Бот меряет сам в 10, 16 и 21 час по Москве.'),
-      h('div', { style: 'margin-top:12px' }, g.speed_running ? h('span', { class: 'faint' }, 'Идёт замер…') : btn('Замерить сейчас', run, 's', 'refresh')))];
+      UI.cut && UI.cut[n.id] ? h('div', { style: 'margin-top:10px;' + (UI.cut[n.id].state === 'ok' ? '' : 'color:var(--warn)') }, UI.cut[n.id].text) : null,
+      h('div', { class: 'chips', style: 'margin-top:12px' }, btn('Проверить на 16 КБ', e => busyBtn(e, async () => {
+        toast('Проверяю', 'Около минуты: файл в 100 КБ скачают чекеры из России');
+        try { (UI.cut = UI.cut || {})[n.id] = await api(`profiles/${n.pid}/nodes/${n.uuid}/cut`, 'POST', {}); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }), 's', 'radar'), g.speed_running ? h('span', { class: 'faint' }, 'Идёт замер…') : btn('Замерить сейчас', run, 's', 'refresh')))];
 }
 function nodeChecks(n) {
   if (!D.mon) return null;

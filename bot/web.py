@@ -1517,6 +1517,30 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         every = int(monitor.every) if monitor is not None else 300
         return {'facts': facts, 'verdict': dg.verdict(facts, every=every), 'at': int(time.time()), 'bot_bought': bool(bd.get('server_id'))}
 
+    cut_busy: set[str] = set()
+
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/cut')
+    async def panel_node_cut(request):
+        """Не замораживают ли соединение с сервером ноды после первых 16 КБ: раздача на минуту и закачка чекерами."""
+        from . import cut16
+        p, uuid = profile_or_404(request.match_info['pid'], request), request.match_info['uuid']
+        (nodes,), _ = await cached(p, 'nodes', stale_ok=True)
+        n = next((x for x in nodes if x['uuid'] == uuid), None)
+        if not n:
+            raise ApiError('Ноды нет в панели', 404)
+        if monitor is None or not any(c.get('status') == 'running' for c in store.checkers()):
+            raise ApiError('Нужен работающий чекер в России')
+        if uuid in cut_busy:
+            raise ApiError('Уже проверяю — подождите минуту')
+        cut_busy.add(uuid)
+        try:
+            res = await monitor.cut_node(p, uuid, n['address'])
+        finally:
+            cut_busy.discard(uuid)
+        if not res:
+            raise ApiError('Проверить не вышло: нет входа по SSH, чекеры не ответили или хостер закрывает лишние порты')
+        return J({**res, 'text': cut16.words(res)})
+
     @r.post('/api/profiles/{pid}/nodes/{uuid}/fix-dns')
     async def panel_node_fix_dns(request):
         """Домен ноды указывает не на её сервер: вернуть A-запись на IP сервера (бесплатно). Если IP сервера уже сменили
