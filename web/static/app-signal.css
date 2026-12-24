@@ -41,7 +41,7 @@ html.signal.has-bg body { background: var(--paper); }
 .sg-hero { margin: 2px 0 26px; }
 .sg-big, .signal .page-h h1 { font-family: "Unbounded", var(--font); font-weight: 700; line-height: 1; letter-spacing: -.055em; word-spacing: .12em; }
 .sg-big { margin: 0; white-space: nowrap; font-variant-numeric: normal; }
-.signal .page-h h1 { font-size: 34px; overflow-wrap: anywhere; }
+.signal .page-h h1 { font-size: min(34px, 8.7vw); overflow-wrap: anywhere; }
 .sg-sub { margin: 8px 0 0; font-size: 18px; font-weight: 500; }
 .sg-note { margin: 6px 0 0; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
 .signal[data-theme="dark"] :is(.sg-big, .sg-sub, .page-h h1) { color: var(--sg); }
