@@ -109,6 +109,7 @@ function vStats() {
     B ? aiCard(B) : null,
     B ? recentBlocks(B) : null,
     costCard,
+    econSection(),
   ];
 }
 /* последние блокировки со снимком ноды */
@@ -364,4 +365,49 @@ function adviceSection(gs) {
           !run.running && ready.length ? btn(ready.length > 1 ? 'Применить всё' : 'Применить', apply(p.id, ready.map(r => r.id)), 's primary', 'zap') : null,
           !run.running ? btn('Проверить заново', () => loadAdvice(p.id, true), 's', 'refresh') : null));
     }));
+}
+
+/* окупаемость нод: цена против людей, простой, цена клиента, запас мест */
+const EC = {};
+function econLoad(pid, force) {
+  const S = EC[pid];
+  if (!force && S && (S.loading || Date.now() - S.at < 120e3)) return S;
+  EC[pid] = { ...(S || {}), loading: true, at: Date.now() };
+  api(`profiles/${pid}/econ`).then(d => { EC[pid] = { d, at: Date.now() }; }).catch(e => { EC[pid] = { err: e.message, at: Date.now() }; }).then(() => render(true));
+  return EC[pid];
+}
+function econAsk(pid, title, hint, val, body) {
+  let v = val == null ? '' : String(val);
+  modal({ title, icon: ['wallet', 'run'], body: h('div', { class: 'form' }, fld('Рублей в месяц', h('input', { class: 'inp', inputmode: 'decimal', value: v, oninput: e => { v = e.target.value; } }), hint)),
+    actions: [{ l: 'Отмена' }, { l: 'Сохранить', cls: 'primary', fn: async close => {
+      try { await api(`profiles/${pid}/econ`, 'POST', body(v.trim())); close(); econLoad(pid, true); render(); } catch (x) { toast('Не получилось', x.message, 'bad'); } } }] });
+}
+const EC_MARK = { idle: ['простаивает', 'warn'], full: ['заполнена', 'bad'], off: ['выключена, но оплачена', 'warn'] };
+function econSection() {
+  const gs = groups(); if (!gs.length) return null;
+  const pid = gs.some(g => g.id === UI.econPid) ? UI.econPid : gs[0].id, S = econLoad(pid), d = S.d;
+  const tile = (v, l, warn) => h('div', { class: 'sheet', style: 'padding:14px 16px;min-width:0' }, h('b', { class: 'num', style: 'font-size:20px;display:block;' + (warn ? 'color:var(--warn)' : '') }, v), h('div', { class: 'muted', style: 'font-size:13px' }, l));
+  const head = [h('div', { class: 'section-h' }, h('h2', null, 'Окупаемость нод'), h('span', { class: 'faint', style: 'font-size:13px' }, 'за 7 дней')),
+    gs.length > 1 ? h('div', { style: 'margin-bottom:12px' }, seg(gs.map(g => ({ v: g.id, l: g.name })), pid, v => { UI.econPid = v; render(); }, 'Группа')) : null];
+  if (!d) return h('section', { class: 'section' }, head, S.err ? empty('alert', 'Не загрузилось', S.err, btn('Повторить', () => { econLoad(pid, true); render(); }, 'primary')) : h('div', { class: 'sk', style: 'height:200px' }));
+  const R = d.room, shown = UI.econAll ? d.rows : d.rows.slice(0, 8);
+  const room = !d.cap ? ['Прогноз мест', 'Укажите в «Автоматизации» группы, сколько людей тянет одна нода, — бот скажет, когда их перестанет хватать.']
+    : R && R.days != null ? [R.days <= 0 ? 'Мест уже не хватает' : `Мест хватит примерно на ${pl(R.days, 'день', 'дня', 'дней')}`, `Пик сейчас ${R.peak ?? '—'} из ${R.top}, прибавляется около ${Math.round(R.grow)} в неделю.`]
+    : R ? [R.grow == null ? 'Мест пока хватает' : 'Мест хватает', `Пик ${R.peak ?? '—'} из ${R.top}` + (R.grow == null ? '. Для прогноза нужна неделя наблюдений.' : ', заметного роста нет.')] : null;
+  return h('section', { class: 'section' }, head,
+    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:12px' },
+      tile(rubK(d.kop), 'ноды в месяц' + (d.unknown ? `, без ${pl(d.unknown, 'ноды', 'нод', 'нод')} без цены` : '')),
+      d.waste ? tile(rubK(d.waste), 'из них впустую', true) : null,
+      tile(d.per_client != null ? rubK(d.per_client) : '—', d.clients ? `на клиента, их ${d.clients}` : 'на клиента: нужен включённый Страж'),
+      d.profit != null ? tile(rubK(d.profit), 'остаётся после оплаты нод', d.profit < 0) : null),
+    d.error ? h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'Цены серверов загрузились не все: ' + d.error) : null,
+    room ? h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:12px' }, h('b', null, room[0]), h('div', { class: 'muted', style: 'margin-top:2px' }, room[1])) : null,
+    h('div', { class: 'list' }, shown.map(r => h('button', { type: 'button', class: 'li', style: 'align-items:flex-start', onclick: () => econAsk(pid, r.name, r.manual ? 'Своя цена. Сотрите, чтобы брать цену из кабинета.' : 'Для нод, цену которых бот не знает сам.', r.kop == null ? '' : r.kop / 100, v => ({ uuid: r.uuid, cost: v })) },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, r.name),
+        h('div', { class: 's', style: 'white-space:normal' }, [r.peak == null ? 'ещё нет замеров' : `до ${pl(r.peak, 'человека', 'человек', 'человек')} сразу`, r.avg != null ? `в среднем ${dec(r.avg)}` : '', r.bytes ? gbs(r.bytes) : '', r.per ? `${rubK(r.per)} на человека` : ''].filter(Boolean).join(' · ')),
+        EC_MARK[r.mark] ? h('span', { class: 'st ' + EC_MARK[r.mark][1], style: 'margin-top:6px;display:inline-flex' }, EC_MARK[r.mark][0]) : null),
+      r.kop == null ? h('span', { style: 'color:var(--ink-3);flex:none;font-size:13px' }, 'указать цену') : h('b', { class: 'num', style: 'flex:none' }, rubK(r.kop))))),
+    h('div', { class: 'chips', style: 'margin-top:10px' },
+      d.rows.length > 8 ? btn(UI.econAll ? 'Свернуть' : `Все ноды (${d.rows.length})`, () => { UI.econAll = !UI.econAll; render(); }, 's ghost') : null,
+      btn(d.income ? `Доход с клиента: ${rub(d.income)}` : 'Указать доход с клиента', () => econAsk(pid, 'Доход с клиента', 'Сколько в среднем приносит один клиент в месяц. По нему бот посчитает, что остаётся после оплаты нод.', d.income || '', v => ({ income: v })), 's')));
 }

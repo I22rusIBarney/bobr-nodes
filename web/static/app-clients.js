@@ -68,7 +68,7 @@ function clientCard(pid, key) {
     r.reply ? h('details', { class: 'more-opts', open: big ? '' : null, style: 'margin-top:10px' }, h('summary', null, 'Готовый ответ'),
       h('p', { style: 'margin:6px 0 10px;user-select:text' }, r.reply), btn('Скопировать', () => copy(r.reply, 'Ответ'), big ? 'primary' : 's', 'copy')) : null);
   const kv = (k, v) => v ? h('div', { class: 'li' }, h('div', { class: 'grow s' }, k), h('div', { style: 'text-align:right;min-width:0;overflow-wrap:anywhere' }, v)) : null;
-  return [back, pageH(d.name, [d.handle, d.tg ? `TG ${d.tg}` : '', d.fresh ? 'данные из панели только что' : `панель не ответила, данные ${ago(d.at * 1000)}`].filter(Boolean).join(' · ')),
+  return [back, pageH(d.name, [d.handle, d.tg && !d.name.includes(d.tg) ? `TG ${d.tg}` : '', d.fresh ? 'данные из панели только что' : `панель не ответила, данные ${ago(d.at * 1000)}`].filter(Boolean).join(' · ')),
     block(top, true), rest.length ? h('div', { class: 'section-h', style: 'margin-top:14px' }, h('h2', { style: 'font-size:16px' }, 'Ещё обратите внимание')) : null, rest.map(r => block(r)),
     h('div', { class: 'section-h', style: 'margin-top:14px' }, h('h2', { style: 'font-size:16px' }, 'Подписка')),
     h('div', { class: 'list' }, kv('Состояние', STATUS_RU[d.status] || d.status), kv('Действует до', d.expire ? clDay(d.expire) : ''),

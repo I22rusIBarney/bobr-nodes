@@ -695,6 +695,7 @@ class Autopilot:
 
     async def panel_load(self, now: float | None = None) -> None:
         """Нагрузка всех нод из панелей групп: один запрос на группу, история за сутки."""
+        from . import econ
         for prof in self.profiles():
             t = now if now is not None else time.time()
             try:
@@ -709,6 +710,7 @@ class Autopilot:
             await self.node_versions(prof, nodes)
             await self.panel_changes(prof)
             await self.plugin_guard(prof, nodes)
+            self.put(f'econ:{prof["id"]}', econ.remember(self.get(f'econ:{prof["id"]}'), nodes, t))
             for n in nodes:
                 smp = panel_sample(n) if isinstance(n, dict) and n.get('uuid') else None
                 if not smp:

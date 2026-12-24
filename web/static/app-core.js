@@ -241,16 +241,7 @@ const THEME_KEY = 'bn:app-theme';
 let themePref = 'auto';
 try { themePref = localStorage.getItem(THEME_KEY) || 'auto'; } catch (e) { /* без хранилища */ }
 const mq = matchMedia('(prefers-color-scheme: dark)');
-/* вид панели: обычный или «Сигнал» (app-signal.js). Хранит бот, устройство помнит копию — без мигания при открытии */
-const UI_KEY = 'bn:app-ui';
-let uiPref = 'new';
-try { uiPref = localStorage.getItem(UI_KEY) || 'new'; } catch (e) { /* без хранилища */ }
-function syncUi(ui) {
-  const v = ui === 'signal' ? 'signal' : 'new';
-  if (v === uiPref) return;
-  uiPref = v; try { localStorage.setItem(UI_KEY, v); } catch (e) { /* без хранилища */ }
-  applyTheme();
-}
+const uiPref = 'signal';   // вид панели один — «Сигнал» (app-signal.js); прежний обычный выключен
 function tgColors() {  // шапка Telegram — в цвет экрана
   try { if (tg && tg.isVersionAtLeast('6.1')) {
     const dark = document.documentElement.dataset.theme === 'dark';

@@ -46,7 +46,7 @@ BUY_LAST = {'cheapest': 'самый дешёвый тариф в локации'
 SKIP_DEFAULT = 'АВТО-ВЫБОР, АВТОВЫБОР, AUTO-SELECT, NORMAL'  # общий балансировщик: его ноды проверяются и так
 DEFAULTS = {'mon_buy': [{'type': 'same'}], 'mon_buy_last': 'cheapest', 'mon_skip': SKIP_DEFAULT,
             'mon_sub': '', 'mon_mode': 'ask', 'mon_steps': list(STEPS), 'mon_script': None, 'mon_port': 8443,
-            'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop', 'mon_ai': True}
+            'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop', 'mon_ai': True, 'mon_speed': True}
 FAILS_TO_ALERT = 3
 OK_GAP = 270  # две удачные проверки с таким перерывом — разные замеры чекеров (они обновляются раз в 5 минут)
 UP_TO_CLEAR = 2  # столько проверок подряд нода проходит — тогда «снова доступна» (одна удачная — ещё не возврат)
@@ -99,6 +99,8 @@ def clean_settings(raw: dict, cur: dict, scripts: list[dict]) -> dict:
         out['mon_buy'] = clean_buy(raw['mon_buy'])
     if raw.get('mon_ai') is not None:
         out['mon_ai'] = bool(raw['mon_ai'])
+    if raw.get('mon_speed') is not None:
+        out['mon_speed'] = bool(raw['mon_speed'])
     if raw.get('mon_quiet') is not None:
         out['mon_quiet'] = bool(raw['mon_quiet'])
     if raw.get('mon_skip') is not None:
@@ -177,6 +179,8 @@ def kb(*rows) -> InlineKeyboardMarkup:
 class Monitor:
     def __init__(self, store: Store, runner, bot, admins: set[int], every: float = ck.INTERVAL, access=None):
         self.store, self.runner, self.bot, self.admins = store, runner, bot, admins
+        from .speed import Speed
+        self.speed = Speed(self)   # настоящая скорость нод через чекеры
         self.clients = None   # кого задела авария (задаётся в main)
         self.public_url = ''  # для кнопки «Выбрать и подтвердить» (ставит main.py)
         self.access = access  # кому писать о группе: её пользователю и/или администраторам
@@ -358,6 +362,8 @@ class Monitor:
         while True:
             try:
                 await self.tick()
+                if self.speed.due(time.time()):     # сразу после опроса: входы чекера точно те же
+                    self._bg_task(self.speed.run())
             except Exception:  # noqa: BLE001 — мониторинг не должен ронять бота
                 log.exception('monitor tick')
             await asyncio.sleep(self.every)
@@ -511,6 +517,7 @@ class Monitor:
         def tally(pick, src=None) -> dict:
             data = fail = 0
             up = total = 0
+            ports = {}  # чекер → вход чекера на эту ноду: через него меряем скорость
             by = {}  # чекер → [прошло выходов, всего, лучшая задержка мс] — для карты на странице ноды
             for cid, ps in (src or mine_all).items():
                 got = [p for p in pick(ps) if p.get('lastCheck')]
@@ -519,11 +526,14 @@ class Monitor:
                 data += 1
                 ok_n = sum(1 for p in got if p.get('online'))
                 fail += 0 if ok_n else 1
+                port = next((p['proxyPort'] for p in got if p.get('online') and isinstance(p.get('proxyPort'), int)), None)
+                if port:
+                    ports[str(cid)] = port
                 ms = [int(p['latencyMs']) for p in got if p.get('online') and isinstance(p.get('latencyMs'), (int, float)) and p['latencyMs'] > 0]
                 by[str(cid)] = [ok_n, len(got), min(ms) if ms else None]
                 if len(got) > total:
                     up, total = ok_n, len(got)
-            return {'data': data, 'fail': fail, 'up': up, 'total': total, 'by': by}
+            return {'data': data, 'fail': fail, 'up': up, 'total': total, 'by': by, 'ports': ports}
 
         out = {}
         for pos, n in enumerate(nodes):
@@ -596,7 +606,7 @@ class Monitor:
             st.update(uuid=v['uuid'], name=v['name'], addr=v.get('address') or addr, data=v['data'], fail=v['fail'], pos=v['pos'],
                       hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], kind=v['kind'], up=v['up'], total=v['total'],
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
-                      by=v.get('by') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
+                      by=v.get('by') or {}, ports=v.get('ports') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
             if v.get('disabled') and st.get('status') != 'repairing' and not st.get('job'):
                 self.switched_off(prof, st)   # выключили в панели сами — это не блокировка и не сбой
                 self.store.set_mon(key, st)
@@ -1569,6 +1579,7 @@ class Monitor:
 
     # ───────── для админки ─────────
     def view(self) -> dict:
+        from . import speed
         checkers = []
         for ch in self.store.checkers():
             checkers.append({**{k: ch.get(k) for k in ('id', 'name', 'ip', 'status', 'error', 'log', 'hoster_url',
@@ -1578,10 +1589,11 @@ class Monitor:
         groups = []
         for p in self.store.profiles():
             cfg = settings_of(p)
-            nodes = sorted(({k: v for k, v in st.items() if k not in ('job_done',)} | {'key': key}
+            nodes = sorted(({k: v for k, v in st.items() if k not in ('job_done', 'ports')} | {'key': key}
                             for key, st in self.store.mon_all(f'{p["id"]}:').items()), key=lambda x: (x.get('pos', 9999), x['key']))
             groups.append({'id': p['id'], 'name': p['name'], 'enabled': bool(p.get('mon_sub')),
                            **{k: v for k, v in cfg.items() if k != 'mon_sub'}, 'nodes': nodes,
+                           'speed': speed.view(self.speed.load(p['id'])), 'speed_running': self.speed.running, 'speed_note': self.speed.note,
                            'buys_today': len(self.buys_today(p['id']))})
         return {'checkers': checkers, 'groups': groups, 'polled_at': int(self.polled_at), 'every': int(self.every),
                 'steps': STEP_LABEL, 'modes': MODES, 'old': OLD, 'buy_last': BUY_LAST, 'precheck': PRECHECK}

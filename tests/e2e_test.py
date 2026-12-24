@@ -319,11 +319,8 @@ async def main():
        and (await web.get('/static/../main.py')).status == 404, 'статика только своя')
     ok((await web.get('/static/fx.js')).status == 200, 'модуль оформления отдаётся')
     st, js = await wapi('state')
-    ok(js['theme'] == {'bg': 'none', 'effect': 'none', 'image': '', 'glass': 0, 'hero': 'auto', 'ui': 'classic', 'mode': None}, 'оформление по умолчанию: без фона, без эффектов, поля непрозрачные, картинка по сезону, классический интерфейс, тема — как на устройстве')
-    ok((await wapi('theme', 'POST', {'ui': 'beta'}))[0] == 400 and (await wapi('theme', 'POST', {'ui': 'new'}))[1]['ui'] == 'new'
-       and (await wapi('theme', 'POST', {'ui': 'classic'}))[1]['ui'] == 'classic', 'интерфейс: классический или новый, по выбору пользователя')
-    ok((await wapi('theme', 'POST', {'ui': 'signal'}))[1]['ui'] == 'signal' and (await wapi('state'))[1]['theme']['ui'] == 'signal'
-       and (await wapi('theme', 'POST', {'ui': 'classic'}))[1]['ui'] == 'classic', 'вид «Сигнал» включается, запоминается и выключается')
+    ok(js['theme'] == {'bg': 'none', 'effect': 'none', 'image': '', 'glass': 0, 'hero': 'auto', 'ui': 'signal', 'mode': None}, 'оформление по умолчанию: без фона, без эффектов, поля непрозрачные, картинка по сезону, классический интерфейс, тема — как на устройстве')
+    ok((await wapi('theme', 'POST', {'ui': 'beta'}))[0] == 400 and (await wapi('theme', 'POST', {'ui': 'new'}))[0] == 400, 'вид один — «Сигнал»')
     app = await web.get('/app')
     ok(app.status == 200 and 'app-core.js' in await app.text(), 'страница нового интерфейса отдаётся')
     ok(all([(await web.get(f'/static/{f}')).status == 200 for f in ('app.css', 'app-core.js', 'app-more.js', 'app-extra.js', 'app-group.js', 'app-admin.js', 'app-relay.js', 'app-tools.js', 'app-buy.js', 'app-map.js', 'app-diag.js', 'app-stats.js', 'app-agent.js', 'app-signal.js', 'app-signal.css', 'golos.woff2', 'unbounded.woff2', 'app.js')]), 'файлы нового интерфейса отдаются')
@@ -505,14 +502,14 @@ async def main():
     # ── оформление для всех: задаёт администратор, личный выбор пользователя после этого снова возможен
     ok((await vwapi('theme', 'POST', {'mode': 'dark'}))[1]['mode'] == 'dark', 'тема — своя у каждого')
     ok((await vwapi('theme', 'POST', {'mode': 'light', 'scope': 'all'}))[0] == 403, 'тему для всех пользователь не меняет')
-    st, js = await wapi('theme', 'POST', {'mode': 'light', 'ui': 'new', 'scope': 'all'})
-    ok(st == 200 and js['global']['mode'] == 'light' and js['global']['ui'] == 'new', 'администратор задал тему и интерфейс для всех')
+    st, js = await wapi('theme', 'POST', {'mode': 'light', 'scope': 'all'})
+    ok(st == 200 and js['global']['mode'] == 'light', 'администратор задал тему и интерфейс для всех')
     vt = (await vwapi('state'))[1]['theme']
-    ok(vt['mode'] == 'light' and vt['ui'] == 'new' and (await vwapi('state'))[1].get('theme_global') is None,
+    ok(vt['mode'] == 'light' and (await vwapi('state'))[1].get('theme_global') is None,
        'у пользователя сразу общая тема; общих настроек он не видит')
     ok((await vwapi('theme', 'POST', {'mode': 'dark'}))[1]['mode'] == 'dark' and (await wapi('state'))[1]['theme_global']['mode'] == 'light',
        'после общей темы пользователь может снова выбрать свою')
-    await wapi('theme', 'POST', {'mode': 'auto', 'ui': 'classic', 'scope': 'all'})
+    await wapi('theme', 'POST', {'mode': 'auto', 'scope': 'all'})
     n = len(sess.sent)
     await dp.feed_update(bot, upd_msg('/start ' + token, User(id=78, is_bot=False, first_name='Петя')))
     ok(any('уже использовано' in t for t in sent_to(n, 78)) and store.user(78) is None, 'одноразовое приглашение второй раз не работает')

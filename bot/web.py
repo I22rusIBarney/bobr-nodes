@@ -37,7 +37,7 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           'flags.woff': 'font/woff',  # флаги стран для Windows и Telegram Desktop (Twemoji, CC-BY 4.0, web/static/flags-LICENSE.txt)
           **{f'hero-{k}.webp': 'image/webp' for k in (f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night'))}}
 # картинка на главной: по сезону и времени суток (auto), одна из восьми или без картинки
-THEME_UIS = ('classic', 'new', 'signal')  # вид панели: classic и new — обычный, signal — «Сигнал»; каждый выбирает сам
+THEME_UIS = ('signal',)  # вид панели один — «Сигнал»; прежний обычный выключен
 THEME_MODES = ('auto', 'light', 'dark')  # тема нового интерфейса: как в Telegram, светлая, тёмная
 THEME_HEROES = ('auto', 'none', *(f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night')))
 # оформление, как в bcloud: фон и сезонные эффекты (auto — по календарю)
@@ -365,7 +365,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             glass = 0
         return {'bg': bg if bg in THEME_BGS else 'none', 'effect': effect if effect in THEME_EFFECTS else 'none',
                 'image': t.get('image') or '', 'glass': glass, 'hero': t.get('hero') if t.get('hero') in THEME_HEROES else 'auto',
-                'ui': t.get('ui') if t.get('ui') in THEME_UIS else 'classic',
+                'ui': 'signal',
                 'mode': t.get('mode') if t.get('mode') in THEME_MODES else None}  # None — не выбрана: устройство решает само
 
     def theme_own_put(uid: int, ch: dict) -> dict:
@@ -5069,6 +5069,62 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if msg.startswith('❌'):
             raise ApiError(msg[2:], 502)
         return J({'ok': True, 'msg': msg})
+
+    # ── окупаемость нод ──
+    @r.get('/api/profiles/{pid}/econ')
+    async def econ_get(request):
+        from . import autopilot as ap
+        from . import econ
+        from .monitor import resolve_all
+        p = profile_or_404(request.match_info['pid'], request)
+        try:
+            nodes, _ = await PC.get(p, "nodes")
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+        nodes = [n for n in nodes if isinstance(n, dict)]
+        err = ''
+        try:
+            srv = (await rent_load(p))['servers']
+        except (ApiError, BcloudError) as e:
+            srv, err = [], str(e)
+        dns = await asyncio.to_thread(resolve_all, {str(n.get('address') or '') for n in nodes})
+        own = econ.load(store, f'econ:own:{p["id"]}')
+        users = json.loads(store.get(f'guard:snap:{p["id"]}') or '{}').get('users') or []
+        clients = sum(1 for u in users if u['status'] == 'ACTIVE' and not u['name'].startswith('bridge_')) or None
+        return J({**econ.view(nodes, econ.load(store, f'econ:{p["id"]}'), econ.match(nodes, srv, dns), own.get('cost') or {},
+                              ap.auto_cfg(p)['online_max'], clients, float(own.get('income') or 0), time.time()), 'error': err})
+
+    @r.post('/api/profiles/{pid}/econ')
+    async def econ_save(request):
+        """{uuid, cost} — своя цена ноды в месяц; {income} — сколько в среднем приносит клиент в месяц."""
+        from . import econ
+        p, b = profile_or_404(request.match_info['pid'], request), await body(request)
+        own = econ.load(store, f'econ:own:{p["id"]}')
+        try:
+            if 'income' in b:
+                own['income'] = econ.clean_cost(b['income']) or 0
+            if b.get('uuid'):
+                if not re.fullmatch(r'[\w-]{1,64}', str(b['uuid'])):
+                    raise ValueError('Нода не найдена')
+                cost, v = own.setdefault('cost', {}), econ.clean_cost(b.get('cost'))
+                cost.pop(b['uuid'], None)
+                if v is not None:
+                    cost[b['uuid']] = v
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        store.set(f'econ:own:{p["id"]}', json.dumps(own))
+        return J({'ok': True})
+
+    @r.post('/api/profiles/{pid}/speed')
+    async def speed_now(request):
+        """Замерить скорость нод группы сейчас: в фоне, несколько минут."""
+        p, sp = profile_or_404(request.match_info['pid'], request), mon().speed
+        if sp.running:
+            raise ApiError('Замер уже идёт')
+        if not any(x['id'] == p['id'] for x in sp.groups()):
+            raise ApiError('Замер скорости выключен или у группы нет подписки для проверки')
+        mon()._bg_task(sp.run(p['id']))
+        return J({'ok': True})
 
     # ── клиенты: почему не работает и кто тихо пропал ──
     @r.get('/api/clients')
