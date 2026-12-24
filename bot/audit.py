@@ -73,6 +73,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/fix-dns', 'node.dns', 'Поправил DNS ноды'),
     ('POST', r'/api/scale/confirm', 'scale.confirm', 'Подтвердил докупку ноды при нагрузке'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/os', 'os.update', 'Запустил обновление серверов'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/ssh', 'ssh', 'Открыл или закрыл SSH на нодах'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/auto', 'auto', 'Изменил автоматизацию'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/plugins', 'plugins', 'Изменил плагин нод'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/plugins/preset', 'plugins', 'Применил пресет плагина'),

@@ -4943,7 +4943,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Замеры выключены', 404)
         if not hostload.now:
             await asyncio.to_thread(hostload.sample)
-        return J(hostload.view())
+        return J({**hostload.view(), 'watch': autopilot.peer.view() if autopilot is not None else None})
+
+    def ap_cfg(p: dict) -> dict:
+        from . import autopilot as ap
+        return ap.auto_cfg(p)
 
     # ── автопилот: автообновление, нагрузка, аренда, утренняя сводка ──
     def pilot():
@@ -4961,7 +4965,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except Exception:  # noqa: BLE001 — панель не ответила: подсказка по онлайну просто не покажется
             nodes = []
         return J({**ap.auto_cfg(p), 'last': {k: st.get(k) for k in ('date', 'tag', 'done', 'failed', 'stopped', 'queue', 'reported')},
-                  'os_last': pilot().osup.state(p['id']), 'weekdays': ap.WEEKDAYS, 'online': pilot().online_peaks(p['id'], nodes if isinstance(nodes, list) else [])})
+                  'os_last': pilot().osup.state(p['id']), 'weekdays': ap.WEEKDAYS,
+                  'ssh': pilot().sshlock.view(p, nodes if isinstance(nodes, list) else []), 'online': pilot().online_peaks(p['id'], nodes if isinstance(nodes, list) else [])})
 
     @r.post('/api/profiles/{pid}/auto')
     async def auto_save(request):
@@ -4971,8 +4976,35 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             a = ap.clean_auto(await body(request), p)
         except ValueError as e:
             raise ApiError(str(e)) from None
+        was = ap.auto_cfg(p)
         store.save_profile({**p, 'auto': a})
+        if (was['ssh_lock'], was['ssh_ips']) != (a['ssh_lock'], a['ssh_ips']):
+            fresh = store.profile(p['id'])
+            pilot()._bg_task(pilot().sshlock.safe(fresh, 'keep' if a['ssh_lock'] else 'open', force=True))
         return J({'ok': True, **a})
+
+    @r.get('/api/profiles/{pid}/ssh')
+    async def ssh_get(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        nodes, _ = await PC.get(p, 'nodes')
+        return J(pilot().sshlock.view(p, nodes))
+
+    @r.post('/api/profiles/{pid}/ssh')
+    async def ssh_do(request):
+        """hour — пустить всех на час (одна нода или вся группа), retry — попробовать закрыть ещё раз."""
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        what = {'hour': 'hour', 'retry': 'keep'}.get(str(b.get('what')))
+        if not what:
+            raise ApiError('Неизвестное действие')
+        lock = pilot().sshlock
+        if p['id'] in lock.busy:
+            raise ApiError('Уже выполняю — подождите минуту')
+        if what == 'keep' and not ap_cfg(p)['ssh_lock']:
+            raise ApiError('Сначала включите «Только для бота»')
+        pilot()._bg_task(lock.safe(p, what, str(b.get('uuid') or ''), True))
+        await asyncio.sleep(0)
+        return J({'ok': True})
 
     @r.post('/api/profiles/{pid}/os')
     async def os_now(request):

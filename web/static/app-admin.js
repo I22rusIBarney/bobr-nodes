@@ -202,6 +202,10 @@ function setHealth() {
       h('div', null, h('b', null, 'Защита сервера не настроена'), 'Выполните на сервере ', h('span', { class: 'mono' }, 'bnodes harden'), ' — файрвол, fail2ban, усиленный SSH, автообновления и сообщения о входах.'))
       : kvRows([['Файрвол и fail2ban', h('span', { class: 'st ok' }, 'включены')], ['Вход по паролю', h('span', { class: 'st ' + (hd.password_login ? 'warn' : 'ok') }, hd.password_login ? 'разрешён' : 'выключен')],
         ['SSH-порт', h('span', { class: 'mono' }, hd.ssh_port)], ['Заблокировано за сутки', String(sec.bans_24h || 0)]]),
+    ...section('Сторож'),
+    Hs.watch ? kvRows([['Этот бот', { on: h('span', { class: 'st ok' }, 'сторожит Bobr Cloud'), wait: 'жду ответа Bobr Cloud', none: h('span', { class: 'st warn' }, 'никто не сторожит'), old: h('span', { class: 'st warn' }, 'обновите Bobr Cloud'), same: h('span', { class: 'st warn' }, 'никто не сторожит') }[Hs.watch.state]],
+      ['Bobr Cloud', Hs.watch.state === 'none' ? '—' : Hs.watch.down ? h('span', { class: 'st bad' }, 'сейчас не отвечает') : 'сторожит этот бот']]) : null,
+    Hs.watch && Hs.watch.state === 'same' ? h('div', { class: 'muted' }, 'Bobr Cloud стоит на этом же сервере: упадёт сервер — замолчат оба.') : null,
     ...section('Входы по SSH'),
     (sec.logins || []).length ? h('div', { class: 'list' }, sec.logins.map(x => h('div', { class: 'li' }, h('div', { class: 'grow' }, h('div', { class: 't mono' }, x.ip), h('div', { class: 's' }, `${x.user} · ${dt(x.ts, true)}`)),
       x.new ? h('span', { class: 'st warn' }, 'новый IP') : null))) : h('div', { class: 'muted' }, hd ? 'Входов пока не было.' : 'Появятся после bnodes harden.'));

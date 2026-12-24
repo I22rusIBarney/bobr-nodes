@@ -22,6 +22,32 @@ function osLast(s) {   // чем кончилось последнее обно�
     bad.map(x => h('div', { class: 'muted', style: 'margin-top:4px;overflow-wrap:anywhere' }, `${x.name}: ${x.error}`)),
     (s.noway || []).length ? h('div', { class: 'muted', style: 'margin-top:4px' }, 'Нет входа по SSH: ' + s.noway.join(', ')) : null);
 }
+/* SSH на нодах — только для бота */
+function sshSection(g, a, save) {
+  const s = a.ssh || {}, rows = s.rows || [], closed = rows.filter(x => x.state === 'closed'), hour = rows.filter(x => x.state === 'hour'), bad = rows.filter(x => x.state === 'err' || (x.err && x.state !== 'skip')), skip = rows.filter(x => x.state === 'skip');
+  const again = () => { clearTimeout(sshSection.t); sshSection.t = setTimeout(() => api(`profiles/${g.id}/ssh`).then(r => { a.ssh = r; render(true); }).catch(() => {}), 4000); };
+  if (s.busy) again();
+  const act = (what, uuid, msg) => api(`profiles/${g.id}/ssh`, 'POST', { what, uuid }).then(() => { a.ssh = { ...s, busy: true }; toast(msg); render(); }).catch(x => toast('Не получилось', x.message, 'bad'));
+  const toggle = v => { const go = async () => { await save({ ssh_lock: v }); a.ssh = { ...(a.ssh || {}), busy: true }; render(); };
+    if (!v) return go();
+    render();
+    confirmAct({ title: 'Закрыть SSH для всех, кроме бота?', icon: ['shield', 'run'], ok: 'Закрыть', text: ['Вы сами по SSH на ноды тоже не войдёте: сначала нажмите «Открыть на час» или добавьте свой адрес.',
+      'Каждый сервер закрывается на пробу: бот не смог войти заново — вход откроется сам через четыре минуты. Бот не появлялся трое суток — тоже откроется.'], fn: go }); };
+  const t = x => new Date(x * 1000).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  return section('Вход по SSH',
+    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Только для бота', 'Остальных отсекает фаервол, и подборщики паролей больше не грузят серверы и fail2ban. VPN и панель это не затрагивает', a.ssh_lock, toggle)),
+    a.ssh_lock || rows.some(x => x.state === 'closed' || x.state === 'hour') ? sheet2(
+      h('div', null, h('b', null, s.busy ? 'Обхожу серверы…' : closed.length ? `Закрыт: ${pl(closed.length, 'сервер', 'сервера', 'серверов')}` : hour.length ? 'Открыт на время' : 'Пока не закрыт'),
+        hour.length ? h('div', { class: 'muted', style: 'margin-top:4px' }, hour.map(x => `${x.name} — открыт до ${t(x.until)}`).join(', ')) : null,
+        skip.length ? h('div', { class: 'muted', style: 'margin-top:4px' }, `Не трогаю: ${skip.map(x => x.name).join(', ')} — там стоит бот или панель`) : null,
+        bad.map(x => h('div', { style: 'color:var(--warn);margin-top:4px;overflow-wrap:anywhere' }, `${x.name}: ${x.err}`))),
+      a.ssh_lock ? fld('Кого ещё пускать', h('input', { class: 'inp mono', 'data-k': 'sship', placeholder: 'например, 203.0.113.7', value: (a.ssh_ips || []).join(', '), onchange: e => save({ ssh_ips: e.target.value }) }), 'Ваши постоянные адреса через запятую. Мобильный интернет сюда не подойдёт: адрес там меняется.') : null,
+      closed.length && !s.busy ? h('div', { class: 'chips' }, h('select', { class: 'sel', 'aria-label': 'Какую ноду открыть', onchange: e => { sshSection.pick = e.target.value; } },
+          h('option', { value: '' }, 'все ноды'), closed.map(x => h('option', { value: x.uuid, selected: sshSection.pick === x.uuid || null }, x.name))),
+        btn('Открыть на час', () => act('hour', closed.some(x => x.uuid === sshSection.pick) ? sshSection.pick : '', 'Открываю на час'), 's', 'clock')) : null,
+      a.ssh_lock && bad.length && !s.busy ? h('div', null, btn('Попробовать ещё раз', () => act('retry', '', 'Пробую'), 's', 'retry')) : null) : null);
+}
+const sheet2 = (...kids) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, ...kids);
 function groupAuto(g) {
   const key = 'a' + g.id, st = GD[key];
   if (!st) { GD[key] = { loading: true }; api(`profiles/${g.id}/auto`).then(r => { GD[key] = { a: r }; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); }
@@ -51,6 +77,7 @@ function groupAuto(g) {
           : btn('Обновить сейчас', () => confirmAct({ title: 'Обновить систему на серверах?', icon: ['up', 'run'], ok: 'Обновить', text: ['Все ноды группы на связи, по одному серверу. Займёт от нескольких минут до часа и больше, итог придёт в Telegram.',
             a.os_reboot ? 'Если серверу нужна перезагрузка, бот её сделает: нода пропадёт на минуту-две.' : 'Перезагружать серверы бот не будет.'],
             fn: async () => { await api(`profiles/${g.id}/os`, 'POST', {}); a.os_last = { ...(a.os_last || {}), running: true, now: '', done: [] }; render(); toast('Обновление началось'); } }), 's', 'up')))),
+    sshSection(g, a, save),
     section('Нагрузка и онлайн',
       h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Следить за нагрузкой', 'Процессор, память, диск, трафик раз в 15 минут. Нода упирается ~45 минут — бот напишет и посоветует тариф или ещё ноду', a.load, v => save({ load: v }))),
       sheet(fld('Онлайн на ноду', numIn(a.online_max, x => save({ online_max: x }), { placeholder: '0' }),
