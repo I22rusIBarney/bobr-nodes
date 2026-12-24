@@ -24,7 +24,7 @@ function sgApplyMood() {
 }
 const sgCell = n => { const c = conn(n).cls; return c === 'ok' ? 'on' : c === 'off' ? 'off' : c === 'run' ? 'run' : 'bad'; };
 /* крупная надпись всегда в одну строку: чем длиннее, тем мельче */
-const sgBig = (text, max) => h('h1', { class: 'sg-big', style: `font-size:min(${max}px, calc((min(100vw, 600px) - 40px) / ${(Math.max(4, text.length) * (/[А-яё]/.test(text) ? 0.82 : 0.68)).toFixed(2)}))` }, text);
+const sgBig = (text, max, side = 40) => h('h1', { class: 'sg-big', style: `font-size:min(${max}px, calc((min(100vw, 600px) - ${side}px) / ${(Math.max(4, text.length) * (/[А-яё]/.test(text) ? 0.82 : 0.68)).toFixed(2)}))` }, text);
 
 function sgHero() {
   const s = sgState(), { ns, off, blk } = s, k = off.length + blk.length;
@@ -63,7 +63,7 @@ const sgNodeMood = n => { const c = sgCell(n); return c === 'bad' ? 'sg-bad' : c
 function sgNodeHead(n) {
   const c = conn(n);
   return h('div', { class: 'drawer-h sg-node-h' },
-    h('div', { style: 'min-width:0;flex:1' }, sgBig(n.name, 42),
+    h('div', { style: 'min-width:0;flex:1' }, sgBig(n.name, 42, 104),
       h('p', { class: 'sg-sub' }, c.word + (n.connected && !n.disabled && n.online != null ? `, ${n.online} ${plural(n.online, 'человек', 'человека', 'человек')} онлайн` : '')),
       h('p', { class: 'sg-note' }, `${n.domain || n.address} · ${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
     h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x')));

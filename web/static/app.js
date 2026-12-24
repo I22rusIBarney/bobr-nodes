@@ -728,7 +728,7 @@ function nodeOverview(n, det) {
       kv('Онлайн', n.online != null ? h('span', null, h('span', { class: 'num' }, n.online), ' ' + plural(n.online, 'пользователь', 'пользователя', 'пользователей')) : '—'),
       kv('Версия', h('span', null, verCell(n), d && d.xray ? h('span', { class: 'faint' }, ' · Xray ' + d.xray) : null)),
       d && d.inbound_port ? kv('Порт', h('span', { class: 'mono' }, d.inbound_port)) : null,
-      d ? kv('Хосты', d.hosts.length ? h('details', null, h('summary', { style: 'cursor:pointer' }, `${pl(d.hosts.length, 'хост', 'хоста', 'хостов')}` + (d.hosts.some(x => x.final_mask) ? ' · Final Mask' : '')),
+      d ? kv('Хосты', d.hosts.length ? h('details', { style: 'flex:1 1 100%;min-width:0' }, h('summary', { style: 'cursor:pointer' }, `${pl(d.hosts.length, 'хост', 'хоста', 'хостов')}` + (d.hosts.some(x => x.final_mask) ? ' · Final Mask' : '')),
         h('div', { style: 'display:grid;gap:4px;margin-top:6px' }, d.hosts.map(x => h('div', { style: 'min-width:0' }, h('div', null, x.remark), h('div', { class: 'mono faint', style: 'font-size:12.5px;overflow-wrap:anywhere' },
           `${x.address}:${x.port}` + (x.hidden ? ' · скрытый' : '') + (x.final_mask ? ' · Final Mask' : '')))))) : 'нет') : null,
       nodeNet(n, d),
