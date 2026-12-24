@@ -337,6 +337,8 @@ class Autopilot:
         self.decisions = Decisions(self)     # очередь вопросов: деньги, клиенты, рискованное
         from .avatar import Avatar
         self.avatar = Avatar(self)           # живая аватарка: всё работает или авария
+        from .status import Status
+        self.status = Status(self)           # кнопка меню и закреплённое сообщение — каждому своё
         self.peer = PeerWatch(store, self.notify, public_url)   # Bobr Cloud сторожит нас, мы — его
         from .clients import Clients
         self.clients = self.guard.clients = Clients(store, self.notify, self.guard, self.button)   # почему не работает, пропавшие, кого задела авария
@@ -426,6 +428,7 @@ class Autopilot:
                     log.exception('surveys')
         self._bg_task(self.peer.tick(now))
         self._bg_task(self.avatar.tick(now))
+        self._bg_task(self.status.tick(now))
         self._bg_task(self.sshlock.tick(now))
         if now - self._pload_at >= PANEL_EVERY:
             self._pload_at = now

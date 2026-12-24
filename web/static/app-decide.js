@@ -61,7 +61,7 @@ function avatarLive() {
       c.has ? fld('Неподвижный кадр', h('input', { type: 'range', min: '0', max: String(c.sec), step: '0.1', value: String(c.frame || 0), 'aria-label': 'Кадр: ' + c.title, style: 'width:100%;accent-color:var(--btn)', oninput: e => { v.currentTime = +e.target.value; }, onchange: e => save({ frame: { [kind]: +e.target.value } }, 'Кадр выбран') })) : null,
       h('div', { class: 'chips', style: 'margin-top:8px' }, btn(c.has ? 'Заменить' : 'Загрузить MP4', () => pick(kind), c.has ? 's' : 'primary s'), c.has ? btn('Поставить', e => busyBtn(e, () => save({ show: kind }, 'Аватарка сменилась')), 's') : null))); };
   return [h('div', { class: 'section-h' }, h('h2', null, 'Живая аватарка')),
-    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Показывать состояние', 'Упала нода или замолчала панель — аватарка бота меняется на «Аварию», через 10 спокойных минут возвращается. Её видят все, кто пользуется ботом', A.on, v => { render(); save({ on: v }); })),
+    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Показывать состояние', 'Упала нода или замолчала панель — аватарка бота меняется на «Аварию», через 10 спокойных минут возвращается. Она одна на всех, кто пользуется ботом, поэтому смотрит на группы администраторов', A.on, v => { render(); save({ on: v }); })),
     h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, clip('ok'), clip('alert'),
       A.on && A.why.length ? h('div', { class: 'muted' }, 'Сейчас авария: ' + A.why.join(', ')) : null, A.err ? h('div', { class: 'err' }, 'Telegram не принял: ' + A.err) : null,
       h('div', { class: 'hint' }, 'Квадратный MP4 до 10 секунд и 2 МБ. Неподвижный кадр виден там, где Telegram не проигрывает ролик.'))];
