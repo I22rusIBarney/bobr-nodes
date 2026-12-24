@@ -640,3 +640,8 @@ body { overflow-wrap: break-word; }
   .li:has(> .st ~ .st) > .grow, .li:has(> .st ~ .btn) > .grow, .li:has(> .btn ~ .btn) > .grow { flex: 1 1 55%; }
   .li:has(> .st ~ .st) > .st { order: 9; }
 }
+@media (max-width: 719px) {   /* итог чекера у ноды бывает длинным — под названием, а не сбоку */
+  .li:has(> .rm-dot ~ .ru) { flex-wrap: wrap; row-gap: 2px; }
+  .li:has(> .rm-dot ~ .ru) > .grow { flex: 1 1 60%; }
+  .li > .rm-dot ~ .ru { flex: 1 1 100%; padding-left: 24px; white-space: normal; }
+}

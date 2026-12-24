@@ -23,6 +23,22 @@ function ckPoint(geo, c) {  // точка чекера: город из назв
   return d ? [d.lx, d.ly] : null;
 }
 
+/* настоящая скорость ноды из России: последний замер, обычная и столбики за неделю */
+function nodeSpeed(n) {
+  const g = D.mon && (D.mon.groups || []).find(x => x.id === n.pid);
+  if (!g || !g.enabled || g.mon_speed === false || !(D.mon.checkers || []).length) return null;
+  const s = (g.speed || {})[n.uuid], mb = v => String(v).replace('.', ',');
+  const run = e => busyBtn(e, async () => { try { await api(`profiles/${n.pid}/speed`, 'POST', {}); g.speed_running = true; toast('Меряю скорость', 'Ноды группы проверяются по очереди, это несколько минут'); [90e3, 240e3, 480e3].forEach(t => setTimeout(() => api('monitor').then(r => { D.mon = r; render(true); }).catch(() => {}), t)); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); });
+  const mx = s ? Math.max(1, ...s.hist.map(x => x[1])) : 1;
+  return [h('div', { class: 'section-h' }, h('h2', null, 'Скорость из России'), s ? h('span', { class: 'faint', style: 'font-size:13px' }, 'замер ' + ago(s.at * 1000)) : null),
+    h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:22px' },
+      s ? [h('div', { style: 'display:flex;align-items:baseline;gap:10px;flex-wrap:wrap' }, h('b', { class: 'num', style: 'font-size:24px;' + (s.slow ? 'color:var(--warn)' : '') }, `${mb(s.mbit)} Мбит/с`), h('span', { class: 'muted' }, s.usual ? `обычно ${mb(s.usual)}` : 'обычная станет известна через пару дней')),
+        s.slow ? h('div', { style: 'margin-top:6px' }, s.cut ? 'Соединение начинается и сразу обрывается: похоже, ноду режут по дороге.' : 'Медленно: видео через неё может тормозить.') : null,
+        s.hist.length > 2 ? h('div', { style: 'display:flex;align-items:flex-end;gap:3px;height:48px;margin-top:12px', role: 'img', 'aria-label': 'Скорость по замерам' }, s.hist.map(([t, v]) =>
+          h('div', { title: `${new Date(t * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}: ${mb(v)} Мбит/с`, style: `flex:1;border-radius:2px;height:${Math.max(4, v / mx * 100)}%;background:${v < 5 ? 'var(--warn)' : 'var(--sg)'}` }))) : null]
+        : h('div', { class: 'muted' }, g.speed_note ? 'Последний замер не удался: ' + g.speed_note + '.' : 'Замеров ещё нет. Бот меряет сам в 10, 16 и 21 час по Москве.'),
+      h('div', { style: 'margin-top:12px' }, g.speed_running ? h('span', { class: 'faint' }, 'Идёт замер…') : btn('Замерить сейчас', run, 's', 'refresh')))];
+}
 function nodeChecks(n) {
   if (!D.mon) return null;
   const cks = D.mon.checkers || [];

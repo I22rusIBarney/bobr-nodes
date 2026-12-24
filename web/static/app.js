@@ -65,7 +65,7 @@ async function loadAll(force) {
   }
   if (newBuild()) return;
   if (D.st.role === 'paused') { D.loading = false; render(true); return; }  // подписка на паузе — только экран оплаты
-  if (D.st.theme) { syncUi(D.st.theme.ui); syncTheme(D.st.theme.mode); applyLook(D.st.theme); }
+  if (D.st.theme) { syncTheme(D.st.theme.mode); applyLook(D.st.theme); }
   const first = D.loading, mark = k => { AT[k] = Date.now(); };
   // экран — сразу по /api/state; панели, мониторинг и Bobr Cloud догружаются следом: медленная панель не держит всё
   if (first) { D.loading = false; render(true); }
@@ -745,6 +745,7 @@ function nodeOverview(n, det) {
       btn('Повторить', () => { D.detail[n.id] = null; render(); }, 's')) : null,
     d ? loadChart(d.load) : null,
     nodeChecks(n),
+    nodeSpeed(n),
     h('div', { class: 'section-h' }, h('h2', null, 'Опасные действия')),
     h('div', { class: 'list' },
       d && d.bcloud && d.bcloud.server_id ? dangerRow('globe', 'Сменить IP', d.bcloud.price_kop != null ? `Новый адрес от Bobr Cloud за ${rubK(d.bcloud.price_kop)}, DNS и панель бот обновит сам` : 'Новый адрес от Bobr Cloud, DNS и панель бот обновит сам',
@@ -863,61 +864,26 @@ function drawerTask(id) {
 /* ── Интерфейс и тема ── */
 /* картинка на обзоре: времена года × день и ночь; «auto» — по календарю и часу на устройстве */
 const SEASONS = { spring: 'Весна', summer: 'Лето', autumn: 'Осень', winter: 'Зима' }, DAYPART = { day: 'день', night: 'ночь' };
-const HEROES = Object.keys(SEASONS).flatMap(x => ['day', 'night'].map(t => `${x}-${t}`));
 function heroNow(d = new Date()) {
   const m = d.getMonth(), hr = d.getHours();
   return `${m <= 1 || m === 11 ? 'winter' : m <= 4 ? 'spring' : m <= 7 ? 'summer' : 'autumn'}-${hr >= 7 && hr < 20 ? 'day' : 'night'}`;
 }
-const heroName = k => { const [a, b] = k.split('-'); return `${SEASONS[a]}, ${DAYPART[b]}`; };
 function heroBanner() {
   const k0 = (D.st.theme && D.st.theme.hero) || 'auto', k = k0 === 'auto' ? heroNow() : k0;
   return k === 'none' ? null : h('div', { class: 'ov-hero', 'aria-hidden': 'true' }, h('img', { src: `/static/hero-${k}.webp`, alt: '', decoding: 'async', draggable: 'false' }));
 }
-const LOOK_KEYS = ['mode', 'bg', 'effect', 'glass', 'hero'];
-async function lookSave(patch, msg) {
-  try { const r = await api('theme', 'POST', patch); D.st.theme = { ...D.st.theme, ...r }; syncUi(D.st.theme.ui); applyLook(D.st.theme); if (msg) toast(msg); }
-  catch (x) { toast('Не получилось', x.message, 'bad'); }
-  render();
-}
-function lookTiles(items, cur, pick) {
-  return h('div', { class: 'look-tiles' }, items.map(([k, label, bg]) => h('button', { type: 'button', class: 'look-tile', 'aria-pressed': String(k === cur), onclick: () => pick(k) },
-    h('div', { class: 'sw', style: bg ? `background:${bg}` : 'background:var(--paper)' }), h('span', null, label))));
-}
+const LOOK_KEYS = ['mode'];
 function vLook() {
-  const t = D.st.theme || {}, dark = document.documentElement.dataset.theme === 'dark';
   const sheet = (...k) => h('div', { class: 'sheet form', style: 'padding:16px;max-width:640px;margin-bottom:16px' }, ...k);
-  const upload = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    if (f.size > 4 * 1024 * 1024) return toast('Картинка больше 4 МБ', 'Уменьшите её и загрузите снова', 'bad');
-    (async () => { try { const res = await fetch('/api/theme/background', { method: 'PUT', headers: { 'X-Init-Data': tg ? tg.initData : '', 'Content-Type': f.type || 'application/octet-stream' }, body: f });
-      let j = null; try { j = await res.json(); } catch (x) { /* не JSON */ }
-      if (!res.ok) throw new Error((j && (j.error || j.message)) || 'Ошибка ' + res.status);
-      D.st.theme = { ...D.st.theme, ...j }; applyLook(D.st.theme); toast('Картинка загружена'); render(); } catch (x) { toast('Не получилось', x.message, 'bad'); } })(); };
-  const BG = window.FX ? FX.BACKGROUNDS : {}, BGN = (window.FX && FX.BG_NAMES) || {};
-  const bgs = [['none', 'Без фона', null], ...Object.keys(BG).filter(k => BG[k]).map(k => [k, BGN[k] || k, BG[k][dark ? 'dark' : 'light']]),
-    ...(t.image ? [['image', 'Своя картинка', `center / cover url("${t.image}")`]] : [])];
   return [pageH('Интерфейс и тема'),
     sheet(fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
-      'Только для вас — на всех ваших устройствах.')),
-    sheet(fld('Вид', seg([{ v: 'new', l: 'Обычный' }, { v: 'signal', l: 'Сигнал' }], signalOn() ? 'signal' : 'new', v => lookSave({ ui: v }), 'Вид'),
-      'В «Сигнале» цвет экрана показывает состояние: зелёный — всё работает, красный — есть проблема. Вернуться можно здесь же.')),
-    ...(signalOn() ? [] : [    sheet(h('b', null, 'Фон'), lookTiles(bgs, t.bg || 'none', k => lookSave({ bg: k })),
-      h('div', { class: 'chips', style: 'margin:0;padding:0' },
-        h('label', { class: 'btn s', style: 'cursor:pointer' }, ic('plus'), t.image ? 'Другая картинка' : 'Своя картинка', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none', onchange: upload })),
-        t.image ? btn('Удалить картинку', async () => { try { const r = await api('theme/background', 'DELETE'); D.st.theme = { ...D.st.theme, ...r }; applyLook(D.st.theme); toast('Картинка удалена'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }, 's ghost') : null),
-      (t.bg || 'none') !== 'none' ? fld(`Прозрачность карточек: ${t.glass || 0}%`, h('input', { type: 'range', min: '0', max: '80', step: '5', value: String(t.glass || 0), 'aria-label': 'Прозрачность карточек',
-        oninput: e => { document.documentElement.style.setProperty('--glass', String(+e.target.value / 100)); document.documentElement.classList.toggle('glass', +e.target.value > 0); },
-        onchange: e => lookSave({ glass: +e.target.value }) }), 'Сквозь карточки виден фон. Слишком прозрачные хуже читаются.') : null),
-    sheet(fld('Эффект', h('select', { class: 'sel', style: 'max-width:280px', onchange: e => lookSave({ effect: e.target.value }) },
-      Object.entries((window.FX && FX.EFFECT_NAMES) || { none: 'Без эффектов' }).map(([k, l]) => h('option', { value: k, selected: (t.effect || 'none') === k }, l))),
-      'Снег, листопад и другое поверх фона. Не мешает нажатиям; выключается сам, если в системе включено «уменьшить движение».')),
-    sheet(h('b', null, 'Картинка на обзоре'), lookTiles([['auto', 'По сезону и времени', `center / cover url("/static/hero-${heroNow()}.webp")`],
-      ...HEROES.map(k => [k, heroName(k), `center / cover url("/static/hero-${k}.webp")`]), ['none', 'Без картинки', null]], t.hero || 'auto', k => lookSave({ hero: k })))]),
+      'Только для вас — на всех ваших устройствах. Цвет экрана показывает состояние: зелёный — всё работает, красный — есть проблема.')),
     isAdmin() && D.st.theme_global ? lookForAll() : null];
 }
 function lookForAll() {  // администратор: оформление по умолчанию для всех пользователей бота
   const t = { ...(D.st.theme || {}), mode: themePref };
   const apply = () => confirmAct({ title: 'Применить для всех?', icon: ['contrast', 'run'], ok: 'Применить',
-    text: 'Ваши тема, фон, эффект, прозрачность и картинка на обзоре станут у всех пользователей бота. Личный выбор у них сбросится на этот; потом каждый сможет поменять у себя. Своя картинка фона у других не появится.',
+    text: 'Ваша тема станет у всех пользователей бота. Личный выбор у них сбросится на этот; потом каждый сможет поменять у себя. Своя картинка фона у других не появится.',
     fn: async () => {
       const r = await api('theme', 'POST', { scope: 'all', ...Object.fromEntries(LOOK_KEYS.filter(k => t[k] !== undefined && !(k === 'bg' && t.bg === 'image')).map(k => [k, t[k]])) });
       D.st.theme_global = r.global; toast('Оформление для всех обновлено', 'Пользователи увидят его при следующем открытии'); render();

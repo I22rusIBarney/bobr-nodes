@@ -246,7 +246,7 @@ function guardCard(pid, key) {
     d.hourly ? sec('Трафик по часам', `за сутки · с трафиком ${d.active_hours} ч из 24`,
       h('div', { class: 'sheet', style: 'padding:14px 16px' }, (() => { const mx = Math.max(1, ...d.hourly);
         return h('div', { style: 'display:flex;align-items:flex-end;gap:2px;height:60px', 'aria-label': 'Трафик по часам' },
-          d.hourly.map((b, i) => h('div', { title: `${24 - i} ч назад: ${gbs(b)}`, style: `flex:1;height:${Math.max(2, b / mx * 100)}%;border-radius:2px;background:${b >= 50 * 2 ** 20 ? 'var(--accent, var(--warn))' : 'var(--sheet-2)'}` }))); })(),
+          d.hourly.map((b, i) => h('div', { title: `${24 - i} ч назад: ${gbs(b)}`, style: `flex:1;height:${Math.max(2, b / mx * 100)}%;border-radius:2px;background:${b >= 50 * 2 ** 20 ? 'var(--sg, var(--warn))' : 'var(--sheet-2)'}` }))); })(),
         h('div', { class: 'hint', style: 'margin-top:6px' }, 'У людей ночью трафик почти пропадает. Ровный круглые сутки — так качает сервер или раздача.'))) : null,
     (d.torrent_list || []).length ? sec('Торренты', `за неделю · ${d.torrent_list.length}`,
       h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Torrent Blocker срабатывал: ' + d.torrent_list.slice(0, 8).map(t => ago(t * 1000)).join(', '))) : null,
@@ -258,7 +258,7 @@ function guardCard(pid, key) {
     d.traffic.length ? sec('Трафик по дням', '',
       h('div', { class: 'sheet', style: 'padding:14px 16px' }, d.traffic.map(t => h('div', { style: 'display:flex;align-items:center;gap:10px;margin:4px 0' },
         h('span', { class: 'mono s', style: 'width:84px' }, t.day.slice(5).split('-').reverse().join('.')),
-        h('div', { style: 'flex:1;background:var(--sheet-2);border-radius:4px;height:10px' }, h('div', { style: `width:${t.bytes / maxT * 100}%;height:100%;border-radius:4px;background:var(--accent, var(--warn))` })),
+        h('div', { style: 'flex:1;background:var(--sheet-2);border-radius:4px;height:10px' }, h('div', { style: `width:${t.bytes / maxT * 100}%;height:100%;border-radius:4px;background:var(--sg, var(--warn))` })),
         h('span', { class: 'num', style: 'width:70px;text-align:right' }, gbs(t.bytes)))))) : null,
     sec('Связанные аккаунты', d.links.length ? `${d.links.length}` : '',
       d.links.length ? h('div', { class: 'list' }, d.links.map(l => h('button', { type: 'button', class: 'li', onclick: () => go(`guard/${pid}/${encodeURIComponent(l.key)}`) },

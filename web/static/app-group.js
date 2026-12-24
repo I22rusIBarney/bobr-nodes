@@ -127,6 +127,7 @@ function groupMon(g) {
   const ALL = Object.keys(D.mon.steps), key = 'm' + g.id;
   const S = GD[key] || (GD[key] = { sub: '', mode: m.mon_mode, on: new Set(m.mon_steps), order: [...m.mon_steps, ...ALL.filter(k => !m.mon_steps.includes(k))],
     script: m.mon_script, port: String(m.mon_port || 8443), old: m.mon_old, pre: m.mon_precheck || 'stop', max: String(m.mon_max_buys), buy: (m.mon_buy || []).map(x => ({ ...x })), last: m.mon_buy_last, ai: m.mon_ai !== false, skip: m.mon_skip || '' });
+  const speedSw = async v => { try { await api(`profiles/${g.id}/monitor`, 'POST', { mon_speed: v }); m.mon_speed = v; toast(v ? 'Скорость будет мериться' : 'Замер скорости выключен'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
   const mv = (arr, i, j) => { [arr[i], arr[j]] = [arr[j], arr[i]]; render(); };
   const arrows = (arr, i, removable) => h('span', { class: 'chips', style: 'gap:4px;flex-wrap:nowrap' },
     btn('', () => mv(arr, i, i - 1), 's', 'up', { disabled: i === 0, 'aria-label': 'Выше', style: 'padding:0 8px' }),
@@ -167,6 +168,7 @@ function groupMon(g) {
     h('div', { class: 'list', style: 'margin-bottom:22px' },
       switchRow('Сообщения в Telegram', m.mon_quiet ? 'выключены для всей группы' : muted ? `без уведомлений: ${pl(muted, 'нода', 'ноды', 'нод')}` : 'когда нода упала, ожила и что сделала починка',
         !m.mon_quiet, v => notify({ quiet: !v }, v ? 'Уведомления включены' : 'Уведомления выключены')),
+      switchRow('Мерить скорость нод', 'три раза в день чекер качает через каждую ноду 10 МБ; о медленных бот напишет', m.mon_speed !== false, speedSw),
       muted ? dangerRow('bell', 'Заглушённые ноды', `${muted}: проверяются и чинятся молча`, btn('Включить всем', () => notify({ clear: true }, 'Уведомления нод включены'), 's')) : null),
     section('Подписка для проверки', h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' },
       fld('Ссылка подписки', h('input', { class: 'inp mono', type: 'password', autocomplete: 'off', 'data-k': 'msub', value: S.sub, oninput: e => { S.sub = e.target.value.trim(); },

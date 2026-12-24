@@ -73,7 +73,7 @@ button.sg-c { cursor: pointer; }
 .signal .btn.primary { color: var(--sg-on); }
 .signal .btn.danger.solid { color: #FFFFFF; } .signal[data-theme="dark"] .btn.danger.solid { color: #0D0F0A; }
 .signal :is(.attn-ic, .ic-tile) { border-radius: 12px; }
-.signal .seg { background: none; border: 0; padding: 0; gap: 6px; border-radius: 0; }
+.signal .seg { background: none; border: 0; padding: 0; gap: 6px; border-radius: 0; flex-wrap: wrap; }
 .signal .seg button { height: 42px; padding: 0 14px; border-radius: 21px; border: 2px solid var(--ink); color: var(--ink); font-size: 15px; }
 .signal .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .signal .seg .n { font-family: inherit; font-weight: 600; }

@@ -34,6 +34,7 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'node.load':        ('nodes', 'Нагрузка на ноде', TG, False, False),
     'node.online':      ('nodes', 'Онлайн на ноде резко упал', TG, False, False),
     'node.version':     ('nodes', 'Новая версия ноды или Xray', BELL, False, False),
+    'node.slow':        ('nodes', 'Нода из России открывается, но медленная', TG, False, False),
     'node.impact':      ('nodes', 'Кого задела авария: кто перешёл на другую ноду, а кто без VPN', TG, False, False),
     'client.lost':      ('clients', 'Клиенты, которые тихо перестали пользоваться', TG, False, False),
     'panel.down':       ('panels', 'Панель не отвечает', TG, True, False),
