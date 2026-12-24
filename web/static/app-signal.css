@@ -98,7 +98,7 @@ button.sg-c { cursor: pointer; }
 .sg-cc.bad { background: #FF6A4D; color: #0D0F0A; border-color: #FF6A4D; }
 .sg-cc.off { border-color: var(--rule-2); color: var(--ink-2); }
 .signal[data-theme="dark"] :is(.sg-cc.on, .sg-cc.run) { background: #B8F04A; border-color: #B8F04A; color: #0D0F0A; }
-.signal .node-card .t { font-size: 17px; } .signal .node-card .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signal .node-card .t { font-size: 17px; } .signal .node-card .nm { min-width: 0; overflow-wrap: anywhere; }
 .signal .node-card .s { font: 14px/1.35 var(--font); color: var(--ink-2); } .signal .node-card .s.alert { color: var(--air-red); font-weight: 600; }
 .sg-on { font-size: 20px; font-variant-numeric: tabular-nums; }
 

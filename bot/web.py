@@ -6036,7 +6036,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         res, blocks = await block_stats(my_profiles(request), stats_days(request))
         keep = ('pid', 'name', 'start', 'end', 'cause', 'fix', 'flag', 'loc_name', 'hoster', 'holder', 'asn', 'net24', 'port',
                 'stealth', 'users', 'neigh', 'how', 'lost')
-        res['recent'] = [{k: b.get(k) for k in keep} for b in sorted(blocks, key=lambda b: -b['start'])[:40]]
+        last = sorted(blocks, key=lambda b: -b['start'])
+        res['recent'] = [{k: b.get(k) for k in keep} for b in last if b.get('cause') not in bs.OUTAGE][:40]
+        res['outages'] = [{k: b.get(k) for k in keep if k not in ('neigh', 'how')} for b in last if b.get('cause') in bs.OUTAGE][:40]
         res['advice'] = {r['key']: a for r in res['locations'] if (a := bs.advice(res, r['key']))}
         res['ai'] = json.loads(store.get('banlab_ai') or 'null')
         res['ai_ready'] = bool(store.get('gemini_key'))

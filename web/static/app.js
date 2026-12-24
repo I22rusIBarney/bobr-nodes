@@ -691,7 +691,7 @@ function drawerNode(n) {
     signalOn() ? sgNodeHead(n) : h('div', { class: 'drawer-h' }, h('div', { html: postmark(n) }),
       h('div', { style: 'min-width:0;flex:1' },
         h('h2', null, flag(n.country) ? h('span', { class: 'flag' }, flag(n.country)) : null, n.name),
-        h('div', { class: 'mono', style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, n.domain || n.address),
+        h('div', { class: 'mono', style: 'font-size:13px;overflow-wrap:anywhere' }, n.domain || n.address),
         h('div', { class: 'muted', style: 'font-size:13px;margin-top:2px' }, `${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
       h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x'))),
     h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([v, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(v === tab), onclick: () => { UI.tabs.node = v; UI.relay = null; render(); } }, l))),

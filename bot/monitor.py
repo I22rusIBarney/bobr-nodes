@@ -627,6 +627,13 @@ class Monitor:
                 self.store.set_mon(key, st)
                 continue
             st['fails'], st['oks'] = int(st.get('fails') or 0) + 1, 0
+            if st['fails'] == 1:
+                st.update(off=0, seen=0)
+            # видит ли ноду панель, пока её не видят чекеры; во время починки не считаем — бот сам перезапускает ноду
+            if v['kind'] == 'node' and not st.get('job'):
+                st['seen'], st['off'] = int(st.get('seen') or 0) + 1, int(st.get('off') or 0) + (not v['connected'])
+                if st.get('status') in TROUBLE and self.offline(st):
+                    self.store.block_cause(prof['id'], st['addr'], 'offline')
             if st.get('status', 'ok') == 'ok' and st['fails'] >= FAILS_TO_ALERT:
                 downs = [t for t in st.get('downs') or [] if now - t < FLAP_WINDOW] + [int(now)]
                 flap = len(downs) >= FLAP_ALERTS
@@ -781,6 +788,11 @@ class Monitor:
             return 'down'
         return ''
 
+    @staticmethod
+    def offline(st: dict) -> bool:
+        """Больше половины проверок ноду не видели ни чекеры, ни панель: лежит сервер, а не блокировка из России."""
+        return int(st.get('off') or 0) * 2 > int(st.get('seen') or 0)
+
     def track_block(self, prof: dict, st: dict) -> None:
         """Запись в историю блокировок: где стоит нода, как поставлена, когда установлена — для статистики по локациям."""
         bd = svc.bot_jobs_by_ip(self.store, prof['id']).get(st['addr']) or {}
@@ -788,16 +800,21 @@ class Monitor:
         names = {st['addr'], bd.get('domain'), bd.get('ip')} - {None, ''}
         mine = sorted((h for h in CACHE.peek(prof, 'hosts') or [] if h.get('address') in names), key=lambda h: bool(h.get('isHidden')))
         h = mine[0] if mine else {}
+        from .blockstats import OUTAGE
+        cause = st.get('diag') or st.get('cause') or ''
+        if cause not in OUTAGE and self.offline(st):
+            cause = 'offline'
         self.store.block_open(prof['id'], st['addr'], start=st.get('since'), name=st.get('name') or '',
                               location=bd.get('location') or (st.get('country') or '').lower(), loc_name=bd.get('loc_name') or '',
                               flag=bd.get('flag') or '', config=svc.config_label(self.store, bd) if bd else '',
-                              born=job['created_at'] if job else None, cause=st.get('diag') or st.get('cause') or '',
+                              born=job['created_at'] if job else None, cause=cause,
                               hoster=self.store.get(f'hoster:{prof["id"]}:{st["addr"]}'), port=int(h['port']) if h.get('port') else None,
                               fp=h.get('fingerprint') or '', stealth=int(bool((bd.get('host') or {}).get('stealth'))) if bd else None,
                               users=st.get('online_users'), hy2=self.has_hy2(prof, st, bd))
         sni = h.get('sni') or (st['addr'] if not engine.is_ip(st['addr']) else '')
         udp = self.has_hy2(prof, st, bd) and not h.get('port')
-        self._bg_task(self._investigate_safe(prof, st['addr'], bd.get('ip') or '', 0 if udp else int(h.get('port') or 443), sni))
+        self._bg_task(self._investigate_safe(prof, st['addr'], bd.get('ip') or '', 0 if udp else int(h.get('port') or 443), sni,
+                                            cause in OUTAGE))
 
     @staticmethod
     def has_hy2(prof: dict, st: dict, bd: dict) -> int | None:
@@ -809,13 +826,14 @@ class Monitor:
             return int('hy2' in engine.features_of(pr.get('config')))
         return int(bool(bd.get('hy2'))) if bd else None
 
-    async def _investigate_safe(self, prof: dict, addr: str, ip: str, port: int = 443, sni: str = '') -> None:
+    async def _investigate_safe(self, prof: dict, addr: str, ip: str, port: int = 443, sni: str = '',
+                                outage: bool = False) -> None:
         try:
-            await self.investigate(prof, addr, ip, port, sni)
+            await self.investigate(prof, addr, ip, port, sni, outage)
         except Exception:  # noqa: BLE001 — разбор вспомогательный, мониторинг не роняет
             log.exception('banlab investigate %s', addr)
 
-    async def investigate(self, prof: dict, addr: str, ip: str = '', port: int = 443, sni: str = '') -> dict | None:
+    async def investigate(self, prof: dict, addr: str, ip: str = '', port: int = 443, sni: str = '', outage: bool = False) -> dict | None:
         """Разбор блокировки в фоне: чья сеть у IP, что именно не проходит из России и что с соседями по /24 — в историю
         блокировок."""
         from . import banlab
@@ -826,6 +844,8 @@ class Monitor:
             return None
         info = await asyncio.to_thread(banlab.cached_info, self.store, ip) or {}
         self.store.block_update(prof['id'], addr, ip=ip, net24=banlab.net24(ip), asn=info.get('asn'), holder=info.get('holder'))
+        if outage:   # сервер лежит: что режут из России и открываются ли соседи — вопрос не о нём
+            return None
         how = await self.probe_how(ip, port, sni)
         if how:
             self.store.block_update(prof['id'], addr, how=how)
