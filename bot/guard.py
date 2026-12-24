@@ -5,8 +5,8 @@
 - устройство — сервер или скрипт (3x-ui, xray, curl, python…), а не приложение на телефоне или компьютере;
 - устройство без платформы и модели;
 - подписку забирали с IP хостинга (свои ноды не в счёт: подписка могла обновиться через наш же VPN);
-- много устройств за сутки, устройства в разных сетях;
-- трафик за вчера выше порога группы или в разы выше обычного для этого пользователя;
+- трафик за вчера выше порога группы, в разы выше обычного для этого пользователя или в разы выше, чем у других
+  с таким же числом устройств;
 - то же устройство или IP, что у отключённого в панели пользователя (обход бана), то же устройство у другого;
 - подключения на нодах (Remnawave 2.7+). Число IP само по себе ничего не значит: телефон меняет IP от вышки к вышке,
   оператор выпускает одно устройство с нескольких адресов, дома — Wi-Fi. Считаем СЕТИ (операторов), из которых
@@ -20,7 +20,9 @@
 - ферма пробных периодов: на одном устройстве или компьютере несколько аккаунтов, и большинство уже истекли;
 - торренты (срабатывания Torrent Blocker);
 - устройство или компьютер отключённого подписчика из другой группы того же владельца.
-Делиться подпиской в пределах лимита устройств можно: разные города и сети сами по себе не признак.
+Главное правило: в пределах купленного лимита клиент распоряжается устройствами как хочет — сколько их, какие они, в каких
+городах и как быстро добавлены, не признак. Смотрим на выход за лимит: активных IP (сетей) одновременно больше, чем
+устройств в подписке.
 
 - сканер: подписку забирают день за днём, а VPN не пользуются — так собирают адреса нод; госсети (см. guardx);
 - повторные нарушения за месяц. Давний клиент без нарушений получает запас, новый — проверяется строже.
@@ -36,6 +38,7 @@ import asyncio
 import datetime as dt
 import hashlib
 import html
+import ipaddress
 import json
 import logging
 import re
@@ -71,6 +74,11 @@ AI_DAY = 30               # разборов нейросетью в уведо�
 NIGHT_MAX = 30            # подписчиков в ночном разборе группы (самые подозрительные за сутки)
 NIGHT_KEEP = 14           # сколько ночных итогов помним для раздела
 AI_TTL = 24 * 3600        # разбор с тем же набором признаков — из кэша
+RULES = 2                 # версия правил: выводы и «нарушения» по прежним правилам не в счёт
+PEER_MIN = 10 * 2**30     # меньше в сутки — не аномалия, сколько бы ни было у других
+PEER_X, PEER_XX = 5, 10   # во столько раз больше, чем у подписчиков с тем же числом устройств
+PEER_GROUP = 10           # столько похожих подписчиков нужно для сравнения
+OVER = {'nets-limit', 'ips-limit', 'ips-many', 'churn', 'subnets'}   # признаки выхода за лимит устройств
 
 SERVER_UA = re.compile(r'3x-?ui|x-ui|xray|v2ray-?core|sing-?box-?server|marzban|remnawave|curl|wget|python|aiohttp|httpx|'
                        r'go-http|okhttp|node-fetch|axios|java/|postman|insomnia|libwww|scrapy|headless', re.I)
@@ -441,6 +449,69 @@ def traffic(h: dict, now: float, tz: int) -> tuple[int | None, float | None]:
     return y, (base if base is not None and base >= 0 else None)
 
 
+def daily(h: dict, now: float, tz: int) -> float | None:
+    """Средний трафик в сутки за полные дни наблюдения (от двух дней); None — данных мало или счётчик сбросили."""
+    d = [day_of(now - i * 86400, tz) for i in range(HISTORY_DAYS)]
+    old = [i for i in range(2, HISTORY_DAYS) if d[i] in h]
+    if d[0] not in h or not old or h[d[0]] < h[d[max(old)]]:
+        return None
+    return (h[d[0]] - h[d[max(old)]]) / max(old)
+
+
+def _bucket(n: int) -> int:
+    """Подписчики с похожим числом устройств: 1, 2–3, 4–6, 7–12, 13–25, больше."""
+    return next((i for i, top in enumerate((1, 3, 6, 12, 25)) if n <= top), 5)
+
+
+def _mid(xs: list[float]) -> float:
+    xs = sorted(xs)
+    return (xs[(len(xs) - 1) // 2] + xs[len(xs) // 2]) / 2
+
+
+def peers(ix: dict, hist: dict, now: float, tz: int) -> dict:
+    """Обычный трафик в сутки у тех, кто пользуется VPN: по числу устройств и на одно устройство."""
+    by: dict[int, list] = {}
+    for k, u in ix['users'].items():
+        avg = daily(hist.get(k) or {}, now, tz) if u['status'] == 'ACTIVE' else None
+        if avg is not None and avg >= ACTIVE_HOUR:
+            n = max(len(ix['dev'].get(k, [])), 1)
+            by.setdefault(_bucket(n), []).append((avg, n))
+    every = [x for xs in by.values() for x in xs]
+    return {'by': {b: _mid([a for a, _ in xs]) for b, xs in by.items() if len(xs) >= PEER_GROUP},
+            'one': _mid([a / n for a, n in every]) if len(every) >= 2 * PEER_GROUP else None}
+
+
+def norm_for(pr: dict, devices: int) -> float | None:
+    """Сколько в сутки обычно расходуют с таким числом устройств; None — сравнивать не с кем."""
+    n = max(devices, 1)
+    return pr['by'].get(_bucket(n)) or (pr['one'] * n if pr.get('one') else None)
+
+
+def remember_off(mem: dict, ix: dict, now: float) -> dict:
+    """Когда бот увидел подписчика отключённым и вышел ли к тому дню срок: {ключ: [когда | None, срок вышел]}.
+    None — был отключён ещё до начала наблюдения."""
+    first = not mem
+    out = {}
+    for k in ix['banned']:
+        exp = ix['users'][k].get('expire')
+        out[k] = mem.get(k) or [None if first else now, bool(exp and exp < now)]
+    return out or {'': [None, False]}     # не пусто: следующая проверка — уже не первая
+
+
+def addresses(ips: list[str]) -> int:
+    """Сколько разных адресов: соседние (одна /24 или /64 — так выпускает оператор) — за один, IPv4 и IPv6 одного
+    устройства не складываем."""
+    v4 = {ip.rsplit('.', 1)[0] for ip in ips if ':' not in ip}
+    v6 = set()
+    for ip in ips:
+        if ':' in ip:
+            try:
+                v6.add(int(ipaddress.ip_address(ip)) >> 64)
+            except ValueError:
+                continue
+    return max(len(v4), len(v6))
+
+
 def gb(b: float) -> str:
     return f'{b / 2**30:.1f} ГБ'
 
@@ -506,15 +577,16 @@ def concurrent(ix: dict, k: str) -> list[dict]:
 
 
 def remember_conc(mem: dict, ix: dict, ipinfo: dict, now: float) -> dict:
-    """По проверкам за сутки: {ключ: [[когда, сетей одновременно, IP одновременно, [IP хостингов]], …]} — только где есть что помнить."""
+    """По проверкам за сутки: {ключ: [[когда, сетей одновременно, адресов одновременно, [IP хостингов]], …]} — только где есть что помнить."""
     out = {}
     for k in ix['users']:
         cur = [e for e in (mem.get(k) or []) if e[0] >= now - 25 * 3600 and e[0] < now]
         conc = [c for c in concurrent(ix, k) if not RELAY_NET.search(holder(ipinfo, c['ip']))]
         nets = len({net_of(ipinfo, c['ip']) for c in conc})
         hosts = sorted(c['ip'] for c in conc if hosting(holder(ipinfo, c['ip'])))[:3]
-        if nets >= 2 or hosts:
-            cur.append([now, nets, len(conc), hosts])
+        n = addresses([c['ip'] for c in conc])
+        if nets >= 2 or n >= 2 or hosts:
+            cur.append([now, nets, n, hosts])
         if cur:
             out[k] = cur[-30:]
     return out
@@ -525,10 +597,19 @@ def live_ips(ix: dict, k: str, now: float) -> list[dict]:
     return [c for c in (ix['conn'].get(k) or {}).values() if not c['last'] or now - c['last'] < CONN_ACTIVE]
 
 
+def was_banned(hw: dict, banned: set) -> dict:
+    """Какие устройства за месяц были у отключённых: {hwid: {ключи отключённых}}."""
+    out: dict[str, set] = {}
+    for k in banned:
+        for h in hw.get(k) or {}:
+            out.setdefault(h, set()).add(k)
+    return out
+
+
 def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex: dict | None = None) -> dict:
     """Признаки одного пользователя: {key, name, score, level, crit, reasons, devices, ips, …}; level '' — чисто."""
     u, banned, own = ix['users'][k], ix['banned'], ix['own']
-    ex = ex or {}
+    ex = ex if ex is not None else {}
     reasons: list[dict] = []
 
     def add(code, w, text, crit=False, dev=None, ip=None):
@@ -553,7 +634,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
         app = bool(d and CLIENT_UA.search(d['ua']) and (d['platform'] or d['model']))  # обычное приложение на устройстве
         add('host:' + ip, 15 if app else 60, f'подписку забирали с IP хостинга {ip} ({holder(ipinfo, ip)[:40]})'
             + (' — обычное приложение; скорее всего, был включён другой VPN' if app else ''), ip=ip, dev=d)
-    if conf['burst']:
+    if conf['burst'] and not u.get('limit'):   # лимит куплен — добавлять устройства можно хоть все сразу
         fresh_d = [d for d in devs if d['created'] and now - d['created'] < 86400]
         if len(fresh_d) >= conf['burst']:
             add('burst', 30, f'{len(fresh_d)} новых устройств за сутки')
@@ -561,18 +642,36 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     # («iPhone 15») не сравниваем. Общий HWID — подписки двух аккаунтов в одном приложении на одном устройстве:
     # один аккаунт рядом — бывает (две подписки у одного человека), два и больше — повод посмотреть
     twins, twin_dev = set(), None
+    if 'ban_was' not in ex:
+        ex['ban_was'] = was_banned(ex.get('hw') or {}, banned)
+    ban_was, off = ex['ban_was'], ex.get('off') or {}
+
+    def ban_note(o: str) -> tuple[bool, str]:
+        """(срок вышел раньше отключения — это не бан, пояснение)."""
+        b = ix['users'][o]
+        when, late = off.get(o) or [None, bool(b.get('expire') and b['expire'] < now)]
+        if late:
+            return True, ' (срок его подписки тоже вышел — возможно, это не бан)'
+        if when and u.get('created') and u['created'] > when:
+            return False, ' — этот аккаунт создан уже после отключения'
+        return False, ''
     for d in devs:
         if d['hwid'] in ix['common_hw']:
             continue  # такой HWID у многих — клиент присылает не уникальный: связью не считаем
         for o in ix['hwid'].get(d['hwid'], set()) - {k}:
             if o in banned:
-                add('ban-hwid:' + o, CRIT, f'то же устройство (HWID), что у отключённого {ix["users"][o]["name"]}', True, d)
+                soft, note = ban_note(o)
+                add('ban-hwid:' + o, 60 if soft else CRIT, f'то же устройство (HWID), что у отключённого {ix["users"][o]["name"]}{note}', not soft, d)
             else:
                 twins.add(o)
                 twin_dev = twin_dev or d
+    for d in devs:      # устройство раньше было у отключённого, потом его оттуда убрали
+        for o in sorted((ban_was.get(d['hwid']) or set()) - {k} - ix['hwid'].get(d['hwid'], set()))[:2] if d['hwid'] not in ix['common_hw'] else ():
+            soft, note = ban_note(o)
+            add('ban-was:' + o, 40 if soft else 75, f'это устройство раньше было у отключённого {ix["users"][o]["name"]}{note}', dev=d)
     if twins:
         names = ', '.join(ix['users'][o]['name'] for o in sorted(twins)[:3]) + (f' и ещё {len(twins) - 3}' if len(twins) > 3 else '')
-        add('twin:' + ','.join(sorted(twins)[:5]), 30 if len(twins) == 1 else 50,
+        add('twin:' + ','.join(sorted(twins)[:5]), 10 if len(twins) == 1 else 20,
             f'то же устройство (HWID) у других аккаунтов: {names}', dev=twin_dev)
     # ферма пробных периодов: соседи по устройству или компьютеру, и большинство уже истекли
     pcs = {o for d in devs if pc_name(d) and pc_name(d) not in ix['common_pc'] for o in (ix['pc'].get(pc_name(d)) or {})} - {k} - banned
@@ -599,7 +698,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
         rest = [o for o in same if o not in banned]
         if rest:  # одной строкой и одними баллами, сколько бы их ни было
             names = ', '.join(ix['users'][o]['name'] for o in rest[:3]) + (f' и ещё {len(rest) - 3}' if len(rest) > 3 else '')
-            add('pc:' + name, 20, f'компьютер «{d["model"]}» — с тем же именем есть у {names}', dev=d)
+            add('pc:' + name, 10, f'компьютер «{d["model"]}» — с тем же именем есть у {names}', dev=d)
     mine_ips = {d['ip'] for d in devs if d['ip']} | set(ix['conn'].get(k) or {})
     for ip in sorted(mine_ips - own):
         for o in sorted((ix['ip'].get(ip, set()) & banned) - {k})[:2]:
@@ -610,6 +709,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     lim = int(u.get('limit') or 0) or max(len(devs), 3)
     ips = [c for c in concurrent(ix, k) if not RELAY_NET.search(holder(ipinfo, c['ip']))]  # за CDN и WARP сети клиента не видно
     nets = len({net_of(ipinfo, c['ip']) for c in ips})
+    addrs = addresses([c['ip'] for c in ips])
     past = [e for e in ((ex.get('conc') or {}).get(k) or []) if now - 86400 <= e[0] <= now]
     pts = sorted(p for p in ((ex.get('hourly') or {}).get(k) or []) if p[0] >= now - 25 * 3600)
     day_used = pts[-1][1] - pts[0][1] if len(pts) > 1 and pts[-1][0] - pts[0][0] >= 20 * 3600 else None
@@ -624,11 +724,19 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
         else:
             add('nets-limit', 30, f'одновременно подключён из {nets} разных сетей при лимите {lim} устройств '
                                   f'(пока в {times} из {CONC_CHECKS} проверок — наблюдаю)')
-    elif devs and nets > len(devs) + 1 and sum(1 for e in past if e[1] > len(devs) + 1) >= CONC_CHECKS:
-        add('nets-dev', 20, f'одновременно подключён из {nets} сетей при {len(devs)} устройствах: ключи добавлены мимо '
-                            f'подписки, но в пределах лимита {lim}')
-    if len(ips) > 3 * max(lim, len(devs)) + 2:  # даже в одной сети столько адресов сразу одно-два устройства не дадут
-        add('ips-many', 40, f'одновременно {len(ips)} IP подключений при лимите {lim} устройств')
+    elif addrs > lim:      # сети те же, но активных адресов больше, чем устройств в подписке
+        times = max(sum(1 for e in past if e[2] > lim), 1)
+        if day_used is not None and day_used < gx.QUIET_BYTES:
+            add('ips-limit', 15, f'одновременно {addrs} активных IP при лимите {lim} устройств, но за сутки всего '
+                                 f'{day_used / 2**20:.0f} МБ — на раздачу не похоже')
+        elif times >= CONC_CHECKS:
+            add('ips-limit!', 80 if addrs >= lim + 2 else 50, f'одновременно {addrs} активных IP при лимите {lim} устройств — так уже в '
+                                                              f'{times} проверках за сутки: подпиской пользуются сверх лимита')
+        else:
+            add('ips-limit', 30, f'одновременно {addrs} активных IP при лимите {lim} устройств '
+                                 f'(пока в {times} из {CONC_CHECKS} проверок — наблюдаю)')
+    if addrs > 3 * max(lim, len(devs)) + 2:  # настолько больше лимита случайно не бывает
+        add('ips-many', 40, f'активных IP в разы больше лимита: {addrs} при {lim} устройствах')
     for c in sorted((c for c in ips if hosting(holder(ipinfo, c['ip']))), key=lambda c: c['ip'])[:3]:
         times = max(sum(1 for e in past if c['ip'] in (e[3] if len(e) > 3 else [])), 1)
         tail = f', ноды: {", ".join(c["nodes"])}' if c['nodes'] else ''
@@ -659,7 +767,8 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
         add('subnets', 25, f'за сутки ссылку подписки забирали из {subnets} разных сетей при лимите {lim} устройств — '
                            f'похоже, ссылкой делятся')
     hours = active_hours((ex.get('hourly') or {}).get(k), now)
-    if hours is not None and hours['active'] >= 22 and hours['total'] >= 5 * 2**30:
+    # у семьи с десятком устройств трафик и так круглые сутки — признак только при одном-трёх
+    if len(devs) <= 3 and hours is not None and hours['active'] >= 22 and hours['total'] >= 5 * 2**30:
         add('flat', 30, f'трафик идёт почти круглые сутки: {hours["active"]} часов из 24, {gb(hours["total"])} — '
                         f'так качает сервер или раздача, а не люди')
     tor = [t for t in ix['torrent'].get(k, []) if t >= now - 7 * 86400]
@@ -682,9 +791,18 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
         if gov and not (sc and sc['strong']):
             add('gov', 20, f'IP из госсети: {gov[0]} — так бывает и у клиента на работе', ip=gov[0])
     y, base = traffic(hist.get(k) or {}, now, conf['tz'])
+    # трафик при прочих равных: против тех, у кого столько же устройств
+    if 'peers' not in ex:
+        ex['peers'] = peers(ix, hist, now, conf['tz'])
+    avg, norm = daily(hist.get(k) or {}, now, conf['tz']), norm_for(ex['peers'], len(devs))
+    if avg is not None and norm and avg >= PEER_MIN and avg >= PEER_X * norm:
+        add('peer', 75 if avg >= PEER_XX * norm else 50, f'трафик в {avg / norm:.0f} раз больше, чем у подписчиков с таким же числом '
+                                                       f'устройств: в среднем {gb(avg)} в сутки против обычных {gb(norm)}')
     if y is not None:
         if conf['day_gb'] and y > conf['day_gb'] * 2**30:
-            add('day', 40, f'за вчера {gb(y)} — больше порога {conf["day_gb"]} ГБ')
+            usual_here = bool(norm and y <= 2 * norm)
+            add('day', 10 if usual_here else 40, f'за вчера {gb(y)} — больше порога {conf["day_gb"]} ГБ'
+                + (', но для такого числа устройств это обычно' if usual_here else ''))
         if conf['spike'] and base and base > 2**30 and y > 5 * 2**30 and y > conf['spike'] * base:
             add('spike', 30, f'за вчера {gb(y)} — в {y / base:.0f} раз больше обычного ({gb(base)} в сутки)')
     uniq = {}
@@ -704,7 +822,8 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     level = 'crit' if crit or score >= CRIT else 'warn' if score >= warn else ''
     return {'key': k, 'name': u['name'], 'tg': u['tg'], 'handle': u.get('handle', ''), 'status': u['status'], 'score': score,
             'crit': crit, 'level': level, 'dev_list': [dev_brief(d, ipinfo) for d in devs][:12],
-            'reasons': reasons, 'devices': len(devs), 'ips': len(ips), 'nets': nets, 'sub_nets': subnets,
+            'reasons': reasons, 'devices': len(devs), 'ips': len(ips), 'addrs': addrs, 'nets': nets, 'daily': avg, 'norm': norm,
+            'over': any(gx.sign_of(r['code']) in OVER for r in reasons), 'sub_nets': subnets,
             'nets_checks': sum(1 for e in past if e[1] > lim), 'limit': u['limit'], 'yesterday': y, 'usual': base,
             'week_devices': len(week), 'sub_ips': len(subips), 'active_hours': hours['active'] if hours else None,
             'torrents': len(tor), 'trust': level_of, 'strikes': len(strikes)}
@@ -713,7 +832,8 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
 def analyze(data: dict, conf: dict, hist: dict, ipinfo: dict, now: float, ix: dict | None = None, ex: dict | None = None) -> list[dict]:
     """Подозрительные пользователи (от WARN или с критичным признаком), по убыванию баллов. Отключённые — не в счёт.
     ipinfo — {ip: {'holder': …}} (что успели узнать); hist — отметки трафика (remember_traffic)."""
-    ix = ix or index(data, conf.get('names'))
+    ix, ex = ix or index(data, conf.get('names')), dict(ex or {})
+    ex['peers'] = peers(ix, hist, now, conf['tz'])
     out = [f for f in (judge(ix, k, conf, hist, ipinfo, now, ex) for k in ix['users'] if k not in ix['banned']) if f['level']]
     return sorted(out, key=lambda x: -x['score'])
 
@@ -808,21 +928,31 @@ NIGHT_SYSTEM = """Ты — аналитик VPN-сервиса (панель Rem
 которых бот-страж за день счёл подозрительными (у каждого id вида S1, S2…). Твоя задача — разобрать каждого и сказать
 владельцу, с кем действительно надо что-то делать, а где ложная тревога.
 
-Правило сервиса: делиться подпиской в пределах лимита устройств разрешено — близкие и друзья в разных городах и сетях
-со своими устройствами это нормально. Нарушение — выйти за лимит обходными путями (ключи мимо подписки, смена устройств,
-раздача ссылки), перепродажа, сервер-посредник, обход бана, сбор пробных периодов.
+Главное правило сервиса: в пределах купленного лимита устройств клиент распоряжается подпиской как угодно. Сколько у него
+устройств (хоть 47 из 50), насколько они разные, какие приложения, в каких городах, как быстро добавлены, чьи они —
+НЕ признак раздачи и НЕ повод писать клиенту. Никогда не делай вывод «раздаёт» из числа или разнообразия устройств, пока
+devices не больше device_limit. Общее устройство с другим действующим аккаунтом — обычно вторая подписка того же человека.
 
-Число IP само по себе не признак: телефон меняет IP от вышки к вышке, оператор выпускает одно устройство с нескольких
-адресов, дома Wi-Fi. Значимо, из скольких разных сетей (операторов) подписчик подключён одновременно — одно устройство
-не бывает в двух сетях сразу — и повторяется ли это от проверки к проверке
-(checks_last_24h_with_more_networks_than_limit). Обычное приложение, забравшее подписку с IP хостинга, — чаще всего
-человек с включённым вторым VPN. Устройство-сервер (3x-ui, xray, curl) или устройство отключённого — сильные факты.
+На что смотреть, по важности:
+1. Активных IP одновременно больше лимита устройств: active_addresses_right_now и networks_right_now против device_limit.
+   Адреса уже посчитаны без соседних адресов одного оператора. Разово это бывает (переключение Wi-Fi и мобильной сети);
+   важно, повторяется ли: checks_last_24h_with_more_networks_than_limit и checks_last_24h_with_more_addresses_than_limit.
+2. Устройство, которое было у ОТКЛЮЧЁННОГО аккаунта (linked_accounts со status DISABLED). Истёкший (EXPIRED) — не
+   нарушение. Разбери связь: совпало само устройство — сильный факт, имя компьютера — средний, только IP — слабый
+   (адрес оператора общий у многих). this_account_created_after_ban = true — похоже на обход бана. expired_before_disable
+   = true — аккаунт, вероятно, отключили после окончания срока, это не бан. Оба аккаунта давно существуют
+   параллельно — может быть один владелец: предложи проверить, за что отключили первый.
+3. Аномальный трафик при прочих равных: average_gb_per_day против typical_gb_per_day_for_same_device_count (обычный расход
+   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 3 раз — норма.
+   Большой трафик сам по себе не раздача: назови аномалию, во сколько раз больше, и что проверить.
+4. Устройство-сервер (3x-ui, xray, curl), постоянное подключение с хостинга, сбор пробных периодов.
+Обычное приложение, забравшее подписку с IP хостинга, — чаще всего человек с включённым вторым VPN.
 Не выдумывай фактов, которых нет в сводке.
 
 Ответ — строго JSON на русском:
 {"summary": "3–5 предложений: что за день видно в целом, на кого обратить внимание в первую очередь",
  "users": [{"id": "S1",
-            "verdict": "honest"|"family"|"sharing"|"reselling"|"relay"|"evasion"|"unclear",
+            "verdict": "honest"|"family"|"sharing"|"traffic"|"reselling"|"relay"|"evasion"|"unclear",
             "confidence": 0-100,
             "action": "none"|"watch"|"message"|"revoke"|"disable",
             "why": "1–2 предложения: главные факты за вывод и, если есть, против"}]}
@@ -965,26 +1095,33 @@ AI_SYSTEM = """Ты помогаешь владельцу VPN-сервиса (п
 устройства (HWID: платформа, модель, клиент, сеть, хостинг ли), IP подключений к нодам за последний час (сеть, хостинг ли,
 к каким нодам), последние запросы подписки (клиент, ответ правила), трафик по дням и связи с другими аккаунтами.
 
-Правило сервиса: делиться подпиской в пределах лимита устройств разрешено — близкие и друзья в разных городах
-и сетях с собственными устройствами это нормально, не нарушение. Нарушение — выйти за лимит обходными путями
-(ключи мимо подписки, смена устройств, раздача ссылки), перепродажа, посредник, обход бана, сбор пробных периодов.
+Главное правило сервиса: в пределах купленного лимита устройств клиент распоряжается подпиской как угодно. Сколько у него
+устройств (хоть 47 из 50), насколько они разные, какие приложения, в каких городах, как быстро добавлены, чьи они —
+НЕ признак раздачи и НЕ повод писать клиенту. Никогда не делай вывод «раздаёт» из числа или разнообразия устройств, пока
+devices не больше device_limit. Общее устройство с другим действующим аккаунтом — обычно вторая подписка того же человека.
 
-Число IP само по себе не признак: телефон меняет IP от вышки к вышке, оператор выпускает одно устройство с нескольких
-адресов, дома Wi-Fi. Значимо другое: из скольких разных СЕТЕЙ (операторов) подписчик подключён одновременно — одно
-устройство не бывает в двух сетях сразу — и повторяется ли это от проверки к проверке. Обычное приложение, забравшее
-подписку с IP хостинга, — чаще всего человек с включённым вторым VPN.
+На что смотреть, по важности:
+1. Активных IP одновременно больше лимита устройств: active_addresses_right_now и networks_right_now против device_limit.
+   Адреса уже посчитаны без соседних адресов одного оператора. Разово это бывает (переключение Wi-Fi и мобильной сети);
+   важно, повторяется ли: checks_last_24h_with_more_networks_than_limit и checks_last_24h_with_more_addresses_than_limit.
+2. Устройство, которое было у ОТКЛЮЧЁННОГО аккаунта (linked_accounts со status DISABLED). Истёкший (EXPIRED) — не
+   нарушение. Разбери связь: совпало само устройство — сильный факт, имя компьютера — средний, только IP — слабый
+   (адрес оператора общий у многих). this_account_created_after_ban = true — похоже на обход бана. expired_before_disable
+   = true — аккаунт, вероятно, отключили после окончания срока, это не бан. Оба аккаунта давно существуют
+   параллельно — может быть один владелец: предложи проверить, за что отключили первый.
+3. Аномальный трафик при прочих равных: average_gb_per_day против typical_gb_per_day_for_same_device_count (обычный расход
+   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 3 раз — норма.
+   Большой трафик сам по себе не раздача: назови аномалию, во сколько раз больше, и что проверить.
+4. Устройство-сервер (3x-ui, xray, curl), постоянное подключение с хостинга, сбор пробных периодов.
+Обычное приложение, забравшее подписку с IP хостинга, — чаще всего человек с включённым вторым VPN.
 
-Как рассуждать:
-- семья или компания друзей — несколько телефонов и ПК, IP одного-двух домашних провайдеров или мобильного оператора
-  одного региона; 1–2 лишних IP у телефона в дороге — норма;
-- раздача — IP подключений заметно больше устройств, много разных провайдеров и городов, ключи вставлены мимо подписки;
-- перепродажа или посредник — устройство-сервер (3x-ui, xray, curl), подключения или запросы подписки с IP хостингов,
-  ровный большой трафик;
-- обход бана — общее устройство или IP с отключённым аккаунтом.
+Какой вывод выбрать: honest или family — лимит не превышен и других фактов нет; sharing — только выход за лимит;
+traffic — аномальный трафик без других фактов; evasion — устройство отключённого; reselling или relay — сервер,
+хостинг, перепродажа.
 Не выдумывай фактов, которых нет в сводке. Мало данных — так и скажи (verdict "unclear").
 
 Ответ — строго JSON на русском:
-{"verdict": "honest"|"family"|"sharing"|"reselling"|"relay"|"evasion"|"unclear",
+{"verdict": "honest"|"family"|"sharing"|"traffic"|"reselling"|"relay"|"evasion"|"unclear",
  "confidence": 0-100,
  "summary": "2–3 предложения простыми словами: что происходит",
  "evidence": ["до 5 фактов из сводки, на которых основан вывод"],
@@ -992,7 +1129,7 @@ AI_SYSTEM = """Ты помогаешь владельцу VPN-сервиса (п
  "action": "none"|"watch"|"message"|"revoke"|"disable",
  "check": ["до 3 вещей, которые админу стоит проверить руками"]}"""
 
-VERDICTS = {'honest': 'честный клиент', 'family': 'семья или друзья', 'sharing': 'раздаёт подписку',
+VERDICTS = {'honest': 'честный клиент', 'family': 'семья или друзья', 'sharing': 'пользуется сверх лимита', 'traffic': 'аномальный трафик',
             'reselling': 'перепродаёт подписку', 'relay': 'сервер-посредник', 'evasion': 'обход бана', 'unclear': 'неясно'}
 AI_ACTIONS = {'none': 'ничего не делать', 'watch': 'понаблюдать', 'message': 'написать клиенту',
               'revoke': 'перевыпустить подписку', 'disable': 'отключить'}
@@ -1023,7 +1160,11 @@ def ai_input(card: dict, now: float) -> str:
     out = {
         'score': card['score'], 'level': card['level'] or 'clean', 'status': card['status'],
         'device_limit': card['limit'], 'devices': card['devices'], 'ips_right_now': card['ips'], 'networks_right_now': card.get('nets'),
+        'active_addresses_right_now': card.get('addrs'),
         'checks_last_24h_with_more_networks_than_limit': card.get('nets_checks'),
+        'checks_last_24h_with_more_addresses_than_limit': sum(1 for e in card.get('conc_history') or [] if card['limit'] and e['ips'] > card['limit']),
+        'average_gb_per_day': None if card.get('daily') is None else round(card['daily'] / 2**30, 1),
+        'typical_gb_per_day_for_same_device_count': None if not card.get('norm') else round(card['norm'] / 2**30, 1),
         'reasons': [{'text': _scrub(r['text'], hide), 'points': r['w'], 'critical': r['crit']} for r in card['reasons']],
         'device_list': [{'platform': d['platform'], 'os': d['os'], 'model': 'уникальное имя ПК' if pc_name(d) else d['model'],
                          'server_like': d['server'], 'client': _scrub(d['ua'], hide), 'added_days_ago': days(d['created']), 'ip': _mask(d['ip']) if d['ip'] else None,
@@ -1038,9 +1179,11 @@ def ai_input(card: dict, now: float) -> str:
         'subscription_fetch_ips_last_24h': len(card.get('sub_ips') or []),
         'hours_with_traffic_last_24h': card.get('active_hours'),
         'torrent_blocks_last_7_days': card.get('torrents'),
-        'policy': 'делиться подпиской в пределах лимита устройств разрешено; разные города и сети — не нарушение',
+        'policy': 'в пределах лимита устройств клиент распоряжается подпиской как угодно',
         'linked_accounts': [{'status': x['status'], 'shared': ['device' if v == 'устройство' else 'pc_name' if v.startswith('имя ПК') else 'ip'
-                                                               for v in x['via']]}
+                                                               for v in x['via']],
+                             **({'disabled_days_ago': days(x.get('off_at')), 'expired_before_disable': x.get('off_expired'),
+                                 'this_account_created_after_ban': x.get('newer')} if x['status'] == 'DISABLED' else {})}
                             for x in card['links'][:10]],
     }
     if card.get('conn_err'):
@@ -1058,6 +1201,14 @@ def ai_clean(raw: dict) -> dict:
     return {'verdict': raw.get('verdict') if raw.get('verdict') in VERDICTS else 'unclear', 'confidence': conf,
             'summary': str(raw.get('summary') or '')[:1000], 'evidence': lst('evidence', 5), 'doubts': lst('doubts', 3),
             'action': raw.get('action') if raw.get('action') in AI_ACTIONS else 'watch', 'check': lst('check', 3)}
+
+
+def settle(a: dict, card: dict, field: str = 'summary') -> dict:
+    """Лимит не превышен — вывод «раздаёт» не принимаем, что бы ни решила нейросеть."""
+    if a['verdict'] != 'sharing' or card.get('over') or (card.get('limit') and card['devices'] > card['limit']):
+        return a
+    return {**a, 'verdict': 'unclear', 'action': 'none' if a['action'] in ('none', 'message', 'watch') else 'watch',
+            field: 'Лимит устройств не превышен, поэтому это не раздача. ' + str(a.get(field) or '')}
 
 
 def ai_line(a: dict) -> str:
@@ -1241,6 +1392,10 @@ class Guard:
     def memory(self, prof: dict, ix: dict, data: dict, now: float, info: dict | None = None) -> dict:
         """Обновить память между проверками (устройства, IP подписки, почасовой трафик, чёрный список) и отдать её разбору."""
         pid = prof['id']
+        if self.get(f'guard:rules:{pid}', {}).get('v') != RULES:     # «нарушения», записанные по прежним правилам, забываем
+            self.put(f'guard:strike:{pid}', {})
+            self.put(f'guard:conc:{pid}', {})      # раньше там был счёт IP, а не адресов
+            self.put(f'guard:rules:{pid}', {'v': RULES})
         hw = remember_devices(self.get(f'guard:hw:{pid}', {}), ix, now)
         subip = remember_subips(self.get(f'guard:subip:{pid}', {}), ix, now)
         hourly = remember_hourly(self.get(f'guard:hourly:{pid}', {}), data['users'], now)
@@ -1249,10 +1404,12 @@ class Guard:
         tz = cfg(prof)['tz']
         fetch = gx.remember_fetch(self.get(f'guard:fetch:{pid}', {}), ix, now, lambda t: day_of(t, tz))
         self.put(f'guard:fetch:{pid}', fetch)
+        off = remember_off(self.get(f'guard:off:{pid}', {}), ix, now)
+        self.put(f'guard:off:{pid}', off)
         for key, val in ((f'guard:hw:{pid}', hw), (f'guard:subip:{pid}', subip), (f'guard:hourly:{pid}', hourly), (self.ban_key(prof), ban),
                          (f'guard:conc:{pid}', conc)):
             self.put(key, val)
-        return {'hw': hw, 'subip': subip, 'hourly': hourly, 'ban': others(ban, pid), 'conc': conc, 'fetch': fetch,
+        return {'hw': hw, 'subip': subip, 'hourly': hourly, 'ban': others(ban, pid), 'conc': conc, 'fetch': fetch, 'off': off,
                 'strike': self.get(f'guard:strike:{pid}', {}), 'gov': self.gov_hits(ix, subip)}
 
     def recall(self, prof: dict) -> dict:
@@ -1261,7 +1418,7 @@ class Guard:
         return {'hw': self.get(f'guard:hw:{pid}', {}), 'subip': self.get(f'guard:subip:{pid}', {}),
                 'hourly': self.get(f'guard:hourly:{pid}', {}), 'ban': others(self.get(self.ban_key(prof), {}), pid),
                 'conc': self.get(f'guard:conc:{pid}', {}), 'fetch': self.get(f'guard:fetch:{pid}', {}),
-                'strike': self.get(f'guard:strike:{pid}', {})}
+                'strike': self.get(f'guard:strike:{pid}', {}), 'off': self.get(f'guard:off:{pid}', {})}
 
     # ───────── сети: свои и государственные ─────────
     def gov_nets(self, now: float | None = None) -> gx.Nets:
@@ -1438,8 +1595,16 @@ class Guard:
         days = sorted(h)
         traffic_days = [{'day': days[i], 'bytes': h[days[i + 1]] - h[days[i]]} for i in range(len(days) - 1) if h[days[i + 1]] >= h[days[i]]]
         u = ix['users'][key]
+
+        def off_info(o: str) -> dict:
+            b = ix['users'][o]
+            if b['status'] != 'DISABLED':
+                return {}
+            when, late = ex['off'].get(o) or [None, bool(b.get('expire') and b['expire'] < at)]
+            return {'off_at': when, 'off_expired': late,
+                    'newer': bool(when and u.get('created') and u['created'] > when)}
         return {**{k: f[k] for k in ('key', 'name', 'tg', 'handle', 'status', 'score', 'level', 'devices', 'ips', 'nets', 'sub_nets', 'nets_checks',
-                                      'limit', 'yesterday', 'usual')},
+                                      'limit', 'yesterday', 'usual', 'addrs', 'daily', 'norm', 'over')},
                 'conc_history': [{'at': e[0], 'nets': e[1], 'ips': e[2]} for e in (ex['conc'].get(key) or []) if e[0] >= at - 86400],
                 'reasons': [{'text': r['text'], 'w': r['w'], 'crit': r['crit']} for r in f['reasons']],
                 'used': u['used'], 'at': snap.get('at'), 'ok': key in set(self.get(f'guard:ok:{pid}', [])),
@@ -1451,7 +1616,7 @@ class Guard:
                 'subs': [{**r, 'blocked': r['type'] in BLOCKED, **({'net': net(r['ip'])} if r['ip'] else {})}
                          for r in (ix['subs'].get(key) or [])[:SUBS_KEEP]],
                 'traffic': traffic_days[-8:],
-                'links': [{'key': o, 'name': ix['users'][o]['name'], 'status': ix['users'][o]['status'], 'via': sorted(v)}
+                'links': [{'key': o, 'name': ix['users'][o]['name'], 'status': ix['users'][o]['status'], 'via': sorted(v), **off_info(o)}
                           for o, v in sorted(links.items()) if o in ix['users']][:20],
                 'conn_err': snap.get('conn_err', ''), 'dev_err': snap.get('dev_err', ''),
                 'trust': f['trust'], 'strikes': f['strikes'], 'limited': key in self.get(f'guard:limited:{pid}', {}), 'can_limit': bool(conf['squad']),
@@ -1490,7 +1655,7 @@ class Guard:
 
     def ai_cached(self, pid: int, key: str) -> dict | None:
         hit = self.get(f'guard:ai:{pid}:{key}', {})
-        return hit or None
+        return hit if hit.get('rules') == RULES else None     # вывод по прежним правилам не показываем
 
     async def ai(self, prof: dict, key: str, now: float | None = None, force: bool = False) -> dict:
         """Разбор подписчика нейросетью по карточке последней проверки. Тот же набор признаков за сутки — из кэша.
@@ -1512,7 +1677,7 @@ class Guard:
             raw = await g.ask(AI_SYSTEM, [{'role': 'user', 'text': ai_input(card, card.get('at') or now)}])
         except sc.ScriptError as e:
             raise ValueError(str(e)) from None
-        out = {**ai_clean(raw), 'sig': sig, 'at': now}
+        out = {**settle(ai_clean(raw), card), 'sig': sig, 'at': now, 'rules': RULES}
         self.put(f'guard:ai:{prof["id"]}:{key}', out)
         return out
 
@@ -1522,7 +1687,8 @@ class Guard:
         keys = {f['key'] for f in self.get(f'guard:last:{pid}', {}).get('found') or []}
         keys |= {k for k, v in self.get(f'guard:seen:{pid}', {}).items() if now - v.get('ts', 0) < 86400}
         cards = [c for c in (self.detail(prof, k, now) for k in keys) if c]
-        return sorted(cards, key=lambda c: -c['score'])[:NIGHT_MAX]
+        # кто за день перестал быть подозрительным — разбирать нечего
+        return sorted((c for c in cards if c['level'] or c['score'] >= 30), key=lambda c: -c['score'])[:NIGHT_MAX]
 
     async def night(self, prof: dict, now: float | None = None) -> dict:
         """Итог дня: одна просьба к нейросети по всем подозрительным группы; ответ — в Telegram и в раздел «Страж».
@@ -1547,11 +1713,12 @@ class Guard:
             by_key = {c['key']: c for c in cards}
             for u in report['users']:
                 c = by_key[u['key']]
+                u.update(settle(u, c, 'why'))
                 u.update({'name': c['name'], 'handle': c.get('handle', ''), 'score': c['score'], 'level': c['level']})
                 if not self.ai_cached(pid, u['key']) or self.ai_cached(pid, u['key']).get('at', 0) < now - AI_TTL:
                     self.put(f'guard:ai:{pid}:{u["key"]}', {'verdict': u['verdict'], 'confidence': u['confidence'], 'summary': u['why'],
                                                            'evidence': [], 'doubts': [], 'action': u['action'], 'check': [],
-                                                           'sig': '', 'at': now, 'night': True})
+                                                           'sig': '', 'at': now, 'night': True, 'rules': RULES})
             order = {'disable': 0, 'revoke': 1, 'message': 2, 'watch': 3, 'none': 4}
             report['users'].sort(key=lambda u: (order.get(u['action'], 5), -u['confidence']))
         hist = [r for r in self.get(f'guard:nights:{pid}', []) if r.get('day') != day]

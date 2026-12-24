@@ -225,13 +225,13 @@ def test_more_networks_than_limit_needs_repeats(tmp_path):
     assert card['nets_checks'] == 3 and len(card['conc_history']) == 3 and all(c['live'] for c in card['conn_list'])
 
 
-def test_keys_outside_subscription_but_within_limit_is_only_a_note():
+def test_keys_outside_subscription_but_within_limit_is_fine():
     ips = [f'31.{i}.0.1' for i in range(3)]
     d = {**data([user('u1', 'a', hwidDeviceLimit=5)], [device('phone0000001', 'u1')]), 'conn': [conn('u1', ip) for ip in ips]}
     ix = gd.index(d)
     past = {'conc': {'u1': [[NOW - 7200, 3, 3, []], [NOW - 3600, 3, 3, []], [NOW, 3, 3, []]]}}
     j = gd.judge(ix, 'u1', CONF, {}, nets(ips), NOW, past)
-    assert [(r['code'], r['w']) for r in j['reasons']] == [('nets-dev', 20)] and j['level'] == ''
+    assert [(r['code'], r['w']) for r in j['reasons']] == [] and j['level'] == '' and not j['over']
 
 
 def test_relay_through_hosting_needs_repeats_and_own_relay_ignored():
@@ -300,7 +300,8 @@ def test_detail_and_search_from_snapshot(tmp_path):
     assert card['level'] == 'crit' and card['devices'] == 1 and card['ips'] == 2
     assert {c['ip'] for c in card['conn_list']} == {'95.1.1.1', '31.1.1.1'}
     assert next(c for c in card['conn_list'] if c['ip'] == '95.1.1.1')['net']['hosting']
-    assert card['links'] == [{'key': 'u2', 'name': 'old', 'status': 'DISABLED', 'via': ['IP 5.5.5.5', 'устройство']}]
+    assert card['links'] == [{'key': 'u2', 'name': 'old', 'status': 'DISABLED', 'via': ['IP 5.5.5.5', 'устройство'],
+                              'off_at': None, 'off_expired': False, 'newer': False}]
     assert card['subs'][0]['ua'] == 'Happ/3.1' and not card['subs'][0]['blocked']
     assert g.detail(prof, 'nobody', NOW) is None
     assert [x['name'] for x in g.search(pid, 'ALI')] == ['alice']
@@ -424,12 +425,12 @@ def test_twin_by_hwid_not_by_model_and_pc_name_link():
             device('pchwid000002', 'b', platform='Windows', model='DESKTOP-7F3K2LQ')]  # тот же ПК, другой HWID
     ix = gd.index(data(users, devs))
     j = {k: gd.judge(ix, k, CONF, {}, {}, NOW) for k in ('u0', 'u2', 'u3')}
-    assert [r['w'] for r in j['u0']['reasons']] == [30] and j['u0']['level'] == ''   # одна пара — не тревога
+    assert [r['w'] for r in j['u0']['reasons']] == [10] and j['u0']['level'] == ''   # одна пара — не тревога
     assert j['u2']['reasons'] == []
     assert [r['code'] for r in j['u3']['reasons']] == ['ban-pc:b'] and j['u3']['level'] == 'warn'
     devs.append(device('samehwid0001', 'u2'))
     j = gd.judge(gd.index(data(users, devs)), 'u0', CONF, {}, {}, NOW)
-    assert j['reasons'][0]['w'] == 50 and 'n1, n2' in j['reasons'][0]['text']
+    assert j['reasons'][0]['w'] == 20 and 'n1, n2' in j['reasons'][0]['text']
 
 
 def test_pc_name_ignores_architecture_suffix():
@@ -590,7 +591,7 @@ def test_hwid_or_pc_name_shared_by_many_is_not_a_link():
     two = data([user('a', 'a'), user('b2', 'b'), user('c', 'c')],
                [device(f'pc{i:010d}', o, platform='Windows', model='DESKTOP-7F3K2LQ') for i, o in enumerate(('a', 'b2', 'c'))])
     r = gd.judge(gd.index(two), 'a', CONF, {}, {}, NOW)['reasons']
-    assert [x['w'] for x in r] == [20] and 'b, c' in r[0]['text']   # одной строкой, а не по 20 за каждого
+    assert [x['w'] for x in r] == [10] and 'b, c' in r[0]['text']   # одной строкой, а не по 20 за каждого
 
 
 def test_sales_names_with_suffix():
@@ -613,7 +614,8 @@ def test_night_report_anonymous_sorted_and_cached(tmp_path):
     g = gd.Guard(store, n, ipinfo=lambda ip: {}, gemini=gem)
     users = [user('u1', 'BOBR_111', description='@reseller_man'), user('u2', 'BOBR_222'), user('u3', 'BOBR_333'), user('u4', 'BOBR_444')]
     devs = [device('3x-ui-server-0001', 'u1', ua='3x-ui-outbound-sub/1.0', platform='', model=''),
-            device('samehwid0001', 'u2'), device('samehwid0001', 'u3'), device('samehwid0001', 'u4')]
+            device('noclient0001', 'u2', ua='', platform='', model=''), device('noclient0002', 'u2', ua='', platform='', model=''),
+            device('noclient0003', 'u2', ua='', platform='', model='')]
     asyncio.run(g.check(prof, NOW, data(users, devs)))
     n.sent.clear()
     rep = asyncio.run(g.night(prof, NOW + 3600))
