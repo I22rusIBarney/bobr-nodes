@@ -93,6 +93,7 @@ async def main():
     autopilot.hostload = hostload
     from bot import aihelp
     monitor.rent_why, monitor.advise_steps = autopilot.rent_why, aihelp.orderer(store)
+    monitor.clients = autopilot.clients
     from bot import decoy, disguise, donor  # маскировка: донора оценивает, а свой сайт пишет нейросеть, если она подключена
     donor.ADVISER, decoy.WRITER = disguise.picker(store), disguise.writer(store)
     from bot.feedback import Feedback

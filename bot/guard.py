@@ -233,12 +233,18 @@ def norm_user(u: dict) -> dict | None:
         return None
     tr = u.get('userTraffic') if isinstance(u.get('userTraffic'), dict) else {}
     used = _first(tr, 'lifetimeUsedTrafficBytes', 'usedTrafficBytes', default=None)
+    node = _first(tr, 'lastConnectedNodeUuid', 'lastConnectedNodeId', default=None) or _first(u, 'lastConnectedNodeUuid', 'lastConnectedNodeId', default='')
+    last = u.get('lastConnectedNode')
     if used is None:
         used = _first(u, 'lifetimeUsedTrafficBytes', 'usedTrafficBytes', default=0)
     ids = {str(x) for x in (u.get('uuid'), u.get('id')) if x not in (None, '')}
     return {'key': key, 'ids': ids, 'name': str(u.get('username') or key)[:64], 'status': str(u.get('status') or '').upper(),
             'tg': u.get('telegramId'), 'limit': u.get('hwidDeviceLimit'), 'used': int(float(used or 0)),
             'expire': _ts(u.get('expireAt')), 'created': _ts(u.get('createdAt')),
+            # за текущий период, когда был в сети, через какую ноду, когда забирал подписку — для раздела «Клиенты»
+            'spent': int(float(_first(tr, 'usedTrafficBytes', default=_first(u, 'usedTrafficBytes', default=0)) or 0)),
+            'online': _ts(_first(tr, 'onlineAt', default=u.get('onlineAt'))), 'opened': _ts(u.get('subLastOpenedAt')),
+            'node': str(node or (_first(last, 'uuid', 'nodeUuid', default='') if isinstance(last, dict) else '')),
             'handle': handle_of(u.get('description')), 'cap': int(float(u.get('trafficLimitBytes') or 0))}
 
 
@@ -1256,6 +1262,7 @@ class Guard:
         self._tasks: set = set()
         self._gov: tuple | None = None       # (когда, госсети) — разобранный список
         self._fetch = fetch or (_http_text if ipinfo is None else lambda url: '')
+        self.clients = None                  # раздел «Клиенты»: пропавшие (задаёт автопилот)
         self.panel_button = None             # кнопка «Панель управления» (задаёт автопилот)
 
     def get(self, key: str, default):
@@ -1476,6 +1483,11 @@ class Guard:
         if data is None:
             data = await asyncio.to_thread(collect, self.panel(prof), self.own_ips(prof), True, lambda t: self.stage(pid, t))
         found, ix, conn_ips = await asyncio.to_thread(self.crunch, prof, data, now)
+        if self.clients is not None:
+            try:
+                await self.clients.after_check(prof, ix, self.get(f'guard:traf:{pid}', {}), await asyncio.to_thread(self.cached, sorted(conn_ips)), now)
+            except Exception:  # noqa: BLE001 — раздел «Клиенты» не мешает Стражу
+                log.exception('clients %s', pid)
         seen = self.get(f'guard:seen:{pid}', {})
         ok = set(self.get(f'guard:ok:{pid}', []))
         acted = {'limit': 0, 'revoke': 0, 'disable': 0}

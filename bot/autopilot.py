@@ -312,6 +312,8 @@ class Autopilot:
         from .guard import Guard
         self.guard = Guard(store, self.notify)  # страж подписок: раздача и перепродажа (сам решает, кого пора проверить)
         self.guard.panel_button = self.button
+        from .clients import Clients
+        self.clients = self.guard.clients = Clients(store, self.notify, self.guard, self.button)   # почему не работает, пропавшие, кого задела авария
         self.feedback = None  # опросы после установки (задаётся в main)
         self.data_dir = None  # папка данных: версия бота (задаётся в main)
         self.billing = None   # подписка пользователей (задаётся в main)
@@ -907,6 +909,8 @@ class Autopilot:
         for n in plugins.enabled_nodes(nodes):
             if not n.get('isConnected'):
                 cur[n['uuid']] = prev.get(n['uuid']) or now
+                if n['uuid'] not in prev:
+                    self.clients.mark(prof, now)     # пока люди не разошлись — запомнить, кто где был
         if cur != prev:
             self.put(key, cur)
 
@@ -930,6 +934,8 @@ class Autopilot:
             told.pop(u, None)
         self.put(key, told)
         g = html.escape(prof.get('name', ''))
+        for n in down:
+            self.clients.follow(prof, n)
         if down:
             names = ', '.join(f'<b>{html.escape(n.get("name", ""))}</b>' for n in down[:15])
             more = f' и ещё {len(down) - 15}' if len(down) > 15 else ''

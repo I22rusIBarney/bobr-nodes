@@ -177,6 +177,7 @@ def kb(*rows) -> InlineKeyboardMarkup:
 class Monitor:
     def __init__(self, store: Store, runner, bot, admins: set[int], every: float = ck.INTERVAL, access=None):
         self.store, self.runner, self.bot, self.admins = store, runner, bot, admins
+        self.clients = None   # кого задела авария (задаётся в main)
         self.public_url = ''  # для кнопки «Выбрать и подтвердить» (ставит main.py)
         self.access = access  # кому писать о группе: её пользователю и/или администраторам
         self.upstreams = None  # подписки продавцов: их хост не открывается — перечитать подписку (ставит main.py)
@@ -641,6 +642,8 @@ class Monitor:
             st['fails'], st['oks'] = int(st.get('fails') or 0) + 1, 0
             if st['fails'] == 1:
                 st.update(off=0, seen=0, full=0, onl=None)
+                if self.clients is not None and v['kind'] == 'node':
+                    self.clients.mark(prof, now)   # кто где был, пока люди не разошлись
             # видит ли ноду панель, пока её не видят чекеры; во время починки не считаем — бот сам перезапускает ноду
             if v['kind'] == 'node' and not st.get('job'):
                 st['seen'], st['off'] = int(st.get('seen') or 0) + 1, int(st.get('off') or 0) + (not v['connected'])
@@ -658,6 +661,8 @@ class Monitor:
                 st.pop('part_open', None)   # была частичной — та же запись станет полной
                 self.store.set_mon(key, st)
                 await self.alert(prof, st, cfg)
+                if self.clients is not None and v['kind'] == 'node' and cfg['mon_mode'] != 'watch' and not self.muted(prof, st):
+                    self.clients.follow(prof, next(n for n in nodes if n['uuid'] == v['uuid']))
                 if st.get('kind', 'node') == 'node':
                     self.track_block(prof, self.store.mon(key) or st)
                 if cfg['mon_mode'] == 'auto' and st.get('kind', 'node') == 'node':

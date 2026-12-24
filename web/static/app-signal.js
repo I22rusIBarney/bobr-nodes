@@ -80,7 +80,7 @@ function sgTabbar(cur) {
   const by = id => NAV.find(x => x.id === id);
   return h('nav', { class: 'tabbar sg-tabbar', 'aria-label': 'Разделы' },
     tab('overview', 'Обзор', null, cur === 'overview'), tab('nodes', 'Ноды', by('nodes').cnt, cur === 'nodes'), tab('groups', 'Группы', null, cur === 'groups'),
-    tab('more', 'Ещё', by('activity').cnt, ['more', 'activity', 'settings', 'stats', 'guard', 'agent'].includes(cur)),
+    tab('more', 'Ещё', by('activity').cnt, ['more', 'activity', 'settings', 'stats', 'clients', 'guard', 'agent'].includes(cur)),
     h('button', { type: 'button', class: 'plus', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, ic('plus')));
 }
 

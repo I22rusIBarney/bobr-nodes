@@ -196,7 +196,8 @@ function parentOf(r) {
   if (r.name === 'report') return 'settings/reports';
   if (r.name === 'guard' && r.arg) return r.arg.includes('/') ? 'guard/' + r.arg.split('/')[0] : 'guard';  // карточка → группа → раздел
   if (r.name === 'settings' && r.arg) return phone ? 'settings' : null;
-  if (phone && ['activity', 'settings', 'guard', 'stats'].includes(r.name)) return 'more';  // на телефоне задачи, статистика и настройки — из «Ещё»
+  if (r.name === 'clients' && r.arg) return 'clients';
+  if (phone && ['activity', 'settings', 'clients', 'guard', 'stats'].includes(r.name)) return 'more';  // на телефоне задачи, статистика и настройки — из «Ещё»
   return null;
 }
 function renderOverlay(r) {
@@ -231,6 +232,7 @@ const NAV = [
   { id: 'activity', l: 'Задачи', i: 'activity', cnt: () => D.jobs.filter(j => j.status === 'failed' && Date.now() / 1000 - j.updated_at < 3 * 86400).length },
   { id: 'agent', l: 'Помощник', i: 'zap', admin: 1 },
   { id: 'stats', l: 'Статистика', i: 'chart' },
+  { id: 'clients', l: 'Клиенты', i: 'users' },
   { id: 'guard', l: 'Страж', i: 'shield' },
   { id: 'settings', l: 'Настройки', i: 'sliders' },
 ];
@@ -264,7 +266,7 @@ function shell(base, changed) {
       tabBtn(NAV[0], cur), tabBtn(NAV[1], cur),
       h('button', { type: 'button', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, h('span', { class: 'add' }, ic('plus'))),
       tabBtn(NAV[2], cur),
-      tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV[3].cnt }, ['activity', 'settings', 'stats', 'guard', 'agent'].includes(cur) ? 'more' : cur)));
+      tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV[3].cnt }, ['activity', 'settings', 'stats', 'clients', 'guard', 'agent'].includes(cur) ? 'more' : cur)));
 }
 function tabBtn(x, cur) {
   const c = x.cnt && x.cnt();
@@ -283,7 +285,7 @@ function errorView() {
       e.status === 403 ? null : btn('Повторить', () => { D.err = null; D.loading = true; render(); loadAll(); }, 'primary', 'retry'))];
 }
 function pageH(title, sub, acts) {
-  return h('div', { class: 'page-h' }, h('div', { style: 'min-width:0' }, h('h1', null, title), sub ? h('p', null, sub) : null),
+  return h('div', { class: 'page-h' }, h('div', { style: 'min-width:0' }, h('h1', { style: signalOn() && /\S{12,}/.test(title) ? `font-size:min(34px, calc((min(100vw, 600px) - 36px) / ${(Math.max(...String(title).split(/\s+/).map(w => w.length)) * 0.8).toFixed(1)}))` : null }, title), sub ? h('p', null, sub) : null),
     acts && acts.length ? h('div', { class: 'act' }, acts) : null);
 }
 function nodesErrors() {
@@ -930,6 +932,7 @@ function vMore() {
     h('div', { class: 'grow' }, h('div', { class: 't' }, t), h('div', { class: 's' }, s)), h('span', { class: 'chev' }, ic('chevR')));
   return [pageH('Ещё'), h('div', { class: 'list' },
     isAdmin() ? row('zap', 'Помощник', 'нейросеть посмотрит ноды и скажет, в чём дело', () => go('agent')) : null,
+    row('users', 'Клиенты', 'почему не работает, готовый ответ, кто пропал', () => go('clients')),
     row('activity', 'Задачи', 'установки, обновления, починка — ход и итог', () => go('activity')),
     row('chart', 'Статистика', 'блокировки, хостеры, разбор нейросетью, расходы', () => go('stats')),
     row('shield', 'Страж подписок', 'кто раздаёт или перепродаёт подписку — по всем группам', () => go('guard')),
@@ -983,6 +986,7 @@ function openPalette() {
     { g: 'Действия', l: 'Обновить устаревшие ноды', i: 'up', fn: () => updateNodes(allNodes().filter(outdated)) },
     { g: 'Действия', l: 'Проверить ноды из России', i: 'shield', fn: () => api('monitor/check', 'POST').then(() => toast('Проверка запущена', 'Результат — через 1–2 минуты')).catch(e => toast('Не получилось', e.message, 'bad')) },
     { g: 'Действия', l: 'Хосты: что проверять из России', i: 'radar', fn: () => { UI.nodesTab = 'hosts'; go('nodes'); }, q: 'хосты белые списки балансировщик теги' },
+    { g: 'Действия', l: 'У клиента не работает', i: 'users', k: 'clients', fn: () => go('clients'), q: 'клиенты у клиента не работает поддержка ответ пропали ушли подписчик' },
     { g: 'Действия', l: 'Разбор блокировок нейросетью', i: 'chart', fn: () => go('stats'), q: 'ии ai gemini почему банят статистика хостеры' },
     ...SETTINGS().map(x => ({ g: 'Настройки', l: x.l, s: x.s, i: x.i, k: 'settings/' + x.id, fn: () => go('settings/' + x.id), q: [x.l, x.s, KW[x.id] || ''].join(' ') })),
     ...groups().map(p => ({ g: 'Группы', l: p.name, s: (p.panel_url || '').replace(/^https?:\/\//, ''), i: 'layers', fn: () => go('group/' + p.id) })),
@@ -1041,7 +1045,7 @@ function openPalette() {
   document.body.append(scrim, pal); layers.push(close); syncBack(); draw(); inp.focus();
 }
 
-const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
+const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
 render();
 loadAll();
