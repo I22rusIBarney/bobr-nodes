@@ -335,6 +335,8 @@ class Autopilot:
         self.sshlock = SshLock(self)         # вход по SSH на ноды — только для бота
         from .decisions import Decisions
         self.decisions = Decisions(self)     # очередь вопросов: деньги, клиенты, рискованное
+        from .avatar import Avatar
+        self.avatar = Avatar(self)           # живая аватарка: всё работает или авария
         self.peer = PeerWatch(store, self.notify, public_url)   # Bobr Cloud сторожит нас, мы — его
         from .clients import Clients
         self.clients = self.guard.clients = Clients(store, self.notify, self.guard, self.button)   # почему не работает, пропавшие, кого задела авария
@@ -423,6 +425,7 @@ class Autopilot:
                 except Exception:  # noqa: BLE001
                     log.exception('surveys')
         self._bg_task(self.peer.tick(now))
+        self._bg_task(self.avatar.tick(now))
         self._bg_task(self.sshlock.tick(now))
         if now - self._pload_at >= PANEL_EVERY:
             self._pload_at = now

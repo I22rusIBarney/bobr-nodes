@@ -75,6 +75,8 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/profiles/(?P<pid>\d+)/os', 'os.update', 'Запустил обновление серверов'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/clients/[^/]+/answer', 'client.answer', 'Подготовил ответ клиенту'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/cut', 'node.cut', 'Проверил ноду на заморозку после 16 КБ'),
+    ('PUT', r'/api/avatar-live/(?P<kind>[^/]+)', 'avatar', 'Загрузил ролик для аватарки бота'),
+    ('POST', r'/api/avatar-live', 'avatar', 'Изменил живую аватарку бота'),
     ('POST', r'/api/decisions', 'decision', 'Ответил на вопрос бота'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/calm', 'calm', 'Переключил «Минимум участия»'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/ssh', 'ssh', 'Открыл или закрыл SSH на нодах'),

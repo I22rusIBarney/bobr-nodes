@@ -43,3 +43,26 @@ function calmSection(g, st) {
     h('details', { class: 'more-opts' }, h('summary', null, 'Что бот делает сам, а о чём спросит'), list('Сам', c.self), list('Спросит', c.ask)),
     (c.changed || []).length ? h('div', { class: 'muted', style: 'margin-top:8px' }, `Вы изменили отдельно: ${c.changed.join(', ')}.`) : null);
 }
+
+/* живая аватарка бота: два ролика, бот меняет их сам */
+function avatarLive() {
+  if (!D.av) { D.av = { loading: true }; api('avatar-live').then(r => { D.av = r; }).catch(e => { D.av = { error: e.message }; }).then(() => render(true)); }
+  const A = D.av; if (A.loading || A.error) return null;
+  const save = async (patch, msg) => { try { D.av = await api('avatar-live', 'POST', patch); toast(msg || 'Сохранено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
+  const pick = kind => { const f = h('input', { type: 'file', accept: 'video/mp4,.mp4' }); f.onchange = async () => { if (!f.files[0]) return;
+    if (f.files[0].size > 2 * 1024 * 1024) return toast('Ролик слишком большой', 'Telegram принимает до 2 МБ', 'bad');
+    toast('Загружаю', '', 'info');
+    try { const r = await fetch('/api/avatar-live/' + kind, { method: 'PUT', body: f.files[0], headers: { 'Content-Type': 'video/mp4', 'X-Init-Data': tg ? tg.initData : '' } }), j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || j.detail || 'Ошибка ' + r.status); D.av = j; toast('Загружено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }; f.click(); };
+  const clip = kind => { const c = A.clips[kind];
+    const v = c.has ? h('video', { src: `/media/avatar/${kind}?v=${c.ver || 0}#t=${c.frame || 0.001}`, muted: '', playsinline: '', preload: 'auto', style: 'width:88px;height:88px;border-radius:50%;object-fit:cover;flex:none;background:var(--rule)' })
+      : h('div', { class: 'attn-ic', style: 'width:88px;height:88px;border-radius:50%;flex:none;background:var(--rule)' }, ic(kind === 'ok' ? 'check' : 'alert'));
+    return h('div', { style: 'display:flex;gap:14px;align-items:center;flex-wrap:wrap' }, v, h('div', { style: 'flex:1 1 180px;min-width:0' }, h('b', null, c.title), A.now === kind ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'стоит сейчас') : null,
+      c.has ? fld('Неподвижный кадр', h('input', { type: 'range', min: '0', max: String(c.sec), step: '0.1', value: String(c.frame || 0), 'aria-label': 'Кадр: ' + c.title, style: 'width:100%;accent-color:var(--btn)', oninput: e => { v.currentTime = +e.target.value; }, onchange: e => save({ frame: { [kind]: +e.target.value } }, 'Кадр выбран') })) : null,
+      h('div', { class: 'chips', style: 'margin-top:8px' }, btn(c.has ? 'Заменить' : 'Загрузить MP4', () => pick(kind), c.has ? 's' : 'primary s'), c.has ? btn('Поставить', e => busyBtn(e, () => save({ show: kind }, 'Аватарка сменилась')), 's') : null))); };
+  return [h('div', { class: 'section-h' }, h('h2', null, 'Живая аватарка')),
+    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Показывать состояние', 'Упала нода или замолчала панель — аватарка бота меняется на «Аварию», через 10 спокойных минут возвращается. Её видят все, кто пользуется ботом', A.on, v => { render(); save({ on: v }); })),
+    h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, clip('ok'), clip('alert'),
+      A.on && A.why.length ? h('div', { class: 'muted' }, 'Сейчас авария: ' + A.why.join(', ')) : null, A.err ? h('div', { class: 'err' }, 'Telegram не принял: ' + A.err) : null,
+      h('div', { class: 'hint' }, 'Квадратный MP4 до 10 секунд и 2 МБ. Неподвижный кадр виден там, где Telegram не проигрывает ролик.'))];
+}
