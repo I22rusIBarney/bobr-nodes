@@ -884,7 +884,8 @@ function vLook() {
   return [pageH('Интерфейс и тема'),
     sheet(fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
       'Только для вас — на всех ваших устройствах. Цвет экрана показывает состояние: зелёный — всё работает, красный — есть проблема.')),
-    isAdmin() && D.st.theme_global ? lookForAll() : null];
+    isAdmin() && D.st.theme_global ? lookForAll() : null,
+    isAdmin() ? h('div', { style: 'max-width:640px' }, avatarLive()) : null];
 }
 function lookForAll() {  // администратор: оформление по умолчанию для всех пользователей бота
   const t = { ...(D.st.theme || {}), mode: themePref };

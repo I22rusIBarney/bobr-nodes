@@ -742,7 +742,7 @@ const SETTINGS = () => [
   { g: 'Основное', id: 'notifications', l: 'Уведомления', i: 'bell', s: 'Что присылать в Telegram' },
   { g: 'Основное', id: 'summary', l: 'Утренняя сводка', i: 'clock', s: 'Итог по всем группам раз в день' },
   { g: 'Основное', id: 'checkers', l: 'Чекеры в России', i: 'radar', s: 'Кто проверяет ноды' },
-  { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Тема, фон, эффекты' },
+  { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Тема и живая аватарка бота', q: 'аватар ролик бобр фон' },
   { g: 'Пользователи и деньги', id: 'users', l: 'Пользователи', i: 'users', s: 'Приглашения и доступ', admin: 1 },
   { g: 'Пользователи и деньги', id: 'tariff', l: 'Подписка для пользователей', i: 'wallet', s: 'Цена, период, бесплатный срок', admin: 1 },
   { g: 'Пользователи и деньги', id: 'reports', l: 'Отзывы и ошибки', i: 'alert', s: 'Обращения пользователей и сбои задач', admin: 1 },
@@ -818,8 +818,7 @@ function setNotif() {
     P.categories.map(c => [h('div', { class: 'section-h' }, h('h2', null, c.title)),
       h('div', { class: 'list', style: 'margin-bottom:18px' }, P.catalog.filter(t => t.cat === c.id).map(t => h('div', { class: 'li', style: 'flex-wrap:wrap' },
         h('div', { class: 'grow', style: 'min-width:180px' }, h('div', { class: 't', style: 'white-space:normal;font-weight:500' }, t.title)),
-        seg(NMODE, P.types[t.type], v => save({ types: { [t.type]: v } }), t.title))))]),
-    isAdmin() ? avatarLive() : null);
+        seg(NMODE, P.types[t.type], v => save({ types: { [t.type]: v } }), t.title))))]));
 }
 function setUsers() {
   if (!D.users) { D.users = { loading: true }; api('users').then(r => { D.users = r; }).catch(e => { D.users = { error: e.message }; }).then(() => render(true)); }
