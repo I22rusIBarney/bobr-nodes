@@ -137,9 +137,9 @@ def cfg(prof: dict) -> dict:
             'squad': str(g.get('squad') or ''),       # ограниченный сквад для автодействия limit
             'mute': [x for x in g.get('mute') or [] if x in gx.SIGNS],   # признаки, которые не учитывать
             'ai': bool(g.get('ai')),
-            'night': bool(g.get('night')),            # итог дня от нейросети в полночь (ключ Gemini администратора)
+            'night': bool(g.get('night')),            # итог дня от нейросети в полночь (ключ администратора)
             # какие подписки проверять ('' — все); прежний шаблон по умолчанию (с $) — на новый
-            'names': NAMES_DEF if g.get('names') in (None, NAMES_DEF + '$') or not isinstance(g.get('names'), str) else g['names'],                  # разбор нейросетью в сообщениях (ключ Gemini администратора)
+            'names': NAMES_DEF if g.get('names') in (None, NAMES_DEF + '$') or not isinstance(g.get('names'), str) else g['names'],                  # разбор нейросетью в сообщениях (ключ администратора)
             'tz': int(g.get('tz', (prof.get('auto') or {}).get('tz', 0)))}
 
 
@@ -1097,7 +1097,7 @@ class Guard:
     def __init__(self, store, notify, ipinfo=None, gemini=None, fetch=None):
         self.store, self.notify = store, notify
         self._ipinfo = ipinfo  # для тестов: функция ip → {'holder': …}
-        self._gemini = gemini  # для тестов: свой Gemini
+        self._gemini = gemini  # для тестов: своя нейросеть
         self._at: dict[int, float] = {}
         self._lock = asyncio.Lock()
         self.running: dict[int, dict] = {}   # идущие проверки: {pid: {started, stage}}
@@ -1482,14 +1482,11 @@ class Guard:
 
     # ── нейросеть ──
     def gemini(self):
-        """Gemini администратора; None — ключа нет."""
+        """Нейросеть администратора; None — ключа нет."""
         if self._gemini is not None:
             return self._gemini
-        if not self.store.get('gemini_key'):
-            return None
-        from . import scripts as sc
-        return sc.Gemini(self.store.get('gemini_key'), self.store.get('gemini_model'), self.store.get('gemini_proxy'),
-                         base=self.store.get('gemini_base') or None)
+        from . import ai
+        return ai.client(self.store) if ai.main(self.store) else None
 
     def ai_cached(self, pid: int, key: str) -> dict | None:
         hit = self.get(f'guard:ai:{pid}:{key}', {})
@@ -1501,7 +1498,7 @@ class Guard:
         now = now if now is not None else time.time()
         g = self.gemini()
         if g is None:
-            raise ValueError('Нейросеть не подключена: задайте ключ Gemini в «Подключениях»')
+            raise ValueError('Нейросеть не подключена: задайте ключ в «Подключениях» → «Нейросети»')
         card = await asyncio.to_thread(self.detail, prof, key, now)
         if card is None:
             raise ValueError('Подписчик не найден в последней проверке — нажмите «Проверить сейчас»')
@@ -1534,7 +1531,7 @@ class Guard:
         pid, conf = prof['id'], cfg(prof)
         g = self.gemini()
         if g is None:
-            raise ValueError('Нейросеть не подключена: задайте ключ Gemini в «Подключениях»')
+            raise ValueError('Нейросеть не подключена: задайте ключ в «Подключениях» → «Нейросети»')
         cards = await asyncio.to_thread(self.night_candidates, prof, now)
         day = day_of(now - 3600, conf['tz'])  # в полночь подводим итог прошедших суток
         report = {'day': day, 'at': now, 'summary': '', 'users': []}

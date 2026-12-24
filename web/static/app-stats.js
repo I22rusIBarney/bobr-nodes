@@ -162,7 +162,7 @@ function banSignals(B) {
         h('div', { class: 't', style: 'white-space:normal' }, `${pl(c.n, 'нода', 'ноды', 'нод')} за сутки в ${c.key}`),
         h('div', { class: 's', style: 'white-space:normal' }, new Date(c.start * 1000).toLocaleDateString('ru-RU') + ' · ' + c.nodes.join(', ')))))));
 }
-/* разбор нейросетью: последний отчёт и вопрос своими словами (только администратор — ключ Gemini его) */
+/* разбор нейросетью: последний отчёт и вопрос своими словами (только администратор — ключ его) */
 function aiCard(B) {
   const r = UI.aiAns || B.ai, CONF = { high: ['bad', 'уверенно'], medium: ['warn', 'вероятно'], low: ['', 'слабый сигнал'] };
   const ask = e => busyBtn(e, async () => {
@@ -183,7 +183,7 @@ function aiCard(B) {
       isAdmin() ? (B.ai_ready ? [h('textarea', { class: 'inp', rows: 2, placeholder: 'Свой вопрос (необязательно): например, стоит ли уходить от этого хостера?', value: UI.aiQ || '',
           oninput: e => { UI.aiQ = e.target.value; } }),
         h('div', { class: 'chips' }, btn(r ? 'Разобрать заново' : 'Разобрать', ask, 's primary', 'refresh'), exportBtn(B))]
-        : [h('div', { class: 'muted' }, 'Нужен ключ Gemini: «Настройки» → «Подключения».'), h('div', { class: 'chips' }, exportBtn(B))]) : null));
+        : [h('div', { class: 'muted' }, 'Нужен ключ нейросети: «Настройки» → «Подключения».'), h('div', { class: 'chips' }, exportBtn(B))]) : null));
 }
 /* выгрузка для разбора вручную: история блокировок, разрезы и что видела нейросеть — файлом в личку */
 function exportBtn(B) {

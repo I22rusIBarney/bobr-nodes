@@ -358,11 +358,16 @@ class Gemini:
             self.model = self.pick(await self.models())
         return self.model
 
-    async def ask(self, system: str, turns: list[dict]) -> dict:
+    # учёт расхода и лимит — в ai.Gemini; здесь пусто
+    def before(self) -> None:
+        pass
+
+    def used(self, j: dict) -> None:
+        pass
+
+    async def generate(self, body: dict) -> dict:
+        self.before()
         model = await self.ensure_model()
-        body = {'systemInstruction': {'parts': [{'text': system}]},
-                'contents': [{'role': t['role'], 'parts': [{'text': t['text']}]} for t in turns],
-                'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.2}}
         try:
             async with self._client() as c:
                 r = await c.post(f'{self.base}/v1beta/models/{model}:generateContent', json=body,
@@ -372,7 +377,18 @@ class Gemini:
         if r.status_code >= 300:
             raise self._error(r)
         try:
-            parts = r.json()['candidates'][0]['content']['parts']
+            j = r.json()
+        except ValueError:
+            raise ScriptError('Gemini ответил непонятно — попробуйте ещё раз') from None
+        self.used(j)
+        return j
+
+    async def ask(self, system: str, turns: list[dict]) -> dict:
+        j = await self.generate({'systemInstruction': {'parts': [{'text': system}]},
+                                 'contents': [{'role': t['role'], 'parts': [{'text': t['text']}]} for t in turns],
+                                 'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0.2}})
+        try:
+            parts = j['candidates'][0]['content']['parts']
             text = ''.join(p.get('text', '') for p in parts)
             text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text.strip())
             return json.loads(text)

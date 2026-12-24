@@ -27,12 +27,12 @@ function setScripts() {
           h('div', { class: 'grow' }, h('div', { class: 't mono' }, c.path)), h('span', { class: 'faint' }, Math.round(c.size / 1024) + ' КБ'))))) });
       return;
     }
-    D.scr = null; toast('Скрипт загружен', 'Gemini разбирает его'); go('script/' + r.id); UI.autoAnalyze = String(r.id);
+    D.scr = null; toast('Скрипт загружен', 'Нейросеть разбирает его'); go('script/' + r.id); UI.autoAnalyze = String(r.id);
   };
   const SST = { approved: ['ok', 'утверждён'], draft: ['warn', 'черновик'] };
   return h('div', { style: 'max-width:760px' },
-    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Скрипты установки с GitHub. Gemini разбирает, вы утверждаете рецепт. Бот закрепляет коммит и SHA-256 файла — на ноды идёт ровно разобранная версия.'),
-    !S.gemini ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('info')), h('div', { class: 'grow' }, h('b', null, 'Нужен ключ Gemini'), 'Задайте его в «Подключениях».'),
+    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Скрипты установки с GitHub. Нейросеть разбирает, вы утверждаете рецепт. Бот закрепляет коммит и SHA-256 файла — на ноды идёт ровно разобранная версия.'),
+    !S.gemini ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('info')), h('div', { class: 'grow' }, h('b', null, 'Нужен ключ нейросети'), 'Задайте его в «Подключениях».'),
       btn('Открыть', () => go('settings/connections'), 's')) : null,
     h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:20px' }, fld('Ссылка на репозиторий или файл', h('input', { class: 'inp mono', type: 'url', placeholder: 'https://github.com/автор/репозиторий', oninput: e => { v.url = e.target.value.trim(); } })), err,
       h('div', null, btn('Добавить', e => busyBtn(e, async () => { err.textContent = ''; try { await create(); } catch (x) { err.textContent = x.message; } }), 'primary', 'plus'))),
@@ -56,12 +56,12 @@ function vScript(id) {
     h('div', { style: 'max-width:820px' },
       kvRows([['Статус', h('span', { class: 'st ' + (SST[s.status] || ['off'])[0] }, (SST[s.status] || [0, s.status])[1])], ['SHA-256', h('span', { class: 'mono' }, s.sha256.slice(0, 16) + '…')],
         ['GitHub', h('a', { href: s.github, target: '_blank', rel: 'noopener', onclick: e => { if (tg && tg.openLink) { e.preventDefault(); tg.openLink(s.github); } } }, 'эта версия файла')]]),
-      busy ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', null, h('b', null, 'Gemini читает скрипт'), 'Обычно 20–60 секунд.')) : null,
-      !a && !busy ? btn('Разобрать с Gemini', analyze, 'primary', 'zap') : null,
+      busy ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', null, h('b', null, 'Нейросеть читает скрипт'), 'Обычно 20–60 секунд.')) : null,
+      !a && !busy ? btn('Разобрать нейросетью', analyze, 'primary', 'zap') : null,
       a ? [...section('Что делает скрипт', h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:16px' }, a.summary || '—')),
         a.recommendations.length ? section('Рекомендации', h('ul', { class: 'sheet', style: 'padding:14px 16px 14px 34px;margin:0 0 16px' }, a.recommendations.map(t => h('li', null, t)))) : null,
         a.risks.length ? section('Риски', h('ul', { class: 'sheet', style: 'padding:14px 16px 14px 34px;margin:0 0 16px' }, a.risks.map(t => h('li', null, t)))) : null,
-        a.recipe_error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Рецепт не прошёл проверку'), a.recipe_error + '. Напишите Gemini ниже или поправьте вручную.')) : null] : null,
+        a.recipe_error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Рецепт не прошёл проверку'), a.recipe_error + '. Напишите нейросети ниже или поправьте вручную.')) : null] : null,
       d ? [...section('Как бот будет ставить', kvRows([['Запуск', h('span', { class: 'mono' }, d.run)],
           ...Object.entries(d.env || {}).map(([k, x]) => ['Переменная ' + k, h('span', { class: 'mono' }, x)]),
           ...d.prompts.map(p => ['На «' + p.match + '»', '→ ' + (p.answer.includes('{secret_key}') ? '‹SECRET_KEY›' : p.answer) + (p.why ? ' — ' + p.why : '')]),
@@ -75,9 +75,9 @@ function vScript(id) {
           btn('Править рецепт', () => { const ta = h('textarea', { class: 'inp mono', rows: '16', spellcheck: 'false' }, JSON.stringify(s.recipe, null, 2)); const err = h('div', { class: 'err' });
             modal({ title: 'Рецепт (JSON)', icon: ['code', 'run'], body: h('div', { class: 'form' }, ta, err), actions: [{ l: 'Отмена' }, { l: 'Сохранить', cls: 'primary', fn: async (c, b) => {
               b.classList.add('busy'); try { D[slot] = await api(`scripts/${id}/recipe`, 'PUT', { recipe: ta.value }); c(); toast('Сохранено — утвердите снова'); render(); } catch (x) { err.textContent = x.message; b.classList.remove('busy'); } } }] }); }, '', 'code'))] : null,
-      s.chat.length ? [...section('Переписка с Gemini'), h('div', { class: 'list', style: 'margin-bottom:12px' }, s.chat.map(m => h('div', { class: 'li', style: 'align-items:flex-start' },
-        h('span', { class: 'avatar', style: 'width:28px;height:28px;font-size:12px' }, m.role === 'user' ? 'Я' : 'G'), h('div', { class: 'grow', style: 'white-space:pre-wrap' }, m.role === 'user' ? m.text : (m.show || '')))))] : null,
-      a ? h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, h('textarea', { class: 'inp', rows: '3', 'data-k': 'gchat', placeholder: 'Ответьте Gemini или попросите изменить рецепт', oninput: e => { chat.text = e.target.value; } }),
+      s.chat.length ? [...section('Переписка с нейросетью'), h('div', { class: 'list', style: 'margin-bottom:12px' }, s.chat.map(m => h('div', { class: 'li', style: 'align-items:flex-start' },
+        h('span', { class: 'avatar', style: 'width:28px;height:28px;font-size:12px' }, m.role === 'user' ? 'Я' : 'ИИ'), h('div', { class: 'grow', style: 'white-space:pre-wrap' }, m.role === 'user' ? m.text : (m.show || '')))))] : null,
+      a ? h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, h('textarea', { class: 'inp', rows: '3', 'data-k': 'gchat', placeholder: 'Ответьте нейросети или попросите изменить рецепт', oninput: e => { chat.text = e.target.value; } }),
         h('div', null, btn('Отправить', () => chat.text.trim() && run(() => api(`scripts/${id}/chat`, 'POST', { text: chat.text })), 's primary', null, { disabled: busy }))) : null,
       h('div', { class: 'list' },
         a ? dangerRow('refresh', 'Разобрать заново', 'Переписка и рецепт заменятся новым разбором', btn('Разобрать', () => confirmAct({ title: 'Разобрать заново?', icon: ['zap', 'run'], ok: 'Разобрать', text: 'Переписка и рецепт будут заменены.', fn: async () => analyze() }), 's')) : null,

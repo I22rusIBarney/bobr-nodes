@@ -173,6 +173,32 @@ def v_model(v, _=None):
     return v
 
 
+def v_aikey(v, _=None):
+    v = v.strip()
+    if v == '-':
+        return ''
+    if not re.fullmatch(r'[\x21-\x7e]{8,400}', v):
+        raise ValueError('скопируйте ключ целиком, без пробелов')
+    return v
+
+
+def v_ai(v, _=None):
+    from .ai import PROVIDERS
+    if v not in PROVIDERS:
+        raise ValueError('выберите из списка')
+    return v
+
+
+def v_usd(v, _=None):
+    try:
+        x = float(v.replace(',', '.').replace('$', '').strip())
+    except ValueError:
+        x = -1
+    if not 0.05 <= x <= 100:
+        raise ValueError('число от 0.05 до 100')
+    return f'{x:g}'
+
+
 def v_github(v, _=None):
     v = v.strip()
     if v == '-':
@@ -183,7 +209,18 @@ def v_github(v, _=None):
 
 
 SETTINGS.update({
-    'gemini_key': ('Ключ Gemini API', 'Google AI Studio → Get API key. Нужен только для «Моих скриптов»', True, v_nonempty),
+    'ai_provider': ('Основная нейросеть', 'Отвечает в «Помощнике» и делает все разборы', False, v_ai),
+    'ai_second': ('Второе мнение', 'Кого спрашивать кнопкой «Второе мнение»', False, v_ai),
+    'ai_limit': ('Лимит в день, $', 'Больше этого бот на нейросети за сутки не потратит: новые запросы остановятся', False, v_usd),
+    'deepseek_key': ('Ключ DeepSeek', 'platform.deepseek.com → API keys. «-» — убрать', True, v_aikey),
+    'deepseek_model': ('Модель DeepSeek', 'Пусто — deepseek-flash', False, v_model),
+    'kimi_key': ('Ключ Kimi', 'platform.kimi.ai → API keys. «-» — убрать', True, v_aikey),
+    'kimi_model': ('Модель Kimi', 'Пусто — K3.2 Flash, как только её откроют для ключей, а до этого K3.1 Pro', False, v_model),
+    'qwen_key': ('Ключ Qwen', 'Alibaba Cloud Model Studio, регион Singapore → API key. «-» — убрать', True, v_aikey),
+    'qwen_model': ('Модель Qwen', 'Пусто — в «Помощнике» qwen4-max, в разборах qwen3.8-flash', False, v_model),
+    'claude_key': ('Ключ Claude', 'platform.claude.com → API keys. «-» — убрать', True, v_aikey),
+    'claude_model': ('Модель Claude', 'Пусто — в «Помощнике» Sonnet 5.6, в разборах Haiku 5.5', False, v_model),
+    'gemini_key': ('Ключ Gemini', 'Google AI Studio → Get API key. «-» — убрать', True, v_aikey),
     'gemini_model': ('Модель Gemini', 'Пусто — самая свежая pro-модель из доступных', False, v_model),
     'gemini_proxy': ('Прокси для Gemini', 'Если Gemini не работает из страны сервера: http://… или socks5://…', True, v_proxy),
     'github_token': ('Токен GitHub', 'Необязательно. Лимит запросов к GitHub — 5000 в час вместо 60: проверка обновлений бота, версии Xray и '

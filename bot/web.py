@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, unquote
 
 from aiohttp import web
 
-from . import audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, services as svc, upgrade as up
+from . import agent as agent_mod, ai, audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, services as svc, upgrade as up
 from .pcache import CACHE as PC
 from .access import INVITE_PREFIX, Access, uname
 from .bcloud import BcloudError, BcloudUnavailable
@@ -27,7 +27,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -95,8 +95,8 @@ FAIL_LIMIT, FAIL_WINDOW = 20, 600   # 20 запросов без доступа 
 # пользователи и приглашения
 ADMIN_ONLY = [
     (r'.*', r'/api/settings'),
-    (r'.*', r'/api/check/(bcloud|cloudflare|gemini)'),
-    (r'.*', r'/api/gemini/.*'),
+    (r'.*', r'/api/check/(bcloud|cloudflare|ai/.+)'),
+    (r'.*', r'/api/agent(/.*)?'),
     (r'POST|PUT|DELETE', r'/api/scripts(/.*)?'),
     (r'GET', r'/api/scripts/.+'),
     (r'.*', r'/api/(users|invites)(/.*)?'),
@@ -1468,9 +1468,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/api/profiles/{pid}/nodes/{uuid}/diagnose')
     async def panel_node_diagnose(request):
         """Почему нода недоступна: панель, Bobr Cloud, DNS, порт и TLS с сервера бота, SSH, чекеры в России → диагноз и что делать."""
+        return J(await diagnose_load(profile_or_404(request.match_info['pid'], request), request.match_info['uuid']))
+
+    async def diagnose_load(p: dict, uuid: str) -> dict:
         from . import diagnose as dg
-        p = profile_or_404(request.match_info['pid'], request)
-        uuid = request.match_info['uuid']
         (nodes, hosts, profiles), _ = await cached(p, 'nodes', 'hosts', 'profiles', stale_ok=False)
         n = next((x for x in nodes if x['uuid'] == uuid), None)
         if not n:
@@ -1496,7 +1497,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                                 public_only=svc.tenant_group(store, p, admins), udp=udp)  # адреса нод в группе пользователя задаёт он — во внутреннюю сеть не стучимся
         facts['xhttp'] = engine.xhttp_mode_now(pr, hosts, facts.get('domain') or '')  # есть ли уже вход через Cloudflare CDN
         every = int(monitor.every) if monitor is not None else 300
-        return J({'facts': facts, 'verdict': dg.verdict(facts, every=every), 'at': int(time.time()), 'bot_bought': bool(bd.get('server_id'))})
+        return {'facts': facts, 'verdict': dg.verdict(facts, every=every), 'at': int(time.time()), 'bot_bought': bool(bd.get('server_id'))}
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/fix-dns')
     async def panel_node_fix_dns(request):
@@ -4235,9 +4236,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Скрипт не найден', 404)
         return s
 
-    def gemini() -> sc.Gemini:
-        return sc.Gemini(store.get('gemini_key'), store.get('gemini_model'), store.get('gemini_proxy'),
-                         base=store.get('gemini_base') or None)
+    def gemini():
+        return ai.client(store)
 
     def script_summary(s: dict) -> dict:
         used = [p['name'] for p in store.profiles() if p.get('script_id') == s['id']]
@@ -4263,7 +4263,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             mine = {p['name'] for p in my_profiles(request)}
             for x in out:
                 x['used_by'] = [n for n in x['used_by'] if n in mine]
-        return J({'scripts': out, 'gemini': bool(store.get('gemini_key')) if is_admin(request) else None})
+        return J({'scripts': out, 'gemini': bool(ai.main(store)) if is_admin(request) else None})
 
     @r.post('/api/scripts/resolve')
     async def scripts_resolve(request):
@@ -4385,23 +4385,63 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                       + ('' if store.get('github_token') else ' — без токена')})
         return J({'ok': False, 'message': 'GitHub не принял токен' if code == 401 else f'API GitHub не отвечает (код {code or "нет связи"})'})
 
-    @r.post('/api/check/gemini')
-    async def check_gemini(_):
+    @r.post('/api/check/ai/{name}')
+    async def check_ai(request):
+        """Маленький настоящий запрос: так видно и неверный ключ, и пустой баланс, и недоступную модель."""
+        name = request.match_info['name']
+        if name not in ai.PROVIDERS:
+            raise ApiError('Нет такой нейросети', 404)
         try:
-            g = gemini()
-            ms = await g.models()
-            model = g.model or sc.Gemini.pick(ms)
-            ok = model in ms
-            return J({'ok': ok, 'message': (f'Ключ работает. Модель: {model}' if ok else f'Модели {model} нет среди доступных')
-                      + f' (доступно моделей: {len(ms)})'})
+            g = ai.client(store, name, 'agent')
+            if name == 'gemini':
+                ms = await g.models()
+                model = g.model or sc.Gemini.pick(ms)
+                return J({'ok': model in ms, 'message': f'Ключ работает. Модель: {model}' if model in ms else f'Модели {model} нет среди доступных'})
+            store.set(f'ai_models:{name}', '')
+            await g.ask('Проверка связи. Ответь строго JSON: {"ok": true}', [{'role': 'user', 'text': 'Ответь JSON {"ok": true}'}])
+            return J({'ok': True, 'message': f'Ключ работает. Модель: {g.model}'})
         except sc.ScriptError as e:
             return J({'ok': False, 'message': str(e)})
 
-    @r.get('/api/gemini/models')
-    async def gemini_models(_):
-        g = gemini()
-        ms = await g.models()
-        return J({'models': ms, 'recommended': sc.Gemini.pick(ms) if ms else ''})
+    # ── помощник ──
+    class AgentSrc:
+        """Данные для инструментов помощника — те же, что видит администратор в панели; только чтение."""
+        nodes = staticmethod(lambda p: panel_nodes_load(p))
+        diagnose = staticmethod(lambda p, uuid: diagnose_load(p, uuid))
+        rent = staticmethod(lambda p: rent_load(p))
+        load = staticmethod(lambda pid, uuid: autopilot.load_of(pid, uuid, hist=True) if autopilot else {})
+        log_path = staticmethod(lambda jid: runner.log_path(jid))
+
+        @staticmethod
+        async def ssh(p: dict, n: dict) -> dict:
+            from . import sshaccess
+            acc, _ = await ssh_auto(p, n)
+            ip = (bot_jobs_by_ip(p['id']).get(n['address']) or {}).get('ip') or n['address']
+            return {'ip': ip, **sshaccess.to_node(acc, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()} if acc else {}
+
+    helper = agent_mod.Agent(store, AgentSrc)
+
+    @r.get('/api/agent')
+    async def agent_view(request):
+        return J(helper.view(uid_of(request)))
+
+    @r.post('/api/agent')
+    async def agent_ask(request):
+        b = await body(request)
+        tz = b.get('tz') if isinstance(b.get('tz'), int) and -840 <= b['tz'] <= 840 else 180
+        helper.ask(uid_of(request), store.profiles(), str(b.get('text') or ''), tz, bool(b.get('second')))
+        return J(helper.view(uid_of(request)))
+
+    @r.post('/api/agent/stop')
+    async def agent_stop(request):
+        helper.stop(uid_of(request))
+        await asyncio.sleep(0)
+        return J(helper.view(uid_of(request)))
+
+    @r.delete('/api/agent')
+    async def agent_clear(request):
+        helper.clear(uid_of(request))
+        return J(helper.view(uid_of(request)))
 
     # ── задачи ──
     # на сервере осталось чужое (прежняя нода, nginx, занятый порт): простой повтор не поможет — нужна чистая система
@@ -4885,7 +4925,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return {**gd.cfg(p), 'actions': gd.ACTIONS, 'last': last, 'signs': gx.SIGNS, 'fp': {k: n for k, n in fp.items() if n >= 3},
                 'limited': [{'key': k, 'name': x['name'], 'at': x['at'], 'clean': x.get('clean', 0)} for k, x in box.items()],
                 'gov': {'n': len(gov.get('nets') or []), 'at': gov.get('at')}, 'admin': admin,
-                'ai_ready': admin and bool(store.get('gemini_key')), 'running': guard_of().running.get(p['id']),
+                'ai_ready': admin and bool(ai.main(store)), 'running': guard_of().running.get(p['id']),
                 'nights': guard_of().get(f'guard:nights:{p["id"]}', [])[:7], 'night_running': p['id'] in guard_of().nightly}
 
     @r.get('/api/profiles/{pid}/guard')
@@ -4928,7 +4968,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         p = profile_or_404(request.match_info['pid'], request)
         g = guard_of()
         if g.gemini() is None:
-            raise ApiError('Нейросеть не подключена: задайте ключ Gemini в «Подключениях»')
+            raise ApiError('Нейросеть не подключена: задайте ключ в «Подключениях» → «Нейросети»')
         g.start_night(p)
         return J(guard_view(p, request))
 
@@ -5727,6 +5767,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/api/profiles/{pid}/rent')
     async def rent_get(request):
         p = profile_or_404(request.match_info['pid'], request)
+        return J(await rent_load(p, lux_mine(request, p)))
+
+    async def rent_load(p: dict, mine: bool = True) -> dict:
         lux = await pilot().lux_rent(p)
         try:
             r = await pilot().rent(p)
@@ -5737,10 +5780,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         risky = {x['id']: x['why'] for x in pilot().rent_risks(r)}
         for x in r['servers']:
             x['risk'] = risky.get(x['id'], '')
-        mine = lux_mine(request, p)
         r['servers'] += [{**x, 'mine': mine} for x in lux['servers']]
         r['lux_error'] = lux['error']
-        return J(r)
+        return r
 
     async def rent_server(request) -> tuple[dict, int]:
         p = profile_or_404(request.match_info['pid'], request)
@@ -6041,7 +6083,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         res['outages'] = [{k: b.get(k) for k in keep if k not in ('neigh', 'how')} for b in last if b.get('cause') in bs.OUTAGE][:40]
         res['advice'] = {r['key']: a for r in res['locations'] if (a := bs.advice(res, r['key']))}
         res['ai'] = json.loads(store.get('banlab_ai') or 'null')
-        res['ai_ready'] = bool(store.get('gemini_key'))
+        res['ai_ready'] = bool(ai.main(store))
         return J(res)
 
     @r.post('/api/stats/ask')
