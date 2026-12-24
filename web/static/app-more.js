@@ -150,7 +150,7 @@ function wizLoad() {
   api(`profiles/${pid}/zones`).then(r => { if (w.pid === pid) { w.zones = r; w.zone = r.default || ''; } }).catch(e => { w.zones = { zones: [], error: e.message }; }).then(() => render(true));
   // сквады панели: обязательны — без них пользователи не увидят новые ноды; по умолчанию — сквады группы
   w.meta = null; w.squads = new Set();
-  api(`profiles/${pid}/panel`).then(r => { if (w.pid === pid) { w.meta = r; w.squads = new Set(r.default_squads || []); } }).catch(e => { if (w.pid === pid) w.meta = { error: e.message, squads: [] }; }).then(() => render(true));
+  apiHot(`profiles/${pid}/panel`, (r, again) => { if (w.pid === pid) { w.meta = r; if (!again) w.squads = new Set(r.default_squads || []); render(true); } }).catch(e => { if (w.pid === pid) w.meta = { error: e.message, squads: [] }; }).then(() => render(true));
 }
 function wizLoadOwn() {
   const w = UI.wiz;
@@ -675,7 +675,7 @@ function groupScript(g, st) {  // чем бот ставит ноды в это�
 }
 function scriptProfile(g, st) {  // профиль и inbound'ы панели для скрипта без своего профиля
   const key = 'pm' + g.id, M = GD[key];
-  if (!M) { GD[key] = { loading: true }; api(`profiles/${g.id}/panel`).then(r => { GD[key] = r; }).catch(e => { GD[key] = { error: e.message }; }).then(() => render(true)); }
+  if (!M) { GD[key] = { loading: true }; apiHot(`profiles/${g.id}/panel`, r => { GD[key] = r; render(true); }).catch(e => { GD[key] = { error: e.message }; }).then(() => render(true)); }
   if (!M || M.loading) return h('div', { class: 'sk', style: 'height:90px' });
   if (M.error) return h('div', { class: 'err' }, 'Панель недоступна: ' + M.error);
   const cur = st.pprof !== undefined ? st.pprof : (st.prof.panel_profile_uuid || ''), inb = st.pinb || (st.pinb = new Set(st.prof.panel_inbounds || []));

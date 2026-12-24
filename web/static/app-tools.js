@@ -6,7 +6,7 @@
 function txMeta(T, pid, key) {
   if (!pid || pid === 'json' || T[key + 'Pid'] === pid) return;
   T[key + 'Pid'] = pid; T[key] = null;
-  api('profiles/' + pid + '/panel').then(m => { if (T[key + 'Pid'] === pid) { T[key] = m; if (key === 'dstMeta') T.squads = new Set(m.default_squads); render(true); } })
+  apiHot('profiles/' + pid + '/panel', (m, again) => { if (T[key + 'Pid'] === pid) { T[key] = m; if (key === 'dstMeta' && !again) T.squads = new Set(m.default_squads); render(true); } })
     .catch(e => { if (T[key + 'Pid'] === pid) { T[key] = { error: e.message, hosts: [], squads: [] }; render(true); } });
 }
 function setTransfer(pid) {

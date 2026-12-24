@@ -22,6 +22,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 import httpx
@@ -943,7 +944,7 @@ def resolve_many(hosts, timeout: float = 3) -> dict[str, set[str]]:
     out = {h: {h} for h in set(hosts) if h and is_ip(h)}
     names = [h for h in set(hosts) if h and h not in out]
     if names:
-        from concurrent.futures import ThreadPoolExecutor, wait
+        from concurrent.futures import wait
         ex = ThreadPoolExecutor(max_workers=min(16, len(names)))
         fs = {ex.submit(_resolve_v4, n): n for n in names}
         done, _ = wait(fs, timeout=timeout)
@@ -972,6 +973,14 @@ def free_node_name(name: str, taken: set) -> str:
         if cand not in taken:
             return cand
     return f'{name[:21]}-{secrets.token_hex(4)}'
+
+
+def in_parallel(fns: list, workers: int = 8) -> list:
+    """Несколько чтений из панели разом: ответы в том же порядке, первая ошибка — наружу."""
+    if len(fns) < 2:
+        return [f() for f in fns]
+    with ThreadPoolExecutor(min(workers, len(fns))) as ex:
+        return list(ex.map(lambda f: f(), fns))
 
 
 class Panel:
@@ -1082,12 +1091,9 @@ class Panel:
 
     def templates(self) -> list[dict]:
         """Шаблоны подписки с содержимым. Список панели отдаёт их без templateJson — Xray JSON дочитываем по одному."""
-        out = []
-        for t in self.call('GET', '/api/subscription-templates')['templates']:
-            if t.get('templateType') == 'XRAY_JSON' and t.get('templateJson') is None:
-                t = {**t, **(self.call('GET', f'/api/subscription-templates/{t["uuid"]}') or {})}
-            out.append(t)
-        return out
+        rows = self.call('GET', '/api/subscription-templates')['templates']
+        return in_parallel([lambda t=t: {**t, **(self.call('GET', f'/api/subscription-templates/{t["uuid"]}') or {})}
+                            if t.get('templateType') == 'XRAY_JSON' and t.get('templateJson') is None else t for t in rows])
 
     def balancer_templates(self) -> set[str]:
         """UUID Xray-шаблонов с балансировкой (injectHosts по тегу). Просто шаблон у хоста — ещё не балансировщик."""
