@@ -108,10 +108,11 @@ class Avatar:
         self.put(**{kind: {**c, 'frame': round(sec, 2)}, 'set': '' if s.get('set') == kind else s.get('set') or ''})
 
     # ── что сейчас ──
-    def trouble(self) -> list[str]:
+    def trouble(self, profs: list[dict] | None = None) -> list[str]:
+        """Что не работает: в этих группах, а без них — в группах администраторов."""
         out, admins = [], {'', *map(str, self.p.access.admins)}
-        for p in self.p.profiles():
-            if str(p.get('created_by') or '') not in admins:
+        for p in self.p.profiles() if profs is None else profs:
+            if profs is None and str(p.get('created_by') or '') not in admins:
                 continue
             if self.p.get(f'ap:pdown:{p["id"]}').get('told'):
                 out.append(f'панель «{p["name"]}»')

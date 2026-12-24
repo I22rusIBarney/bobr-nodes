@@ -5729,7 +5729,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         admin = is_admin(request)
         cat = [{'type': t, 'cat': d[0], 'title': d[1], 'default': d[2], 'crit': d[3]}
                for t, d in notify.TYPES.items() if admin or not d[4]]
-        return {**NT.prefs(uid_of(request)), 'catalog': cat,
+        return {**NT.prefs(uid_of(request)), 'pin': bool(autopilot is not None and autopilot.status.get(uid_of(request)).get('pin')), 'catalog': cat,
                 'categories': [{'id': k, 'title': v} for k, v in notify.CATEGORIES.items() if any(x['cat'] == k for x in cat)]}
 
     @r.get('/api/notify/prefs')
@@ -5745,9 +5745,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.post('/api/notify/prefs')
     async def notify_prefs_save(request):
         try:
-            NT.save_prefs(uid_of(request), await body(request))
+            b = await body(request)
+            NT.save_prefs(uid_of(request), b)
         except (TypeError, ValueError, KeyError) as e:
             raise ApiError(str(e) or 'Неверные настройки') from None
+        if 'pin' in b:
+            try:
+                await pilot().status.turn(uid_of(request), b['pin'] is True)
+            except ApiError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                raise ApiError(f'Telegram не принял: {str(e)[:200]}') from None
         return J(notify_view(request))
 
     # ── обучение: показано ли пользователю (на любом устройстве) ──

@@ -216,8 +216,10 @@ def menu_text(store: Store, access, role: str, uid: int, username: str) -> str:
 @router.message(CommandStart())
 @router.message(Command('menu'))
 async def start(m: Message, state: FSMContext, store: Store, public_url: str, access: Access | None = None,
-                role: str = 'admin', uid: int = 0, username: str = ''):
+                role: str = 'admin', uid: int = 0, username: str = '', autopilot=None):
     await state.clear()
+    if autopilot is not None and autopilot.status.get(uid).get('until'):
+        autopilot.status.put(uid, until=0)      # человек вернулся — снова обновляем его кнопку
     await show(m, menu_text(store, access, role, uid, username), main_kb(store, public_url))
 
 
@@ -234,6 +236,13 @@ async def summary_cmd(m: Message, autopilot=None, uid: int = 0):
         return await m.answer('Сводка недоступна')
     await m.answer('Собираю сводку…')
     await m.answer(await autopilot.summary(uid or m.from_user.id), parse_mode='HTML', disable_web_page_preview=True)
+
+
+@router.message(F.pinned_message)
+async def pinned(m: Message):
+    """Служебное «бот закрепил сообщение» в чате ни к чему."""
+    if m.from_user and m.from_user.is_bot:
+        await delete_quietly(m)
 
 
 @router.message(Command('decisions'))
