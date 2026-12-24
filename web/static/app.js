@@ -37,7 +37,7 @@ function cacheLoad() {
 cacheLoad();
 /* как часто что обновлять: статусы и задачи меняются часто, ноды — из кэша панели на сервере,
    баланс и аренда — внешний Bobr Cloud и меняются редко. Свёрнутое окно не опрашивает ничего. */
-const EVERY = { nodes: 60e3, monitor: 60e3, scale: 120e3, wallet: 300e3, rent: 600e3 };
+const EVERY = { nodes: 60e3, monitor: 60e3, scale: 120e3, dec: 60e3, wallet: 300e3, rent: 600e3 };
 const AT = {};
 const due = (k, force) => force || !AT[k] || Date.now() - AT[k] >= EVERY[k];
 /* бот обновился (другая сборка, чем у этой страницы) — перезагрузить; если человек что-то вводит, предложить */
@@ -75,6 +75,7 @@ async function loadAll(force) {
     due('monitor', force || first) ? (mark('monitor'), api('monitor').then(r => { D.mon = r; }).catch(() => { D.mon = null; })) : null,
     due('wallet', force || first) ? (mark('wallet'), api('wallet').then(r => { D.wallet = r; }).catch(() => { D.wallet = null; })) : null,
     due('scale', force || first) ? (mark('scale'), api('scale/pending').then(r => { D.scale = r.pending || []; }).catch(() => { D.scale = []; })) : null,
+    due('dec', force || first) ? (mark('dec'), api('decisions').then(r => { D.dec = r.items || []; }).catch(() => {})) : null,
   ]);
   D.loading = false; D.cachedAt = 0; render(true); cacheSave();
   // аренда — из Bobr Cloud (по 2 запроса на группу): после первой отрисовки, раз в 10 минут или если её сбросили (продление)
@@ -197,7 +198,7 @@ function parentOf(r) {
   if (r.name === 'guard' && r.arg) return r.arg.includes('/') ? 'guard/' + r.arg.split('/')[0] : 'guard';  // карточка → группа → раздел
   if (r.name === 'settings' && r.arg) return phone ? 'settings' : null;
   if (r.name === 'clients' && r.arg) return 'clients';
-  if (phone && ['activity', 'settings', 'clients', 'guard', 'stats'].includes(r.name)) return 'more';  // на телефоне задачи, статистика и настройки — из «Ещё»
+  if (phone && ['decisions', 'activity', 'settings', 'clients', 'guard', 'stats'].includes(r.name)) return 'more';  // на телефоне задачи, статистика и настройки — из «Ещё»
   return null;
 }
 function renderOverlay(r) {
@@ -229,6 +230,7 @@ const NAV = [
   { id: 'overview', l: 'Обзор', i: 'home' },
   { id: 'nodes', l: 'Ноды', i: 'server', cnt: () => allNodes().filter(urgent).length },
   { id: 'groups', l: 'Группы', i: 'layers' },
+  { id: 'decisions', l: 'Решения', i: 'inbox', cnt: () => (D.dec || []).length },
   { id: 'activity', l: 'Задачи', i: 'activity', cnt: () => D.jobs.filter(j => j.status === 'failed' && Date.now() / 1000 - j.updated_at < 3 * 86400).length },
   { id: 'agent', l: 'Помощник', i: 'zap', admin: 1 },
   { id: 'stats', l: 'Статистика', i: 'chart' },
@@ -266,7 +268,7 @@ function shell(base, changed) {
       tabBtn(NAV[0], cur), tabBtn(NAV[1], cur),
       h('button', { type: 'button', onclick: () => openDeploy(), 'aria-label': 'Добавить ноды' }, h('span', { class: 'add' }, ic('plus'))),
       tabBtn(NAV[2], cur),
-      tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV[3].cnt }, ['activity', 'settings', 'stats', 'clients', 'guard', 'agent'].includes(cur) ? 'more' : cur)));
+      tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV.find(x => x.id === 'activity').cnt }, ['decisions', 'activity', 'settings', 'stats', 'clients', 'guard', 'agent'].includes(cur) ? 'more' : cur)));
 }
 function tabBtn(x, cur) {
   const c = x.cnt && x.cnt();
@@ -408,16 +410,20 @@ function attention() {
   for (const n of ns.filter(offline))
     out.push({ key: 'off:' + n.id, sev: 'bad', icon: 'unplug', title: `${n.name} не на связи`, text: `${n.group} · панель не видит ноду`,
       acts: [{ l: 'Открыть', p: 1, fn: () => go('node/' + n.id) }] });
-  for (const n of ns.filter(waitsMe))
+  const dec = D.dec || [];
+  if (dec.length) out.push({ key: 'dec:' + dec.map(x => x.key).join(','), sev: 'bad', icon: 'inbox', title: dec.length === 1 ? dec[0].title : `Ждут вашего решения: ${dec.length}`, text: dec.length === 1 ? dec[0].what : dec.slice(0, 3).map(x => x.title).join(' · ') + (dec.length > 3 ? '…' : ''),
+    acts: [{ l: dec.length === 1 ? 'Решить' : 'Открыть', p: 1, fn: () => go('decisions') }] });
+  const asked = new Set(dec.map(x => x.key));
+  for (const n of ns.filter(n => waitsMe(n) && !asked.has('mon:' + n.mon.tok)))
     out.push({ key: 'me:' + n.id + ':' + n.mon.step, sev: 'bad', icon: 'wallet', title: `${n.name}: нужно ваше решение`,
       text: n.mon.step === 'replace' ? 'Бесплатные шаги починки не помогли. Купить новую ноду в той же локации? Домен, тариф и сквады — на ваш выбор.'
         : 'Бесплатные шаги починки не помогли. Сменить IP в Bobr Cloud? Это платно.',
       acts: [{ l: n.mon.step === 'replace' ? 'Выбрать и купить' : 'Сменить IP', p: 1, fn: () => n.mon.step === 'replace' ? replaceNode(n, true) : confirmReip(n) }, { l: 'Не трогать', fn: () => ignoreNode(n) }] });
-  for (const n of ns.filter(n => ruState(n) === 'bad' && !waitsMe(n)))
+  for (const n of ns.filter(n => ruState(n) === 'bad' && !waitsMe(n) && !asked.has('mon:' + n.mon.tok)))
     out.push({ key: 'ru:' + n.id, sev: 'warn', icon: 'shieldX', title: `${n.name} не проходит из России`,
       text: `${n.mon.since ? since(n.mon.since * 1000) + ' · ' : ''}${n.mon.status === 'gave_up' ? 'автопочинка не помогла · ' : ''}${n.online != null ? `у ${n.online} пользователей может не быть связи` : n.group}. Платное — только после вашего подтверждения`,
       acts: [{ l: 'Починить', p: 1, fn: () => fixNode(n) }, { l: 'Новая нода', fn: () => replaceNode(n, false) }, { l: 'Не чинить', fn: () => ignoreNode(n) }] });
-  for (const a of (D.scale || []))
+  for (const a of (D.scale || []).filter(a => !asked.has('scale:' + a.tok)))
     out.push({ key: 'scale:' + a.name, sev: 'run', icon: 'plus', title: `${a.name} перегружена — докупить ноду рядом?`, text: `${a.group} · ${a.label}${a.price_kop ? ', ' + rubK(a.price_kop) + '/мес' : ''}. Без вашего подтверждения бот ничего не покупает`,
       acts: [{ l: 'Выбрать и докупить', p: 1, fn: () => scaleNode(a) }] });
   const failed = D.jobs.filter(j => j.status === 'failed' && Date.now() / 1000 - j.updated_at < 3 * 86400);
@@ -425,7 +431,7 @@ function attention() {
     acts: [{ l: 'Показать', p: 1, fn: () => { UI.af = 'failed'; go('activity'); } }] });
   else for (const j of failed) out.push({ key: 'job:' + j.id, sev: 'bad', icon: 'alert', title: `${jobTitle(j)} — ошибка`, text: j.error || `остановилась на шаге «${j.stage}»`,
     acts: [{ l: 'Повторить', p: 1, fn: () => retryJob(j) }, { l: 'Подробнее', fn: () => go('task/' + j.id) }] });
-  for (const n of ns.filter(n => rentSoon(n) && n.rent.mine !== false))
+  for (const n of ns.filter(n => rentSoon(n) && n.rent.mine !== false && !asked.has('rent:' + n.rent.id)))
     out.push({ key: 'rent:' + n.id, sev: 'warn', icon: 'clock', title: n.rent.src === 'lux' && !(n.rent.days_left > 0) ? `${n.name}: сервер отключают` : `Аренда ${n.name} кончится через ${pl(Math.max(0, Math.round(n.rent.days_left)), 'день', 'дня', 'дней')}`,
       text: (n.rent.src === 'lux' ? `LuxHost · ${n.rent.price_text} · ` : '') + (n.rent.risk || `Автопродление выключено · ${rubK(n.rent.price_kop)} за 30 дней`), acts: [{ l: 'Продлить', p: 1, fn: () => renew(n) }, { l: 'Открыть', fn: () => go('node/' + n.id) }] });
   const old = ns.filter(outdated);
@@ -897,6 +903,7 @@ function vMore() {
   const row = (i, t, s, fn) => h('button', { type: 'button', class: 'li', onclick: fn }, h('div', { class: 'ic-tile' }, ic(i)),
     h('div', { class: 'grow' }, h('div', { class: 't' }, t), h('div', { class: 's' }, s)), h('span', { class: 'chev' }, ic('chevR')));
   return [pageH('Ещё'), h('div', { class: 'list' },
+    row('inbox', 'Решения', (D.dec || []).length ? `ждут ответа: ${D.dec.length}` : 'вопросы, на которые бот не отвечает сам', () => go('decisions')),
     isAdmin() ? row('zap', 'Помощник', 'нейросеть посмотрит ноды и скажет, в чём дело', () => go('agent')) : null,
     row('users', 'Клиенты', 'почему не работает, готовый ответ, кто пропал', () => go('clients')),
     row('activity', 'Задачи', 'установки, обновления, починка — ход и итог', () => go('activity')),
@@ -1011,7 +1018,7 @@ function openPalette() {
   document.body.append(scrim, pal); layers.push(close); syncBack(); draw(); inp.focus();
 }
 
-const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
+const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
 render();
 loadAll();

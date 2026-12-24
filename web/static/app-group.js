@@ -59,6 +59,7 @@ function groupAuto(g) {
   const lastText = last.date ? `Последний запуск ${last.date}` + (last.tag ? ` → ${last.tag}: обновлено ${(last.done || []).length}` + ((last.failed || []).length ? `, ошибок ${last.failed.length}` : '') : ': всё уже было свежим') : '';
   const sheet = (...kids) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, ...kids);
   return h('div', { style: 'max-width:760px' },
+    calmSection(g, st),
     section('Обновление нод',
       h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Автообновление', 'По одной, с проверкой. Новая версия не вышла на связь — бот вернёт прежнюю и остановится', a.update, v => save({ update: v }))),
       a.update ? sheet(fld('Когда', h('div', { class: 'chips' },

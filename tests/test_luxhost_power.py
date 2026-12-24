@@ -111,7 +111,7 @@ def test_node_down_message(env, fake, tmp_path):
     fake.add('a', '45.0.0.1', -1)
     said = []
 
-    async def say(prof, text, markup=None, type_=''):
+    async def say(prof, text, markup=None, type_="", **kw):
         said.append((type_, text))
     ap.say = say
     nodes[0]['isConnected'] = False

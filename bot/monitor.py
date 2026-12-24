@@ -713,11 +713,14 @@ class Monitor:
         return cfg['mon_quiet'] or bool(st and (st.get('addr') or '') in cfg['mon_mute'])
 
     async def say(self, prof: dict, text: str, markup=None, st: dict | None = None, type_: str = 'node.repair',
-                  quiet: bool = False) -> None:
+                  quiet: bool = False, ask: bool = False) -> None:
         """Событие — в ленту всегда, в Telegram — если нода или группа не заглушена в мониторинге
         и получатель не выключил этот тип в центре уведомлений. quiet — только в ленту (нода «мигает»)."""
         muted = self.muted(self.store.profile(prof['id']) or prof, st)
-        await self.notify.emit(type_, text, prof, markup, to=self.recipients(prof), tg=not muted and not quiet)
+        about = [{'key': f'{prof["id"]}:{st.get("name") or st.get("addr")}', 'name': st.get('name') or st.get('addr') or '', 'group': prof['name'],
+                  'src': 'ru', 'new': type_ == 'node.ru_down', 'end': type_ == 'node.ru_up'}] if st and type_ != 'node.degraded' else None
+        await self.notify.emit(type_, text, prof, markup, to=self.recipients(prof), tg=not muted and not quiet, about=about, ask=ask,
+                               auto=bool(st) and (st.get('status') == 'repairing' or type_ == 'node.ru_down' and settings_of(prof)['mon_mode'] == 'auto'))
 
     @staticmethod
     def flap_quiet(st: dict) -> bool:
@@ -1112,7 +1115,7 @@ class Monitor:
         what = ('купить новую ноду в той же локации. Выберите в панели домен, тариф и сквады — покупка только после вашего подтверждения'
                 if step == 'replace' else 'сменить IP в Bobr Cloud (платно). Подтвердите — и бот сменит адрес, DNS и панель сам')
         await self.say(prof, f'🟠 {self.head(prof, st)}\nбесплатные шаги не помогли. Дальше — {what}.',
-                       InlineKeyboardMarkup(inline_keyboard=rows), st=st)
+                       InlineKeyboardMarkup(inline_keyboard=rows), st=st, ask=True)
 
     async def recovered(self, prof: dict, st: dict) -> None:
         done = st.get('steps_done') or []
@@ -1269,7 +1272,7 @@ class Monitor:
             return f'Шаг: {STEP_LABEL[step]}'
         st.update(status='gave_up', step=None, job=None)
         self.store.set_mon(key, st)
-        await self.say(prof, f'❌ {self.head(prof, st)}\nвсе шаги починки испробованы — нода всё ещё недоступна. Посмотрите её сами.', st=st)
+        await self.say(prof, f'❌ {self.head(prof, st)}\nвсе шаги починки испробованы — нода всё ещё недоступна. Посмотрите её сами.', st=st, ask=True)
         return 'Шагов больше нет'
 
     async def drive(self, prof: dict, st: dict) -> None:

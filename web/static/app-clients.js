@@ -2,7 +2,7 @@
 /* Раздел «Клиенты»: нашли человека — видно, почему у него не работает, и готовый ответ; кто тихо перестал
    пользоваться и что у них общего; кого задела последняя упавшая нода. */
 
-const CL = { q: '', found: null, all: null, card: {}, n: 0 };
+const CL = { q: '', found: null, all: null, card: {}, ask: {}, n: 0 };
 const clTone = { bad: ['причина', 'bad'], warn: ['возможно', 'warn'], ok: ['в порядке', 'ok'] };
 const clDay = t => t ? new Date(t * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : '—';
 
@@ -62,6 +62,12 @@ function clientCard(pid, key) {
   if (!S.d) return [back, S.err ? empty('alert', 'Не загрузилось', S.err, btn('Повторить', () => { load(); render(); }, 'primary')) : h('div', { class: 'sk', style: 'height:320px' })];
   const d = S.d, top = d.reasons[0], rest = d.reasons.slice(1);
   const lost = ((CL.all && CL.all.groups) || []).some(g => g.pid === pid && g.lost.some(x => x.key === key));
+  const Q = CL.ask[ck] || (CL.ask[ck] = { q: '' });
+  const askIt = async () => { if (!Q.q.trim()) return toast('Вставьте вопрос клиента', '', 'info'); Q.busy = true; Q.err = ''; render();
+    try { Q.res = await api(`profiles/${pid}/clients/${encodeURIComponent(key)}/answer`, 'POST', { question: Q.q }); } catch (x) { Q.err = x.message; } Q.busy = false; render(); };
+  const ask = h('div', { class: 'sheet form', style: 'padding:14px 16px;margin-bottom:10px' }, fld('Что пишет клиент', h('textarea', { class: 'inp', rows: '3', 'data-k': 'client-ask', placeholder: 'Вставьте его сообщение', oninput: e => { Q.q = e.target.value; } }, Q.q)),
+    h('div', null, btn(Q.busy ? 'Готовлю…' : 'Подготовить ответ', askIt, Q.res ? 's' : 'primary s', 'zap')), Q.err ? h('div', { class: 'err', role: 'alert' }, Q.err) : null,
+    Q.res ? h('div', null, Q.res.note ? h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'Вам: ' + Q.res.note) : null, h('p', { style: 'margin:0 0 10px;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere' }, Q.res.answer), btn('Скопировать', () => copy(Q.res.answer, 'Ответ'), 'primary s', 'copy')) : null);
   const block = (r, big) => h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:10px' },
     h('div', { class: 'chips', style: 'align-items:center;margin-bottom:6px' }, h('span', { class: 'st ' + clTone[r.tone][1] }, clTone[r.tone][0])),
     h('b', { style: `display:block;font-size:${big ? 18 : 16}px;line-height:1.3` }, r.title), h('div', { class: 'muted', style: 'margin-top:4px' }, r.text),

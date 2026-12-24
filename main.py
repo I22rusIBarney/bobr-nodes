@@ -89,6 +89,7 @@ async def main():
         monitor.public_url = public_url
     dp['access'] = access
     autopilot = Autopilot(store, runner, bot, access, public_url)
+    autopilot.decisions.monitor = monitor
     hostload = HostLoad(data_dir, store)  # нагрузка сервера бота — для админки и сводки
     autopilot.hostload = hostload
     from bot import aihelp
@@ -114,6 +115,7 @@ async def main():
 
     await bot.set_my_commands([BotCommand(command='start', description='Меню'),
                                BotCommand(command='summary', description='Сводка по нодам'),
+                               BotCommand(command='decisions', description='Что ждёт вашего решения'),
                                BotCommand(command='cancel', description='Отменить ввод')])
     if public_url.startswith('https://'):
         try:
