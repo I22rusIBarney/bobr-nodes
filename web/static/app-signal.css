@@ -129,7 +129,7 @@ button.sg-c { cursor: pointer; }
 /* ── группы и «Ещё» ── */
 .sg-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
 .sg-group { display: grid; gap: 12px; padding: 16px 18px; border: 0; color: inherit; text-align: left; cursor: pointer; align-content: start; }
-.sg-group .hd { display: flex; justify-content: space-between; align-items: center; gap: 10px; } .sg-group .hd b { font-size: 19px; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
+.sg-group .hd { display: flex; justify-content: space-between; align-items: center; gap: 6px 10px; flex-wrap: wrap; } .sg-group .hd b { font-size: 19px; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
 .sg-group .ft { font-size: 14px; color: var(--ink-2); }
 .sg-mini { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 4px; max-width: 460px; } .sg-mini .sg-c { height: 22px; border-radius: 6px; }
 .sg-mini .sg-c.bad { background: #FF6A4D; border-color: #FF6A4D; }
