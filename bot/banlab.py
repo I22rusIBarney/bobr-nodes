@@ -197,7 +197,7 @@ def clusters(blocks: list[dict], key: str, window: float = 86400) -> list[dict]:
                 continue
             if len({x['addr'] for x in run}) >= 2:
                 out.append({'key': k, 'n': len({x['addr'] for x in run}), 'start': int(run[0]['start']),
-                            'nodes': sorted({x.get('name') or x['addr'] for x in run})[:10]})
+                            'nodes': sorted({x.get('who') or x.get('name') or x['addr'] for x in run})[:10]})
             if b is not None:
                 run = [b]
     return sorted(out, key=lambda c: -c['start'])
@@ -210,7 +210,13 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 пачки блокировок в одной сети за сутки, проверки соседей по /24 из России (subnet — соседей режут тоже, single — только ноду)
 и последние блокировки со снимком ноды (пользователи онлайн, возраст).
 
-Как считано. Блокировка — это ЭПИЗОД: записи одной ноды с перерывом меньше 6 часов склеены, flaps — лишние мигания внутри них.
+Как считано. Блокировка — нода включена и панель её видит, а из России она не открывается дольше 3 часов и онлайн на ней просел
+(usual — обычный онлайн для этих часов, online — каким он был; null — не измеряли). Отдельно, в rate не входят:
+- partial — частичная блокировка: не открывается только у части чекеров; calm — чекеры ноду не видят, а онлайн не просел: сомнительно;
+  fresh — началось меньше 3 часов назад; outages — лежал сам сервер (его не видела и панель): дело в хостере или аренде, не в блокировке.
+- who — ноды этой строки («имя · группа», через двоеточие — сколько раз блокировали). Называй ноды по именам и с группой, а не
+  одним IP или числом: владелец не помнит, что на каком адресе.
+Блокировка — это ЭПИЗОД: записи одной ноды с перерывом меньше 6 часов склеены, flaps — лишние мигания внутри них.
 - rate — баны на ноду в месяц, только по нодам с известным временем работы (rated банов за months нодо-месяцев).
   rate_lo–rate_hi — где лежит настоящая частота. Если диапазоны двух строк перекрываются, разницы между ними НЕТ — не пиши, что она есть.
 - mark: often / rare — чаще или реже остальных, и это не случайность. Без mark — выделять строку нельзя.
@@ -218,7 +224,7 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
   помогает только новый IP или CDN), port — только порт клиентов, closed — порт закрыт, про весь IP неизвестно, tls — режут
   рукопожатие с этим SNI, flow — рукопожатие проходит, а туннель замораживают (дело в транспорте и числе соединений). Пусто — не проверяли.
 - foreign — баны нод, у которых время работы неизвестно: в rate они не входят, сравнивать по ним нельзя.
-- blips — пропадания короче часа, прошедшие сами: сбои маршрута или чекера, не баны.
+- blips — пропадания короче 3 часов, прошедшие сами: сбои маршрута или чекера, не баны.
 - dirty — бан в первые часы после установки: IP достался уже заблокированным.
 - alive30 — сколько процентов нод доживает 30 дней без бана, с учётом тех, кого не банили.
 - mass — ноды из разных сетей пропали почти одновременно. Это общая причина, а не хостер и не страна: сломалась проверка (подписка
@@ -239,17 +245,27 @@ AI_SYSTEM = """Ты аналитик сети VPN-нод (Xray VLESS, панел
 "confidence": "high|medium|low"}], "actions": ["…"], "need_data": ["чего не хватает для уверенного вывода"]}"""
 
 
+def no_addr(who) -> str:
+    """Имя ноды для нейросети: если вместо имени известен только адрес — без IP и полного домена."""
+    t = re.sub(r'(\d+\.\d+)\.\d+\.\d+', r'\1.x.x', str(who or ''))
+    return re.sub(r'\b([a-z0-9-]+)(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b', r'\1', t, flags=re.I)
+
+
 def ai_data(stats: dict, recent: list[dict]) -> dict:
     """Сжатые данные для нейросети: таблицы без лишних полей и до 40 последних блокировок."""
     from .blockstats import episodes
-    keep = ('label', 'nodes', 'months', 'rated', 'rate', 'rate_lo', 'rate_hi', 'mark', 'foreign', 'flaps', 'blips', 'dirty', 'subnet', 'alive30', 'hours')
+    keep = ('label', 'nodes', 'months', 'rated', 'rate', 'rate_lo', 'rate_hi', 'mark', 'foreign', 'flaps', 'blips', 'partial', 'calm', 'outages', 'dirty', 'subnet', 'alive30', 'hours')
     tables = {k: [{f: r.get(f) for f in keep} for r in v[:15]] for k, v in stats.items() if isinstance(v, list) and k not in ('clusters', 'mass')}
-    return {'days': stats.get('days'), 'total_episodes': stats.get('total_episodes'), 'total_records': stats.get('total'),
+    for k in ('locations', 'hosters', 'nets'):   # какие именно ноды: с блокировками — все с числом, остальные — для полноты
+        for row, r in zip(tables.get(k) or (), stats[k]):
+            w = r.get('who') or []
+            row['who'] = [f'{no_addr(x["name"])}: {x["bans"]}' if x['bans'] else no_addr(x['name']) for x in w[:15]] + ([f'и ещё {len(w) - 15}'] if len(w) > 15 else [])
+    return {'partial': stats.get('partial'), 'calm': stats.get('calm'), 'fresh': stats.get('fresh'), 'days': stats.get('days'), 'total_episodes': stats.get('total_episodes'), 'total_records': stats.get('total'),
             'flapping_episodes': stats.get('flapping'), 'blips': stats.get('blips'), 'foreign': stats.get('foreign'),
-            'overall': {f: (stats.get('overall') or {}).get(f) for f in keep}, 'mass': stats.get('mass', [])[:10], 'tables': tables,
-            'clusters': stats.get('clusters', [])[:15], 'neighbors': stats.get('neighbors', {}), 'how': stats.get('how', {}),
-            'recent': [{k: b.get(k) for k in ('start', 'name', 'holder', 'asn', 'net24', 'location', 'config', 'port', 'fp',
-                                             'stealth', 'users', 'born', 'cause', 'neigh', 'how', 'hy2', 'end', 'fix', 'n', 'lost')}
+            'overall': {f: (stats.get('overall') or {}).get(f) for f in keep}, 'mass': [{**m, 'nodes': [no_addr(x) for x in m['nodes']]} for m in stats.get('mass', [])[:10]], 'tables': tables,
+            'clusters': [{**m, 'nodes': [no_addr(x) for x in m['nodes']]} for m in stats.get('clusters', [])[:15]], 'neighbors': stats.get('neighbors', {}), 'how': stats.get('how', {}),
+            'recent': [{'who': no_addr(b.get('who') or b.get('name'))} | {k: b.get(k) for k in ('start', 'holder', 'asn', 'net24', 'location', 'config', 'port', 'fp',
+                                             'stealth', 'users', 'born', 'cause', 'neigh', 'how', 'hy2', 'end', 'fix', 'n', 'lost', 'usual', 'online')}
                        for b in episodes(recent)[-40:]]}
 
 
@@ -295,10 +311,25 @@ def collect(store, ps: list[dict], days: int) -> tuple[dict, list[dict], list[st
     from .pcache import CACHE
     now = time.time()
     since = now - days * 86400
+    many = len(ps) > 1
+    titles: dict[tuple, str] = {}  # (группа, адрес) → имя ноды в панели
+
+    def who(p: dict, *addrs: str, name: str = '') -> str:
+        n = name or next((titles[(p['id'], a)] for a in addrs if titles.get((p['id'], a))), '') or next((a for a in addrs if a), '')
+        return f'{n} · {p.get("name") or ""}' if many else n
+    for p in ps:
+        for st in store.mon_all(f'{p["id"]}:').values():
+            if st.get('addr') and st.get('name'):
+                titles[(p['id'], st['addr'])] = st['name']
+        for n in CACHE.peek(p, 'nodes') or []:
+            titles[(p['id'], n.get('address'))] = n.get('name') or ''
     nodes: dict[tuple, dict] = {}
     missing = []
     pids = [p['id'] for p in ps]
     blocks = store.blocks(since, pids)
+    by_pid = {p['id']: p for p in ps}
+    for b in blocks:
+        b.update(who=who(by_pid[b['pid']], b['addr'], name=b.get('name') or ''), group=by_pid[b['pid']].get('name') or '')
     checked: dict[tuple, float] = {}
     for p in ps:
         for key, st in store.mon_all(f'{p["id"]}:').items():
@@ -346,7 +377,7 @@ def collect(store, ps: list[dict], days: int) -> tuple[dict, list[dict], list[st
             spans = list(old['spans']) if old else []
             if spans and spans[-1][1] is None:   # переустановка на том же сервере: нода не прерывалась
                 span = (spans.pop()[0], span[1])
-            nodes[(p['id'], d['ip'])] = {'addrs': sorted(names | set(old['addrs'] if old else ())), 'spans': [*spans, span],
+            nodes[(p['id'], d['ip'])] = {'who': who(p, d.get('domain') or '', d['ip']), 'addrs': sorted(names | set(old['addrs'] if old else ())), 'spans': [*spans, span],
                 'location': d.get('location') or '', 'loc_name': d.get('loc_name') or '', 'flag': d.get('flag') or '',
                 'config': svc.config_label(store, d), 'hoster': store.get(f'hoster:{p["id"]}:{d.get("domain") or d["ip"]}'),
                 **net_of(d['ip']), **host_of(names), 'stealth': int(bool((d.get('host') or {}).get('stealth'))), 'hy2': int(bool(d.get('hy2')))}
@@ -357,7 +388,7 @@ def collect(store, ps: list[dict], days: int) -> tuple[dict, list[dict], list[st
             if key in nodes:
                 nodes[key]['spans'].append((w['start'], w['last']))
                 continue
-            nodes[key] = {'addrs': sorted(names), 'spans': [(w['start'], w['last'])], 'watched': True, 'location': w['country'].lower(),
+            nodes[key] = {'who': who(p, w['addr'], w['ip']), 'addrs': sorted(names), 'spans': [(w['start'], w['last'])], 'watched': True, 'location': w['country'].lower(),
                           'loc_name': '', 'flag': '', 'config': 'поставлены не ботом', 'hoster': store.get(f'hoster:{p["id"]}:{w["addr"]}'),
                           **net_of(w['ip']), **host_of(names)}
     return bs.summarize(blocks, list(nodes.values()), now, days), blocks, list(dict.fromkeys(missing))

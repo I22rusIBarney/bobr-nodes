@@ -5,8 +5,10 @@ import math
 import re
 import statistics
 
-# сервер или нода упали — это не блокировка из России; offline — пока нода не проходила, её не видела и панель
-OUTAGE = ('down', 'node_down', 'server_off', 'panel', 'offline')
+# не блокировка из России: сервер или нода упали; offline — пока нода не проходила, её не видела и панель; dns, ip_moved — домен
+# вёл не на тот сервер; disabled — ноду выключили в панели
+OUTAGE = ('down', 'node_down', 'server_off', 'panel', 'offline', 'dns', 'ip_moved', 'disabled')
+PARTIAL = 'ru_partial'    # не открывается только у части чекеров
 MONTH = 30 * 86400
 # блокировки одной ноды с перерывом меньше этого — один эпизод: после бана IP часто «мигает» (то открывается
 # из России, то нет), и каждое мигание — отдельная запись. Частоту считаем по эпизодам, мигания — отдельно
@@ -15,8 +17,10 @@ EPISODE_GAP = 6 * 3600
 FILL = ('location', 'loc_name', 'flag', 'config', 'hoster', 'holder', 'asn', 'net24', 'port', 'fp', 'stealth', 'hy2', 'born')
 
 
-# короче часа, без починки и прошло само — сбой маршрута или чекера, а не бан: в частоту не идёт
-BLIP = 3600
+# короче, без починки и прошло само — сбой маршрута или чекера, а не бан: в частоту не идёт
+BLIP = 3 * 3600
+# онлайн: обычный меньше USUAL_MIN — судить не по чему; осталось не меньше CALM от обычного — люди ноду не потеряли
+USUAL_MIN, CALM = 10, 0.7
 # столько нод из разных сетей «пропали» почти одновременно — общая причина (подписка чекеров, сама проверка, утечка
 # списка нод), а не свойства хостера или страны: в частоту не идёт, показываем отдельно
 MASS_NODES, MASS_NETS, MASS_WINDOW = 3, 3, 600
@@ -97,7 +101,7 @@ def mark_mass(eps: list[dict]) -> list[dict]:
             for e in run:
                 e['mass'] = True
             out.append({'start': int(run[0]['start']), 'n': len({e.get('addr') for e in run}), 'nets': len(nets),
-                        'nodes': sorted({e.get('name') or e.get('addr') or '' for e in run})[:10],
+                        'nodes': sorted({e.get('who') or e.get('name') or e.get('addr') or '' for e in run})[:10],
                         'lost': sum(1 for e in run if e.get('lost'))})
             i += len(run)
         else:
@@ -106,7 +110,30 @@ def mark_mass(eps: list[dict]) -> list[dict]:
 
 
 def is_blip(e: dict) -> bool:
-    return bool(e.get('end')) and not e.get('fix') and e['end'] - e['start'] < BLIP
+    return bool(e.get('end')) and e.get('fix') in (None, '', 'disabled') and e['end'] - e['start'] < BLIP
+
+
+def dropped(e: dict) -> bool | None:
+    """Просел ли онлайн на ноде против обычного для этих часов; None — данных нет."""
+    if e.get('usual') is None or e.get('online') is None or e['usual'] < USUAL_MIN:
+        return None
+    return e['online'] < CALM * e['usual']
+
+
+KIND = {'ban': 'блокировка', 'partial': 'частичная блокировка: не открывается у части чекеров', 'mass': 'пропала вместе с нодами из других сетей: общая причина',
+        'blip': 'короткий сбой, прошёл сам', 'fresh': 'началось недавно, судить рано', 'calm': 'сомнительно: чекеры ноду не видят, а онлайн не просел'}
+
+
+def mark_kinds(eps: list[dict], now: float) -> list[dict]:
+    """Что это было (kind, см. KIND) — у каждого эпизода; возвращает массовые пропадания. Блокировка — только ban: нода включена и на связи
+    с панелью, а из России не открывается дольше BLIP, и онлайн на ней просел (или о нём нет данных). Если бот сам проверил, что из
+    России закрыт весь IP, онлайн не важен: люди могли остаться через CDN или мост."""
+    mass = mark_mass(eps)
+    for e in eps:
+        e['kind'] = 'mass' if e.get('mass') else 'blip' if is_blip(e) else 'partial' if e.get('cause') == PARTIAL else \
+            'fresh' if not e.get('end') and now - e['start'] < BLIP else 'calm' if dropped(e) is False and e.get('how') != 'ip' else 'ban'
+        e['blip'] = e['kind'] == 'blip'
+    return mass
 
 
 def hoster_names(items: list[dict]) -> None:
@@ -140,6 +167,10 @@ def episodes(blocks: list[dict]) -> list[dict]:
                 cur.update(n=cur['n'] + 1, end=b.get('end'), fix=b.get('fix') or '',
                            subnet=cur['subnet'] or b.get('neigh') == 'subnet', neigh=cur.get('neigh') or b.get('neigh'),
                            how=b.get('how') or cur.get('how'))  # бан мог ужесточиться: порт → весь IP
+                if cur.get('cause') == PARTIAL and b.get('cause') != PARTIAL:   # началось с части провайдеров, стало полным
+                    cur['cause'] = b.get('cause')
+                if cur.get('usual') is None:
+                    cur.update(usual=b.get('usual'), online=b.get('online'))
                 continue
             cur = {**b, 'n': 1, 'subnet': b.get('neigh') == 'subnet'}
             out.append(cur)
@@ -185,10 +216,8 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
     hoster_names([*nodes, *sorted(filled, key=lambda b: b['start'])])
     blocks = filled
     eps = episodes(blocks)
-    mass = mark_mass(eps)
-    for e in eps:
-        e['blip'] = not e.get('mass') and is_blip(e)
-    bans = [e for e in eps if not e.get('mass') and not e['blip']]
+    mass = mark_kinds(eps, now)
+    bans = [e for e in eps if e['kind'] == 'ban']
 
     def group(key: str, skip_empty: bool = False) -> list[dict]:
         out: dict[str, dict] = {}
@@ -200,7 +229,7 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
             if k not in out:
                 label = (COUNTRY.get(k) or x.get('loc_name') or k.upper()) if key == 'location' else LABELS[key](x) if key in LABELS else k
                 out[k] = {'key': k, 'label': label, 'flag': (x.get('flag') or flag_of(k)) if key == 'location' else '', 'nodes': 0, 'months': 0.0,
-                          'blocks': 0, 'episodes': 0, 'foreign': 0, 'flaps': 0, 'blips': 0, 'dirty': 0, 'blocked_nodes': 0, 'outages': 0,
+                          'blocks': 0, 'episodes': 0, 'foreign': 0, 'flaps': 0, 'blips': 0, 'partial': 0, 'calm': 0, '_who': {}, 'dirty': 0, 'blocked_nodes': 0, 'outages': 0,
                           'subnet': 0, 'fixes': {}, '_dur': [], '_life': [], '_addrs': set()}
             return out[k]
         first: dict[tuple, float] = {}  # первый бан ноды в каждом периоде её жизни
@@ -212,6 +241,8 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
             if r is None:
                 continue
             r['nodes'] += 1
+            if n.get('who'):
+                r['_who'].setdefault(n['who'], 0)
             for a, b in spans_of(n, since, now):
                 r['months'] += max(0.0, min(b, now) - max(a, since)) / MONTH
                 if n.get('watched') or not (n.get('spans') or n.get('born')) or a < since:
@@ -219,16 +250,18 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
                 hit = min((first[(x, round(a))] for x in n.get('addrs') or () if (x, round(a)) in first), default=None)
                 r['_life'].append((max(0.0, (hit if hit is not None else min(b, now)) - a), hit is not None))
         for b in blocks:
-            if b.get('cause') in OUTAGE and (r := g(b)) is not None:
+            if b.get('cause') in OUTAGE and b['cause'] != 'disabled' and (r := g(b)) is not None:
                 r['outages'] += 1
         for e in eps:
-            if e['blip'] and (r := g(e)) is not None:
-                r['blips'] += 1
+            if e['kind'] in ('blip', 'partial', 'calm') and (r := g(e)) is not None:
+                r['blips' if e['kind'] == 'blip' else e['kind']] += 1
         for e in bans:
             r = g(e)
             if r is None:
                 continue
             r['episodes'] += 1
+            if e.get('who'):
+                r['_who'][e['who']] = r['_who'].get(e['who'], 0) + 1
             r['foreign'] += not e['_own']
             r['blocks'] += e['n']
             r['flaps'] += e['n'] - 1
@@ -242,6 +275,7 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
         for r in out.values():
             dur, life = r.pop('_dur'), r.pop('_life')
             r['blocked_nodes'] = len(r.pop('_addrs'))
+            r['who'] = [{'name': w, 'bans': c} for w, c in sorted(r.pop('_who').items(), key=lambda x: (-x[1], x[0]))][:40]
             m, k = r['months'], r['episodes'] - r['foreign']
             r['months'], r['rated'] = round(m, 1), k
             # банили только ноды с неизвестным сроком — «ноль» был бы неправдой
@@ -275,6 +309,7 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
             'ports': group('port', True), 'fps': group('fp', True), 'stealth': group('stealth', True), 'hy2': group('hy2', True),
             'clusters': clusters(bans, 'net24') + clusters(bans, 'asn'), 'mass': mass, 'neighbors': neigh,
             'total': sum(e['n'] for e in bans), 'total_episodes': len(bans), 'blips': sum(e['blip'] for e in eps),
+            **{k: sum(e['kind'] == k for e in eps) for k in ('partial', 'calm', 'fresh')},
             'foreign': sum(not e['_own'] for e in bans), 'flapping': sum(1 for e in bans if e['n'] > 1),
             'overall': (group('_all') or [None])[0]}
 

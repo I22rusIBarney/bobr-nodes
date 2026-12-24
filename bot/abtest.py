@@ -52,7 +52,7 @@ def clean(raw: dict, known: set[str], now: float) -> dict:
 def side(addrs: list[str], watched: list[dict], eps: list[dict], start: float, now: float) -> dict:
     s = set(addrs)
     days = sum(max(0.0, min(w['last'], now) - max(w['start'], start)) for w in watched if w['addr'] in s) / DAY
-    bans = [e for e in eps if e.get('addr') in s and e['start'] >= start and not e.get('mass') and not e['blip']]
+    bans = [e for e in eps if e.get('addr') in s and e['start'] >= start and e['kind'] == 'ban']
     k, m = len(bans), days * DAY / bs.MONTH
     return {'nodes': len(s), 'seen': len({w['addr'] for w in watched if w['addr'] in s}), 'days': round(days, 1), 'bans': k,
             'hit': len({e['addr'] for e in bans}), 'rate': round(k / m, 1) if m >= .2 else None, '_m': m}
@@ -64,9 +64,7 @@ def result(store, pid: int, t: dict, now: float) -> dict:
     start = t['start']
     watched = store.watched(pid, start)
     eps = bs.episodes([b for b in store.blocks(start, [pid]) if b['start'] <= now])
-    bs.mark_mass(eps)
-    for e in eps:
-        e['blip'] = not e.get('mass') and bs.is_blip(e)
+    bs.mark_kinds(eps, now)
     a, b = (side(t[k]['addrs'], watched, eps, start, now) for k in 'ab')
     ma, mb = a.pop('_m'), b.pop('_m')
     left = max(0, math.ceil((start + t['days'] * DAY - now) / DAY))

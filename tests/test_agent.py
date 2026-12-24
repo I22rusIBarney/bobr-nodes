@@ -237,7 +237,7 @@ def test_server_log_is_read_only_and_without_clients(store, monkeypatch):
 def test_every_tool_answers(store, monkeypatch, tmp_path):
     pid = store.profiles()[0]['id']
     now = time.time()
-    store.block_open(pid, 'nl1.example.com', now - 7200, name='nl1', cause='block')
+    store.block_open(pid, 'nl1.example.com', now - 5 * 3600, name='nl1', cause='ru_block', usual=40, online=3)
     store.block_open(pid, '45.10.20.30', now - 3600, name='de1', cause='offline')
     jid = store.add_job('b', pid, 1, {'domain': 'nl1.example.com', 'password': 'jobSecret1'})
     store.update_job(jid, status='failed', error='SSH: Permission denied')
@@ -253,6 +253,7 @@ def test_every_tool_answers(store, monkeypatch, tmp_path):
         return {x['name']: await t.run(x['name'], args.get(x['name'], {})) for x in ag.tools()}
     out = asyncio.run(go())
     assert not [k for k, v in out.items() if v.startswith('Ошибка:')], out
+    assert '3 вместо обычных 40' in out['incidents'] and '"группа":"Основная"' in out['incidents']
     assert '"блокировок всего":1' in out['incidents'] and '"сбоев серверов всего":1' in out['incidents']
     assert 'упало' in out['task_log'] and 'jobSecret1' not in str(out)
     assert 'пропала' in out['events'] and 'Петя' not in out['events']

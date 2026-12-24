@@ -185,9 +185,11 @@ class Monitor:
         self._lock = asyncio.Lock()
         self._bg: set[asyncio.Task] = set()
         self.spares = Spares(store, lambda prof, text: self.say(prof, text, type_='node.spare'), lambda ip, **k: self.ip_check(ip, **k), self.ip_of)
+        self.rent_why = None   # (группа, адрес ноды) → почему лёг сервер: rent | off | host | ''; ставит main
         self.ru_first, self.ru_every = 75.0, 60.0  # проверка новой ноды: первый опрос и дальше
 
     # ───────── чекеры ─────────
+
     def subs(self, ch: dict | None = None) -> list[tuple[int, str]]:
         """Подписки групп для чекера. Чекер пользователя стоит на его сервере, и .env с подписками он может прочитать —
         поэтому туда только подписки его групп; чекеры администратора проверяют все группы."""
@@ -388,7 +390,7 @@ class Monitor:
         tried = int(self.store.get('banlab_ai_try') or 0)
         if now - last < self.AI_EVERY or now - tried < 86400:
             return None
-        if sum(1 for b in self.store.blocks(last) if b['start'] >= last and b.get('cause') not in OUTAGE) < 3:
+        if sum(1 for b in self.store.blocks(last) if b['start'] >= last and b.get('cause') not in (*OUTAGE, 'ru_partial')) < 3:
             return None
         self.store.set('banlab_ai_try', str(int(now)))
         self._ai_task = self._bg_task(self._ai_report())
@@ -537,7 +539,7 @@ class Monitor:
                         return got
                 return []
             out[n['address']] = {'kind': 'node', **tally(pick), 'uuid': n['uuid'], 'name': n.get('name') or n['address'],
-                                 'connected': bool(n.get('isConnected')), 'country': n.get('countryCode') or '', 'pos': pos,
+                                 'connected': bool(n.get('isConnected')), 'disabled': bool(n.get('isDisabled')), 'country': n.get('countryCode') or '', 'pos': pos,
                                  'online_users': n.get('usersOnline'),
                                  'hosts': [h.get('address') for h in direct if h.get('address') != n['address']],
                                  'cdn_hosts': sorted({h.get('address') for h in indirect})}
@@ -579,7 +581,7 @@ class Monitor:
         now = time.time()
         # для статистики: за какими нодами следим (выключенные и те, о ком чекеры молчат, — не наблюдение)
         self.store.watch(prof['id'], [(v.get('address') or a, ip, v.get('country') or '') for a, v in votes.items()
-                                      if v['kind'] == 'node' and v['data'] > 0
+                                      if v['kind'] == 'node' and v['data'] > 0 and not v.get('disabled')
                                       for ip in [(v.get('address') or a) if engine.is_ip(v.get('address') or a)
                                                  else next(iter(sorted(dns.get(v.get('address') or a) or ())), '')]], now)
         seen = set()
@@ -591,6 +593,13 @@ class Monitor:
                       hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], kind=v['kind'], up=v['up'], total=v['total'],
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
                       by=v.get('by') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
+            if v.get('disabled') and st.get('status') != 'repairing' and not st.get('job'):
+                self.switched_off(prof, st)   # выключили в панели сами — это не блокировка и не сбой
+                self.store.set_mon(key, st)
+                continue
+            if v['kind'] == 'node':
+                st['en'] = int(now)
+                st.pop('disabled', None)
             down = v['data'] > 0 and v['fail'] * 2 > v['data']
             if v['data'] and down:
                 st.pop('ok_at', None)
@@ -623,21 +632,27 @@ class Monitor:
                 st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[])
                 if st.get('kind', 'node') == 'node':
                     await self.degradation(prof, st, cfg, now)
+                    self.track_partial(prof, st, now)
                 self.store.set_mon(key, st)
                 continue
             st['fails'], st['oks'] = int(st.get('fails') or 0) + 1, 0
             if st['fails'] == 1:
-                st.update(off=0, seen=0)
+                st.update(off=0, seen=0, full=0, onl=None)
             # видит ли ноду панель, пока её не видят чекеры; во время починки не считаем — бот сам перезапускает ноду
             if v['kind'] == 'node' and not st.get('job'):
                 st['seen'], st['off'] = int(st.get('seen') or 0) + 1, int(st.get('off') or 0) + (not v['connected'])
-                if st.get('status') in TROUBLE and self.offline(st):
-                    self.store.block_cause(prof['id'], st['addr'], 'offline')
+                if 'full' in st:
+                    st['full'] = int(st['full'] or 0) + (v['fail'] == v['data'])
+                self.note_online(prof, st, now)
+                if st.get('status') in TROUBLE:
+                    self.settle(prof, st)
             if st.get('status', 'ok') == 'ok' and st['fails'] >= FAILS_TO_ALERT:
                 downs = [t for t in st.get('downs') or [] if now - t < FLAP_WINDOW] + [int(now)]
                 flap = len(downs) >= FLAP_ALERTS
                 st.update(status='down', since=int(now), steps_done=[], downs=downs, flap=flap,
                           tok=st.get('tok') if flap and st.get('tok') else secrets.token_hex(4))
+                st.pop('settled', None)
+                st.pop('part_open', None)   # была частичной — та же запись станет полной
                 self.store.set_mon(key, st)
                 await self.alert(prof, st, cfg)
                 if st.get('kind', 'node') == 'node':
@@ -792,7 +807,74 @@ class Monitor:
         """Больше половины проверок ноду не видели ни чекеры, ни панель: лежит сервер, а не блокировка из России."""
         return int(st.get('off') or 0) * 2 > int(st.get('seen') or 0)
 
-    def track_block(self, prof: dict, st: dict) -> None:
+    def switched_off(self, prof: dict, st: dict) -> None:
+        """Ноду выключили в панели: открытую запись закрываем временем, когда её последний раз видели включённой. Не видели (запись
+        сделана до этой версии) — была ли там блокировка, неизвестно: в частоту не берём."""
+        if st.get('status') in TROUBLE or st.get('part_open'):
+            if not st.get('en'):
+                self.store.block_cause(prof['id'], st['addr'], 'disabled')
+            self.store.block_close(prof['id'], st['addr'], 'disabled', end=st.get('en') or None)
+        for k in ('ok_at', 'part_open', 'since', 'diag', 'cause'):
+            st.pop(k, None)
+        st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[], part=0, disabled=True)
+
+    def settle(self, prof: dict, st: dict) -> None:
+        """Уточнить, что это: сбой сервера (ноду не видит и панель), полная блокировка (не открывается у всех чекеров) или частичная."""
+        if self.offline(st):
+            cause = 'offline'
+        elif 'full' in st:
+            cause = 'ru_block' if st['full'] * 2 > int(st.get('seen') or 0) else 'ru_partial'
+        else:   # началось до этой версии — счётчика нет
+            return
+        if st.get('settled') != cause:
+            st['settled'] = cause
+            self.store.block_cause(prof['id'], st['addr'], cause)
+            if cause == 'offline':
+                self._bg_task(self._outage_why(prof, st['addr']))
+
+    async def _outage_why(self, prof: dict, addr: str) -> None:
+        """Сервер лёг: кончилась аренда, выключен у хостера или сбой у него — по данным Bobr Cloud и LuxHost."""
+        try:
+            why = await asyncio.wait_for(self.rent_why(prof, addr), 60) if self.rent_why else ''
+        except Exception as e:  # noqa: BLE001 — справка, мониторинг не роняет
+            log.info('rent why %s: %s', addr, e)
+            return
+        if why:
+            self.store.block_update(prof['id'], addr, why=why)
+
+    def note_online(self, prof: dict, st: dict, now: float) -> None:
+        """Первые сутки проблемы — сравниваем онлайн ноды с обычным для этих часов (его копит автопилот). Дальше «обычное» уже
+        испорчено самой проблемой. st['onl'] = [с какого момента, сумма обычного, сумма текущего, замеров]."""
+        from .autopilot import usual_online
+        cur = st.get('online_users')
+        x = st.get('onl') or [now, 0, 0, 0]
+        if not isinstance(cur, int) or not st.get('connected') or now - x[0] > 86400:
+            return
+        try:
+            hours = (json.loads(self.store.get(f'ap:onl:{prof["id"]}') or '{}').get(st.get('uuid')) or {}).get('h') or []
+        except (ValueError, AttributeError):
+            return
+        usual = usual_online(hours, now)
+        if usual is None:
+            return
+        st['onl'] = x = [x[0], x[1] + usual, x[2] + cur, x[3] + 1]
+        if st.get('status') in TROUBLE or st.get('part_open'):
+            self.store.block_update(prof['id'], st['addr'], usual=round(x[1] / x[3]), online=round(x[2] / x[3]))
+
+    def track_partial(self, prof: dict, st: dict, now: float) -> None:
+        """Не открывается только у части чекеров полчаса и дольше — в историю как частичная блокировка."""
+        part = int(st.get('part') or 0)
+        if part == 1:
+            st['onl'] = None
+        if part:
+            self.note_online(prof, st, now)
+        if part >= DEGRADE_RUN and st.get('connected') and not st.get('part_open'):
+            st['part_open'] = True
+            self.track_block(prof, {**st, 'since': int(now - part * self.every)}, 'ru_partial')
+        elif not part and st.pop('part_open', None):
+            self.store.block_close(prof['id'], st['addr'])
+
+    def track_block(self, prof: dict, st: dict, cause: str = '') -> None:
         """Запись в историю блокировок: где стоит нода, как поставлена, когда установлена — для статистики по локациям."""
         bd = svc.bot_jobs_by_ip(self.store, prof['id']).get(st['addr']) or {}
         job = self.store.job(int(bd['_job'])) if bd.get('_job') else None
@@ -800,8 +882,8 @@ class Monitor:
         mine = sorted((h for h in CACHE.peek(prof, 'hosts') or [] if h.get('address') in names), key=lambda h: bool(h.get('isHidden')))
         h = mine[0] if mine else {}
         from .blockstats import OUTAGE
-        cause = st.get('diag') or st.get('cause') or ''
-        if cause not in OUTAGE and self.offline(st):
+        cause = cause or st.get('diag') or st.get('cause') or ''
+        if cause not in OUTAGE and cause != 'ru_partial' and self.offline(st):
             cause = 'offline'
         self.store.block_open(prof['id'], st['addr'], start=st.get('since'), name=st.get('name') or '',
                               location=bd.get('location') or (st.get('country') or '').lower(), loc_name=bd.get('loc_name') or '',
@@ -810,6 +892,8 @@ class Monitor:
                               hoster=self.store.get(f'hoster:{prof["id"]}:{st["addr"]}'), port=int(h['port']) if h.get('port') else None,
                               fp=h.get('fingerprint') or '', stealth=int(bool((bd.get('host') or {}).get('stealth'))) if bd else None,
                               users=st.get('online_users'), hy2=self.has_hy2(prof, st, bd))
+        if cause in OUTAGE:
+            self._bg_task(self._outage_why(prof, st['addr']))
         sni = h.get('sni') or (st['addr'] if not engine.is_ip(st['addr']) else '')
         udp = self.has_hy2(prof, st, bd) and not h.get('port')
         self._bg_task(self._investigate_safe(prof, st['addr'], bd.get('ip') or '', 0 if udp else int(h.get('port') or 443), sni,

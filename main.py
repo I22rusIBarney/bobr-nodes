@@ -91,6 +91,7 @@ async def main():
     autopilot = Autopilot(store, runner, bot, access, public_url)
     hostload = HostLoad(data_dir, store)  # нагрузка сервера бота — для админки и сводки
     autopilot.hostload = hostload
+    monitor.rent_why = autopilot.rent_why
     from bot.feedback import Feedback
     feedback = Feedback(store, bot, access, f'{data_dir}/logs', autopilot.button)
     runner.feedback = autopilot.feedback = dp['feedback'] = feedback
