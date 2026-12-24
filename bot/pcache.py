@@ -111,7 +111,7 @@ class PanelCache:
 
     async def snap(self, prof: dict, *what: str, fresh: bool = False) -> tuple[Snap, bool]:
         """(панель поверх кэша с нужными данными, устарело ли). Экран показывает её сразу и сам спрашивает свежее."""
-        res = await asyncio.gather(*(self.get(prof, w, not fresh, HOT, JUST) for w in what))
+        res = await asyncio.gather(*(self.get(prof, w, not fresh, HOT, 0 if fresh else JUST) for w in what))
         return Snap({w: d for w, (d, _) in zip(what, res)}), any(st for _, st in res)
 
     async def get(self, prof: dict, what: str, stale_ok: bool = True, max_age: float = STALE, fresh_for: float = FRESH) -> tuple[object, bool]:
