@@ -3,7 +3,7 @@
    авиа-синий, авиа-красный), плотность рабочего инструмента и один фирменный приём — красно-синюю кайму конверта
    на том, что требует внимания, и почтовый штемпель как знак состояния ноды. Навигация и элементы — привычные. */
 
-@font-face { font-family: "Bobr Flags"; src: url(/static/flags.woff) format("woff"); font-display: swap; unicode-range: U+1F1E6-1F1FF; }
+@font-face { font-family: "Bobr Flags"; src: url(/static/flags2.woff2) format("woff2"); font-display: swap; unicode-range: U+1F1E6-1F1FF; }
 @font-face { font-family: "Geist"; src: url(/static/geist.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url(/static/geist-mono.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 
