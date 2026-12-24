@@ -109,6 +109,13 @@ def test_snap_shows_old_at_once_and_warm_fills_the_rest(monkeypatch):
         assert stale and s.templates()[0]['name'] == 'old' and s.call('GET', '/api/hosts') == [{'uuid': 'h'}]
         s, stale = await c.snap(PROF, 'templates', 'hosts', fresh=True)
         assert not stale and s.templates()[0]['name'] == 'new' and calls == ['templates']
+        k = c._key(PROF, 'hosts')           # скачано 10 секунд назад: показать сразу, но спросить заново
+        c._data[k] = (pcache.time.time() - 10, ['old'])
+        s, stale = await c.snap(PROF, 'hosts')
+        assert stale and s.call('GET', '/api/hosts') == ['old']
+        s, stale = await c.snap(PROF, 'hosts', fresh=True)
+        assert not stale and s.call('GET', '/api/hosts') == []
+        calls.remove('/api/hosts')
         for method, path in (('GET', '/api/nodes'), ('PATCH', '/api/hosts')):
             try:
                 s.call(method, path)

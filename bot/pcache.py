@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 FRESH = 30         # секунд: моложе — не идём в панель вовсе
 STALE = 10 * 60    # секунд: старше — не показываем, ждём панель
 HOT = 6 * 3600     # для экранов, которые сами тут же перезапрашивают свежее: показать прежнее лучше, чем пустоту
+JUST = 3           # для тех же экранов свежее — только что скачанное: в самой панели могли что-то поменять минуту назад
 WARM_EVERY = 300   # заранее греем не чаще: панель не отвечает — не долбим её на каждое открытие
 
 PATHS = {'nodes': '/api/nodes', 'profiles': '/api/config-profiles', 'hosts': '/api/hosts', 'squads': '/api/internal-squads'}
@@ -110,15 +111,15 @@ class PanelCache:
 
     async def snap(self, prof: dict, *what: str, fresh: bool = False) -> tuple[Snap, bool]:
         """(панель поверх кэша с нужными данными, устарело ли). Экран показывает её сразу и сам спрашивает свежее."""
-        res = await asyncio.gather(*(self.get(prof, w, not fresh, HOT) for w in what))
+        res = await asyncio.gather(*(self.get(prof, w, not fresh, HOT, JUST) for w in what))
         return Snap({w: d for w, (d, _) in zip(what, res)}), any(st for _, st in res)
 
-    async def get(self, prof: dict, what: str, stale_ok: bool = True, max_age: float = STALE) -> tuple[object, bool]:
+    async def get(self, prof: dict, what: str, stale_ok: bool = True, max_age: float = STALE, fresh_for: float = FRESH) -> tuple[object, bool]:
         """(данные, устарели ли). stale_ok: устаревшие отдаются сразу, а свежие уже запрошены в фоне;
         иначе ждём свежие (или уже идущий за ними запрос)."""
         hit = self._data.get(self._key(prof, what))
         age = None if hit is None else time.time() - hit[0]
-        if age is not None and age < FRESH:
+        if age is not None and age < fresh_for:
             return hit[1], False
         if stale_ok and age is not None and age < max_age:
             self._fetch(prof, what)
