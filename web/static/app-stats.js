@@ -333,7 +333,7 @@ function adviceSection(gs) {
         recs.map(r => h('details', { class: 'adv' },
           h('summary', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none' },
             h('span', { style: 'flex:none;color:var(--ink-3);display:flex' }, ic(r.kind === 'bridge' ? 'route' : r.kind === 'xray' ? 'up' : r.kind === 'decoy' ? 'globe' : 'key')),
-            h('span', { style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, r.title),
+            h('span', { style: 'flex:1;min-width:0' }, r.title),
             (run.done || []).includes(r.id) ? h('span', { class: 'st ok', style: 'flex:none' }, 'сделано') : r.blocked ? h('span', { class: 'st warn', style: 'flex:none' }, 'нельзя') : null),
           h('div', { style: 'display:grid;gap:6px;margin:8px 0 4px 30px;font-size:13px' },
             h('div', { class: 'muted', style: 'white-space:normal' }, r.why),

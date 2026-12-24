@@ -129,3 +129,36 @@ def test_file_dates_differ_between_nodes():
             return {m.name: m.mtime for m in tar}
     a, b = dates(), dates()
     assert a['index.html'] != b['index.html'] and len(set(a.values())) > 1 and max(a.values()) < __import__('time').time()
+
+
+class FakeRemote:
+    """Отвечает на команды установки по очереди — без сервера."""
+    def __init__(self, *outs):
+        self.outs, self.cmds = list(outs), []
+
+    def run(self, cmd, timeout=0):
+        self.cmds.append(cmd)
+        return 0, self.outs.pop(0)
+
+
+def test_donor_failure_falls_back_to_own_site():
+    log = []
+    r = FakeRemote('OK200 radio.example.org', 'DECOY_WHY nginx: bad directive\nDECOY_FAIL', 'DECOY_OK')
+    got = decoy.install(r, 'nl1.example.com', log.append, True, 'radio.example.org')
+    assert got and got['mode'] == 'static' and len(r.cmds) == 3
+    assert 'nginx: bad directive' in log[0] and 'ставлю свой сайт' in log[0]
+
+
+def test_failure_says_why():
+    log = []
+    r = FakeRemote('DECOY_WHY страница через ноду отвечает 502 вместо 200\nDECOY_FAIL')
+    assert decoy.install(r, 'nl1.example.com', log.append, False) is None
+    assert 'отвечает 502' in log[-1] and 'DECOY' not in log[-1]
+    assert decoy.why_failed('DECOY_FAIL') == 'сервер не сообщил причину'
+    assert decoy.why_failed('DECOY_DONOR\nDECOY_FAIL') == 'сайт не ответил 200 через прокси'
+
+
+def test_install_script_is_valid_bash():
+    for donor in ('', 'radio.example.org'):
+        c = decoy.install_cmd('nl1.example.com', decoy.site('nl1.example.com'), donor)
+        assert subprocess.run(['bash', '-n', '-c', c], capture_output=True).returncode == 0

@@ -339,16 +339,17 @@ def install_cmd(domain: str, files: dict[str, bytes], donor: str = '') -> str:
             f'cp -a {NGINX}.nuvrion {NGINX} && ')
     masq_off = (f'systemctl disable --now {MASQ_UNIT} >/dev/null 2>&1; rm -f /etc/systemd/system/{MASQ_UNIT}.service; '
                 f'rm -rf {MASQ_DIR}; systemctl daemon-reload')
+    check = (f'{{ N=$(nginx -t -c {NGINX} 2>&1) || {{ echo "DECOY_WHY nginx: $(echo "$N" | tail -n 2 | tr "\\n" " ")"; false; }}; }}')
     if donor:
         mid = (f'rm -f "$T.masq"; [ -f {MASQ_DIR}/nginx.conf ] && cp -a {MASQ_DIR}/nginx.conf "$T.masq"; '
                f'mkdir -p {MASQ_DIR} && echo {q(base64.b64encode(masq_conf(donor).encode()).decode())} | base64 -d > {MASQ_DIR}/nginx.conf && '
                f'echo {q(base64.b64encode(MASQ_SERVICE.encode()).decode())} | base64 -d > /etc/systemd/system/{MASQ_UNIT}.service && '
                f'systemctl daemon-reload && systemctl enable {MASQ_UNIT} >/dev/null 2>&1 && systemctl restart {MASQ_UNIT} && sleep 1 && '
                f'{{ [ {code(MASQ_SOCK)} = 200 ] || {{ echo DECOY_DONOR; false; }}; }} && '
-               f'python3 -c {q(MASQ_NGINX)} {NGINX} && nginx -t -c {NGINX} >/dev/null 2>&1 && rs && '
-               f'[ {code(h1)} = 200 ] ')
+               f'python3 -c {q(MASQ_NGINX)} {NGINX} && {check} && {{ rs || {{ echo "DECOY_WHY nginx не перезапустился"; false; }}; }} && '
+               f'{{ C={code(h1)}; [ "$C" = 200 ] || {{ echo "DECOY_WHY страница через ноду отвечает $C вместо 200"; false; }}; }} ')
     else:
-        mid = (f'{{ {masq_off}; true; }} && python3 -c {q(PATCH_NGINX)} {NGINX} && nginx -t -c {NGINX} >/dev/null 2>&1 && rs && '
+        mid = (f'{{ {masq_off}; true; }} && python3 -c {q(PATCH_NGINX)} {NGINX} && {check} && {{ rs || {{ echo "DECOY_WHY nginx не перезапустился"; false; }}; }} && '
                f'curl -s --unix-socket {h1} http://localhost/ | grep -qF {marker} && [ {code(h1, "/api/game/me")} = 404 ] ')
     tail = (f'&& {{ rm -rf "$T.conf" "$T.site" "$T.masq"; echo DECOY_OK; exit 0; }}; '
             f'echo DECOY_FAIL; [ -f "$T.conf" ] && cp -a "$T.conf" {NGINX}; '
@@ -397,6 +398,17 @@ def parse_status(out: str) -> dict:
     return {'mode': 'installer', 'up': up}
 
 
+def why_failed(out: str) -> str:
+    """Понятная причина по выводу install_cmd."""
+    why = [ln.split(' ', 1)[1].strip() for ln in out.splitlines() if ln.startswith('DECOY_WHY ')]
+    if why:
+        return why[-1][:300]
+    if 'DECOY_DONOR' in out:
+        return 'сайт не ответил 200 через прокси'
+    rest = ' '.join(ln for ln in out.splitlines() if ln.strip() and not ln.startswith('DECOY_')).strip()
+    return rest[-300:] or 'сервер не сообщил причину'
+
+
 def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = '', ip: str = '') -> dict | None:
     """Приманка на ноде: masq — прокси на сайт-донор (donor или найденный среди соседей по ip), не нашёлся или не
     открылся — свой статический сайт. Итог — {'mode', 'donor', 'name', 'kind', 'up'}; None — не установщик Nuvrion
@@ -415,6 +427,10 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
             log(f'⚠️ {donor} с ноды не открывается или главная не 200 — будет свой статический сайт')
             donor = ''
     out = engine.strip_ansi(r.run(install_cmd(domain, files, donor if masq else ''), 240)[1])
+    if masq and donor and 'DECOY_FAIL' in out and 'DECOY_DOWN' not in out:   # прокси на донора не вышел — ставим свой сайт
+        log(f'прокси на {donor} не заработал: {why_failed(out)} — ставлю свой сайт')
+        donor = ''
+        out = engine.strip_ansi(r.run(install_cmd(domain, files, ''), 240)[1])
     if 'DECOY_OK' in out:
         log(f'страница-приманка: прокси на {donor} (если он не ответит — свой сайт «{meta["name"]}»)' if masq and donor else
             f'страница-приманка: свой сайт — «{meta["name"]}» ({meta["kind"].lower()}), игровой API установщика закрыт снаружи')
@@ -425,8 +441,6 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
     elif 'DECOY_DOWN' in out:
         log('⚠️ страница-приманка не поставилась, и служба приманки (nginx) не поднялась даже с прежним сайтом: '
             + out.split('DECOY_DOWN', 1)[1].strip()[-300:] + ' — проверьте: systemctl status nuvrion-decoy')
-    elif 'DECOY_DONOR' in out:
-        log(f'⚠️ прокси на {donor} не заработал (донор не ответил 200 через прокси) — оставлена прежняя страница')
     else:
-        log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {out.strip()[-300:]}')
+        log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {why_failed(out)}')
     return None
