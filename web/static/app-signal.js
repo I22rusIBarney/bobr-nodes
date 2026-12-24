@@ -100,8 +100,8 @@ const sgGroups = gs => h('div', { class: 'sg-groups' }, gs.map(sgGroupRow));
 
 /* «Ещё»: тема под рукой, без похода в настройки */
 const sgThemeCard = () => h('div', { class: 'sg-dark' }, h('h2', null, 'Тема'),
-  seg([{ v: 'auto', l: 'Сама' }, { v: 'light', l: 'День' }, { v: 'dark', l: 'Ночь' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
-  h('p', null, 'Ночью фон чёрный, цветом светятся только цифры и клеточки. «Сама» — как в Telegram.'));
+  seg([{ v: 'auto', l: 'Авто' }, { v: 'light', l: 'День' }, { v: 'dark', l: 'Ночь' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
+  h('p', null, 'Ночью фон чёрный, цветом светятся только цифры и клеточки. «Авто» — как в Telegram.'));
 
 /* итог в мастере: крупная сумма и сразу — хватает ли баланса */
 function sgWizSum(cost, total, bal, why) {

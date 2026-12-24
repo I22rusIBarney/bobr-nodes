@@ -984,12 +984,15 @@ function openPalette() {
     { g: 'Действия', l: 'Проверить ноды из России', i: 'shield', fn: () => api('monitor/check', 'POST').then(() => toast('Проверка запущена', 'Результат — через 1–2 минуты')).catch(e => toast('Не получилось', e.message, 'bad')) },
     { g: 'Действия', l: 'Хосты: что проверять из России', i: 'radar', fn: () => { UI.nodesTab = 'hosts'; go('nodes'); }, q: 'хосты белые списки балансировщик теги' },
     { g: 'Действия', l: 'Разбор блокировок нейросетью', i: 'chart', fn: () => go('stats'), q: 'ии ai gemini почему банят статистика хостеры' },
-    ...SETTINGS().map(x => ({ g: 'Настройки', l: x.l, s: x.s, i: x.i, fn: () => go('settings/' + x.id), q: [x.l, x.s, KW[x.id] || ''].join(' ') })),
+    ...SETTINGS().map(x => ({ g: 'Настройки', l: x.l, s: x.s, i: x.i, k: 'settings/' + x.id, fn: () => go('settings/' + x.id), q: [x.l, x.s, KW[x.id] || ''].join(' ') })),
     ...groups().map(p => ({ g: 'Группы', l: p.name, s: (p.panel_url || '').replace(/^https?:\/\//, ''), i: 'layers', fn: () => go('group/' + p.id) })),
     ...groups().flatMap(p => GTABS.map(([t, l, kw]) => ({ g: 'Группы', l: `${p.name}: ${l}`, i: 'layers', fn: tabGo(p.id, t), q: [p.name, l, kw].join(' ') }))),
-    ...allNodes().map(n => ({ g: 'Ноды', l: n.name, s: (n.domain || n.address) + ' · ' + n.group, flag: n.country, fn: () => go('node/' + n.id), q: [n.name, n.address, n.domain, n.country, n.group].join(' ') })),
-    ...D.jobs.slice(0, 30).map(j => ({ g: 'Задачи', l: jobTitle(j), s: j.domain || '', i: 'activity', fn: () => go('task/' + j.id), q: [jobTitle(j), j.domain, j.spec].join(' ') })),
+    ...allNodes().map(n => ({ g: 'Ноды', l: n.name, s: (n.domain || n.address) + ' · ' + n.group, flag: n.country, k: 'node/' + n.id, fn: () => go('node/' + n.id), q: [n.name, n.address, n.domain, n.country, n.group].join(' ') })),
+    ...D.jobs.slice(0, 30).map(j => ({ g: 'Задачи', once: 1, l: jobTitle(j), s: j.domain || '', i: 'activity', fn: () => go('task/' + j.id), q: [jobTitle(j), j.domain, j.spec].join(' ') })),
   ];
+  // что чаще открывают из поиска, то и первым: счёт у каждого свой, хранит его бот, давнее постепенно забывается
+  const keyOfCmd = c => (c.k || c.g + '|' + c.l).slice(0, 160), used = c => c.once ? 0 : (D.st.search || {})[keyOfCmd(c)] || 0;
+  const often = (list, min, n) => list.filter(c => used(c) >= min).sort((a, b) => used(b) - used(a)).slice(0, n);
   // поиск по словам в любом порядке; выше — где запрос в начале названия
   const score = (c, words, s) => {
     const hay = (c.q || c.l + ' ' + (c.s || '')).toLowerCase() + ' ' + c.l.toLowerCase();
@@ -1001,24 +1004,30 @@ function openPalette() {
   const list = h('div', { class: 'pal-list', role: 'listbox', id: 'pal-list' });
   const draw = () => {
     const s = q.trim().toLowerCase(), words = s.split(/\s+/).filter(Boolean);
-    if (!s) shown = cmds.filter(c => c.g === 'Разделы' || c.g === 'Действия');
-    else {
+    let top = [];
+    if (!s) {
+      top = often([...cmds, ...hostCmds()], 0.5, 5);
+      shown = [...top, ...cmds.filter(c => (c.g === 'Разделы' || c.g === 'Действия') && !top.includes(c))];
+    } else {
       const hits = [...cmds, ...hostCmds()].map(c => [c, score(c, words, s)]).filter(([, v]) => v >= 0);
       const order = ['Действия', 'Настройки', 'Разделы', 'Ноды', 'Хосты', 'Группы', 'Задачи'];
       const best = Object.fromEntries(order.map(g => [g, Math.max(-1, ...hits.filter(([c]) => c.g === g).map(([, v]) => v))]));
       const groupsSorted = [...order].sort((a, b) => best[b] - best[a] || order.indexOf(a) - order.indexOf(b));
-      shown = groupsSorted.flatMap(g => hits.filter(([c]) => c.g === g).sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, g === 'Ноды' || g === 'Хосты' ? 8 : 6));
+      // набрали название целиком — оно важнее привычек; один случайный выбор первым ещё не ставит
+      top = hits.some(([c]) => c.l.toLowerCase() === s && used(c) < 1.5) ? [] : often(hits.map(([c]) => c), 1.5, 3);
+      shown = top.concat(groupsSorted.flatMap(g => hits.filter(([c]) => c.g === g && !top.includes(c)).sort((a, b) => b[1] - a[1] || used(b[0]) - used(a[0])).map(([c]) => c).slice(0, g === 'Ноды' || g === 'Хосты' ? 8 : 6)));
     }
     idx = Math.min(idx, Math.max(0, shown.length - 1));
     let g = '';
-    list.replaceChildren(...(shown.length ? shown.flatMap((c, i) => [c.g !== g ? (g = c.g, h('div', { class: 'pal-g' }, c.g)) : null,
+    list.replaceChildren(...(shown.length ? shown.flatMap((c, i) => { const cg = i < top.length ? 'Часто открываете' : c.g; return [cg !== g ? (g = cg, h('div', { class: 'pal-g' }, cg)) : null,
       h('button', { type: 'button', class: 'pal-i', role: 'option', id: 'pi' + i, 'aria-selected': String(i === idx), onmousemove: () => { if (idx !== i) { idx = i; draw(); } }, onclick: () => run(c) },
-        c.flag ? h('span', { class: 'flag' }, flag(c.flag)) : ic(c.i || 'server'), c.l, c.s ? h('span', { class: 's' }, c.s) : null)]).filter(Boolean)
+        c.flag ? h('span', { class: 'flag' }, flag(c.flag)) : ic(c.i || 'server'), c.l, c.s ? h('span', { class: 's' }, c.s) : null)]; }).filter(Boolean)
       : [h('div', { class: 'empty', style: 'padding:24px' }, 'Ничего не нашлось')]));
     const cur = list.querySelector('[aria-selected="true"]'); cur && cur.scrollIntoView({ block: 'nearest' });
     inp.setAttribute('aria-activedescendant', 'pi' + idx);
   };
-  const run = c => { close(); c.fn(); };
+  const run = c => { close(); c.fn();
+    if (!c.once) api('search/pick', 'POST', { k: keyOfCmd(c) }).then(r => { D.st.search = r.search; }).catch(() => {}); };
   const inp = h('input', { placeholder: 'Нода, хост, настройка или действие…', 'aria-label': 'Поиск', role: 'combobox', 'aria-controls': 'pal-list', 'aria-expanded': 'true',
     oninput: e => { q = e.target.value; idx = 0; draw(); },
     onkeydown: e => {

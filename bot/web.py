@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, unquote
 
 from aiohttp import web
 
-from . import agent as agent_mod, ai, aihelp, audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, services as svc, upgrade as up
+from . import agent as agent_mod, ai, aihelp, audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, searchrank, services as svc, upgrade as up
 from .pcache import CACHE as PC
 from .access import INVITE_PREFIX, Access, uname
 from .bcloud import BcloudError, BcloudUnavailable
@@ -550,7 +550,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                            'done': sum(1 for j in jobs if j['status'] == 'done'),
                            'failed': sum(1 for j in jobs if j['status'] == 'failed')},
                   'notif_unread': NT.unread(uid_of(request)),
-                  'tour_done': bool(store.get(f'tour_done:{uid_of(request)}')),
+                  'tour_done': bool(store.get(f'tour_done:{uid_of(request)}')), 'search': searchrank.weights(store, uid_of(request)),
                   'billing': billing_state(request),
                   'reports_open': len(store.reports(status='open', limit=1000)) if admin else None,
                   'backup': backup_state() if admin else None,
@@ -5496,6 +5496,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J(notify_view(request))
 
     # ── обучение: показано ли пользователю (на любом устройстве) ──
+    @r.post('/api/search/pick')
+    async def search_pick(request):
+        """Что выбрали в поиске: частое показываем первым."""
+        k = (await body(request)).get('k')
+        if not isinstance(k, str) or not 0 < len(k) <= 160:
+            raise ApiError('неверный запрос')
+        return J({'search': searchrank.pick(store, uid_of(request), k)})
+
     @r.post('/api/tour')
     async def tour_save(request):
         done = bool((await body(request)).get('done', True))
