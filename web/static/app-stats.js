@@ -109,20 +109,26 @@ function vStats() {
   ];
 }
 /* последние блокировки со снимком ноды */
+const OUT = { down: 'сервер не отвечал', node_down: 'нода на сервере не работала', server_off: 'сервер был выключен у хостера',
+  panel: 'панель не видела ноду', offline: 'панель тоже не видела ноду' };
+/* блокировки и поломки серверов — отдельно: лежащий сервер не открывается отовсюду, это не бан */
 function recentBlocks(B) {
-  const rs = B.recent || [];
+  return [blockList(B, B.recent || [], 'Последние блокировки', '', 'recentAll'),
+    blockList(B, B.outages || [], 'Сбои серверов', 'не блокировки, в частоту не входят', 'outagesAll')];
+}
+function blockList(B, rs, title, note, all) {
   if (!rs.length) return null;
   const steps = (D.mon && D.mon.steps) || {};
   const fixName = k => !k ? '' : k === 'self' ? 'восстановилась сама' : k === 'replace' ? 'новая нода' : k === 'removed' ? 'нода убрана' : steps[k] || k;
   const dur = b => { const s = (b.end || Date.now() / 1000) - b.start; return s < 3600 ? Math.max(1, Math.round(s / 60)) + ' мин' : s < 86400 ? Math.round(s / 3600) + ' ч' : pl(Math.round(s / 86400), 'день', 'дня', 'дней'); };
-  return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, 'Последние блокировки')),
-    h('div', { class: 'list' }, rs.slice(0, UI.recentAll ? 40 : 10).map(b => h('div', { class: 'li' },
+  return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, title), note ? h('span', { class: 'faint', style: 'font-size:13px' }, note) : null),
+    h('div', { class: 'list' }, rs.slice(0, UI[all] ? 40 : note ? 5 : 10).map(b => h('div', { class: 'li' },
       h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, b.name && b.flag && !b.name.includes(b.flag) ? b.flag + ' ' + b.name : b.name || '—'),
-        h('div', { class: 's', style: 'white-space:normal' }, [new Date(b.start * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+        h('div', { class: 's', style: 'white-space:normal' }, [new Date(b.start * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), OUT[b.cause] || '',
           b.hoster || b.holder || '', b.net24 || '', b.port ? 'порт ' + b.port : '', b.stealth ? 'уникальные настройки' : '',
           b.users != null ? `${b.users} онлайн` : '', b.how ? HOW[b.how] || '' : '', b.neigh ? NEIGH[b.neigh] : '', fixName(b.fix) ? 'помогло: ' + fixName(b.fix) : ''].filter(Boolean).join(' · '))),
       h('span', { class: 'st ' + (b.end ? '' : 'bad'), style: 'flex:none' }, b.lost ? 'не проверяется' : b.end ? dur(b) : 'идёт ' + dur(b))))),
-    rs.length > 10 ? h('div', { class: 'chips', style: 'margin-top:10px' }, btn(UI.recentAll ? 'Свернуть' : `Показать все (${rs.length})`, () => { UI.recentAll = !UI.recentAll; render(); }, 's ghost')) : null);
+    rs.length > (note ? 5 : 10) ? h('div', { class: 'chips', style: 'margin-top:10px' }, btn(UI[all] ? 'Свернуть' : `Показать все (${rs.length})`, () => { UI[all] = !UI[all]; render(); }, 's ghost')) : null);
 }
 const STATS_BY = [['locations', 'Локации'], ['hosters', 'Хостеры'], ['asns', 'Сети (ASN)'], ['nets', 'Подсети /24'], ['configs', 'Тарифы'],
   ['stealth', 'Уникальные настройки'], ['hy2', 'Hysteria2'], ['ports', 'Порты'], ['fps', 'TLS-отпечатки']];
@@ -201,7 +207,7 @@ function nodeNet(n, d) {
   const nb = x.neigh;
   return [
     kv('Сеть', h('span', { style: 'display:grid;gap:2px;min-width:0' }, h('span', null, x.asn || 'неизвестно', h('span', { class: 'faint' }, ' · ' + (x.net24 || x.prefix))),
-      x.holder ? h('span', { class: 'faint', style: 'font-size:13px;overflow:hidden;text-overflow:ellipsis' }, x.holder) : null)),
+      x.holder ? h('span', { class: 'faint', style: 'font-size:13px;overflow-wrap:anywhere' }, x.holder) : null)),
     kv('Хостер', h('input', { class: 'inp', style: 'width:100%;max-width:220px', placeholder: x.holder ? x.holder.split(' ')[0] : 'например, Aeza', value: x.hoster || '', 'aria-label': 'Хостер',
       onchange: e => saveHoster(e.target.value.trim()) })),
     d.bcloud ? null : kv('Кабинет', h('span', { style: 'display:flex;gap:8px;align-items:center;min-width:0;flex-wrap:wrap' },

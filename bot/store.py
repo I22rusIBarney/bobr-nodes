@@ -364,6 +364,13 @@ class Store:
             self.db.execute(f'INSERT INTO blocks({",".join(cols)}) VALUES({",".join("?" * len(cols))})',
                             (pid, addr, start or time.time(), *kw.values()))
 
+    def block_cause(self, pid: int, addr: str, cause: str) -> None:
+        """Уточнить причину открытой записи: началось как блокировка, а сервер лежит. Уже найденную поломку не меняем."""
+        from .blockstats import OUTAGE
+        with self.lock:
+            self.db.execute(f'UPDATE blocks SET cause=? WHERE pid=? AND addr=? AND end IS NULL AND cause NOT IN ({",".join("?" * len(OUTAGE))})',
+                            (cause, pid, addr, *OUTAGE))
+
     def block_update(self, pid: int, addr: str, **kw) -> None:
         """Дописать снимок в открытую (или последнюю) блокировку ноды."""
         kw = {k: v for k, v in kw.items() if k in self.BLOCK_SNAP and v is not None}
