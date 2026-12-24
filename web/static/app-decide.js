@@ -63,7 +63,7 @@ function avatarLive() {
   return [h('div', { class: 'section-h' }, h('h2', null, 'Живая аватарка')),
     h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Показывать состояние', 'Упала нода или замолчала панель — аватарка бота меняется на «Аварию», через 10 спокойных минут возвращается. Она одна на всех, кто пользуется ботом, поэтому смотрит на группы администраторов', A.on, v => { render(); save({ on: v }); })),
     h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, clip('ok'), clip('alert'),
-      A.on && A.why.length ? h('div', { class: 'muted' }, 'Сейчас авария: ' + A.why.join(', ')) : null, A.err ? h('div', { class: 'err' }, 'Telegram не принял: ' + A.err) : null,
+      A.on && A.why.length ? h('div', { class: 'muted' }, 'Сейчас авария: ' + A.why.join(', ')) : A.back ? h('div', { class: 'muted' }, `Аварии нет. «Всё работает» вернётся примерно через ${pl(A.back, 'минуту', 'минуты', 'минут')}.`) : null, A.err ? h('div', { class: 'err' }, 'Telegram не принял: ' + A.err + (A.retry ? `. Повторю в ${clock(A.retry * 1000)}` : '')) : null,
       h('div', { class: 'hint' }, 'Квадратный MP4 до 10 секунд и 2 МБ. Неподвижный кадр виден там, где Telegram не проигрывает ролик.'))];
 }
 

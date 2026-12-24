@@ -5093,6 +5093,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Группа «в фоне» — только для того, кто переключил: без сообщений и без влияния на светофор."""
         p = profile_or_404(request.match_info['pid'], request)
         notify.set_background(store, uid_of(request), p['id'], (await body(request)).get('on') is True)
+        if autopilot is not None:
+            if is_admin(request):
+                autopilot._bg_task(autopilot.avatar.recheck())
+            autopilot._bg_task(autopilot.status.tick())
         return J({'ok': True, 'bg': sorted(notify.background(store, uid_of(request)))})
 
     # ── решения и «Минимум участия» ──
