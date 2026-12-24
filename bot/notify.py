@@ -47,6 +47,7 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'sub.look':         ('panels', 'Подписка глазами клиента: сломалась или изменилась', TG, False, False),
     'torrent.hook':     ('panels', 'Вебхук Torrent Blocker в ваш бот не доходит или снова работает', TG, False, False),
     'upstream.problem': ('panels', 'Подписка продавца: ошибка, новые или пропавшие серверы', TG, False, False),
+    'task.osupdate':    ('tasks', 'Обновление системы на серверах нод', TG, False, False),
     'task.autoupdate':  ('tasks', 'Итог автообновления нод', TG, False, False),
     'task.removed':     ('tasks', 'Сервер удалён в Bobr Cloud', TG, False, False),
     'money.rent':       ('money', 'Скоро конец аренды', TG, True, False),

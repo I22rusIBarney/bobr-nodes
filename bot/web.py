@@ -39,7 +39,7 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           **{f'hero-{k}.webp': 'image/webp' for k in (f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night'))}}
 # картинка на главной: по сезону и времени суток (auto), одна из восьми или без картинки
 # правки группы, которые не трогают ноды, хосты, профили и шаблоны панели: кэш остаётся, экраны открываются сразу
-NOT_PANEL = re.compile(r'/api/profiles/\d+/(auto|monitor|econ|speed|clients/.*|guard(/.*)?|mihomo(/.*)?|hosts/watch|check|config-check|routing/where)$')
+NOT_PANEL = re.compile(r'/api/profiles/\d+/(auto|os|monitor|econ|speed|clients/.*|guard(/.*)?|mihomo(/.*)?|hosts/watch|check|config-check|routing/where)$')
 THEME_UIS = ('signal',)  # вид панели один — «Сигнал»; прежний обычный выключен
 THEME_MODES = ('auto', 'light', 'dark')  # тема нового интерфейса: как в Telegram, светлая, тёмная
 THEME_HEROES = ('auto', 'none', *(f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night')))
@@ -4961,7 +4961,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except Exception:  # noqa: BLE001 — панель не ответила: подсказка по онлайну просто не покажется
             nodes = []
         return J({**ap.auto_cfg(p), 'last': {k: st.get(k) for k in ('date', 'tag', 'done', 'failed', 'stopped', 'queue', 'reported')},
-                  'weekdays': ap.WEEKDAYS, 'online': pilot().online_peaks(p['id'], nodes if isinstance(nodes, list) else [])})
+                  'os_last': pilot().osup.state(p['id']), 'weekdays': ap.WEEKDAYS, 'online': pilot().online_peaks(p['id'], nodes if isinstance(nodes, list) else [])})
 
     @r.post('/api/profiles/{pid}/auto')
     async def auto_save(request):
@@ -4973,6 +4973,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(str(e)) from None
         store.save_profile({**p, 'auto': a})
         return J({'ok': True, **a})
+
+    @r.post('/api/profiles/{pid}/os')
+    async def os_now(request):
+        """Обновить систему на серверах группы сейчас: в фоне, по одному."""
+        p = profile_or_404(request.match_info['pid'], request)
+        if not pilot().osup.start(p):
+            raise ApiError('Обновление уже идёт')
+        return J({'ok': True})
 
     # ── страж подписок: раздача и перепродажа подписок ──
     def guard_of():
