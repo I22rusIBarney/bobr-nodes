@@ -13,6 +13,15 @@ const area = (val, rows, oninput, ph) => h('textarea', { class: 'inp mono', rows
 const section = (title, ...kids) => [h('div', { class: 'section-h' }, h('h2', null, title)), ...kids];
 
 /* ═════════ Автоматизация ═════════ */
+function osLast(s) {   // чем кончилось последнее обновление серверов
+  if (s.running) return h('div', null, h('b', null, 'Идёт обновление'), h('div', { class: 'muted' }, [s.now ? `сейчас ${s.now}` : 'готовлюсь', `готово ${(s.done || []).length}`, s.left ? `осталось ${s.left}` : ''].filter(Boolean).join(' · ')));
+  if (!(s.done || []).length) return h('div', { class: 'muted' }, 'Ещё не запускали.');
+  const bad = s.done.filter(x => x.error), need = s.done.filter(x => x.need), ok = s.done.filter(x => !x.error && !x.skip);
+  return h('div', null, h('b', null, `Последний раз ${ago(s.at * 1000)}: ${pl(ok.length, 'сервер', 'сервера', 'серверов')}, пакетов ${ok.reduce((n, x) => n + (x.n || 0), 0)}`),
+    need.length ? h('div', { style: 'color:var(--warn);margin-top:4px' }, 'Ждут перезагрузки: ' + need.map(x => x.name).join(', ')) : null,
+    bad.map(x => h('div', { class: 'muted', style: 'margin-top:4px;overflow-wrap:anywhere' }, `${x.name}: ${x.error}`)),
+    (s.noway || []).length ? h('div', { class: 'muted', style: 'margin-top:4px' }, 'Нет входа по SSH: ' + s.noway.join(', ')) : null);
+}
 function groupAuto(g) {
   const key = 'a' + g.id, st = GD[key];
   if (!st) { GD[key] = { loading: true }; api(`profiles/${g.id}/auto`).then(r => { GD[key] = { a: r }; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); }
@@ -30,6 +39,18 @@ function groupAuto(g) {
         h('select', { class: 'sel', 'aria-label': 'День', value: a.weekday == null ? '' : String(a.weekday), onchange: e => save({ weekday: e.target.value === '' ? null : +e.target.value }) },
           h('option', { value: '' }, 'каждый день'), (a.weekdays || WD).map((d, i) => h('option', { value: String(i) }, d))),
         hourSel(a.hour, x => save({ hour: x }))), lastText || 'Время — по часовому поясу этого устройства.')) : h('div', { style: 'margin-bottom:22px' })),
+    section('Обновление серверов',
+      h('div', { class: 'list', style: 'margin-bottom:10px' },
+        switchRow('Обновлять систему', 'Раз в неделю бот ставит свежие пакеты Ubuntu и Debian, в том числе безопасность: по одному серверу, с проверкой ноды. Docker и настройки не трогает', a.os, v => save({ os: v })),
+        switchRow('Перезагружать, если нужно', 'Новое ядро начинает работать только после перезагрузки. Нода пропадает на минуту-две, следующая — когда эта вернулась. Сервер с ботом или панелью бот не перезагружает', a.os_reboot, v => save({ os_reboot: v }))),
+      sheet(a.os ? fld('Когда', h('div', { class: 'chips' },
+        h('select', { class: 'sel', 'aria-label': 'День', value: String(a.os_day), onchange: e => save({ os_day: +e.target.value }) }, (a.weekdays || WD).map((d, i) => h('option', { value: String(i) }, d))),
+        hourSel(a.os_hour, x => save({ os_hour: x }))), 'Время — по часовому поясу этого устройства.') : null,
+        osLast(a.os_last || {}),
+        h('div', null, (a.os_last || {}).running ? btn('Обновить состояние', () => { delete GD[key]; render(); }, 's', 'refresh')
+          : btn('Обновить сейчас', () => confirmAct({ title: 'Обновить систему на серверах?', icon: ['up', 'run'], ok: 'Обновить', text: ['Все ноды группы на связи, по одному серверу. Займёт от нескольких минут до часа и больше, итог придёт в Telegram.',
+            a.os_reboot ? 'Если серверу нужна перезагрузка, бот её сделает: нода пропадёт на минуту-две.' : 'Перезагружать серверы бот не будет.'],
+            fn: async () => { await api(`profiles/${g.id}/os`, 'POST', {}); a.os_last = { ...(a.os_last || {}), running: true, now: '', done: [] }; render(); toast('Обновление началось'); } }), 's', 'up')))),
     section('Нагрузка и онлайн',
       h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Следить за нагрузкой', 'Процессор, память, диск, трафик раз в 15 минут. Нода упирается ~45 минут — бот напишет и посоветует тариф или ещё ноду', a.load, v => save({ load: v }))),
       sheet(fld('Онлайн на ноду', numIn(a.online_max, x => save({ online_max: x }), { placeholder: '0' }),

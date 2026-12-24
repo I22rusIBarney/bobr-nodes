@@ -85,7 +85,9 @@ def auto_cfg(prof: dict) -> dict:
             # заполнение по онлайну: сколько пользователей одновременно нода тянет (0 — не следить)
             'online_max': int(a.get('online_max', 0)),
             # LuxHost: перезапустить сам, если сервер не отвечает, и включить, если выключен
-            'lux_restart': bool(a.get('lux_restart'))}
+            'lux_restart': bool(a.get('lux_restart')),
+            # пакеты самих серверов: раз в неделю, по одному; перезагрузка под новое ядро — отдельным разрешением
+            'os': bool(a.get('os')), 'os_day': int(a.get('os_day', 1)), 'os_hour': int(a.get('os_hour', 4)), 'os_reboot': bool(a.get('os_reboot'))}
 
 
 def clean_auto(raw: dict, cur: dict) -> dict:
@@ -106,12 +108,16 @@ def clean_auto(raw: dict, cur: dict) -> dict:
         a['tz'] = tz_of(raw['tz'])
     if 'load' in raw:
         a['load'] = bool(raw['load'])
+    for k in ('os', 'os_reboot'):
+        if k in raw:
+            a[k] = bool(raw[k])
     if 'lux_restart' in raw:
         a['lux_restart'] = bool(raw['lux_restart'])
     if 'renew' in raw:
         a['renew'] = None if raw['renew'] is None else bool(raw['renew'])
     for k, lo, hi, what in (('bal_days', 0, 60, 'Предупреждать за: 0–60 дней'), ('scale_max', 1, 20, 'Лимит нод: от 1 до 20'),
                             ('scale_floor', 0, 1_000_000, 'Порог баланса: от 0 ₽'),
+                            ('os_day', 0, 6, 'День недели: 0 (пн) … 6 (вс)'), ('os_hour', 0, 23, 'Час: от 0 до 23'),
                             ('online_max', 0, 100_000, 'Онлайн на ноду: от 0 до 100 000')):
         if k in raw:
             v = raw[k]
@@ -312,6 +318,8 @@ class Autopilot:
         from .guard import Guard
         self.guard = Guard(store, self.notify)  # страж подписок: раздача и перепродажа (сам решает, кого пора проверить)
         self.guard.panel_button = self.button
+        from .osup import OsUpdates
+        self.osup = OsUpdates(self)          # пакеты самих серверов
         from .clients import Clients
         self.clients = self.guard.clients = Clients(store, self.notify, self.guard, self.button)   # почему не работает, пропавшие, кого задела авария
         self.feedback = None  # опросы после установки (задаётся в main)
@@ -377,6 +385,7 @@ class Autopilot:
             for prof in self.profiles():
                 try:
                     await self.drive_update(prof, now)
+                    self.drive_os(prof, now)
                 except Exception:  # noqa: BLE001
                     log.exception('autopilot update %s', prof.get('id'))
             await self.summaries(now)
@@ -477,6 +486,13 @@ class Autopilot:
         if old:
             st.update(tag=tag, queue=old, done=[], failed=[], started=now, reported=False)
             self.put(key, st)
+
+    def drive_os(self, prof: dict, now: float) -> None:
+        """Обновление системы серверов — раз в неделю в свой час."""
+        c = auto_cfg(prof)
+        date = c['os'] and due(c['os_hour'], c['tz'], self.get(f'ap:os:{prof["id"]}').get('date', ''), c['os_day'], now)
+        if date:
+            self.osup.start(prof, date)
 
     async def report_update(self, prof: dict, st: dict) -> None:
         done, failed = st.get('done') or [], st.get('failed') or []
