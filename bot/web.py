@@ -108,6 +108,7 @@ ADMIN_ONLY = [
     (r'GET', r'/api/scripts/.+'),
     (r'.*', r'/api/(users|invites)(/.*)?'),
     (r'.*', r'/api/host'),
+    (r'.*', r'/api/avatar-live(/.*)?'),
     (r'POST', r'/api/selfupdate'),
     (r'.*', r'/api/selfupdate/.+'),
     (r'.*', r'/api/migrate(/.*)?'),
@@ -349,6 +350,55 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise web.HTTPNotFound()
         ctype = next(t for e, t in IMG_TYPES.values() if f.suffix == '.' + e)
         return web.FileResponse(f, headers={'Content-Type': ctype, 'Cache-Control': 'public, max-age=31536000, immutable'})
+
+    # ── живая аватарка бота ──
+    @r.get('/media/avatar/{kind}')
+    async def media_avatar(request):   # ролик и так виден всем в Telegram
+        f = pilot().avatar.file(request.match_info['kind']) if request.match_info['kind'] in ('ok', 'alert') else None
+        if not f or not f.exists():
+            raise web.HTTPNotFound()
+        return web.FileResponse(f, headers={'Content-Type': 'video/mp4', 'Cache-Control': 'public, max-age=31536000, immutable'})
+
+    @r.get('/api/avatar-live')
+    async def avatar_live(_):
+        return J(pilot().avatar.view())
+
+    @r.put('/api/avatar-live/{kind}')
+    async def avatar_live_put(request):
+        from . import avatar as av
+        kind = request.match_info['kind']
+        if kind not in av.KINDS:
+            raise ApiError('Неизвестный ролик', 404)
+        try:
+            pilot().avatar.upload(kind, await read_body(request, av.MAX))
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        return J(pilot().avatar.view())
+
+    @r.post('/api/avatar-live')
+    async def avatar_live_save(request):
+        """on — включить; frame {kind: секунда}; show — поставить ролик сейчас (для проверки)."""
+        from . import avatar as av
+        a, b = pilot().avatar, await body(request)
+        try:
+            for k, v in (b.get('frame') or {}).items():
+                a.frame(k, float(v))
+        except (TypeError, ValueError) as e:
+            raise ApiError(str(e)) from None
+        if 'on' in b:
+            if b['on'] is True and not all(a.file(k).exists() for k in av.KINDS):
+                raise ApiError('Сначала загрузите оба ролика')
+            a.put(on=b['on'] is True, until=0)
+        if b.get('show') in av.KINDS:
+            if not a.file(b['show']).exists():
+                raise ApiError('Сначала загрузите ролик')
+            try:
+                await a.show(b['show'])
+            except Exception as e:  # noqa: BLE001
+                raise ApiError(f'Telegram не принял: {str(e)[:200]}') from None
+        elif b.get('on') is True:
+            pilot()._bg_task(a.tick())
+        return J(a.view())
 
     # оформление: общее (theme:global, задаёт администратор) и личное (theme:{uid} — только то, что пользователь менял сам);
     # личное главнее общего. Старые общие ключи theme_bg и т.п. — самый нижний слой.

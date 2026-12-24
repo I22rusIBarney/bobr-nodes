@@ -817,7 +817,8 @@ function setNotif() {
     P.categories.map(c => [h('div', { class: 'section-h' }, h('h2', null, c.title)),
       h('div', { class: 'list', style: 'margin-bottom:18px' }, P.catalog.filter(t => t.cat === c.id).map(t => h('div', { class: 'li', style: 'flex-wrap:wrap' },
         h('div', { class: 'grow', style: 'min-width:180px' }, h('div', { class: 't', style: 'white-space:normal;font-weight:500' }, t.title)),
-        seg(NMODE, P.types[t.type], v => save({ types: { [t.type]: v } }), t.title))))]));
+        seg(NMODE, P.types[t.type], v => save({ types: { [t.type]: v } }), t.title))))]),
+    isAdmin() ? avatarLive() : null);
 }
 function setUsers() {
   if (!D.users) { D.users = { loading: true }; api('users').then(r => { D.users = r; }).catch(e => { D.users = { error: e.message }; }).then(() => render(true)); }
