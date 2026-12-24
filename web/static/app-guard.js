@@ -173,7 +173,7 @@ function guardGroupView(pid) {
       : last.at ? empty('shield', lvl === 'all' ? 'Подозрительных нет' : 'Таких нет', 'Бот напишет, если кто-то начнёт раздавать или перепродавать подписку.') : null];
 }
 
-const VERDICT = { honest: ['честный клиент', 'ok'], family: ['семья или друзья', 'ok'], sharing: ['раздаёт подписку', 'warn'], reselling: ['перепродаёт подписку', 'bad'],
+const VERDICT = { honest: ['честный клиент', 'ok'], family: ['семья или друзья', 'ok'], sharing: ['пользуется сверх лимита', 'warn'], traffic: ['аномальный трафик', 'warn'], reselling: ['перепродаёт подписку', 'bad'],
   relay: ['сервер-посредник', 'bad'], evasion: ['обход бана', 'bad'], unclear: ['неясно', ''] };
 const AI_ACT = { none: 'ничего не делать', watch: 'понаблюдать', message: 'написать клиенту', revoke: 'перевыпустить подписку', disable: 'отключить' };
 function aiBlock(pid, key, d) {
@@ -211,8 +211,9 @@ function guardCard(pid, key) {
     h('div', { class: 'sheet', style: 'padding:14px 16px' },
       h('div', { class: 'stats' },
         ...[[d.score, 'баллов риска', d.level === 'crit' ? 'bad' : d.level === 'warn' ? 'warn' : ''], [d.devices + (d.limit ? ` / ${d.limit}` : ''), 'устройств / лимит'],
-          [d.nets ?? '—', 'сетей одновременно', d.limit && d.nets > d.limit ? 'warn' : ''], [d.ips, 'IP одновременно'],
+          [d.nets ?? '—', 'сетей одновременно', d.limit && d.nets > d.limit ? 'warn' : ''], [d.addrs ?? d.ips, 'активных IP сейчас', d.limit && d.addrs > d.limit ? 'warn' : ''],
           ...(d.nets_checks ? [[d.nets_checks, 'проверок за сутки сверх лимита', d.nets_checks >= 3 ? 'bad' : 'warn']] : []), [gbs(d.yesterday), 'трафик за вчера'], [gbs(d.usual), 'обычно в сутки'], [gbs(d.used), 'всего'],
+          ...(d.norm ? [[gbs(d.daily), 'в среднем в сутки', d.daily >= 5 * d.norm && d.daily >= 10 * 2 ** 30 ? 'warn' : ''], [gbs(d.norm), 'норма для такого числа устройств']] : []),
           [d.week_devices ?? '—', 'устройств за 7 дней', d.limit && d.week_devices >= d.limit + 3 ? 'warn' : ''],
           [`${d.sub_nets ?? '—'} / ${(d.sub_ips || []).length}`, 'сетей / IP ссылки за сутки'],
           [d.active_hours ?? '—', 'часов с трафиком из 24', d.active_hours >= 22 ? 'warn' : ''],
@@ -231,7 +232,7 @@ function guardCard(pid, key) {
           h('div', { class: 's' }, (x.ip ? `IP ${x.ip}` : 'IP неизвестен') + (x.created ? ` · добавлено ${ago(x.created * 1000)}` : '')), x.net ? netTag(x.net) : null),
         x.server ? h('span', { class: 'st bad' }, 'сервер') : null))) : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Устройств нет — подписку ещё не добавляли или HWID не присылают.')),
     sec('IP подключений на нодах', d.conn_err ? 'ноды не отдали' : `${d.conn_list.length}`,
-      h('div', { class: 'hint', style: 'margin-bottom:8px' }, 'Много IP — не признак: телефон меняет адрес от вышки к вышке. Важно, из скольких разных сетей (операторов) подключён одновременно — одно устройство не бывает в двух сетях сразу.'),
+      h('div', { class: 'hint', style: 'margin-bottom:8px' }, 'Важно, больше ли активных IP одновременно, чем устройств в подписке, и повторяется ли это. Соседние адреса одного оператора считаются за один: телефон меняет их сам.'),
       d.conn_list.length ? h('div', { class: 'list' }, d.conn_list.map(c => row(c.ip,
         h('div', null, netTag(c.net), h('div', { class: 's' }, (c.nodes.length ? 'ноды: ' + c.nodes.join(', ') : '') + (c.last ? ` · виден ${ago(c.last * 1000)}` : ''))),
         h('span', { class: 'st ' + (c.live ? 'ok' : '') }, c.live ? 'сейчас' : 'раньше'))))
@@ -261,7 +262,7 @@ function guardCard(pid, key) {
         h('span', { class: 'num', style: 'width:70px;text-align:right' }, gbs(t.bytes)))))) : null,
     sec('Связанные аккаунты', d.links.length ? `${d.links.length}` : '',
       d.links.length ? h('div', { class: 'list' }, d.links.map(l => h('button', { type: 'button', class: 'li', onclick: () => go(`guard/${pid}/${encodeURIComponent(l.key)}`) },
-        h('div', { class: 'grow' }, h('div', { class: 't' }, l.name), h('div', { class: 's' }, 'общее: ' + l.via.join(', '))),
+        h('div', { class: 'grow' }, h('div', { class: 't' }, l.name), h('div', { class: 's' }, 'общее: ' + l.via.join(', ') + (l.newer ? ' · этот аккаунт создан после отключения того' : l.off_expired ? ' · у того вышел срок' : ''))),
         h('span', { class: 'st ' + (l.status === 'DISABLED' ? 'bad' : '') }, STATUS_RU[l.status] || l.status), h('span', { class: 'chev' }, ic('chevR')))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Общих устройств и IP с другими подписчиками нет.'))];
 }
