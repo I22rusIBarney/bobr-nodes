@@ -4947,7 +4947,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except Exception:  # noqa: BLE001 — панель не ответила: подсказка по онлайну просто не покажется
             nodes = []
         return J({**ap.auto_cfg(p), 'last': {k: st.get(k) for k in ('date', 'tag', 'done', 'failed', 'stopped', 'queue', 'reported')},
-                  'weekdays': ap.WEEKDAYS, 'online': pilot().online_peaks(p['id'], nodes if isinstance(nodes, list) else [])[:8]})
+                  'weekdays': ap.WEEKDAYS, 'online': pilot().online_peaks(p['id'], nodes if isinstance(nodes, list) else [])})
 
     @r.post('/api/profiles/{pid}/auto')
     async def auto_save(request):
