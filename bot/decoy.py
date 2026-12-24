@@ -13,6 +13,7 @@ import html
 import io
 import json
 import random
+import re
 import secrets
 import shlex
 import tarfile
@@ -22,6 +23,7 @@ from . import engine
 
 _RNG = random.SystemRandom()
 MARK = 'BOBR_DECOY'
+WRITER = None   # нейросеть, которая пишет содержание своего сайта (disguise.writer); ставит main
 SITE = '/var/www/decoy'
 BACKUP = '/var/www/decoy.nuvrion'
 NGINX = '/opt/remnanode/nginx.conf'
@@ -86,13 +88,16 @@ def _p(rng: random.Random, words: list[str], n: int) -> str:
     return ' '.join(rng.sample(LINES, min(n, len(LINES)))).replace('projects', rng.choice(words) + ' projects')
 
 
-def site(domain: str, seed: str | None = None) -> dict[str, bytes]:
-    """Файлы сайта {путь: содержимое}: свой у каждой ноды (seed — случайный, если не задан)."""
+def site(domain: str, seed: str | None = None, text: dict | None = None) -> dict[str, bytes]:
+    """Файлы сайта {путь: содержимое}: свой у каждой ноды (seed — случайный, если не задан). text — содержание от нейросети
+    (disguise.clean_text) вместо заготовок; вёрстка, цвета, телефон и даты — всё равно свои."""
     rng = random.Random(seed or secrets.token_hex(16))
     short, kind, services, words = rng.choice(THEMES)
     name = f'{rng.choice(PLACES)} {short}'
     city = rng.choice(CITIES)
     year = rng.randint(2004, 2019)
+    if text:
+        name, kind, city = text['name'], text['kind'], text['city']
     dark, light, accent = rng.choice(PALETTES)
     font = rng.choice(FONTS)
     css_name = f'assets/{rng.getrandbits(32):08x}.css'
@@ -101,12 +106,13 @@ def site(domain: str, seed: str | None = None) -> dict[str, bytes]:
     nav = [('/', 'Home'), ('/services/', rng.choice(['Services', 'What we do'])), ('/about/', 'About'),
            ('/journal/', rng.choice(['Journal', 'News', 'Notes'])), ('/contact/', 'Contact')]
     posts = []
-    for _ in range(rng.randint(2, 4)):
+    for i in range(len(text['posts']) if text else rng.randint(2, 4)):
         w = rng.choice(words)
-        title = rng.choice([f'A note on {w}', f'What we learned about {w} this year', f'Choosing the right {w}',
+        title = text['posts'][i]['title'] if text else rng.choice([f'A note on {w}', f'What we learned about {w} this year', f'Choosing the right {w}',
                             f'Behind the {w}', f'{w.capitalize()} questions we hear most'])
-        slug = '-'.join(title.lower().replace("'", '').split())[:40].strip('-') + f'-{rng.randint(10, 99)}'
+        slug = re.sub(r'[^a-z0-9]+', '-', title.lower().replace("'", ''))[:40].strip('-') + f'-{rng.randint(10, 99)}'
         posts.append((slug, title, f'{rng.randint(1, 28):02d}.{rng.randint(1, 12):02d}.{rng.randint(year + 1, 2026)}',
+                      f'<p>{e(text["posts"][i]["text"])}</p>' if text else
                       ' '.join(f'<p>{e(_p(rng, words, rng.randint(2, 4)))}</p>' for _ in range(rng.randint(2, 4)))))
     phone = f'+{rng.choice([372, 371, 370, 358, 48, 420, 49, 31, 32, 45, 46, 43, 386, 351, 34])} {rng.randint(200, 999)} {rng.randint(1000, 9999)}'
     email = f'{rng.choice(["hello", "info", "studio", "office", "team"])}@{domain}'
@@ -119,22 +125,24 @@ def site(domain: str, seed: str | None = None) -> dict[str, bytes]:
                 f'<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/{css_name}"></head>'
                 f'<body><header><a class="brand" href="/">{e(name)}</a><nav>{links}</nav></header><main>{body}</main>'
                 f'<footer>© {year}–2026 {e(name)} · {e(city)} · {e(hours)}</footer></body></html>').encode()
-    svc_items = ''.join(f'<li><h3>{e(s)}</h3><p>{e(_p(rng, words, 1))}</p></li>' for s in services)
+    svc_items = ''.join(f'<li><h3>{e(s["title"])}</h3><p>{e(s["text"])}</p></li>' for s in text['services']) if text else \
+        ''.join(f'<li><h3>{e(s)}</h3><p>{e(_p(rng, words, 1))}</p></li>' for s in services)
+    lead, first = (text['lead'] if text else rng.choice(OPENERS).format(name=name, noun=NOUNS[short], city=city, year=year) for _ in range(2))
+    about = text['about'] if text else [first, _p(rng, words, 3), _p(rng, words, 2)]
     files = {
         'index.html': page(f'{name} — {kind}, {city}',
-                           f'<section class="hero"><h1>{e(name)}</h1><p>{e(rng.choice(OPENERS).format(name=name, noun=NOUNS[short], city=city, year=year))}</p>'
+                           f'<section class="hero"><h1>{e(name)}</h1><p>{e(lead)}</p>'
                            f'<a class="btn" href="/contact/">{rng.choice(["Get in touch", "Ask a question", "Book a visit"])}</a></section>'
                            f'<section><h2>{e(nav[1][1])}</h2><ul class="cards">{svc_items}</ul></section>'
                            f'<section><h2>{e(nav[3][1])}</h2><ul>' + ''.join(f'<li><a href="/journal/{s}/">{e(t)}</a> <small>{d}</small></li>'
                                                                               for s, t, d, _ in posts) + '</ul></section>'),
         'services/index.html': page(f'{nav[1][1]} — {name}', f'<h1>{e(nav[1][1])}</h1><ul class="cards">{svc_items}</ul>'
-                                    f'<p>{e(_p(rng, words, 2))}</p>'),
-        'about/index.html': page(f'About — {name}', f'<h1>About {e(name)}</h1><p>{e(rng.choice(OPENERS).format(name=name, noun=NOUNS[short], city=city, year=year))}</p>'
-                                 f'<p>{e(_p(rng, words, 3))}</p><p>{e(_p(rng, words, 2))}</p>'),
+                                    + ('' if text else f'<p>{e(_p(rng, words, 2))}</p>')),
+        'about/index.html': page(f'About — {name}', f'<h1>About {e(name)}</h1>' + ''.join(f'<p>{e(x)}</p>' for x in about)),
         'journal/index.html': page(f'{nav[3][1]} — {name}', f'<h1>{e(nav[3][1])}</h1><ul>' +
                                    ''.join(f'<li><a href="/journal/{s}/">{e(t)}</a> <small>{d}</small></li>' for s, t, d, _ in posts) + '</ul>'),
         'contact/index.html': page(f'Contact — {name}', f'<h1>Contact</h1><p>{e(city)}</p><p>Phone: {e(phone)}<br>E-mail: {e(email)}</p>'
-                                   f'<p>Opening hours: {e(hours)}</p><p>{e(_p(rng, words, 1))}</p>'),
+                                   f'<p>Opening hours: {e(hours)}</p>' + ('' if text else f'<p>{e(_p(rng, words, 1))}</p>')),
         'favicon.svg': (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="{rng.randint(0, 16)}" fill="{dark}"/>'
                         f'<text x="16" y="22" font-size="18" text-anchor="middle" fill="{light}" font-family="sans-serif">{e(name[0])}</text></svg>').encode(),
         'robots.txt': b'User-agent: *\nAllow: /\nSitemap: https://' + domain.encode() + b'/sitemap.xml\n',
@@ -154,6 +162,11 @@ def site(domain: str, seed: str | None = None) -> dict[str, bytes]:
     files['sitemap.xml'] = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'.encode()
     files['.bobr-decoy'] = json.dumps({'name': name, 'kind': kind}).encode()
     return files
+
+
+def own_site(domain: str, log) -> dict[str, bytes]:
+    """Свой сайт для показа: содержание пишет нейросеть, если она подключена, иначе — заготовка."""
+    return site(domain, text=WRITER(log) if WRITER is not None else None)
 
 
 def pack(files: dict[str, bytes]) -> str:
@@ -301,8 +314,8 @@ DONOR_200 = ('for n in "$@"; do c=$(curl -s -o /dev/null -w "%{http_code}" --max
              '[ "$c" = 200 ] && echo "OK200 $n"; done; exit 0')
 
 
-def find_donor(r: engine.Remote, ip: str, log, own: set[str] = frozenset()) -> str:
-    """Донор для прокси-приманки: живой сайт из той же сети (см. donor), который открывается с ноды."""
+def find_donor(r: engine.Remote, ip: str, log, own: set[str] = frozenset()) -> list[dict]:
+    """Доноры для прокси-приманки, лучший первым: живые сайты из той же сети (см. donor), которые открываются с ноды."""
     from . import donor
 
     def opens(names: list[str]) -> list[str]:  # nginx ноды ходит на донора по имени — главная должна открываться и так
@@ -311,9 +324,9 @@ def find_donor(r: engine.Remote, ip: str, log, own: set[str] = frozenset()) -> s
     d = donor.find(r, ip, log, need=opens, own=own)
     if not d or not d['solid']:  # сомнительный донор хуже своего сайта
         log('подходящего соседа не нашлось — будет свой статический сайт')
-        return ''
+        return []
     log(f'сайт-донор: {d["name"]}' + (f' ({d["about"]})' if d['about'] else ''))
-    return d['name']
+    return [d, *(d.get('more') or [])]
 
 
 def check_donor_cmd(donor: str) -> str:
@@ -413,29 +426,34 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
     """Приманка на ноде: masq — прокси на сайт-донор (donor или найденный среди соседей по ip), не нашёлся или не
     открылся — свой статический сайт. Итог — {'mode', 'donor', 'name', 'kind', 'up'}; None — не установщик Nuvrion
     или не вышло (тогда всё как было)."""
-    files = site(domain)
-    meta = json.loads(files['.bobr-decoy'])
+    tries: list[dict] = [{'name': donor}] if masq and donor else []
     if masq and not donor and ip:
         try:
-            donor = find_donor(r, ip, log, own={domain})
+            tries = find_donor(r, ip, log, own={domain})
         except engine.StepError as e:
             log(f'поиск донора: {e} — будет свой статический сайт')
-            donor = ''
-    elif masq and donor:
+    elif tries:
         _, ok = r.run(check_donor_cmd(donor), 60)
         if f'OK200 {donor}' not in engine.strip_ansi(ok):
             log(f'⚠️ {donor} с ноды не открывается или главная не 200 — будет свой статический сайт')
-            donor = ''
-    out = engine.strip_ansi(r.run(install_cmd(domain, files, donor if masq else ''), 240)[1])
-    if masq and donor and 'DECOY_FAIL' in out and 'DECOY_DOWN' not in out:   # прокси на донора не вышел — ставим свой сайт
-        log(f'прокси на {donor} не заработал: {why_failed(out)} — ставлю свой сайт')
-        donor = ''
+            tries = []
+    out, files, won = '', site(domain), None
+    for i, d in enumerate(tries):
+        out = engine.strip_ansi(r.run(install_cmd(domain, files, d['name']), 240)[1])
+        if 'DECOY_FAIL' not in out or 'DECOY_DOWN' in out:
+            won = d
+            break
+        log(f'прокси на {d["name"]} не заработал: {why_failed(out)} — ' + (f'пробую {tries[i + 1]["name"]}' if i + 1 < len(tries) else 'ставлю свой сайт'))
+    if won is None:
+        files = own_site(domain, log)
         out = engine.strip_ansi(r.run(install_cmd(domain, files, ''), 240)[1])
+    meta = json.loads(files['.bobr-decoy'])
     if 'DECOY_OK' in out:
-        log(f'страница-приманка: прокси на {donor} (если он не ответит — свой сайт «{meta["name"]}»)' if masq and donor else
-            f'страница-приманка: свой сайт — «{meta["name"]}» ({meta["kind"].lower()}), игровой API установщика закрыт снаружи')
-        return ({'mode': 'masq', 'donor': donor, 'masq_up': True, 'name': meta['name'], 'up': True} if masq and donor
-                else {'mode': 'static', 'name': meta['name'], 'kind': meta['kind'], 'up': True})
+        if won:
+            log(f'страница-приманка: прокси на {won["name"]} (если он не ответит — свой сайт «{meta["name"]}»)')
+            return {'mode': 'masq', 'donor': won['name'], 'masq_up': True, 'name': meta['name'], 'up': True, 'why': won.get('why') or ''}
+        log(f'страница-приманка: свой сайт — «{meta["name"]}» ({meta["kind"].lower()}), игровой API установщика закрыт снаружи')
+        return {'mode': 'static', 'name': meta['name'], 'kind': meta['kind'], 'up': True}
     if 'DECOY_NONUVRION' in out:
         log('страница-приманка: нода поставлена не установщиком Nuvrion — не трогаю')
     elif 'DECOY_DOWN' in out:

@@ -92,6 +92,8 @@ async def main():
     hostload = HostLoad(data_dir, store)  # нагрузка сервера бота — для админки и сводки
     autopilot.hostload = hostload
     monitor.rent_why = autopilot.rent_why
+    from bot import decoy, disguise, donor  # маскировка: донора оценивает, а свой сайт пишет нейросеть, если она подключена
+    donor.ADVISER, decoy.WRITER = disguise.picker(store), disguise.writer(store)
     from bot.feedback import Feedback
     feedback = Feedback(store, bot, access, f'{data_dir}/logs', autopilot.button)
     runner.feedback = autopilot.feedback = dp['feedback'] = feedback

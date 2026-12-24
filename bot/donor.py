@@ -20,6 +20,7 @@ import httpx
 from . import engine
 
 MARK = 'BOBR_DONOR'
+ADVISER = None       # нейросеть, которая смотрит на прошедших проверку (disguise.picker); ставит main
 WIDE = 3            # сколько ещё /24 той же сети смотрим, если в своей никого: больше — уже похоже на сканирование
 CHECK = 10          # о скольких лучших узнаём возраст домена, почту и рейтинг
 YEAR = 365 * 86400
@@ -359,12 +360,35 @@ def find(r, ip: str, log, skip: set[str] = frozenset(), own: set[str] = frozense
         with ThreadPoolExecutor(4) as ex:
             fs = list(ex.map(lambda c: know(c['name']), good))
         ranked = sorted(zip(good, fs), key=lambda x: (not solid(x[1]), -score(x[0], x[1], net)))
-        c, f = ranked[0]
-        res = {'name': c['name'], 'ip': c['ip'], 'solid': solid(f), 'about': about(c, f)}
+        ranked, said = advise(ranked, net, log)
+        if not ranked:
+            continue
+        rows = [{'name': c['name'], 'ip': c['ip'], 'solid': solid(f), 'about': about(c, f), 'why': (said.get(c['name']) or {}).get('why', '')} for c, f in ranked]
+        res = {**rows[0], 'more': [x for x in rows[1:] if x['solid']][:2]}   # запасные — если первый не заработает на деле
         if res['solid']:
             return res
         spare = spare or res
     return spare
+
+
+def advise(ranked: list[tuple], net: str, log) -> tuple[list[tuple], dict]:
+    """Мнение нейросети о прошедших проверку: негодных убрать, остальных — по её баллу. Подтверждённые фактами всё равно выше. Нейросеть не
+    ответила или о сайте промолчала — остаётся порядок кода."""
+    if ADVISER is None:
+        return ranked, {}
+    said = ADVISER(ranked, log) or {}
+    if not said:
+        return ranked, {}
+    who = next(iter(said.values())).get('who') or 'нейросеть'
+    no = [(c['name'], said[c['name']]) for c, _ in ranked if c['name'] in said and not said[c['name']]['ok']]
+    if no:
+        log(f'{who} против: ' + '; '.join(f'{n} — {x["why"] or "не годится"}' for n, x in no))
+    left = [x for x in ranked if (said.get(x[0]['name']) or {'ok': True})['ok']]
+    left.sort(key=lambda x: (not solid(x[1]), -(said.get(x[0]['name']) or {}).get('score', 5), -score(x[0], x[1], net)))
+    if left and left[0][0]['name'] in said:
+        x = said[left[0][0]['name']]
+        log(f'{who} выбрал {left[0][0]["name"]}: {x["why"] or "подходит"} (оценка {x["score"]:g} из 10)')
+    return left, said
 
 
 def own_domains(panel, profiles: list[dict] | None = None) -> tuple[set[str], set[str]]:
