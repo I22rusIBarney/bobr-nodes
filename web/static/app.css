@@ -634,14 +634,17 @@ body { overflow-wrap: break-word; }
 .ag-steps { margin: 6px 0 0; padding-left: 20px; color: var(--ink-2); font-size: var(--fs-s); }
 .ag-foot { font-size: 13px; overflow-wrap: anywhere; }
 .ag-in { display: grid; gap: 8px; justify-items: start; } .ag-in .inp { min-height: 64px; font-size: 16px; }
-/* телефон: два значка и больше в строке списка — под текстом, а не сбоку: иначе текст сжимается до пары букв */
+/* телефон: тексту в строке списка — не меньше 60% ширины. Короткая кнопка или значок остаются сбоку, длинные сами
+   уходят под текст: иначе он сжимается в столбик по паре букв */
 @media (max-width: 719px) {
-  .li:has(> .st ~ .st), .li:has(> .st ~ .btn), .li:has(> .btn ~ .btn) { flex-wrap: wrap; row-gap: 8px; }
-  .li:has(> .st ~ .st) > .grow, .li:has(> .st ~ .btn) > .grow, .li:has(> .btn ~ .btn) > .grow { flex: 1 1 55%; }
+  .li:has(> .grow ~ :is(.st, .tag, .btn)) { flex-wrap: wrap; row-gap: 10px; }
+  .li:has(> .grow ~ :is(.st, .tag, .btn)) > .grow { flex: 1 1 60%; }
   .li:has(> .st ~ .st) > .st { order: 9; }
+  .li:has(> .ic-tile):has(> .grow ~ .btn) > .btn { margin-left: auto; }
 }
 @media (max-width: 719px) {   /* итог чекера у ноды бывает длинным — под названием, а не сбоку */
   .li:has(> .rm-dot ~ .ru) { flex-wrap: wrap; row-gap: 2px; }
   .li:has(> .rm-dot ~ .ru) > .grow { flex: 1 1 60%; }
   .li > .rm-dot ~ .ru { flex: 1 1 100%; padding-left: 24px; white-space: normal; }
 }
+.drawer-body .sheet + .section-h { margin-top: 24px; }
