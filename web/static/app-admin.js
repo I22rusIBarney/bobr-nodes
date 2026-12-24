@@ -121,6 +121,7 @@ function vReport(id) {
       kvRows([['От кого', x.who], x.group ? ['Группа', x.group] : null, x.domain ? [x.kind === 'survey' ? 'Ноды' : 'Нода', h('span', { class: 'mono' }, x.domain)] : null,
         x.job_id ? ['Задача', h('a', { href: '#/task/' + x.job_id }, '#' + x.job_id + (x.stage ? ', этап «' + x.stage + '»' : ''))] : null]),
       x.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Ошибка' + (x.count > 1 ? ` (повторялась ${x.count} раз)` : '')), x.error)) : null,
+      x.ai ? aiJob(x.ai) : null,
       x.text ? [...section('От пользователя'), h('div', { class: 'log', style: 'margin-bottom:16px' }, x.text)] : null,
       x.replies.length ? [...section('Ответы'), h('div', { class: 'list', style: 'margin-bottom:16px' }, x.replies.map(r => h('div', { class: 'li' }, h('div', { class: 'grow' }, h('div', { class: 't', style: 'white-space:normal;font-weight:500' }, r.text), h('div', { class: 's' }, dt(r.at, true))))))] : null,
       x.log ? [...section('Журнал задачи'), h('div', { class: 'log', style: 'margin-bottom:16px' }, x.log)] : null,

@@ -1617,4 +1617,9 @@ class Autopilot:
             blocks.append(head_g + ('\n' + '\n'.join('   ' + x for x in lines) if lines else '\n   ✅ всё в порядке'))
         if self.access.is_admin(uid) and self.host_line():
             blocks.append(self.host_line())
+        if self.access.is_admin(uid):   # на ключе администратора и по его группам
+            from . import aihelp
+            top = await aihelp.summary_top(self.store, uid, '\n\n'.join(blocks), profs)
+            if top:
+                blocks.insert(0, top)
         return head + '\n\n' + '\n\n'.join(blocks)

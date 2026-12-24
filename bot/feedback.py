@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import time
@@ -23,6 +24,13 @@ SURVEY_KINDS = ('install', 'upgrade', 'reip')
 KIND_NAME = {'install': 'Установка ноды', 'upgrade': 'Обновление ноды', 'reip': 'Смена IP', 'node': 'Дополнения на ноде'}
 
 
+def ai_text(a: dict) -> str:
+    """Разбор ошибки нейросетью — для сообщения (HTML)."""
+    e = html.escape
+    tip = {'yes': 'Можно просто повторить.', 'no': 'Просто повторить не поможет.', 'clean': 'Нужна чистая система: «Переустановить систему и повторить».'}.get(a.get('retry'), '')
+    return f'🧠 <b>{e(a["what"])}</b>\n{e(a.get("why") or "")}' + (f'\n{tip}' if tip else '') + ''.join(f'\n{i}. {e(x)}' for i, x in enumerate(a.get('steps') or [], 1))
+
+
 def job_kind(d: dict) -> str:
     k = d.get('kind')
     return 'install' if k not in SERVICE_KINDS else k
@@ -34,6 +42,9 @@ class Feedback:
         self.logdir = Path(logdir)
         self.notify = Notifier(store, bot, access)
         self.button = button or (lambda: None)
+        self.explain = None    # разбор упавшей задачи нейросетью: (номер задачи) → {what, why, …} или None; ставит main
+        self.rerender = None   # перерисовать сообщение задачи
+        self._bg: set = set()
 
     # ───────── кто есть кто ─────────
     def admins(self) -> list[int]:
@@ -79,13 +90,34 @@ class Feedback:
             rid, fresh = r['id'], False
         else:
             rid, fresh = self.store.add_report(uid, 'auto', j['profile_id'], jid, data={**info, 'count': 1}), True
-        self.store.patch_job_data(jid, report=rid, report_to_admin=not self.is_admin(uid))
-        if fresh:
-            await self.tell_admins(uid, f'🐞 <b>Ошибка у {html.escape(self.who(uid))}</b> · {html.escape(prof.get("name", ""))}\n'
-                                        f'{KIND_NAME.get(info["kind"], "Задача")} <code>{html.escape(info["domain"])}</code>, задача #{jid}, '
-                                        f'этап «{html.escape(info["stage"] or "?")}»\n\n<code>{html.escape(info["error"][:400])}</code>\n\n'
-                                        f'Отчёт #{rid} — в «Отзывах и ошибках».', prof)
+        self.store.patch_job_data(jid, report=rid, report_to_admin=not self.is_admin(uid), ai=None)
+        if self.explain is not None:   # думает до полутора минут — задача и её сообщение этого не ждут
+            self._bg.add(t := asyncio.get_running_loop().create_task(self._explain(jid, rid, uid, info, prof, fresh)))
+            t.add_done_callback(self._bg.discard)
+        elif fresh:
+            await self.tell_failed(jid, rid, uid, info, prof)
         return rid
+
+    async def _explain(self, jid: int, rid: int, uid: int, info: dict, prof: dict, fresh: bool) -> None:
+        a = None
+        try:
+            a = await self.explain(jid)
+            if a:
+                r = self.store.report(rid)
+                if r:
+                    self.store.update_report(rid, data={**r['data'], 'ai': a})
+                if self.rerender is not None:
+                    await self.rerender(jid)
+        except Exception:  # noqa: BLE001 — без разбора отчёт всё равно уходит
+            log.exception('explain %s', jid)
+        if fresh:
+            await self.tell_failed(jid, rid, uid, info, prof, a)
+
+    async def tell_failed(self, jid: int, rid: int, uid: int, info: dict, prof: dict, a: dict | None = None) -> None:
+        await self.tell_admins(uid, f'🐞 <b>Ошибка у {html.escape(self.who(uid))}</b> · {html.escape(prof.get("name", ""))}\n'
+                                    f'{KIND_NAME.get(info["kind"], "Задача")} <code>{html.escape(info["domain"])}</code>, задача #{jid}, '
+                                    f'этап «{html.escape(info["stage"] or "?")}»\n\n<code>{html.escape(info["error"][:400])}</code>\n\n'
+                               + (ai_text(a) + '\n\n' if a else '') + f'Отчёт #{rid} — в «Отзывах и ошибках».', prof)
 
     # ───────── установка прошла: опрос позже ─────────
     def job_done(self, jid: int, now: float | None = None) -> None:

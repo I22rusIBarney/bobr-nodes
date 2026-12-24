@@ -281,9 +281,11 @@ function wizWhere(w) {
     w.src === 'buy' ? h('div', { class: 'block' }, h('h4', null, 'Страны'), !w.cat.locations.length ? h('div', { class: 'muted' }, 'В Bobr Cloud сейчас нет доступных локаций.')
       : h('div', { class: 'chips' + (signalOn() ? ' sg-locs' : '') }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
         onclick: () => { w.locs = w.locs.includes(l.code) ? w.locs.filter(x => x !== l.code) : [...w.locs, l.code]; render(); } },
-        l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name, l.offers.length ? h('span', { class: 's' }, 'от ' + rubK(minPrice(l))) : null)))) : null,
+        l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name, l.offers.length ? h('span', { class: 's' }, 'от ' + rubK(minPrice(l))) : null))),
+      isAdmin() && w.cat.locations.length ? h('div', { style: 'margin-top:12px' }, aiWhere(wizAsk(w), w.pid, '', o => { if (!w.locs.includes(o.loc)) w.locs = [...w.locs, o.loc]; w.offer[o.loc] = o.idx; toast('Выбрано', `${o.name}, ${o.label}`); render(); })) : null) : null,
     h('div', { class: 'block' }, wizIpHint(w), wizScriptField(w))];
 }
+const wizAsk = w => { if (!w.ask || w.ask.pid !== w.pid) w.ask = { pid: w.pid, draw: () => render(true) }; return w.ask; };
 function wizCountry(w, cat) {
   const x = w.ssh;
   return fld('Страна', h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Страна', onchange: e => { x.cc = e.target.value; render(); } },
@@ -602,7 +604,7 @@ function vGroup(arg) {
   if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, signalOn() && ns.length ? h('div', { class: 'sg-page-mini' }, sgMini(ns)) : null, nav];
   const S_ = secs.find(x => x.id === sec);
   const content = { nodes: () => groupNodes(g, ns), hosts: () => groupHosts(g), mon: () => groupMon(g),
-    protect: () => [groupPlugins(g), groupGuard(g)], map: () => groupMap(g),
+    protect: () => [groupPlugins(g), groupGuard(g), configCard(g.id)], map: () => groupMap(g),
     auto: () => [groupAuto(g), section('Аренда серверов', groupRent(g))],
     settings: () => [groupConn(g), section('Уборка', groupCleanup(g)), section('Дубли в Cloudflare', groupCfClean(g))] }[sec]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]

@@ -15,6 +15,7 @@ function buyConfirm({ title, intro, plan, onBuy, note }) {
   if (P0.suggest) pickLoc(P0.suggest);
   else if (!P0.available && alts.length) pickLoc(alts[0].loc);
   const rateTxt = a => a.rate == null || a.months < 1 ? 'мало данных' : a.rate === 0 ? 'не блокировали' : `${String(a.rate).replace('.', ',')} в месяц`;
+  const ask = {};
   const body = h('div', { class: 'form' }), err = h('div', { class: 'err', role: 'alert' });
   let buyBtn;
   const draw = () => {
@@ -25,6 +26,7 @@ function buyConfirm({ title, intro, plan, onBuy, note }) {
       intro ? h('div', null, intro) : null,
       kvRows([['Где', `${P.flag || ''} ${P.loc_name || '—'}`], P.buys_left != null ? ['Покупок сегодня осталось', P.buys_left ? String(P.buys_left) : h('span', { class: 'st bad' }, 'лимит')] : null]),
       P0.suggest_why ? h('div', { class: 'notice info', style: 'margin:0' }, h('span', { class: 'i' }, ic('info')), h('div', null, h('b', null, 'Совет: другая локация'), P0.suggest_why + '.')) : null,
+      P0.ask ? aiWhere(ask, P0.ask.pid, P0.ask.uuid, o => { if (o.loc !== sel.loc) pickLoc(o.loc); if (sel.loc === o.loc && (P.offers || []).some(x => x.idx === o.idx)) sel.idx = o.idx; draw(); }) : null,
       alts.length > 1 ? fld('Локация', h('div', { class: 'chips' }, alts.map(a => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(sel.loc === a.loc),
         onclick: () => { pickLoc(a.loc); draw(); } }, `${a.flag} ${a.loc_name}`, h('span', { class: 'faint', style: 'margin-left:6px' }, (a.loc === P0.loc ? 'старая · ' : '') + rateTxt(a))))),
         'Частота блокировок нод за 90 дней — по всем группам.') : null,
@@ -44,6 +46,7 @@ function buyConfirm({ title, intro, plan, onBuy, note }) {
         + `${rubK(o.price_kop)} в месяц спишется с баланса Bobr Cloud.` + (note ? ' ' + note : ''))) : null,
       err);
   };
+  ask.draw = draw;
   draw();
   modal({ title, icon: ['wallet', 'warn'], body, actions: [{ l: 'Отмена' }, { l: 'Купить', cls: 'primary', ref: b => { buyBtn = b; draw(); }, fn: async (c, b) => {
     b.classList.add('busy'); b.disabled = true; err.textContent = '';
@@ -57,6 +60,7 @@ async function replaceNode(n, confirmStep) {
   const ref = monRef(n);
   let P; try { P = await api(`monitor/replace-plan?tok=${encodeURIComponent(ref.tok)}&pid=${ref.pid}&uuid=${encodeURIComponent(ref.uuid)}`); } catch (x) { return toast('Не получилось', x.message, 'bad'); }
   const OLD = { panel: 'Когда новая нода заработает, старую бот уберёт из панели.', delete: 'Когда новая нода заработает, старую бот уберёт из панели и удалит её сервер.', keep: 'Старая нода останется как есть.' };
+  if (isAdmin()) P.ask = { pid: ref.pid, uuid: ref.uuid };
   buyConfirm({ title: `Новая нода вместо ${n.name}`, plan: P, note: OLD[P.old] || '',
     intro: confirmStep ? 'Бесплатные шаги починки не помогли. Бот готов купить новую ноду — проверьте выбор.' : 'Бот купит новую ноду и поставит её.',
     onBuy: async ch => { const r = await api('monitor/action', 'POST', { ...ref, action: confirmStep ? 'confirm' : 'replace', ...ch }); toast('Покупаю новую ноду', r.message); refreshSoon(); } });

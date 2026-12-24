@@ -235,13 +235,30 @@ class Looker:
         if not self.due(prof, now):
             return
         say = await asyncio.to_thread(self.look, prof, now)
+        from . import aihelp
+        snap, key = aihelp.snapshot(prof), f'look_snap:{prof["id"]}'
         if not say:
+            # всё в порядке — запоминаем, какими были хосты и ноды: сломается — будет с чем сравнить
+            if snap and not any(r.get('key') for r in (self.state(prof['id']).get('res') or {}).values()):
+                self.store.set(key, json.dumps(snap, ensure_ascii=False))
             return
         same: dict[str, list[str]] = {}
         for app, msg in say:
             same.setdefault(msg, []).append(app)
         good = all(m == 'снова в порядке' for m in same)
         lines = [f'<b>{", ".join(a)}</b>: {html.escape(m)}' for m, a in same.items()]
+        a = None
+        if not good:
+            try:
+                old = json.loads(self.store.get(key) or 'null')
+            except ValueError:
+                old = None
+            a = await aihelp.explain_sub(self.store, prof, [f'{", ".join(x)}: {m}' for m, x in same.items()], old, snap)
+        st = self.state(prof['id'])
+        if st.get('ai') or a:
+            self.store.set(f'look:{prof["id"]}', json.dumps({**st, 'ai': a}, ensure_ascii=False))
+        if a:
+            lines.append('\n🧠 ' + ('' if a['sure'] else 'Похоже: ') + html.escape(a['cause']) + ''.join(f'\n• {html.escape(x)}' for x in a['fix']))
         tail = '' if good else '\n\nТак подписку видит клиент (проверено дважды). Если это ваша правка — всё в порядке, повторять не буду.'
         await self.notify.emit('sub.look', f'{"✅" if good else "📱"} <b>Подписка глазами клиента</b> · {html.escape(prof.get("name", ""))}\n'
                                + '\n'.join(lines) + tail, prof, markup)
@@ -253,4 +270,5 @@ class Looker:
         rows = [{'id': c, 'name': n, 'kind': KINDS.get(r.get('kind') or '', ''), 'type': r.get('kind') or '', 'n': r.get('n'), 'err': r.get('err') or '',
                  'why': r.get('why') or '', 'need': bool(r.get('need')), 'never': bool(r.get('err') and not r.get('base'))}
                 for c, (n, _) in CLIENTS.items() for r in [res.get(c) or {}] if r]
-        return {'sub': ok, 'off': bool(st.get('off')), 'hwid': bool(st.get('hwid')), 'at': st.get('at') if res else None, 'rows': rows}
+        return {'sub': ok, 'off': bool(st.get('off')), 'hwid': bool(st.get('hwid')), 'at': st.get('at') if res else None, 'rows': rows,
+                'ai': st.get('ai') if any(r['why'] or r['err'] and not r['never'] for r in rows) else None}

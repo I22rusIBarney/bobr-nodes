@@ -91,12 +91,17 @@ async def main():
     autopilot = Autopilot(store, runner, bot, access, public_url)
     hostload = HostLoad(data_dir, store)  # нагрузка сервера бота — для админки и сводки
     autopilot.hostload = hostload
-    monitor.rent_why = autopilot.rent_why
+    from bot import aihelp
+    monitor.rent_why, monitor.advise_steps = autopilot.rent_why, aihelp.orderer(store)
     from bot import decoy, disguise, donor  # маскировка: донора оценивает, а свой сайт пишет нейросеть, если она подключена
     donor.ADVISER, decoy.WRITER = disguise.picker(store), disguise.writer(store)
     from bot.feedback import Feedback
     feedback = Feedback(store, bot, access, f'{data_dir}/logs', autopilot.button)
     runner.feedback = autopilot.feedback = dp['feedback'] = feedback
+
+    async def explain(jid: int):   # упала задача — нейросеть читает журнал; не больше aihelp.AUTO_DAY раз в сутки
+        return await aihelp.quiet('job', aihelp.explain_job(store, jid, runner.log_path(jid))) if aihelp.auto_left(store) else None
+    feedback.explain, feedback.rerender = explain, lambda jid: runner.render(jid, force=True)
     autopilot.data_dir = data_dir
     from bot.billing import Billing
     billing = Billing(store, autopilot.notify, autopilot.button)

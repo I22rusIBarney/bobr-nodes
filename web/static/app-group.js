@@ -126,7 +126,7 @@ function groupMon(g) {
   if (!m) return h('div', { class: 'sk', style: 'height:200px' });
   const ALL = Object.keys(D.mon.steps), key = 'm' + g.id;
   const S = GD[key] || (GD[key] = { sub: '', mode: m.mon_mode, on: new Set(m.mon_steps), order: [...m.mon_steps, ...ALL.filter(k => !m.mon_steps.includes(k))],
-    script: m.mon_script, port: String(m.mon_port || 8443), old: m.mon_old, pre: m.mon_precheck || 'stop', max: String(m.mon_max_buys), buy: (m.mon_buy || []).map(x => ({ ...x })), last: m.mon_buy_last, skip: m.mon_skip || '' });
+    script: m.mon_script, port: String(m.mon_port || 8443), old: m.mon_old, pre: m.mon_precheck || 'stop', max: String(m.mon_max_buys), buy: (m.mon_buy || []).map(x => ({ ...x })), last: m.mon_buy_last, ai: m.mon_ai !== false, skip: m.mon_skip || '' });
   const mv = (arr, i, j) => { [arr[i], arr[j]] = [arr[j], arr[i]]; render(); };
   const arrows = (arr, i, removable) => h('span', { class: 'chips', style: 'gap:4px;flex-wrap:nowrap' },
     btn('', () => mv(arr, i, i - 1), 's', 'up', { disabled: i === 0, 'aria-label': 'Выше', style: 'padding:0 8px' }),
@@ -155,7 +155,7 @@ function groupMon(g) {
   const save = e => busyBtn(e, async () => {
     try {
       const r = await api(`profiles/${g.id}/monitor`, 'POST', { mon_sub: S.sub, mon_mode: S.mode, mon_steps: S.order.filter(k => S.on.has(k)), mon_script: S.script, mon_port: S.port,
-        mon_old: S.old, mon_precheck: S.pre, mon_max_buys: S.max, mon_buy: S.buy, mon_buy_last: S.last, mon_skip: S.skip });
+        mon_old: S.old, mon_precheck: S.pre, mon_max_buys: S.max, mon_buy: S.buy, mon_buy_last: S.last, mon_skip: S.skip, mon_ai: S.ai });
       toast('Сохранено', r.resync ? 'Записываю подписку на чекеры — результаты примерно через минуту' : null); delete GD[key]; delete LK[g.id]; D.mon = await api('monitor'); render();
     } catch (x) { toast('Не получилось', x.message, 'bad'); }
   });
@@ -187,6 +187,7 @@ function groupMon(g) {
       on && k === 'mask' ? h('div', { class: 'li' }, fld('Порт для клиентов', h('input', { class: 'inp mono', inputmode: 'numeric', style: 'max-width:140px', value: S.port, oninput: e => { S.port = e.target.value.replace(/\D/g, ''); } }))) : null];
     })),
     h('p', { class: 'muted', style: 'margin:0 0 22px;font-size:13px' }, 'После каждого шага бот ждёт две проверки (~10 мин): ожила — готово, нет — следующий. Смена IP — только для нод, купленных ботом.'),
+    h('div', { class: 'list', style: 'margin-bottom:22px' }, switchRow('Порядок подбирает нейросеть', 'Начнёт с шага, который вернее поможет при этом виде блокировки. Только из включённых выше; платные — всегда последними и с вашего согласия. Нейросеть не подключена — порядок ваш', S.ai, v => { S.ai = v; render(); })),
     section('Конфигурация новой ноды',
       h('div', { class: 'list', style: 'margin-bottom:10px' }, S.buy.map((c, i) => h('div', { class: 'li' }, h('div', { class: 'grow' }, h('div', { class: 't' }, `${i + 1}. ${BL(c)}`)), arrows(S.buy, i, true)))),
       h('div', { class: 'chips', style: 'margin-bottom:12px' }, S.buy.some(x => x.type === 'same') ? null : btn('Как у старой', () => addBuy({ type: 'same' }), 's', 'plus'),
