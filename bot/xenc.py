@@ -247,7 +247,7 @@ def self_cmd(domain: str, email: str, files: dict[str, bytes]) -> str:
 def self_site(r: engine.Remote, domain: str, email: str, log) -> bool:
     """Поставить свой сайт для REALITY; False — не вышло (в журнале — почему)."""
     from . import decoy
-    files = decoy.site(domain)
+    files = decoy.own_site(domain, log)
     log(f'прячу ноду за свой сайт на {domain}: nginx и сертификат Let\'s Encrypt')
     out = engine.strip_ansi(r.run(self_cmd(domain, email, files), 600)[1])
     if 'XS_OK' in out:

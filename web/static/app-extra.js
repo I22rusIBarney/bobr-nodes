@@ -217,7 +217,7 @@ function decoyNow(i) {
   const down = i.mode !== 'other' && i.up === false, mdown = i.mode === 'masq' && i.masq_up === false;
   return h('div', { class: 'li', style: 'padding:10px 12px' }, h('div', { class: 'ic-tile' }, ic('globe')),
     h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, 'Сейчас: ' + what),
-      h('div', { class: 's', style: 'white-space:normal' }, (mdown ? 'прокси не запущен — показывается запасной сайт · ' : '') + (i.ts ? 'проверено ' + ago(i.ts * 1000) : ''))),
+      h('div', { class: 's', style: 'white-space:normal' }, (mdown ? 'прокси не запущен — показывается запасной сайт · ' : '') + (i.why ? i.why + ' · ' : '') + (i.ts ? 'проверено ' + ago(i.ts * 1000) : ''))),
     h('span', { class: 'st ' + (down ? 'bad' : mdown ? 'warn' : i.mode === 'installer' ? 'off' : 'ok') }, down ? 'не работает' : mdown ? 'запасной' : i.mode === 'installer' ? 'общий' : 'работает'));
 }
 function nodeDecoy(n, d) {

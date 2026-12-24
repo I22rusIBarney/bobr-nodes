@@ -1283,6 +1283,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     def decoy_save(pid, uuid, info):
         """Что стоит на ноде — для страницы ноды и советника."""
+        old = decoy_info(pid, uuid) or {}
+        if old.get('why') and old.get('donor') == info.get('donor') and not info.get('why'):   # «Проверить» причину выбора не знает
+            info = {**info, 'why': old['why']}
         info = {**info, 'ts': int(time.time())}
         store.set(f'decoyinfo:{pid}:{uuid}', json.dumps(info, ensure_ascii=False))
         if info.get('mode') in ('masq', 'static'):
