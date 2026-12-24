@@ -97,6 +97,7 @@ ADMIN_ONLY = [
     (r'.*', r'/api/settings'),
     (r'.*', r'/api/check/(bcloud|cloudflare|ai/.+)'),
     (r'.*', r'/api/agent(/.*)?'),
+    (r'.*', r'/api/ai/.+'),
     (r'POST|PUT|DELETE', r'/api/scripts(/.*)?'),
     (r'GET', r'/api/scripts/.+'),
     (r'.*', r'/api/(users|invites)(/.*)?'),
@@ -4402,6 +4403,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return J({'ok': True, 'message': f'Ключ работает. Модель: {g.model}'})
         except sc.ScriptError as e:
             return J({'ok': False, 'message': str(e)})
+
+    @r.get('/api/ai/{name}/models')
+    async def ai_models(request):
+        name = request.match_info['name']
+        if name not in ai.PROVIDERS:
+            raise ApiError('Нет такой нейросети', 404)
+        return J(await ai.choices(store, name))
 
     # ── помощник ──
     class AgentSrc:

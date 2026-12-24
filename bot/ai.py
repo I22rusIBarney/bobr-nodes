@@ -31,8 +31,10 @@ PROVIDERS: dict[str, dict] = {
              'price': {'qwen4-max': (1.5, .075, 4.5), 'qwen3.8-flash': (.15, .15, .47)}},
     'claude': {'name': 'Claude', 'base': 'https://api.anthropic.com', 'agent': ['claude-sonnet-5-6'], 'fast': ['claude-haiku-5-5'],
                'price': {'claude-haiku-5-5': (.1, .01, .5), 'claude-sonnet-5-6': (2, .1, 10), 'claude-opus-5-6': (4, .4, 20)}},
-    'gemini': {'name': 'Gemini', 'base': sc.GEMINI_API, 'agent': [], 'fast': [], 'price': {}},
+    'gemini': {'name': 'Gemini', 'base': sc.GEMINI_API, 'agent': [], 'fast': [],
+               'price': {'gemini-3.8-flash': (1.5, .15, 7.5), 'gemini-3.7-flash': (1.5, .15, 7.5), 'gemini-3.6-flash': (1.5, .15, 7.5)}},
 }
+GEMINI_HALF = 1798761600    # до 1 января 2027 Gemini 3.6–3.8 Flash вдвое дешевле
 UNKNOWN = (4, 4, 20)        # цена модели неизвестна — считаем с запасом
 LIMIT_DEF = 1.0             # долларов в день, пока администратор не задал свой
 MAX_OUT = 16000
@@ -80,6 +82,8 @@ def cost(provider: str, model: str, u: dict, now: float | None = None) -> float:
     k = 1.0
     if provider == 'deepseek' and peak(now):
         k = 2.0
+    if provider == 'gemini' and p is not UNKNOWN and (now or time.time()) < GEMINI_HALF:
+        k = 0.5
     if model.startswith('claude-haiku-5-5') and u['fresh'] + u['cached'] > 100_000:
         k = 5.0
     return k * (u['fresh'] * p[0] + u['cached'] * p[1] + u['out'] * p[2]) / 1e6
@@ -87,6 +91,44 @@ def cost(provider: str, model: str, u: dict, now: float | None = None) -> float:
 
 def known_price(provider: str, model: str) -> bool:
     return any(model == k or model.startswith(k + '-') for k in PROVIDERS[provider]['price'])
+
+
+# не для разговора: картинки, звук, поиск по смыслу и прочее
+NOT_CHAT = re.compile(r'embed|image|imagen|tts|audio|speech|voice|asr|ocr|video|veo|live|realtime|omni|rerank|moderation|translat|mt-|wan\d|'
+                      r'robotics|computer-use|captioner|livetranslate|learnlm|aqa|nano-banana|lyria', re.I)
+
+
+def price_of(provider: str, model: str, now: float | None = None) -> str:
+    """«0.15 / 0.6 $» за 1 млн токенов, вход / выход; '' — цену не знаем."""
+    if not known_price(provider, model):
+        return ''
+    k = 1e6
+    a, b = (cost(provider, model, {'fresh': f, 'cached': 0, 'out': o}, NIGHT if provider == 'deepseek' else now) * k for f, o in ((1, 0), (0, 1)))
+    return f'{a:.4g} / {b:.4g} $'
+
+
+NIGHT = 1798135200   # 18:00 UTC — DeepSeek вне часов пик
+
+
+async def choices(store, provider: str) -> dict:
+    """Модели, доступные по ключу, — для выпадающего списка. live: False — провайдер список не отдал, показываем известные боту."""
+    g = client(store, provider, 'agent')
+    ids = [m for m in await g.models() if re.fullmatch(r'[a-z0-9][a-z0-9.\-]{2,60}', m) and not NOT_CHAT.search(m)]
+    live, known = bool(ids), list(PROVIDERS[provider]['price'])
+    ids = list(dict.fromkeys(ids)) or known
+    g.model = ''
+    if provider == 'gemini':
+        try:
+            auto = sc.Gemini.pick(ids)
+        except AIError:
+            auto = ''
+    else:
+        auto = next((m for m in PROVIDERS[provider]['agent'] if m in ids), PROVIDERS[provider]['agent'][-1])
+
+    def fresh(m: str) -> list:  # новые версии выше: qwen4 раньше qwen3.8
+        return [-float(x) for x in re.findall(r'\d+(?:\.\d+)?', m)[:1]] or [0]
+    ids.sort(key=lambda m: (m not in known, *fresh(m), m))
+    return {'live': live, 'auto': auto, 'models': [{'id': m, 'price': price_of(provider, m)} for m in ids[:150]]}
 
 
 # ───────── клиенты ─────────
