@@ -93,7 +93,7 @@ def test_summary_by_hoster_and_settings():
     node = {'location': 'de', 'config': 'x', 'born': now - 60 * DAY, 'asn': 'AS1', 'holder': 'BAD-HOST', 'net24': '1.1.1.0/24',
             'port': 443, 'fp': 'chrome', 'stealth': 0}
     nodes = [node, {**node, 'hoster': 'Свой', 'asn': 'AS2', 'holder': 'GOOD', 'stealth': 1}, {**node, 'asn': None, 'stealth': 0}]
-    blocks = [{**node, 'addr': f'a{i}', 'start': now - i * DAY, 'end': None, 'cause': 'ru_block', 'neigh': 'subnet'} for i in range(3)]
+    blocks = [{**node, 'addr': f'a{i}', 'start': now - (i + 1) * DAY, 'end': None, 'cause': 'ru_block', 'neigh': 'subnet'} for i in range(3)]
     s = bs.summarize(blocks, nodes, now, 90)
     h = {r['label']: r for r in s['hosters']}
     assert h['BAD-HOST']['blocks'] == 3 and h['BAD-HOST']['nodes'] == 2 and h['Свой']['blocks'] == 0

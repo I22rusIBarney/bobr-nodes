@@ -59,8 +59,11 @@ function statsCards() {
           h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, r.label || 'не указано', r.mark ? h('span', { class: 'st ' + (r.mark === 'rare' ? 'ok' : 'warn'), style: 'margin-left:8px' }, r.mark === 'rare' ? 'реже остальных' : 'чаще остальных') : null),
             h('div', { class: 's', style: 'white-space:normal' }, [pl(r.nodes, 'нода', 'ноды', 'нод'), epText(r), r.foreign ? `${r.foreign} из них не в частоте` : '', r.dirty ? `${pl(r.dirty, 'IP достался', 'IP достались', 'IP достались')} уже заблокированным` : '',
               r.blips ? pl(r.blips, 'короткий сбой', 'коротких сбоя', 'коротких сбоев') : '',
+              r.partial ? pl(r.partial, 'частичная', 'частичные', 'частичных') : '', r.calm ? pl(r.calm, "сомнительный случай", "сомнительных случая", "сомнительных случаев") : '',
               r.alive30 != null ? `30 дней без блокировок: ${r.alive30}% нод` : '', r.hours != null ? `блокировка ~${dec(r.hours)} ч` : '', top && !['self', 'removed'].includes(top[0]) ? 'чаще помогало: ' + fixName(top[0]) : '',
-              r.outages ? pl(r.outages, 'падение сервера', 'падения сервера', 'падений сервера') : ''].filter(Boolean).join(' · '))),
+              r.outages ? pl(r.outages, 'падение сервера', 'падения сервера', 'падений сервера') : ''].filter(Boolean).join(' · ')),
+            (r.who || []).length ? h('details', { class: 'more-opts' }, h('summary', { style: 'padding:4px 0;font-size:13px' }, 'Какие ноды: ' + (r.label || 'не указано')),
+              h('div', { class: 's', style: 'white-space:normal' }, r.who.map(w => w.name + (w.bans ? ` — ${pl(w.bans, 'блокировка', 'блокировки', 'блокировок')}` : '')).join(', '))) : null),
           r.rate ? h('div', { style: 'text-align:right;flex:none' }, h('b', { class: 'num', style: 'font-size:17px;' + (r.mark === 'often' ? 'color:var(--warn)' : '') }, dec(r.rate)),
             h('div', { class: 's', style: 'font-size:12px;color:var(--ink-3)' }, rateSpan(r) || 'в месяц на ноду')) : h('span', { class: 's', style: 'flex:none;font-size:13px;color:var(--ink-3)' }, rate(r)));
       })));
@@ -110,7 +113,8 @@ function vStats() {
 }
 /* последние блокировки со снимком ноды */
 const OUT = { down: 'сервер не отвечал', node_down: 'нода на сервере не работала', server_off: 'сервер был выключен у хостера',
-  panel: 'панель не видела ноду', offline: 'панель тоже не видела ноду' };
+  panel: 'панель не видела ноду', offline: 'панель тоже не видела ноду', dns: 'домен вёл не на сервер ноды', ip_moved: 'домен вёл не на сервер ноды', ru_partial: 'частичная: не у всех чекеров' };
+const OUT_WHY = { rent: 'закончилась аренда', off: 'сервер был выключен у хостера', host: 'сервер оплачен — сбой у хостера' };
 /* блокировки и поломки серверов — отдельно: лежащий сервер не открывается отовсюду, это не бан */
 function recentBlocks(B) {
   return [blockList(B, B.recent || [], 'Последние блокировки', '', 'recentAll'),
@@ -119,14 +123,14 @@ function recentBlocks(B) {
 function blockList(B, rs, title, note, all) {
   if (!rs.length) return null;
   const steps = (D.mon && D.mon.steps) || {};
-  const fixName = k => !k ? '' : k === 'self' ? 'восстановилась сама' : k === 'replace' ? 'новая нода' : k === 'removed' ? 'нода убрана' : steps[k] || k;
+  const fixName = k => !k ? '' : k === 'self' ? 'восстановилась сама' : k === 'replace' ? 'новая нода' : k === 'removed' ? 'нода убрана' : k === 'disabled' ? 'ноду выключили в панели' : steps[k] || k;
   const dur = b => { const s = (b.end || Date.now() / 1000) - b.start; return s < 3600 ? Math.max(1, Math.round(s / 60)) + ' мин' : s < 86400 ? Math.round(s / 3600) + ' ч' : pl(Math.round(s / 86400), 'день', 'дня', 'дней'); };
   return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, title), note ? h('span', { class: 'faint', style: 'font-size:13px' }, note) : null),
     h('div', { class: 'list' }, rs.slice(0, UI[all] ? 40 : note ? 5 : 10).map(b => h('div', { class: 'li' },
       h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, b.name && b.flag && !b.name.includes(b.flag) ? b.flag + ' ' + b.name : b.name || '—'),
-        h('div', { class: 's', style: 'white-space:normal' }, [new Date(b.start * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), OUT[b.cause] || '',
+        h('div', { class: 's', style: 'white-space:normal' }, [new Date(b.start * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), groups().length > 1 ? b.group : '', OUT[b.cause] || '', OUT_WHY[b.why] || '',
           b.hoster || b.holder || '', b.net24 || '', b.port ? 'порт ' + b.port : '', b.stealth ? 'уникальные настройки' : '',
-          b.users != null ? `${b.users} онлайн` : '', b.how ? HOW[b.how] || '' : '', b.neigh ? NEIGH[b.neigh] : '', fixName(b.fix) ? 'помогло: ' + fixName(b.fix) : ''].filter(Boolean).join(' · '))),
+          b.usual >= 10 && b.online != null ? `онлайн ${b.online} вместо обычных ${b.usual}` : b.users != null ? `${b.users} онлайн` : '', b.how ? HOW[b.how] || '' : '', b.neigh ? NEIGH[b.neigh] : '', b.fix ? (['removed', 'disabled'].includes(b.fix) ? '' : 'помогло: ') + fixName(b.fix) : ''].filter(Boolean).join(' · '))),
       h('span', { class: 'st ' + (b.end ? '' : 'bad'), style: 'flex:none' }, b.lost ? 'не проверяется' : b.end ? dur(b) : 'идёт ' + dur(b))))),
     rs.length > (note ? 5 : 10) ? h('div', { class: 'chips', style: 'margin-top:10px' }, btn(UI[all] ? 'Свернуть' : `Показать все (${rs.length})`, () => { UI[all] = !UI[all]; render(); }, 's ghost')) : null);
 }
@@ -140,7 +144,7 @@ const HOW = { ip: 'закрыт весь IP', port: 'закрыт только �
 function banSignals(B) {
   const cl = B.clusters || [], nb = Object.entries(B.neighbors || {});
   const mass = B.mass || [], hw = Object.entries(B.how || {}).sort((a, b) => b[1] - a[1]);
-  if (!hw.length && !cl.length && !nb.length && !mass.length && !B.blips) return null;
+  if (!hw.length && !cl.length && !nb.length && !mass.length && !B.blips && !B.partial && !B.calm) return null;
   return h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, 'Почему блокируют'), h('span', { class: 'faint', style: 'font-size:13px' }, B.days + ' дней')),
     h('div', { class: 'list' },
       mass.slice(0, 4).map(m => h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('alert')), h('div', { class: 'grow', style: 'min-width:0' },
@@ -153,7 +157,13 @@ function banSignals(B) {
         h('div', { class: 's', style: 'white-space:normal' }, 'Блокировки нод, о времени работы которых бот не знает: их ставили не через него. Теперь он следит и за ними'))) : null,
       B.blips ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('clock')), h('div', { class: 'grow', style: 'min-width:0' },
         h('div', { class: 't' }, pl(B.blips, 'короткий сбой', 'коротких сбоя', 'коротких сбоев')),
-        h('div', { class: 's', style: 'white-space:normal' }, 'меньше часа и прошли сами: скорее маршрут, чем бан. В частоту не входят'))) : null,
+        h('div', { class: 's', style: 'white-space:normal' }, 'меньше трёх часов и прошли сами: скорее маршрут, чем бан. В частоту не входят'))) : null,
+      B.partial ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow', style: 'min-width:0' },
+        h('div', { class: 't' }, pl(B.partial, 'частичная блокировка', 'частичные блокировки', 'частичных блокировок')),
+        h('div', { class: 's', style: 'white-space:normal' }, 'нода не открывалась только у части чекеров. В частоту не входят'))) : null,
+      B.calm ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('info')), h('div', { class: 'grow', style: 'min-width:0' },
+        h('div', { class: 't' }, pl(B.calm, 'сомнительный случай', 'сомнительных случая', 'сомнительных случаев')),
+        h('div', { class: 's', style: 'white-space:normal' }, 'чекеры ноду не видели, а онлайн на ней не просел. В частоту не входят'))) : null,
       hw.length ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('shield')), h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, 'Что именно не проходит из России'),
         h('div', { class: 's', style: 'white-space:normal' }, hw.map(([k, n]) => `${n} — ${HOW[k] || k}`).join(' · ')))) : null,
       nb.length ? h('div', { class: 'li' }, h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, 'Проверка соседей по /24 из России'),

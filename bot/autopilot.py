@@ -1065,6 +1065,21 @@ class Autopilot:
                     self.store.set(k, v)
         return {'servers': out, 'error': ''}
 
+    async def rent_why(self, prof: dict, addr: str) -> str:
+        """Почему лёг сервер ноды: rent — кончилась аренда, off — выключен у хостера, host — оплачен и включён, значит, сбой у хостера;
+        '' — сервер не из Bobr Cloud и не из LuxHost."""
+        self.lux_forget()
+        x = next((x for x in (await self.lux_rent(prof))['servers'] if addr in x['addrs']), None)
+        if x:
+            return {'unpaid': 'rent', 'off': 'off', 'on': 'host'}.get(x['state'], '')
+        d = svc.bot_jobs_by_ip(self.store, prof['id']).get(addr) or {}
+        if not d.get('server_id'):
+            return ''
+        s = next((s for s in (await self.rent(prof))['servers'] if s['id'] == int(d['server_id'])), None)
+        if s is None or s['days_left'] is not None and s['days_left'] <= 0:
+            return 'rent'
+        return 'host'
+
     async def lux_down(self, prof: dict, down: list, total: int) -> list[str]:
         """Почему нода пропала — по данным LuxHost, строкой на ноду. Разрешено в настройках группы — завис или выключен:
         перезапускаем, не чаще раза в LUX_FIX_EVERY. Пропали все ноды сразу — дело, скорее всего, в панели, серверы не трогаем."""
