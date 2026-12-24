@@ -70,7 +70,7 @@ SUBIP_KEEP = 48 * 3600    # сколько помним IP, с которых з
 HOURLY_KEEP = 27 * 3600   # почасовой трафик: последние сутки с запасом
 ACTIVE_HOUR = 50 * 2**20  # час «с трафиком» — от 50 МБ
 SUBS_PAGES = 20           # страниц истории запросов подписки за проход (по 500)
-AI_DAY = 30               # разборов нейросетью в уведомлениях на группу в сутки (по кнопке — без ограничения)
+AI_DAY = 60               # разборов нейросетью в уведомлениях на группу в сутки (по кнопке — без ограничения)
 NIGHT_MAX = 30            # подписчиков в ночном разборе группы (самые подозрительные за сутки)
 NIGHT_KEEP = 14           # сколько ночных итогов помним для раздела
 AI_TTL = 24 * 3600        # разбор с тем же набором признаков — из кэша
@@ -82,7 +82,7 @@ OVER = {'nets-limit', 'ips-limit', 'ips-many', 'churn', 'subnets'}   # приз�
 
 SERVER_UA = re.compile(r'3x-?ui|x-ui|xray|v2ray-?core|sing-?box-?server|marzban|remnawave|curl|wget|python|aiohttp|httpx|'
                        r'go-http|okhttp|node-fetch|axios|java/|postman|insomnia|libwww|scrapy|headless', re.I)
-CLIENT_UA = re.compile(r'happ|incy|v2raytun|v2rayng|hiddify|streisand|shadowrocket|stash|clash|mihomo|flclash|karing|'
+CLIENT_UA = re.compile(r'happ|incy|uxway|v2raytun|v2rayng|hiddify|streisand|shadowrocket|stash|clash|mihomo|flclash|karing|'
                        r'nekobox|nekoray|singbox|sfa|sfi|sfm|foxray|v2box|throne|koala|prizrak|ssclash', re.I)
 # модели, которые есть у тысяч людей: по ним «то же устройство» не определить
 GENERIC_MODEL = re.compile(r'^(iphone|ipad|ipod|sm-|samsung|galaxy|pixel|redmi|xiaomi|mi |poco|huawei|honor|oneplus|oppo|vivo|realme|'
@@ -845,7 +845,9 @@ def analyze(data: dict, conf: dict, hist: dict, ipinfo: dict, now: float, ix: di
 
 
 def signature(f: dict) -> str:
-    return hashlib.sha1('|'.join(sorted(r['code'] for r in f['reasons'])).encode()).hexdigest()[:12]
+    # другой IP хостинга (выход чужого VPN меняется каждый день) — тот же самый признак
+    codes = {'host' if r['code'].startswith('host:') else r['code'] for r in f['reasons']}
+    return hashlib.sha1('|'.join(sorted(codes)).encode()).hexdigest()[:12]
 
 
 def fresh(found: list[dict], seen: dict, ok: set[str], now: float) -> list[dict]:
@@ -1217,6 +1219,11 @@ def settle(a: dict, card: dict, field: str = 'summary') -> dict:
             field: 'Лимит устройств не превышен, поэтому это не раздача. ' + str(a.get(field) or '')}
 
 
+def wrong(a: dict) -> bool:
+    """Нейросеть считает, что с клиентом что-то не так: такой вывод или совет действовать."""
+    return a['verdict'] not in ('honest', 'family', 'unclear') or a['action'] in ('message', 'revoke', 'disable')
+
+
 def ai_line(a: dict) -> str:
     """Одна-две строки разбора для сообщения в Telegram (HTML)."""
     e = html.escape
@@ -1510,9 +1517,18 @@ class Guard:
         todo += [f for f in found if f['key'] in punish and f not in todo]
         if todo:
             self.stage(pid, f'Отправляю сообщения: {len(todo)}')
-        rest = []
-        for i, f in enumerate(todo):
-            seen[f['key']] = {'sig': signature(f), 'ts': now, 'codes': [r['code'] for r in f['reasons']]}
+        # сначала разбор, потом сообщение: нейросеть считает клиента нормальным — не пишем, он виден в разделе
+        said = await self.ai_many(prof, [f['key'] for f in todo], now) if conf['ai'] and todo else {}
+        rest, i = [], -1
+        for f in todo:
+            a = said.get(f['key'])
+            seen[f['key']] = {'sig': signature(f), 'ts': now, 'codes': [r['code'] for r in f['reasons']],
+                              **({'ai': a['verdict'], 'sure': a['confidence']} if a else {})}
+            # критичный признак — факт (сервер, устройство отключённого), о нём пишем всегда
+            if a and not wrong(a) and not f['crit'] and f['key'] not in punish:
+                seen[f['key']]['calm'] = True
+                continue
+            i += 1
             done = ''
             if f['key'] in punish:
                 done = await self.act(prof, f['key'], conf['auto'])
@@ -1523,7 +1539,7 @@ class Guard:
             elif f['key'] in nxt and f['crit']:
                 done = '⏳ Если признак повторится в следующей проверке, бот сделает сам: ' + ACTIONS[conf['auto']]
             if i < ALERTS_EACH or f['key'] in punish:
-                await self.alert(prof, f, done, await self.ai_auto(prof, f['key'], now) if conf['ai'] else None)
+                await self.alert(prof, f, done, a)
             else:
                 rest.append(f)
         if rest:  # первая проверка большой панели — не заваливать сообщениями
@@ -1533,7 +1549,9 @@ class Guard:
         live = {f['key'] for f in found}
         seen = {k: v for k, v in seen.items() if k in live or now - v.get('ts', 0) < REMIND}
         self.put(f'guard:seen:{pid}', seen)
-        self.count(pid, now, conf['tz'], warn=sum(f['level'] == 'warn' for f in found), crit=sum(f['level'] == 'crit' for f in found),
+        calm = {f['key'] for f in found if (seen.get(f['key']) or {}).get('calm') and not f['crit']}
+        self.count(pid, now, conf['tz'], warn=sum(f['level'] == 'warn' for f in found if f['key'] not in calm),
+                   crit=sum(f['level'] == 'crit' for f in found if f['key'] not in calm),
                    users=len(ix['users']), **acted)
         self.put(f'guard:last:{pid}', {'at': now, 'users': len(ix['users']), 'skipped': len(data['users']) - len(ix['users']),
                                        'devices': len(data['devices']),
@@ -1542,6 +1560,7 @@ class Guard:
                                        'subs_err': data.get('subs_err', ''), 'error': '',
                                        'found': [{k: f[k] for k in ('key', 'name', 'tg', 'handle', 'score', 'level', 'devices', 'ips', 'limit', 'trust')}
                                                  | {'reasons': [r['text'] for r in f['reasons']], 'ok': f['key'] in ok,
+                                                    'calm': f['key'] in calm, 'ai': VERDICTS.get((seen.get(f['key']) or {}).get('ai'), ''),
                                                     'signs': sorted({gx.sign_of(r['code']) for r in f['reasons'] if not r['crit']})}
                                                  for f in found[:100]]})
         return found
@@ -1751,6 +1770,16 @@ class Guard:
         except Exception as e:  # noqa: BLE001
             log.info('guard ai %s %s: %s', prof.get('id'), key, e)
             return None
+
+    async def ai_many(self, prof: dict, keys: list[str], now: float) -> dict[str, dict]:
+        """Разборы для сообщений, по четыре разом. Кого разобрать не вышло — в ответе нет: о нём пишем как раньше."""
+        gate = asyncio.Semaphore(4)
+
+        async def one(k):
+            async with gate:
+                return k, await self.ai_auto(prof, k, now)
+        self.stage(prof['id'], f'Нейросеть разбирает подозрительных: {len(keys)}')
+        return {k: a for k, a in await asyncio.gather(*[one(k) for k in keys]) if a}
 
     # ── кнопки и действия ──
     def token(self, pid: int, f: dict, now: float) -> str:
