@@ -21,6 +21,7 @@ from aiohttp import web
 
 from . import agent as agent_mod, ai, aihelp, audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, searchrank, services as svc, upgrade as up
 from .pcache import CACHE as PC
+from .pcache import HOT as PC_HOT
 from .access import INVITE_PREFIX, Access, uname
 from .bcloud import BcloudError, BcloudUnavailable
 from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
@@ -37,6 +38,8 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           'flags2.woff2': 'font/woff2',  # круглые флаги стран (circle-flags, MIT, web/static/flags-LICENSE.txt)
           **{f'hero-{k}.webp': 'image/webp' for k in (f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night'))}}
 # картинка на главной: по сезону и времени суток (auto), одна из восьми или без картинки
+# правки группы, которые не трогают ноды, хосты, профили и шаблоны панели: кэш остаётся, экраны открываются сразу
+NOT_PANEL = re.compile(r'/api/profiles/\d+/(auto|monitor|econ|speed|clients/.*|guard(/.*)?|mihomo(/.*)?|hosts/watch|check|config-check|routing/where)$')
 THEME_UIS = ('signal',)  # вид панели один — «Сигнал»; прежний обычный выключен
 THEME_MODES = ('auto', 'light', 'dark')  # тема нового интерфейса: как в Telegram, светлая, тёмная
 THEME_HEROES = ('auto', 'none', *(f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night')))
@@ -207,10 +210,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 return web.json_response({'detail': 'Это доступно только администратору бота.'}, status=403)
         if request.method != 'GET':  # что-то меняем в группе — её кэш панели больше не верен
             m = re.match(r'/api/profiles/(\d+)(/|$)', request.path)
-            if m:
+            if m and not NOT_PANEL.match(request.path):
                 PC.drop(int(m.group(1)))
+        else:
+            m = None
         try:
             resp = await handler(request)
+            if m and not NOT_PANEL.match(request.path) and (changed := store.profile(int(m.group(1)))):
+                PC.drop(changed['id'])          # то, что успели скачать во время правки, — тоже старое
+                PC.warm(changed, force=True)    # следующий экран не будет ждать панель
             if request.method != 'GET' and getattr(resp, 'status', 200) < 400 and audit.match(request.method, request.path):
                 raw = await request.read() if request.content_type == 'application/json' else b''  # тело уже прочитано — из кэша
                 audit.from_request(store, int(user.get('id', 0)), request.method, request.path, audit.body_of(raw), audit.who_of(user))
@@ -847,11 +855,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Сквады и Xray-шаблоны панели группы — для выбора при установке."""
         p = profile_or_404(request.match_info['pid'], request)
         try:
-            meta = await asyncio.to_thread(lambda: engine.Panel(p['panel_url'], p['panel_token'], p.get('panel_cookie', '')).meta())
+            snap, stale = await PC.snap(p, 'squads', 'templates', 'profiles', 'hosts', fresh=bool(request.query.get('fresh')))
+            meta = await asyncio.to_thread(snap.meta)
         except engine.StepError as e:
             raise ApiError(f'Панель: {e}') from None
         default = [x for x in re.split(r'[\s,]+', p.get('squads') or '') if x]
-        return J({**meta, 'default_squads': default})
+        return J({**meta, 'default_squads': default, 'stale': stale})
 
     @r.post('/api/profiles/{pid}/balancer')
     async def panel_make_balancer(request):
@@ -1012,7 +1021,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Список нод группы — из кэша, если он свежий; устаревший тоже отдаём сразу (stale: true), а свежий
         тем временем уже запрошен — веб-апп перезапросит с fresh=1. Повторные открытия не ходят в панель."""
         p = profile_or_404(request.match_info['pid'], request)
-        return J(await panel_nodes_load(p, stale_ok=not request.query.get('fresh')))
+        res = await panel_nodes_load(p, stale_ok=not request.query.get('fresh'))
+        PC.warm(p)      # шаблоны, профили, сквады — заранее: «Роутинг», «Перенос» и установка откроются сразу
+        return J(res)
 
     async def panel_nodes_load(p: dict, stale_ok: bool = True) -> dict:
         ((nodes, profiles), stale), versions = await asyncio.gather(
@@ -2997,7 +3008,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         try:
             res = await asyncio.to_thread(run)
         except (engine.StepError, ApiError) as e:  # итог — на странице: что не так и что уже успели сделать
+            PC.drop(p['id'])
             return J({'ok': False, 'error': str(e), 'log': lines})
+        PC.drop(p['id'])
+        PC.warm(p, force=True)
         return J({'ok': True, **res, 'log': lines})
 
     # ── новый роутинг хостов: присланные Xray JSON → в шаблоны выбранных хостов ──
@@ -3118,14 +3132,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     async def rt_get(request):
         p = profile_or_404(request.match_info['pid'], request)
 
-        def look():
-            pl = panel_of(p)
+        def look(pl):
             return rt.templates(pl, rt_seller_tpls(p['id'])), [{k: v for k, v in x.items() if k != 'config'} for x in sh.scan(pl)]
         try:
-            tpls, profs = await asyncio.to_thread(look)
+            snap, stale = await PC.snap(p, 'hosts', 'templates', 'nodes', 'profiles', fresh=bool(request.query.get('fresh')))
+            tpls, profs = await asyncio.to_thread(look, snap)
         except engine.StepError as e:
             raise ApiError(f'Панель: {e}') from None
-        return J({**rt.cfg(p), 'templates': tpls, 'seller_hosts': len(rt_seller_tpls(p['id'])), 'mihomo_links': len(mh_links(p['id'])),
+        return J({**rt.cfg(p), 'stale': stale, 'templates': tpls, 'seller_hosts': len(rt_seller_tpls(p['id'])), 'mihomo_links': len(mh_links(p['id'])),
                   'shield': sh.mode_of(p), 'profiles': profs, 'base': {'ru': len(rt.BASE['ru']), 'ipcheck': len(rt.BASE['ipcheck']), 'apple': len(rt.BASE['apple'])}})
 
     @r.post('/api/profiles/{pid}/routing')
@@ -4719,7 +4733,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         reach = {}
         if any(h.get('isHidden') for h in hosts):  # скрытые: через какие балансировщики они попадают в подписку
             try:
-                reach = engine.host_reach(hosts, await asyncio.to_thread(lambda: panel_of(p).templates()))
+                reach = engine.host_reach(hosts, (await PC.get(p, 'templates', max_age=PC_HOT))[0])
             except engine.StepError:
                 reach = {}
         mon_st = store.mon_all(f'{p["id"]}:host:')
@@ -5004,7 +5018,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     async def guard_squads(request):
         p = profile_or_404(request.match_info['pid'], request)
         try:
-            raw = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/internal-squads'))
+            raw, _ = await PC.get(p, 'squads')
         except engine.StepError as e:
             raise ApiError(f'Панель: {e}') from None
         return J({'squads': [{'uuid': x['uuid'], 'name': x.get('name') or ''} for x in raw.get('internalSquads', [])]})

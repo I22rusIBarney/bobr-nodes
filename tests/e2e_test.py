@@ -581,7 +581,7 @@ async def main():
                             'templateJson': base_tpl, 'tags': []})
     world.templates.append({'uuid': '44444444-4444-4444-4444-444444444444', 'name': 'Default', 'templateType': 'XRAY_JSON',
                             'templateJson': {'outbounds': []}, 'tags': []})
-    st, meta = await wapi(f'profiles/{pid}/panel')
+    st, meta = await wapi(f'profiles/{pid}/panel?fresh=1')
     ok(st == 200 and {q['name'] for q in meta['squads']} == {'Default', 'Premium'}
        and meta['default_squads'] == ['11111111-1111-1111-1111-111111111111']
        and [t['balancer_tag'] for t in meta['templates']] == ['PL', None], f'панель: сквады и шаблоны с тегом балансировщика: {meta}')
@@ -652,7 +652,7 @@ async def main():
        and len(world.templates) == tb, 'режим NORMAL: хосты видимые с тегом NORMAL, шаблоны и балансировщики не создаются')
     ok({h['remark'] for h in nh} == {'🇩🇪 Германия 1', '🇩🇪 Германия 2', '🇳🇱 Нидерланды 1'}, f'названия хостов: {[h["remark"] for h in nh]}')
     # порядок хостов: список панели в мастере, новые — в выбранные места
-    st, meta = await wapi(f'profiles/{pid}/panel')
+    st, meta = await wapi(f'profiles/{pid}/panel?fresh=1')
     cur = sorted(world.hosts, key=lambda x: x['viewPosition'])
     ok([x['uuid'] for x in meta['hosts']] == [x['uuid'] for x in cur] and 'remark' in meta['hosts'][0],
        'мастер видит текущие хосты панели по порядку')
@@ -661,7 +661,7 @@ async def main():
                             'templateJson': {'outbounds': []}, 'tags': []})
     plain_h = next(h for h in world.hosts if not h.get('xrayJsonTemplateUuid'))
     plain_h['xrayJsonTemplateUuid'] = 'aaaaaaaa-0000-0000-0000-000000000001'
-    st, meta2 = await wapi(f'profiles/{pid}/panel')
+    st, meta2 = await wapi(f'profiles/{pid}/panel?fresh=1')
     ok(next(x for x in meta2['hosts'] if x['uuid'] == plain_h['uuid'])['balancer'] is False
        and any(x['balancer'] for x in meta2['hosts']), 'хост с обычным Xray-шаблоном — не балансировщик')
     first, others = meta['hosts'][0]['uuid'], [x['uuid'] for x in meta['hosts'][1:]]
@@ -723,7 +723,7 @@ async def main():
     ok('extras' not in [x['code'] for x in jv['stages']], 'без дополнений — этапа нет')
     plog = (TMP / 'logs' / f'job-{pj[0]["id"]}.log').read_text()
     ok('Psiphon работает: SOCKS5 172.17.0.1:1080' in plog, 'журнал: Psiphon поднялся')
-    st, meta = await wapi(f'profiles/{pid}/panel')
+    st, meta = await wapi(f'profiles/{pid}/panel?fresh=1')
     ok(next(x for x in meta['profiles'] if x['name'] == 'NV Vision Psiphon')['psiphon'] is True
        and next(x for x in meta['profiles'] if x['name'] == 'NV Vision')['psiphon'] is False, 'мастер видит, в каком профиле есть psiphon-out')
     st, js = await wapi('deploy', 'POST', {'pid': pid, 'period': '1m', 'psiphon': {'enabled': True},
@@ -1167,7 +1167,7 @@ async def main():
                                              'panel_inbounds': ['88888888-8888-8888-8888-888888888888']})
     ok(st == 200, f'группа со своим скриптом и профилем панели: {js}')
     rid = js['id']
-    st, meta = await wapi(f'profiles/{rid}/panel')
+    st, meta = await wapi(f'profiles/{rid}/panel?fresh=1')
     ok(any(x['name'] == 'Reality' and x['inbounds'][0]['port'] == 8443 for x in meta['profiles']), 'профили панели с inbound для выбора')
     behaviour['tmp'] = str(TMP)
     async with BD.session() as s_:

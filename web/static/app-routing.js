@@ -11,7 +11,9 @@ const rsKey = f => JSON.stringify({ ...rsBody(f), tpls: [...f.tpls].sort() });
 
 function routingSet(pid) {
   const S = RS[pid] || (RS[pid] = {});
-  const load = () => { S.loading = true; api(`profiles/${pid}/routing`).then(d => { S.d = d; S.f = rsForm(d); S.err = ''; }).catch(e => { S.err = e.message; }).then(() => { S.loading = false; render(true); }); };
+  // свежий ответ не стирает то, что человек уже успел поменять в форме
+  const put = d => { const mine = S.d && S.f && rsKey(S.f) !== rsKey(rsForm(S.d)); S.d = d; if (!mine) S.f = rsForm(d); S.err = ''; render(true); };
+  const load = () => { S.loading = true; apiHot(`profiles/${pid}/routing`, put).catch(e => { S.err = e.message; }).then(() => { S.loading = false; render(true); }); };
   if (!S.d && !S.err && !S.loading) load();
   if (!S.d) return S.err ? empty('alert', 'Не загрузилось', S.err, btn('Повторить', () => { S.err = ''; render(); }, 'primary')) : sk(220);
   const d = S.d, f = S.f, changed = rsKey(f) !== rsKey(rsForm(d)), on = d.tpls.length || d.sellers || d.mihomo;

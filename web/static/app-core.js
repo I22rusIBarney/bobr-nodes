@@ -130,6 +130,11 @@ async function api(path, method = 'GET', body) {
   if (!r.ok) { const err = new Error((j && (j.detail || j.error)) || `Ошибка ${r.status}`); err.status = r.status; throw err; }
   return j;
 }
+/* данные панели: прежние показываем сразу, свежие тихо подменяют их. put(ответ, второй ли это раз) */
+async function apiHot(path, put) {
+  const r = await api(path); put(r, false);
+  if (r && r.stale) api(path + '?fresh=1').then(f => put(f, true)).catch(() => { /* остаются прежние */ });
+}
 const haptic = k => { try { tg && tg.HapticFeedback && (k === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : k === 'bad' ? tg.HapticFeedback.notificationOccurred('error') : tg.HapticFeedback.selectionChanged()); } catch (e) { /* нет вибро */ } };
 
 /* ── аватарки: фото из Telegram (через бота) или инициалы; каждое фото грузим один раз за сессию ── */

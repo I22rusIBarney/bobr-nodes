@@ -315,6 +315,8 @@ class Runner:
             j = self.store.job(jid)
             if j and j.get('profile_id'):
                 CACHE.drop(j['profile_id'])
+                if prof := self.store.profile(j['profile_id']):
+                    CACHE.warm(prof, force=True)
             if self.feedback is not None:
                 try:
                     if fields['status'] == 'failed':
