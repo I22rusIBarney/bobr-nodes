@@ -122,7 +122,9 @@ const waitsMe = n => !!(n.mon && n.mon.status === 'confirm' && n.mon.tok && !ruB
 const outdated = n => !!(n.version && n.target && n.version !== n.target && !n.disabled && !n.busy);
 const rentSoon = n => !!(n.rent && (n.rent.risk || (n.rent.days_left != null && n.rent.days_left <= 3 && !n.rent.auto_renew)));
 const offline = n => !n.connected && !n.disabled;
-const urgent = n => offline(n) || ruState(n) === 'bad' || rentSoon(n);
+const ill = n => offline(n) || ruState(n) === 'bad' || rentSoon(n);
+const inBg = pid => !!(D.st && (D.st.bg || []).includes(pid));   // группа «в фоне»: на светофор и счётчики не влияет
+const urgent = n => !inBg(n.pid) && ill(n);
 function conn(n) {
   if (n.disabled) return { cls: 'off', word: 'Выключена', short: 'ВЫКЛЮЧЕНА' };
   if (n.busy) return { cls: 'run', word: 'Идёт задача', short: 'В РАБОТЕ' };
@@ -231,7 +233,7 @@ const NAV = [
   { id: 'nodes', l: 'Ноды', i: 'server', cnt: () => allNodes().filter(urgent).length },
   { id: 'groups', l: 'Группы', i: 'layers' },
   { id: 'decisions', l: 'Решения', i: 'inbox', cnt: () => (D.dec || []).length },
-  { id: 'activity', l: 'Задачи', i: 'activity', cnt: () => D.jobs.filter(j => j.status === 'failed' && Date.now() / 1000 - j.updated_at < 3 * 86400).length },
+  { id: 'activity', l: 'Задачи', i: 'activity', cnt: () => D.jobs.filter(j => j.status === 'failed' && !inBg(j.profile_id) && Date.now() / 1000 - j.updated_at < 3 * 86400).length },
   { id: 'agent', l: 'Помощник', i: 'zap', admin: 1 },
   { id: 'stats', l: 'Статистика', i: 'chart' },
   { id: 'clients', l: 'Клиенты', i: 'users' },
@@ -402,7 +404,7 @@ function jobAccess(j) {
 
 /* ── «Требует внимания» ── */
 function attention() {
-  const ns = allNodes(), out = [], st = D.st;
+  const ns = allNodes().filter(n => !inBg(n.pid)), out = [], st = D.st;
   if (st.issues && st.issues.length) out.push({ key: 'issues:' + st.issues.join(','), sev: 'warn', icon: 'sliders', title: 'Нужна настройка', text: st.issues.join(', '),
     acts: [{ l: 'Настроить', p: 1, fn: () => go(isAdmin() ? 'settings/connections' : 'groups') }] });
   if (st.host && st.host.level === 'bad') out.push({ key: 'host', sev: 'bad', icon: 'server', title: 'Серверу бота не хватает ресурсов', text: `Процессор ${st.host.cpu ?? '—'}%, память ${st.host.mem ?? '—'}%`,
@@ -426,7 +428,7 @@ function attention() {
   for (const a of (D.scale || []).filter(a => !asked.has('scale:' + a.tok)))
     out.push({ key: 'scale:' + a.name, sev: 'run', icon: 'plus', title: `${a.name} перегружена — докупить ноду рядом?`, text: `${a.group} · ${a.label}${a.price_kop ? ', ' + rubK(a.price_kop) + '/мес' : ''}. Без вашего подтверждения бот ничего не покупает`,
       acts: [{ l: 'Выбрать и докупить', p: 1, fn: () => scaleNode(a) }] });
-  const failed = D.jobs.filter(j => j.status === 'failed' && Date.now() / 1000 - j.updated_at < 3 * 86400);
+  const failed = D.jobs.filter(j => j.status === 'failed' && !inBg(j.profile_id) && Date.now() / 1000 - j.updated_at < 3 * 86400);
   if (failed.length > 3) out.push({ key: 'failed:' + failed.map(j => j.id).join(','), sev: 'bad', icon: 'alert', title: `${pl(failed.length, 'задача', 'задачи', 'задач')} с ошибкой за 3 дня`, text: failed.slice(0, 3).map(j => j.domain).join(', ') + '…',
     acts: [{ l: 'Показать', p: 1, fn: () => { UI.af = 'failed'; go('activity'); } }] });
   else for (const j of failed) out.push({ key: 'job:' + j.id, sev: 'bad', icon: 'alert', title: `${jobTitle(j)} — ошибка`, text: j.error || `остановилась на шаге «${j.stage}»`,
@@ -542,12 +544,12 @@ function vOverview() {
   ];
 }
 function groupRow(p) {
-  const ns = allNodes().filter(n => n.pid === p.id), bad = ns.filter(urgent).length;
+  const ns = allNodes().filter(n => n.pid === p.id), bad = ns.filter(ill).length;
   const who = p.kind === 'user' ? p.created_by_label : p.kind === 'shared' ? 'от администратора' : '';
   return h('button', { type: 'button', class: 'li', onclick: () => go('group/' + p.id) },
     h('div', { class: 'ic-tile' }, ic('layers')),
     h('div', { class: 'grow' }, h('div', { class: 't' }, p.name), h('div', { class: 's' }, `${(p.panel_url || '').replace(/^https?:\/\//, '')} · ${D.nodes[p.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : 'загружаю…'}`)),
-    who ? h('span', { class: 'tag hide-m' }, who) : null,
+    inBg(p.id) ? h('span', { class: 'tag' }, 'в фоне') : who ? h('span', { class: 'tag hide-m' }, who) : null,
     D.nerr[p.id] ? h('span', { class: 'st bad' }, 'панель не отвечает') : ns.length ? h('span', { class: 'st ' + (bad ? 'bad' : 'ok') }, bad ? `${bad} с проблемой` : 'в порядке') : null,
     h('span', { class: 'chev' }, ic('chevR')));
 }
@@ -563,7 +565,7 @@ function taskRow(j) {
 
 /* ── Ноды ── */
 const FILTERS = [
-  { v: 'all', l: 'Все', f: () => true }, { v: 'attn', l: 'Внимание', f: urgent },
+  { v: 'all', l: 'Все', f: () => true }, { v: 'attn', l: 'Внимание', f: ill },
   { v: 'ok', l: 'На связи', f: n => n.connected && !n.disabled }, { v: 'off', l: 'Нет связи', f: offline },
   { v: 'blocked', l: 'Не из России', f: n => ruState(n) === 'bad' }, { v: 'old', l: 'Старая версия', f: outdated },
 ];

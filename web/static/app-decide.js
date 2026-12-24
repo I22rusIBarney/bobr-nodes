@@ -66,3 +66,9 @@ function avatarLive() {
       A.on && A.why.length ? h('div', { class: 'muted' }, 'Сейчас авария: ' + A.why.join(', ')) : null, A.err ? h('div', { class: 'err' }, 'Telegram не принял: ' + A.err) : null,
       h('div', { class: 'hint' }, 'Квадратный MP4 до 10 секунд и 2 МБ. Неподвижный кадр виден там, где Telegram не проигрывает ролик.'))];
 }
+
+/* группа «в фоне»: у каждого человека своя отметка */
+function groupBg(g) {
+  const turn = v => api(`profiles/${g.id}/background`, 'POST', { on: v }).then(r => { D.st.bg = r.bg; D.av = null; toast(v ? 'Группа в фоне' : 'Группа снова на виду'); }).catch(x => toast('Не получилось', x.message, 'bad')).then(() => render());
+  return h('div', { class: 'list', style: 'max-width:760px;margin-bottom:22px' }, switchRow('Держать в фоне', 'Сообщения о группе не приходят в Telegram, даже об аварии и конце аренды: они остаются в колокольчике, а вопросы — в «Решениях». На цвет панели, аватарку, кнопку в чате и сводку она не влияет. Починка и обновления работают как прежде', inBg(g.id), turn));
+}

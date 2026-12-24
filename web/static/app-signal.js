@@ -7,12 +7,12 @@ const signalOn = () => document.documentElement.classList.contains('signal');
 /* ok — все данные есть и всё работает; bad — есть ноды без связи или не проходящие из России;
    wait — данных ещё нет или панель не ответила: зелёным такое не показываем */
 function sgState() {
-  const ns = allNodes(), gs = groups();
+  const all = groups(), gs = all.filter(p => !inBg(p.id)), ns = allNodes().filter(n => !inBg(n.pid));
   const off = ns.filter(offline), blk = ns.filter(n => !offline(n) && !n.disabled && ruState(n) === 'bad');
   const errs = gs.filter(p => D.nerr[p.id]), loading = gs.some(p => !D.nodes[p.id] && !D.nerr[p.id]);
   const mood = off.length + blk.length ? 'bad' : errs.length || loading || !gs.length ? 'wait' : 'ok';
   return { ns, off, blk, errs, loading, mood,
-    word: mood === 'ok' ? 'Всё работает' : off.length ? 'Авария' : blk.length ? 'Блокировка' : errs.length ? 'Не все данные' : gs.length ? 'Проверяю…' : 'Нет групп' };
+    word: mood === 'ok' ? 'Всё работает' : off.length ? 'Авария' : blk.length ? 'Блокировка' : errs.length ? 'Не все данные' : gs.length ? 'Проверяю…' : all.length ? 'Всё в фоне' : 'Нет групп', back: all.length - gs.length };
 }
 const SG_MOODS = ['sg-ok', 'sg-bad', 'sg-wait'];
 function sgApplyMood() {
@@ -45,7 +45,7 @@ function sgHero() {
       h('button', { type: 'button', class: 'sg-c ' + c, title: `${n.name} — ${conn(n).word}`, 'aria-label': `${n.name}: ${conn(n).word}`, onclick: () => go('node/' + n.id) }))) : null,
     h('div', { class: 'sg-leg' }, leg('bad', 'с проблемой'), leg('run', 'в работе'), leg('on', cnt.on === 1 ? 'работает' : 'работают'), leg('off', cnt.off === 1 ? 'выключена' : 'выключены'),
       k && online ? h('span', null, `${live} ${people}`) : null),
-    h('p', { class: 'sg-note' }, D.cachedAt ? `Данные на ${clock(D.cachedAt)}, обновляю…` : D.mon && D.mon.every ? `Проверка из России раз в ${Math.round(D.mon.every / 60)} мин` : null));
+    h('p', { class: 'sg-note' }, D.cachedAt ? `Данные на ${clock(D.cachedAt)}, обновляю…` : D.mon && D.mon.every ? `Проверка из России раз в ${Math.round(D.mon.every / 60)} мин` + (s.back ? ` · ${pl(s.back, 'группа', 'группы', 'групп')} в фоне` : '') : null));
 }
 
 /* список нод на телефоне: квадратик страны закрашен — работает, пустой — выключена */
@@ -86,15 +86,25 @@ function sgTabbar(cur) {
 
 /* ── группы: у каждой свои клеточки, проблемная видна без открытия ── */
 const SG_ORDER = { bad: 0, run: 1, on: 2, off: 3 };
-const sgMini = ns => h('div', { class: 'sg-mini', 'aria-hidden': 'true' }, ns.map(sgCell).sort((a, b) => SG_ORDER[a] - SG_ORDER[b]).map(c => h('i', { class: 'sg-c ' + c })));
+const sgMini = ns => h('div', { class: 'sg-mini', 'aria-hidden': 'true' }, ns.map(n => ({ n, c: sgCell(n) })).sort((a, b) => SG_ORDER[a.c] - SG_ORDER[b.c]).map(x => h('i', { class: 'sg-c ' + x.c, 'data-bad': x.c === 'bad' ? x.n.id : null })));
+/* нажатие по карточке группы: белая клеточка (или рядом с ней — она мелкая) — сразу нода, пометка — список проблемных, остальное — группа */
+function sgGroupTap(e, p, ill) {
+  if (e.detail && e.target.closest('.st.bad') && ill.length) {
+    if (ill.length === 1) return go('node/' + ill[0].id);
+    UI.nf = { ...UI.nf, status: 'attn', cc: null, q: '', group: String(p.id) }; return go('nodes');
+  }
+  let best = null, dist = 26;
+  if (e.detail) for (const c of e.currentTarget.querySelectorAll('[data-bad]')) { const r = c.getBoundingClientRect(), d = Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2); if (d < dist) { best = c; dist = d; } }
+  go(best ? 'node/' + best.dataset.bad : 'group/' + p.id);
+}
 function sgGroupRow(p) {
-  const ns = allNodes().filter(n => n.pid === p.id), bad = ns.filter(urgent).length, online = ns.reduce((a, n) => a + (n.online || 0), 0);
+  const ns = allNodes().filter(n => n.pid === p.id), bad = ns.filter(ill).length, online = ns.reduce((a, n) => a + (n.online || 0), 0);
   const who = p.kind === 'user' ? p.created_by_label : p.kind === 'shared' ? 'от администратора' : '';
   const word = D.nerr[p.id] ? 'панель не отвечает' : bad ? `${bad} требуют внимания` : '';
-  return h('button', { type: 'button', class: 'sheet sg-group', onclick: () => go('group/' + p.id) },
+  return h('button', { type: 'button', class: 'sheet sg-group', onclick: e => sgGroupTap(e, p, ns.filter(ill)) },
     h('span', { class: 'hd' }, h('b', null, p.name), word ? h('span', { class: 'st bad' }, bad === 1 && !D.nerr[p.id] ? '1 требует внимания' : word) : null),
     ns.length ? sgMini(ns) : null,
-    h('span', { class: 'ft' }, [D.nodes[p.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : D.nerr[p.id] ? '' : 'загружаю…', online ? `${online.toLocaleString('ru-RU')} онлайн` : '', who].filter(Boolean).join(' · ')));
+    h('span', { class: 'ft' }, [D.nodes[p.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : D.nerr[p.id] ? '' : 'загружаю…', online ? `${online.toLocaleString('ru-RU')} онлайн` : '', who, inBg(p.id) ? 'в фоне' : ''].filter(Boolean).join(' · ')));
 }
 const sgGroups = gs => h('div', { class: 'sg-groups' }, gs.map(sgGroupRow));
 

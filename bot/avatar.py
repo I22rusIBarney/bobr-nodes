@@ -110,9 +110,11 @@ class Avatar:
     # ── что сейчас ──
     def trouble(self, profs: list[dict] | None = None) -> list[str]:
         """Что не работает: в этих группах, а без них — в группах администраторов."""
+        from .notify import background
         out, admins = [], {'', *map(str, self.p.access.admins)}
+        back = set() if profs is not None else set().union(*[background(self.store, a) for a in self.p.access.admins])
         for p in self.p.profiles() if profs is None else profs:
-            if profs is None and str(p.get('created_by') or '') not in admins:
+            if profs is None and (str(p.get('created_by') or '') not in admins or p['id'] in back):
                 continue
             if self.p.get(f'ap:pdown:{p["id"]}').get('told'):
                 out.append(f'панель «{p["name"]}»')

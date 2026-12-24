@@ -1617,7 +1617,9 @@ class Autopilot:
         blocks = []
         day_ago = now - 86400
         jobs = [j for j in self.store.jobs(2000, include_hidden=True) if j['created_at'] >= day_ago]
-        for prof in profs:
+        from .notify import background
+        back = background(self.store, uid)
+        for prof in [p for p in profs if p['id'] not in back]:
             lines = []
             try:
                 pl = self.panel(prof)
@@ -1679,7 +1681,7 @@ class Autopilot:
             from . import duty
             from .notify import TG, TYPES
             hold = [t for t, d in TYPES.items() if self.notify.prefs(uid)['types'][t] == TG and t != 'system.decision' and not t.startswith(('security.login', 'system.backup'))]
-            did = duty.digest([r for r in self.store.events_for(uid, hold, limit=300) if r['ts'] >= day_ago], lambda t: TYPES[t][1])
+            did = duty.digest([r for r in self.store.events_for(uid, hold, limit=300) if r['ts'] >= day_ago and r['pid'] not in back], lambda t: TYPES[t][1])
             if did:
                 blocks.append('🤖 <b>За сутки без вас</b>\n' + '\n'.join(did))
         asks = await self.decisions.items(profs)
