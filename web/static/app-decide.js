@@ -72,3 +72,49 @@ function groupBg(g) {
   const turn = v => api(`profiles/${g.id}/background`, 'POST', { on: v }).then(r => { D.st.bg = r.bg; D.av = null; toast(v ? 'Группа в фоне' : 'Группа снова на виду'); }).catch(x => toast('Не получилось', x.message, 'bad')).then(() => render());
   return h('div', { class: 'list', style: 'max-width:760px;margin-bottom:22px' }, switchRow('Держать в фоне', 'Сообщения о группе не приходят в Telegram, даже об аварии и конце аренды: они остаются в колокольчике, а вопросы — в «Решениях». На цвет панели, аватарку, кнопку в чате и сводку она не влияет. Починка и обновления работают как прежде', inBg(g.id), turn));
 }
+
+/* бот продаж: аватарки по временам года */
+const SHOP = { token: '' };
+const NY_M = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+/* любую картинку — в квадратный JPG: Telegram берёт статичную аватарку только так */
+async function toSquareJpg(file) {   // через data:, а не blob: — страница разрешает только такие картинки
+  const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('Не прочитал файл')); r.readAsDataURL(file); });
+  const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Не открыл картинку: подойдут JPG, PNG или WebP')); i.src = url; });
+  const s = Math.min(im.naturalWidth, im.naturalHeight), n = Math.min(1024, Math.max(320, s)), c = h('canvas', { width: String(n), height: String(n) }), x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, n, n);
+  x.drawImage(im, (im.naturalWidth - s) / 2, (im.naturalHeight - s) / 2, s, s, 0, 0, n, n);
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('Не получилось подготовить картинку')), 'image/jpeg', .92));
+}
+function setShop() {
+  if (!D.shop) { D.shop = { loading: true }; api('shop-bot').then(r => { D.shop = r; }).catch(e => { D.shop = { error: e.message }; }).then(() => render(true)); }
+  const S = D.shop;
+  if (S.loading) return h('div', { class: 'sk', style: 'height:300px' });
+  if (S.error) return empty('alert', 'Не загрузилось', S.error, btn('Повторить', () => { D.shop = null; render(); }, 'primary'));
+  const save = async (patch, msg) => { try { D.shop = await api('shop-bot', 'POST', { ...patch, ...('on' in patch || 'ny' in patch || 'token' in patch ? { tz: tzNow() } : {}) }); toast(msg || 'Сохранено'); return true; } catch (x) { toast('Не получилось', x.message, 'bad'); } finally { render(); } };
+  const sheet = (...k) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, ...k);
+  if (!S.token) return h('div', { style: 'max-width:680px' }, sheet(h('b', { style: 'font-size:15px' }, 'Подключите бота'),
+    fld('Токен бота продаж', h('input', { class: 'inp mono', type: 'password', autocomplete: 'off', 'data-k': 'shop-token', placeholder: '123456789:AAE…', value: SHOP.token, oninput: e => { SHOP.token = e.target.value; } }),
+      'Из @BotFather. BobrNet с ним только узнаёт имя бота и меняет аватарку: сообщения не читает и не отправляет, самому боту это не мешает.'),
+    h('div', null, btn('Подключить', e => busyBtn(e, async () => { if (await save({ token: SHOP.token }, 'Бот подключён')) SHOP.token = ''; }), 'primary'))));
+  const pick = id => { const f = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,video/mp4,.mp4' }); f.onchange = async () => { let x = f.files[0]; if (!x) return; toast('Загружаю', '', 'info');
+    try { if (!/mp4/.test(x.type + x.name)) x = await toSquareJpg(x);
+      const r = await fetch('/api/shop-bot/' + id, { method: 'PUT', body: x, headers: { 'Content-Type': x.type || 'video/mp4', 'X-Init-Data': tg ? tg.initData : '' } }), j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || j.detail || 'Ошибка ' + r.status); D.shop = j; toast('Загружено'); } catch (e) { toast('Не получилось', e.message, 'bad'); } render(); }; f.click(); };
+  const face = c => { const st = 'width:72px;height:72px;border-radius:50%;object-fit:cover;flex:none;background:var(--rule)', src = '/media/shop/' + c.file;
+    return !c.has ? h('div', { style: st }) : c.ext === 'mp4' ? h('video', { src: src + '#t=0.001', muted: '', playsinline: '', preload: 'auto', style: st }) : h('img', { src, alt: '', style: st }); };
+  const slot = c => h('div', { style: 'display:flex;gap:14px;align-items:center' }, face(c), h('div', { style: 'flex:1;min-width:0' },
+    h('b', null, c.title), S.now === c.id ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'стоит сейчас') : S.cal === c.id ? h('span', { class: 'st warn', style: 'margin-left:8px' }, 'по календарю') : null,
+    c.id === 'base' ? h('div', { class: 'hint' }, 'Когда для сезона картинки нет') : null,
+    h('div', { class: 'chips', style: 'margin-top:8px' }, btn(c.has ? 'Заменить' : 'Загрузить', () => pick(c.id), c.has ? 's' : 'primary s'), c.has ? btn('Поставить', e => busyBtn(e, () => save({ show: c.id }, 'Аватарка сменилась')), 's') : null, c.has ? btn('Убрать', () => save({ remove: c.id }, 'Убрал'), 's ghost') : null)));
+  const date = i => { const [m, d] = S.ny[i].split('-').map(Number), set = (mm, dd) => { const max = new Date(2024, mm, 0).getDate(), ny = [...S.ny]; ny[i] = String(mm).padStart(2, '0') + '-' + String(Math.min(dd, max)).padStart(2, '0'); save({ ny }); };
+    return h('div', { class: 'chips' }, h('select', { class: 'sel', 'aria-label': 'День', onchange: e => set(m, +e.target.value) }, Array.from({ length: new Date(2024, m, 0).getDate() }, (_, k) => h('option', { value: String(k + 1), selected: k + 1 === d || null }, String(k + 1)))),
+      h('select', { class: 'sel', 'aria-label': 'Месяц', onchange: e => set(+e.target.value, d) }, NY_M.map((x, k) => h('option', { value: String(k + 1), selected: k + 1 === m || null }, x)))); };
+  return h('div', { style: 'max-width:680px' },
+    h('div', { class: 'list', style: 'margin-bottom:10px' }, dangerRow('grid', S.name || 'Бот', S.username ? '@' + S.username : 'подключён', btn('Отключить', () => confirmAct({ title: 'Отключить бота?', icon: ['grid', 'warn'], ok: 'Отключить', text: 'BobrNet забудет его токен и перестанет менять аватарку. Нынешняя останется, картинки сохранятся.', fn: async () => { D.shop = await api('shop-bot', 'POST', { forget: true }); render(); } }), 's'))),
+    h('div', { class: 'list', style: 'margin-bottom:18px' }, switchRow('Менять по временам года', 'В первый день сезона. Летом — летняя, осенью — осенняя и так далее', S.on, v => { render(); save({ on: v }); }),
+      switchRow('Новогодняя', 'В праздники — отдельная, потом снова зимняя', S.ny_on, v => { render(); save({ ny_on: v }); })),
+    S.err ? h('div', { class: 'err', role: 'alert', style: 'margin-bottom:12px' }, 'Telegram не принял: ' + S.err + '. Повторю в течение часа') : null,
+    S.on && !S.use ? h('div', { class: 'muted', style: 'margin-bottom:12px' }, 'На сейчас картинки нет — аватарка остаётся прежней.') : null,
+    sheet(...S.slots.map(slot), h('div', { class: 'hint' }, 'Картинка JPG, PNG или WebP — обрежу до квадрата сам. Или квадратный ролик MP4 до 10 секунд и 2 МБ.')),
+    S.ny_on ? sheet(h('div', { class: 'row2' }, fld('Новогодняя с', date(0)), fld('по', date(1)))) : null);
+}

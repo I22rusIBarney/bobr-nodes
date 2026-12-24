@@ -743,6 +743,7 @@ const SETTINGS = () => [
   { g: 'Основное', id: 'summary', l: 'Утренняя сводка', i: 'clock', s: 'Итог по всем группам раз в день' },
   { g: 'Основное', id: 'checkers', l: 'Чекеры в России', i: 'radar', s: 'Кто проверяет ноды' },
   { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Тема и живая аватарка бота', q: 'аватар ролик бобр фон' },
+  { g: 'Основное', id: 'shop', l: 'Бот продаж', i: 'grid', s: 'Аватарки по временам года и на Новый год', q: 'аватар сезон зима весна лето осень новый год магазин', admin: 1 },
   { g: 'Пользователи и деньги', id: 'users', l: 'Пользователи', i: 'users', s: 'Приглашения и доступ', admin: 1 },
   { g: 'Пользователи и деньги', id: 'tariff', l: 'Подписка для пользователей', i: 'wallet', s: 'Цена, период, бесплатный срок', admin: 1 },
   { g: 'Пользователи и деньги', id: 'reports', l: 'Отзывы и ошибки', i: 'alert', s: 'Обращения пользователей и сбои задач', admin: 1 },
@@ -770,7 +771,7 @@ function vSettings(sec) {
   if (!cur) return [pageH('Настройки'), nav];
   const S_ = list.find(s => s.id === cur);
   const content = { health: setHealth, scripts: setScripts, reports: setReports, audit: setAudit, tariff: setTariff, subscription: setSubscription, problem: setProblem,
-    connections: setConnections, luxhost: setLux, notifications: setNotif, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
+    connections: setConnections, luxhost: setLux, notifications: setNotif, shop: setShop, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('settings') }, ic('chevL'), 'Настройки'), pageH(S_.l), content]
     : [pageH('Настройки'), h('div', { class: 'set-grid' }, nav, h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
 }

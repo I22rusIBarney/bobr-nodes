@@ -109,6 +109,7 @@ ADMIN_ONLY = [
     (r'.*', r'/api/(users|invites)(/.*)?'),
     (r'.*', r'/api/host'),
     (r'.*', r'/api/avatar-live(/.*)?'),
+    (r'.*', r'/api/shop-bot(/.*)?'),
     (r'POST', r'/api/selfupdate'),
     (r'.*', r'/api/selfupdate/.+'),
     (r'.*', r'/api/migrate(/.*)?'),
@@ -399,6 +400,61 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         elif b.get('on') is True:
             pilot()._bg_task(a.tick())
         return J(a.view())
+
+    # ── бот продаж: аватарки по временам года ──
+    @r.get('/media/shop/{name}')
+    async def media_shop(request):   # имя случайное, его не угадать
+        from . import shopbot
+        f = pilot().shop.dir() / request.match_info['name']
+        if not shopbot.NAME.fullmatch(request.match_info['name']) or not f.exists():
+            raise web.HTTPNotFound()
+        return web.FileResponse(f, headers={'Content-Type': 'image/jpeg' if f.suffix == '.jpg' else 'video/mp4', 'Cache-Control': 'public, max-age=31536000, immutable'})
+
+    @r.get('/api/shop-bot')
+    async def shop_bot(_):
+        return J(pilot().shop.view())
+
+    @r.put('/api/shop-bot/{slot}')
+    async def shop_bot_put(request):
+        from . import shopbot
+        try:
+            pilot().shop.upload(request.match_info['slot'], await read_body(request, shopbot.MAX))
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        pilot()._bg_task(pilot().shop.tick())
+        return J(pilot().shop.view())
+
+    @r.post('/api/shop-bot')
+    async def shop_bot_save(request):
+        """token — подключить; forget — забыть; on, ny_on, ny [с, по], tz — настройки; show, remove — картинка сезона."""
+        from . import shopbot
+        from .autopilot import tz_of
+        s, b = pilot().shop, await body(request)
+        try:
+            if b.get('token'):
+                await s.connect(str(b['token']))
+            if b.get('forget') is True:
+                s.forget()
+            kw = {k: b[k] is True for k in ('on', 'ny_on') if k in b}
+            if 'ny' in b:
+                kw['ny'] = [shopbot.day(x) for x in (b['ny'] if isinstance(b['ny'], list) and len(b['ny']) == 2 else [None, None])]
+            if 'tz' in b:
+                kw['tz'] = tz_of(b['tz'])
+            if kw.get('on') and not (store.get('shop_bot_token') and any(s.file(k) for k in shopbot.SLOTS)):
+                raise ValueError('Сначала подключите бота и загрузите хотя бы одну картинку')
+            if kw:
+                s.put(**kw, until=0)
+            if b.get('remove'):
+                s.remove(str(b['remove']))
+            if b.get('show'):
+                await s.show(str(b['show']))
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        except Exception as e:  # noqa: BLE001 — ответ Telegram, токен из него уже вырезан
+            raise ApiError(f'Telegram не принял: {str(e)[:200]}') from None
+        if not b.get('show'):
+            pilot()._bg_task(s.tick())
+        return J(s.view())
 
     # оформление: общее (theme:global, задаёт администратор) и личное (theme:{uid} — только то, что пользователь менял сам);
     # личное главнее общего. Старые общие ключи theme_bg и т.п. — самый нижний слой.
