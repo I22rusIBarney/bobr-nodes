@@ -27,6 +27,8 @@ function lookCard(pid) {
         h('span', { class: 'st ' + c, style: 'flex:none' }, t)); }),
       switchRow('Проверять каждый час', d.at ? 'последняя проверка ' + ago(d.at * 1000) : 'ещё не проверялась', !d.off, v => set({ off: !v })),
       switchRow('Представляться устройством', 'Нужно, если панель требует HWID. Займёт одно место в лимите устройств этого пользователя.', d.hwid, v => set({ hwid: v, run: 1 }))),
+    d.ai ? h('div', { class: 'notice info', style: 'margin-bottom:10px' }, h('span', { class: 'i' }, ic('zap')), h('div', { class: 'grow', style: 'min-width:0' }, h('b', null, d.ai.sure ? 'Что случилось' : 'Похоже, дело в этом'), d.ai.cause,
+      d.ai.fix.length ? h('ul', { style: 'margin:6px 0 0;padding-left:20px' }, d.ai.fix.map(t => h('li', null, t))) : null)) : null,
     d.rows.some(r => r.need) && !d.hwid ? h('p', { class: 'hint', style: 'margin:0 0 10px' }, 'Панель, похоже, отдаёт подписку только устройствам с HWID — включите «Представляться устройством».') : null,
     links ? h('p', { class: 'hint', style: 'margin:0 0 10px' }, 'Там, где приходят ссылки, правила из шаблонов до приложения не доходят. Чтобы роутинг заработал, в правилах ответов панели выберите для этого приложения тип XRAY_JSON.') : null,
     h('div', { class: 'chips', style: 'margin-bottom:22px' }, btn('Проверить сейчас', put({ run: 1 }, 'Проверил'), 's', 'refresh')));

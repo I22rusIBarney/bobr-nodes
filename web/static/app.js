@@ -844,6 +844,7 @@ function drawerTask(id) {
           : h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall && (!j.lux || luxJobMine(j)) ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null,
             j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)) : null,
       j.status === 'failed' && j.access ? jobAccess(j) : null,
+      j.status === 'failed' ? jobAi(j) : null,
       h('div', { class: 'list', style: 'margin-bottom:16px' }, j.stages.map((s, i) => {
         const x = j.status === 'done' || i < cur ? 'done' : i === cur ? (j.status === 'failed' ? 'fail' : 'now') : 'wait';
         return h('div', { class: 'li' }, h('span', { class: 'step-dot ' + x }, x === 'done' ? ic('check') : x === 'fail' ? ic('x') : i + 1),

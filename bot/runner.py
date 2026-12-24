@@ -130,6 +130,9 @@ def job_text(job: dict, profile_name: str = '', last: str = '') -> str:
         lines.append(f'{ru[0]} Из России: {html.escape(d.get("ru_note") or ru[1])}')
     if job['status'] == 'failed' and job['error']:
         lines += ['', f'<b>Ошибка:</b> {html.escape(job["error"][:600])}']
+        if d.get('ai'):
+            from .feedback import ai_text
+            lines += ['', ai_text(d['ai'])]
         if d.get('report') and d.get('report_to_admin'):
             lines += ['', f'📨 Отчёт об ошибке #{d["report"]} уже у администратора — писать ему не нужно. '
                           'Если есть подробности, нажмите «Добавить подробности».']

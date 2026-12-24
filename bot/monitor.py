@@ -46,7 +46,7 @@ BUY_LAST = {'cheapest': 'самый дешёвый тариф в локации'
 SKIP_DEFAULT = 'АВТО-ВЫБОР, АВТОВЫБОР, AUTO-SELECT, NORMAL'  # общий балансировщик: его ноды проверяются и так
 DEFAULTS = {'mon_buy': [{'type': 'same'}], 'mon_buy_last': 'cheapest', 'mon_skip': SKIP_DEFAULT,
             'mon_sub': '', 'mon_mode': 'ask', 'mon_steps': list(STEPS), 'mon_script': None, 'mon_port': 8443,
-            'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop'}
+            'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop', 'mon_ai': True}
 FAILS_TO_ALERT = 3
 OK_GAP = 270  # две удачные проверки с таким перерывом — разные замеры чекеров (они обновляются раз в 5 минут)
 UP_TO_CLEAR = 2  # столько проверок подряд нода проходит — тогда «снова доступна» (одна удачная — ещё не возврат)
@@ -97,6 +97,8 @@ def clean_settings(raw: dict, cur: dict, scripts: list[dict]) -> dict:
         out['mon_steps'] = list(steps)  # включённые шаги в заданном порядке
     if raw.get('mon_buy') is not None:
         out['mon_buy'] = clean_buy(raw['mon_buy'])
+    if raw.get('mon_ai') is not None:
+        out['mon_ai'] = bool(raw['mon_ai'])
     if raw.get('mon_quiet') is not None:
         out['mon_quiet'] = bool(raw['mon_quiet'])
     if raw.get('mon_skip') is not None:
@@ -185,6 +187,7 @@ class Monitor:
         self._lock = asyncio.Lock()
         self._bg: set[asyncio.Task] = set()
         self.spares = Spares(store, lambda prof, text: self.say(prof, text, type_='node.spare'), lambda ip, **k: self.ip_check(ip, **k), self.ip_of)
+        self.advise_steps = None   # порядок бесплатных шагов от нейросети (aihelp.orderer); ставит main
         self.rent_why = None   # (группа, адрес ноды) → почему лёг сервер: rent | off | host | ''; ставит main
         self.ru_first, self.ru_every = 75.0, 60.0  # проверка новой ноды: первый опрос и дальше
 
@@ -1179,14 +1182,38 @@ class Monitor:
 
     async def start_repair(self, prof: dict, st: dict, only_replace: bool = False) -> str:
         st.update(status='repairing', step=None, job=None, job_done=False)
+        st.pop('ai_order', None)
         self.store.set_mon(f'{prof["id"]}:{st["addr"]}', st)
+        if not only_replace:
+            await self.plan_steps(prof, st)
         return await self.next_step(prof, st, only_replace=only_replace)
+
+    async def plan_steps(self, prof: dict, st: dict) -> None:
+        """С какого бесплатного шага начать — советует нейросеть. Набор шагов и то, что платное идёт последним и с подтверждением, не меняются."""
+        cfg = settings_of(prof)
+        free = [x for x in cfg['mon_steps'] if x not in PAID and x not in (st.get('steps_done') or [])]
+        if self.advise_steps is None or not cfg['mon_ai'] or st.get('cause') == 'down' or len(free) < 2:
+            return
+        x = st.get('onl') or [0, 0, 0, 0]
+        facts = {'how': self.how_of(prof, st), 'neighbors': self.neigh_of(prof, st), 'country': st.get('country') or '', 'has_domain': not engine.is_ip(st.get('addr') or ''),
+                 'hoster': self.store.get(f'hoster:{prof["id"]}:{st["addr"]}') or '', 'checkers': f'не открывается у {st.get("fail") or 0} из {st.get("data") or 0}',
+                 'online_usual': round(x[1] / x[3]) if x[3] else None}
+        a = await self.advise_steps(prof, facts, free)
+        if not a:
+            return
+        st['ai_order'] = a['order']
+        self.store.set_mon(f'{prof["id"]}:{st["addr"]}', st)
+        if a['order'] != free:
+            await self.say(prof, f'🧠 {self.head(prof, st)}\nпорядок починки: {", ".join(STEP_LABEL[x] for x in a["order"])}. {html.escape(a["why"])}', st=st)
 
     async def next_step(self, prof: dict, st: dict, only_replace: bool = False) -> str:
         cfg = settings_of(prof)
         key = f'{prof["id"]}:{st["addr"]}'
         done = st.get('steps_done') or []
         plan = ['replace'] if only_replace else [x for x in cfg['mon_steps'] if x not in done]
+        if st.get('ai_order') and not only_replace:
+            at = {x: i for i, x in enumerate(st['ai_order'])}
+            plan = sorted((x for x in plan if x not in PAID), key=lambda x: at.get(x, 99)) + [x for x in plan if x in PAID]
         if st.get('cause') == 'down':  # сервер не отвечает нигде: маскировка, XHTTP, переустановка и смена IP не помогут
             plan = [x for x in plan if x == 'replace']
         elif self.neigh_of(prof, st) == 'subnet':
@@ -1413,7 +1440,7 @@ class Monitor:
                    if subnet else 'в этой локации блокируют заметно чаще')
             why += f'; в {best["flag"]} {best["loc_name"]} — {str(best["rate"]).replace(".", ",")} в месяц на ноду'
         alts.sort(key=lambda a: (a['loc'] != loc, a['loc'] != suggest, a['rate'] is None, a['rate'] or 0))
-        return alts[:8], suggest, why
+        return alts[:20], suggest, why
 
     async def default_zone(self, prof: dict, st: dict, bd: dict) -> str:
         """Домен для имени новой ноды: домен группы для автоимён, иначе зона Cloudflare, в которой имя старой ноды."""

@@ -19,7 +19,7 @@ from urllib.parse import parse_qsl, unquote
 
 from aiohttp import web
 
-from . import agent as agent_mod, ai, audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, services as svc, upgrade as up
+from . import agent as agent_mod, ai, aihelp, audit, engine, forms, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, services as svc, upgrade as up
 from .pcache import CACHE as PC
 from .access import INVITE_PREFIX, Access, uname
 from .bcloud import BcloudError, BcloudUnavailable
@@ -98,6 +98,9 @@ ADMIN_ONLY = [
     (r'.*', r'/api/check/(bcloud|cloudflare|ai/.+)'),
     (r'.*', r'/api/agent(/.*)?'),
     (r'.*', r'/api/ai/.+'),
+    (r'POST', r'/api/jobs/\d+/explain'),  # нейросеть — на ключе администратора
+    (r'POST', r'/api/profiles/\d+/where'),
+    (r'.*', r'/api/profiles/\d+/config-check'),
     (r'POST|PUT|DELETE', r'/api/scripts(/.*)?'),
     (r'GET', r'/api/scripts/.+'),
     (r'.*', r'/api/(users|invites)(/.*)?'),
@@ -4491,6 +4494,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['ru_check'], out['ru_note'] = d.get('ru_check') or '', d.get('ru_note') or ''
             out['create_failed'] = bool(d.get('create_failed')) and j['status'] == 'failed'
             out['report'] = d.get('report') if j['status'] == 'failed' else None
+            out['ai'] = d.get('ai') if j['status'] == 'failed' else None
+            out['ai_ready'] = bool(ai.main(store))
             out['report_to_admin'] = bool(d.get('report_to_admin'))
             out['survey'] = d.get('survey') or ''
             out['retry_kind'] = retry_kind(j) if j['status'] == 'failed' else ''
@@ -4541,6 +4546,43 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/api/jobs/{jid}')
     async def job(request):
         return J(job_view(job_or_404(request.match_info['jid'], request), full=True))
+
+    @r.post('/api/jobs/{jid}/explain')
+    async def job_explain(request):
+        """Разобрать упавшую задачу нейросетью (на ключе администратора)."""
+        j = job_or_404(request.match_info['jid'], request)
+        return J({'ai': await aihelp.explain_job(store, j['id'], runner.log_path(j['id']))})
+
+    @r.post('/api/profiles/{pid}/where')
+    async def where_buy(request):
+        """Куда лучше поставить ноду — совет нейросети; {uuid} — вместо какой ноды."""
+        p = profile_or_404(request.match_info['pid'], request)
+        b, old = await body(request), None
+        found = monitor.find_node(p['id'], str(b['uuid'])) if b.get('uuid') and monitor is not None else None
+        if found:
+            st = found[2]
+            bd = bot_jobs_by_ip(p['id']).get(st['addr']) or {}
+            old = {'country': bd.get('loc_name') or st.get('country'), 'spec': bd.get('spec'), 'closed': monitor.how_of(p, st),
+                   'neighbors': monitor.neigh_of(p, st), 'online': st.get('online_users')}
+        return J(await aihelp.where(store, p, await svc.load_catalog(store, p), old))
+
+    @r.get('/api/profiles/{pid}/config-check')
+    async def config_check_get(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        (cps,), _ = await cached(p, 'profiles')
+        return J({'profiles': aihelp.config_view(store, p, cps['configProfiles']), 'ready': bool(ai.main(store))})
+
+    @r.post('/api/profiles/{pid}/config-check')
+    async def config_check(request):
+        """{uuid} — проверить конфиг профиля Xray нейросетью. Ключи, пароли и пользователи вырезаются."""
+        p = profile_or_404(request.match_info['pid'], request)
+        uuid = str((await body(request)).get('uuid') or '')
+        (cps,), _ = await cached(p, 'profiles', stale_ok=False)
+        cp = next((x for x in cps['configProfiles'] if x['uuid'] == uuid), None)
+        if not cp:
+            raise ApiError('Профиля нет в панели', 404)
+        await aihelp.check_config(store, p, cp)
+        return J({'profiles': aihelp.config_view(store, p, cps['configProfiles']), 'ready': True})
 
     @r.post('/api/jobs/{jid}/retry')
     async def retry(request):
@@ -5556,6 +5598,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                'stage': d.get('stage', ''), 'what': d.get('kind', ''), 'count': d.get('count', 1), 'replies': d.get('replies') or []}
         if full:
             out['log'] = d.get('log', '')
+            out['ai'] = d.get('ai')
         return out
 
     def my_report(request, rid: int) -> dict:

@@ -297,6 +297,14 @@ class Store:
                             (json.dumps(data, ensure_ascii=False), time.time(), jid))
         return data
 
+    def note_job(self, jid: int, **values) -> None:
+        """Дописать в данные задачи пометку, не сдвигая время её последнего изменения."""
+        with self.lock:
+            self.jobs_ver += 1
+            row = self.db.execute('SELECT data FROM jobs WHERE id=?', (jid,)).fetchone()
+            if row:
+                self.db.execute('UPDATE jobs SET data=? WHERE id=?', (json.dumps({**json.loads(row['data']), **values}, ensure_ascii=False), jid))
+
     def jobs(self, limit: int = 20, include_hidden: bool = False) -> list[dict]:
         where = '' if include_hidden else 'WHERE hidden=0'
         return [self._job(r) for r in self._q(f'SELECT * FROM jobs {where} ORDER BY id DESC LIMIT ?', (limit,))]

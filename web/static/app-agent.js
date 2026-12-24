@@ -101,3 +101,45 @@ function aiConn(st, S, input, checkRow) {
     have.length ? [pick('ai_provider', 'Первая с ключом'), have.length > 1 ? pick('ai_second', 'Любая другая с ключом') : null] : null,
     fld(S.ai_limit.label, h('input', { class: 'inp', inputmode: 'decimal', 'data-k': 'st-ai_limit', value: st.val.ai_limit ?? S.ai_limit.value ?? '', placeholder: '1', oninput: e => { st.val.ai_limit = e.target.value; } }), S.ai_limit.help));
 }
+
+/* ── помощь нейросети в других местах: упавшая задача, куда ставить ноду, проверка конфига ── */
+const AI_RETRY = { yes: 'Можно просто повторить.', no: 'Просто повторить не поможет.', clean: 'Нужна чистая система: «Переустановить систему и повторить».' };
+function aiJob(a) {
+  return h('div', { class: 'notice info', style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic('zap')), h('div', { class: 'grow', style: 'min-width:0' }, h('b', null, a.what), a.why || '',
+    AI_RETRY[a.retry] ? h('div', { style: 'margin-top:6px' }, AI_RETRY[a.retry]) : null,
+    (a.steps || []).length ? h('ol', { style: 'margin:6px 0 0;padding-left:20px' }, a.steps.map(x => h('li', null, x))) : null,
+    h('div', { class: 'faint', style: 'font-size:13px;margin-top:6px' }, `${a.who} · может ошибаться, журнал ниже`)));
+}
+function jobAi(j) {
+  if (j.ai) return aiJob(j.ai);
+  if (!isAdmin() || !j.ai_ready) return null;
+  return h('div', { class: 'chips', style: 'margin-bottom:16px' }, btn('Разобрать ошибку нейросетью', e => busyBtn(e, async () => {
+    try { const r = await api(`jobs/${j.id}/explain`, 'POST', {}); if (D.job[j.id] && D.job[j.id].d) D.job[j.id].d.ai = r.ai; } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }), 's', 'zap'));
+}
+/* совет, где ставить ноду: вариант и запасной; выбирает и покупает человек */
+function aiWhere(S, pid, uuid, pick) {
+  const load = () => { S.wait = true; S.err = ''; api(`profiles/${pid}/where`, 'POST', uuid ? { uuid } : {}).then(r => { S.r = r; }, e => { S.err = e.message; }).then(() => { S.wait = false; S.draw(); }); };
+  const one = (o, t) => o ? h('div', { style: 'display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap' }, h('div', { style: 'flex:1 1 200px;min-width:0' }, h('b', { style: 'display:block' }, `${t}: ${o.name}, ${o.label} · ${rubK(o.price_kop)}/мес`), o.why),
+    btn('Выбрать', () => pick(o), 's')) : null;
+  if (S.r) return h('div', { class: 'notice info', style: 'margin:0' }, h('span', { class: 'i' }, ic('zap')), h('div', { class: 'grow', style: 'min-width:0;display:grid;gap:12px' }, one(S.r.best, `Совет ${S.r.who}`), one(S.r.spare, 'Запасной вариант')));
+  return h('div', null, h('div', { class: 'chips' }, btn(S.wait ? 'Нейросеть сравнивает варианты…' : 'Где лучше? Спросить нейросеть', () => { load(); S.draw(); }, 's', 'zap', { disabled: !!S.wait })), S.err ? h('div', { class: 'err' }, S.err) : null);
+}
+/* проверка профилей Xray группы */
+const CFG = {};
+function configCard(pid) {
+  if (!isAdmin()) return null;
+  const S = CFG[pid] || (CFG[pid] = {}), url = `profiles/${pid}/config-check`;
+  if (!S.d) return section('Проверка конфига Xray', lkWait(S, url));
+  const d = S.d, LV = { bad: ['bad', 'исправить'], warn: ['warn', 'риск'], info: ['', 'можно лучше'] };
+  if (!d.profiles.length) return null;
+  const check = p => e => busyBtn(e, async () => { S.busy = p.uuid; render(); try { S.d = await api(url, 'POST', { uuid: p.uuid }); } catch (x) { toast('Не получилось', x.message, 'bad'); } S.busy = ''; render(); });
+  return section('Проверка конфига Xray',
+    h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13px' }, 'Нейросеть ищет в профиле опасные, нерабочие и заметные для блокировок настройки. Ключи, пароли и пользователи ей не уходят. Сама она ничего не меняет.'),
+    !d.ready ? h('div', { class: 'chips', style: 'margin-bottom:22px' }, btn('Подключить нейросеть', () => go('settings/connections'), 's', 'key')) :
+    h('div', { style: 'display:grid;gap:10px;margin-bottom:22px' }, d.profiles.map(p => h('div', { class: 'sheet', style: 'padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px' },
+      h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('div', { style: 'flex:1 1 160px;min-width:0' }, h('b', { style: 'display:block' }, p.name || 'Профиль'),
+          h('span', { class: 'faint', style: 'font-size:13px' }, [pl(p.nodes, 'нода', 'ноды', 'нод'), p.res ? `${p.res.who}, ${ago(p.res.at * 1000)}` : 'не проверялся', p.res && p.res.old ? 'с тех пор конфиг изменился' : ''].filter(Boolean).join(' · '))),
+        btn(S.busy === p.uuid ? 'Проверяю…' : p.res ? 'Проверить снова' : 'Проверить', check(p), 's', 'refresh', { disabled: !!S.busy })),
+      p.res ? [h('div', null, p.res.summary || (p.res.items.length ? '' : 'Замечаний нет.')), p.res.items.map(x => h('details', { class: 'more-opts' }, h('summary', { style: 'padding:4px 0' }, x.title, h('span', { class: 'st ' + LV[x.level][0], style: 'margin-left:8px' }, LV[x.level][1])),
+        h('div', { style: 'display:grid;gap:4px;padding:4px 0 6px' }, x.where ? h('div', { class: 'faint mono', style: 'font-size:13px;overflow-wrap:anywhere' }, x.where) : null, h('div', null, x.why), x.fix ? h('div', null, h('b', null, 'Как исправить: '), x.fix) : null)))] : null))));
+}
