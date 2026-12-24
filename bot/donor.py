@@ -30,7 +30,7 @@ BRANDS = re.compile(r'(^|[.-])(google|gstatic|youtube|microsoft|azure|bing|apple
 # слова, которые выдают прокси, — в имени, заголовке или тексте страницы
 VPN_NAME = re.compile(r'vpn|proxy|xray|reality|v2ray|vless|vmess|tunnel|shadow|wireguard|amnezia|outline|remna|marzban|hiddify')
 VPN_TEXT = re.compile(r'\bvpn\b|\bвпн\b|vless|vmess|v2ray|\bxray\b|shadowsocks|wireguard|amnezia|remnawave|marzban|marzneshin|'
-                      r'hiddify|3x-ui|x-ui|trojan-go|sing-box|pok[eé]habitat', re.I)
+                      r'hiddify|3x-ui|x-ui|trojan-go|sing-box|pok[eé]habitat|\bквн\b|обход\w* блокировок', re.I)
 # имя сервера, а не сайта: de1.…, nl-2.…, node3.…, mail.…, vds12345.…
 HOST_NAME = re.compile(r'^((s|srv|server|node|vps|vds|host|edge|relay|panel|sub|cdn|gw|exit|entry|test|dev|stage|staging|api|git|'
                        r'mail|webmail|smtp|imap|pop|mx|ns|cpanel|whm|webdisk|autodiscover|autoconfig|pma|ftp)[-_]?\d*|'

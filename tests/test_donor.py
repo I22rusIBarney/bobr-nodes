@@ -117,3 +117,10 @@ def test_xenc_self_command_and_dest():
     cfg = xenc.profile_config('n', 'studio.mine.com', 'P', 'a', 'none', False, dest='127.0.0.1:8443')
     rs = cfg['inbounds'][0]['streamSettings']['realitySettings']
     assert rs['dest'] == '127.0.0.1:8443' and rs['serverNames'] == ['studio.mine.com']
+
+
+def test_kvn_slang_is_vpn():
+    from bot import donor
+    for t in ('КВН от дяди Миши', 'Обход блокировок за 100 рублей'):
+        assert donor.VPN_TEXT.search(t), t
+    assert not donor.VPN_TEXT.search('Интернет-радио и новости города')

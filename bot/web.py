@@ -6204,6 +6204,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             st['log'] = (st['log'] + [time.strftime('%H:%M:%S ') + t])[-300:]
         try:
             recs = [r for r in await advice_scan(p) if r['id'] in ids]
+            failed = 0
             if not recs:
                 say('нечего применять — всё уже сделано')
             for r in recs:
@@ -6212,6 +6213,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     continue
                 st['step'] = r['title']
                 say(f'▶ {r["title"]}')
+                bad = 0   # на скольких нодах не вышло: «сделано» ставим, только когда получилось везде
                 pl = panel_of(p)
                 nodes = {n['uuid']: n for n in await asyncio.to_thread(lambda: pl.call('GET', '/api/nodes'))}
                 if r['kind'] == 'fp':
@@ -6226,6 +6228,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                             await ssh_auto(p, n)
                         rr = n and await asyncio.to_thread(node_remote, p, n)
                         if not rr:
+                            bad += 1
+                            say(f'{(n or {}).get("name", nu)}: нет доступа по SSH — пропускаю')
                             continue
                         dom = (bots.get(n['address']) or {}).get('domain') or n['address']
                         nip = (bots.get(n['address']) or {}).get('ip') or rr.n['ip']
@@ -6236,23 +6240,29 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                             say(f'{n["name"]}: SSH: {e}')
                         if ok:
                             await asyncio.to_thread(decoy_save, p['id'], nu, ok)
+                        else:
+                            bad += 1
                 elif r['kind'] == 'xray':
                     for nu in r['nodes']:
                         n = nodes.get(nu)
                         if not n or any(j['data'].get('node_uuid') == nu for j in store.active_jobs() if j['profile_id'] == p['id']):
                             say(f'{(n or {}).get("name", nu)}: по ноде идёт задача — пропускаю')
+                            bad += 1
                             continue
                         try:
                             jid = await svc.start_upgrade(store, runner, p, n, 'latest', uid, xray=r['target'])
                         except ValueError as e:
                             say(f'{n["name"]}: {e}')
+                            bad += 1
                             continue
                         say(f'{n["name"]}: ставлю Xray {r["target"]} (задача #{jid})')
                         j = await wait_job(jid)
                         say(f'{n["name"]}: ' + ('готово' if j.get('status') == 'done' else f'не вышло — {j.get("error") or j.get("status")}, оставлена прежняя версия'))
+                        bad += j.get('status') != 'done'
                 elif r['kind'] == 'bridge':
                     x = store.relay(r['rid'])
                     if not x:
+                        failed += 1
                         continue
                     if r['need_exit']:
                         n = nodes.get(r['exit'])
@@ -6260,11 +6270,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                             jid = await node_apply(p, n, ({'xhttp': {'port': engine.XHTTP_PORT, 'mode': 'direct', 'enc': False}}, '', None, False), uid)
                         except ApiError as e:
                             say(f'выход «{n["name"]}»: {e} — мост не трогаю')
+                            failed += 1
                             continue
                         say(f'выход «{n["name"]}»: включаю запасной XHTTP (задача #{jid})')
                         j = await wait_job(jid)
                         if j.get('status') != 'done':
                             say(f'выход «{n["name"]}»: не вышло — {j.get("error") or j.get("status")}; мост не трогаю')
+                            failed += 1
                             continue
                     lines: list[str] = []
                     try:
@@ -6272,8 +6284,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         say(f'мост «{x.get("remark") or x["ip"]}»: профиль пересобран — ' + (lines[-1] if lines else 'готово'))
                     except (engine.StepError, ApiError) as e:
                         say(f'мост «{x.get("remark") or x["ip"]}»: {e}')
-                st['done'].append(r['id'])
-            say('всё применено')
+                        bad += 1
+                if bad:
+                    failed += 1
+                else:
+                    st['done'].append(r['id'])
+            if recs:
+                say('⚠️ сделано не всё — причина выше' if failed else 'всё применено')
         except Exception as e:  # noqa: BLE001 — показать в карточке, а не потерять в логах
             logging.getLogger(__name__).exception('advice %s', p['id'])
             say(f'ошибка: {e}')

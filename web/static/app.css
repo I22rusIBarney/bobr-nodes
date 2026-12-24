@@ -598,6 +598,15 @@ details.adv + details.adv { border-top: 1px solid var(--line, rgba(255,255,255,.
 .wiz-in .sel, .wiz-in .inp, .wiz-in textarea { max-width: 100%; }
 /* iOS увеличивает страницу при фокусе на поле меньше 16px — из-за этого и «плавает» */
 @media (pointer: coarse) { .inp, .sel, textarea.inp, .name-in { font-size: 16px; } }
+/* Общее правило: ничего не шире экрана. Сетки и гибкие строки по умолчанию растягиваются под самую длинную строку внутри —
+   min-width: 0 это отключает, текст переносится. :where не добавляет веса, поэтому любой класс может задать своё */
+body { overflow-wrap: break-word; }
+:where(div, section, article, main, header, footer, form, label, details, summary, p, pre, ul, ol, li):where(:not(.st, .tag, .flag, .num, .avatar, .i, .num-i)) { min-width: 0; }
+.section-h { flex-wrap: wrap; } .section-h > h2, .page-h h1 { max-width: 100%; }
+/* узкая боковая колонка разделов: отметка («3 с проблемой») — под подписью, а не сжимает её до пары букв */
+@media (min-width: 720px) { .set-grid > :first-child .li:has(> .st) { flex-wrap: wrap; } .set-grid > :first-child .li > .st { order: 9; margin-left: 46px; } .set-grid > :first-child .li:has(> .st) > .grow { flex-basis: 60%; } }
+:where([style*="display:grid"], .grid) { grid-template-columns: minmax(0, 1fr); }
+:where(pre) { white-space: pre-wrap; } :where(img, canvas, video, table, select, input, textarea) { max-width: 100%; }
 /* журнал: длинные строки без пробелов (линии установщика, ключи) переносятся, вбок не прокручивается */
 .log, pre.mono { overflow-wrap: anywhere; word-break: break-word; overflow-x: hidden; }
 
