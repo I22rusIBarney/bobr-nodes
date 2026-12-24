@@ -27,7 +27,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -5069,6 +5069,34 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if msg.startswith('❌'):
             raise ApiError(msg[2:], 502)
         return J({'ok': True, 'msg': msg})
+
+    # ── клиенты: почему не работает и кто тихо пропал ──
+    @r.get('/api/clients')
+    async def clients_all(request):
+        c = pilot().clients
+        return J({'groups': [{'pid': p['id'], 'name': p['name'], **c.view(p)} for p in my_profiles(request)]})
+
+    @r.get('/api/clients/find')
+    async def clients_find(request):
+        q, c = str(request.query.get('q') or '')[:64], pilot().clients
+        got = await asyncio.gather(*[asyncio.to_thread(c.find, p, q) for p in my_profiles(request)], return_exceptions=True)
+        return J({'users': [{**u, 'pid': p['id'], 'group': p['name']} for p, us in zip(my_profiles(request), got) if isinstance(us, list) for u in us][:30]})
+
+    @r.get('/api/profiles/{pid}/clients/{key}')
+    async def client_why(request):
+        p, key = profile_or_404(request.match_info['pid'], request), request.match_info['key']
+        if not re.fullmatch(r'[\w-]{1,64}', key):
+            raise ApiError('Клиент не найден', 404)
+        d = await asyncio.to_thread(pilot().clients.why, p, key)
+        if d is None:
+            raise ApiError('Клиент не найден: панель не ответила, а в последней проверке его нет', 404)
+        return J(d)
+
+    @r.post('/api/profiles/{pid}/clients/{key}/hide')
+    async def client_hide(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        pilot().clients.hide(p['id'], request.match_info['key'])
+        return J({'ok': True})
 
     # ── откуда подключаются пользователи: карта по городам и история IP ──
     act_tasks: set = set()

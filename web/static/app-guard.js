@@ -159,7 +159,7 @@ function guardGroupView(pid) {
     nightBlock(pid, a),
     h('div', { class: 'chips', style: 'margin-bottom:10px;align-items:center' },
       seg([{ v: 'all', l: 'Все' }, { v: 'crit', l: 'Критично' }, { v: 'warn', l: 'Внимание' }], lvl, v => { GU.lvl[pid] = v; render(); }, 'Уровень'),
-      h('input', { class: 'inp', type: 'search', placeholder: 'Найти подписчика: имя или TG ID', value: q, style: 'flex:1;min-width:180px', oninput: e => search(e.target.value) })),
+      h('input', { class: 'inp', type: 'search', 'data-k': 'guard-q' + pid, placeholder: 'Найти подписчика: имя или TG ID', value: q, style: 'flex:1;min-width:180px', oninput: e => search(e.target.value) })),
     GU.found[pid] ? h('div', { class: 'list', style: 'margin-bottom:16px' }, GU.found[pid].length ? GU.found[pid].map(u => h('button', { type: 'button', class: 'li', onclick: () => go(`guard/${pid}/${encodeURIComponent(u.key)}`) },
       h('div', { class: 'grow' }, h('div', { class: 't' }, u.name), h('div', { class: 's' }, (STATUS_RU[u.status] || u.status || '') + (u.handle ? ` · ${u.handle}` : '') + (u.tg ? ` · TG ${u.tg}` : '') + (u.checked === false ? ' · не проверяется: системная или не по шаблону' : ''))), h('span', { class: 'chev' }, ic('chevR'))))
       : h('div', { class: 'li' }, h('span', { class: 'faint' }, 'Никого не нашлось в последней проверке'))) : null,
