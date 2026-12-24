@@ -846,7 +846,7 @@ class Autopilot:
         self.put(key, st)
 
     def online_peaks(self, pid: int, nodes: list[dict], now: float | None = None) -> list[dict]:
-        """Онлайн нод группы сейчас и пик за сутки — подсказка, какой предел поставить."""
+        """Онлайн всех нод группы сейчас и пик за сутки — подсказка, какой предел поставить; выключенные — в конце."""
         now = now or time.time()
         out = []
         for n in nodes:
@@ -857,10 +857,9 @@ class Autopilot:
             cur = n.get('usersOnline')
             if isinstance(cur, int):
                 vals.append(cur)
-            if vals:
-                out.append({'uuid': n['uuid'], 'name': n.get('name') or n.get('address') or '', 'country': n.get('countryCode') or '',
-                            'now': cur if isinstance(cur, int) else None, 'peak': max(vals)})
-        return sorted(out, key=lambda x: -x['peak'])
+            out.append({'uuid': n['uuid'], 'name': n.get('name') or n.get('address') or '', 'country': n.get('countryCode') or '',
+                        'now': cur if isinstance(cur, int) else None, 'peak': max(vals, default=0), 'off': bool(n.get('isDisabled'))})
+        return sorted(out, key=lambda x: (x['off'], -x['peak'], x['name']))
 
     # ───────── сторож панели ─────────
     async def panel_down(self, prof: dict, err: str, now: float) -> None:

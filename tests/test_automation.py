@@ -298,7 +298,10 @@ def test_node_fill_by_online(env):
     asyncio.run(pilot.panel_load(now=t + 6 * 180))
     assert 'снова свободно' in bot.sent[-1][1]
     peaks = pilot.online_peaks(prof['id'], pl.nodes, now=t + 6 * 180)
-    assert peaks == [{'uuid': 'a', 'name': 'a', 'country': '', 'now': 60, 'peak': 95}]
+    assert peaks == [{'uuid': 'a', 'name': 'a', 'country': '', 'now': 60, 'peak': 95, 'off': False}]
+    more = [{**node(f'n{i}'), 'usersOnline': i} for i in range(20)] + [{**node('z'), 'usersOnline': None, 'isDisabled': True}]
+    peaks = pilot.online_peaks(prof['id'], more, now=t)
+    assert len(peaks) == 21 and peaks[0]['uuid'] == 'n19' and peaks[-1]['off']      # все ноды, выключенные — в конце
 
 
 def test_node_fill_off_by_default(env):
