@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 
 from aiogram import BaseMiddleware, F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
@@ -234,6 +234,44 @@ async def summary_cmd(m: Message, autopilot=None, uid: int = 0):
         return await m.answer('Сводка недоступна')
     await m.answer('Собираю сводку…')
     await m.answer(await autopilot.summary(uid or m.from_user.id), parse_mode='HTML', disable_web_page_preview=True)
+
+
+@router.message(Command('decisions'))
+async def decisions_cmd(m: Message, store: Store, public_url: str = '', autopilot=None, access: Access | None = None, role: str = 'admin', uid: int = 0, username: str = ''):
+    if autopilot is None:
+        return await m.answer('Недоступно')
+    d = autopilot.decisions
+    rows = await d.items(my_profiles(store, access, role, uid, username))
+    if not rows:
+        return await m.answer('✅ Решать нечего. Всё остальное бот делает сам.')
+    from .decisions import tok
+    for x in rows[:10]:
+        text = f'❓ <b>{html.escape(x["title"])}</b> · {html.escape(x["group"])}\n{html.escape(x["what"])}' + ''.join(
+            f'\n{n}: {html.escape(x[k])}' for k, n in (('price', 'Цена'), ('risk', 'Риск')) if x.get(k))
+        kb_ = [[InlineKeyboardButton(text=x['yes'], callback_data=f'dc:y:{tok(x["key"])}')] if x['can'] else [b] if (b := admin_button(public_url, x['yes'] + ' в панели')) else [],
+               [InlineKeyboardButton(text=x['no'], callback_data=f'dc:n:{tok(x["key"])}')]]
+        await m.answer(text, parse_mode='HTML', reply_markup=InlineKeyboardMarkup(inline_keyboard=[r for r in kb_ if r]))
+    if len(rows) > 10:
+        await m.answer(f'И ещё {len(rows) - 10} — в панели, раздел «Решения».')
+
+
+@router.callback_query(F.data.regexp(r'^dc:[yn]:[0-9a-f]{8}$'))
+async def decision_button(c: CallbackQuery, store: Store, autopilot=None, access: Access | None = None, role: str = 'admin', uid: int = 0, username: str = ''):
+    if autopilot is None:
+        return await c.answer('Недоступно', show_alert=True)
+    from .decisions import tok
+    d, profs = autopilot.decisions, my_profiles(store, access, role, uid, username)
+    key = next((x['key'] for x in await d.items(profs) if tok(x['key']) == c.data[5:]), '')
+    try:
+        msg = await d.answer(key, c.data[3] == 'y', profs)
+    except ValueError as e:
+        msg = str(e)
+    if not msg.startswith('❌'):
+        try:
+            await c.message.edit_reply_markup(reply_markup=None)
+        except Exception:  # noqa: BLE001
+            pass
+    await c.answer(msg[:200], show_alert=True)
 
 
 @router.message(Command('cancel'))
@@ -918,3 +956,54 @@ async def job_hide(c: CallbackQuery, store: Store, access: Access | None = None,
     store.update_job(jid, hidden=1)
     await delete_quietly(c.message)
     await c.answer('Скрыто из списка')
+
+
+# ───────────────────────── вопрос клиента ─────────────────────────
+# в самом конце: сюда доходит только обычный текст, который не забрал никто выше
+
+class Question(StatesGroup):
+    who = State()
+
+
+async def answer_client(m: Message, store: Store, autopilot, hit: dict, text: str, public_url: str, role: str) -> None:
+    from . import question as qs
+    wait = await m.answer('Смотрю, что у клиента…')
+    prof = store.profile(hit['pid'])
+    r = await qs.draft(store, autopilot.clients, prof, hit['key'], text, use_ai=role == 'admin')   # нейросеть — на ключе администратора
+    await delete_quietly(wait)
+    if r is None:
+        return await m.answer('Панель не ответила, а в последней проверке этого клиента нет. Попробуйте чуть позже.')
+    b = admin_button(public_url, 'Открыть панель')
+    await m.answer(qs.message(r, prof['name'] if len(store.profiles()) > 1 else ''), parse_mode='HTML', reply_markup=kb([b]) if b else None, disable_web_page_preview=True)
+
+
+@router.message(Question.who, F.text, ~F.text.startswith('/'))
+async def question_who(m: Message, state: FSMContext, store: Store, public_url: str = '', autopilot=None, access: Access | None = None, role: str = 'admin', uid: int = 0, username: str = ''):
+    from . import question as qs
+    q, data = m.text.strip()[:64], await state.get_data()
+    hit, _ = await qs.locate(autopilot.clients, my_profiles(store, access, role, uid, username), '', [q])
+    if not hit:
+        return await m.answer('Такого не нашёл. Пришлите Telegram ID, @ник или точное имя подписки. Передумали — /cancel')
+    await state.clear()
+    for x in hit[:2]:
+        await answer_client(m, store, autopilot, x, data.get('text', ''), public_url, role)
+
+
+@router.message(StateFilter(None), F.text, ~F.text.startswith('/'))
+async def question_text(m: Message, state: FSMContext, store: Store, public_url: str = '', autopilot=None, access: Access | None = None, role: str = 'admin', uid: int = 0, username: str = ''):
+    """Вставили или переслали вопрос клиента: найти, о ком речь, и подготовить ответ."""
+    profs = my_profiles(store, access, role, uid, username)
+    if autopilot is None or not profs:
+        return
+    from . import question as qs
+    src = getattr(getattr(m, 'forward_origin', None), 'sender_user', None)   # переслали сообщение самого клиента
+    ids = [str(src.id)] if src and not src.is_bot else []
+    hit, by = await qs.locate(autopilot.clients, profs, m.text, ids)
+    if hit:
+        text = m.text if m.text.strip().lstrip('@') != by else ''
+        for x in hit[:2]:
+            await answer_client(m, store, autopilot, x, text, public_url, role)
+        return
+    await state.set_state(Question.who)
+    await state.update_data(text=m.text[:3000])
+    await m.answer('Похоже на вопрос клиента, но я не понял, от кого он. Пришлите Telegram ID, @ник или имя подписки. Не то — /cancel')

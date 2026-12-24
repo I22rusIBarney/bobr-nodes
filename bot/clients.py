@@ -418,7 +418,9 @@ class Clients:
             res.update(name=node.get('name') or '', at=int(began))
             pid = prof['id']
             self.guard.put(f'clients:impact:{pid}', ([res] + self.get(f'clients:impact:{pid}', []))[:20])
-            await self.notify.emit('node.impact', impact_text(prof, res), prof, self.button() if self.button else None)
+            await self.notify.emit('node.impact', impact_text(prof, res), prof, self.button() if self.button else None,
+                                   about=[{'key': f'{pid}:{res["name"]}', 'name': res['name'], 'group': prof.get('name', ''),
+                                           'line': f'задело {res["total"]} чел.: на другие ноды перешли {res["moved"]}, без VPN {res["gone"]}'}])
         except Exception as e:  # noqa: BLE001
             log.info('impact %s: %s', prof.get('id'), e)
 

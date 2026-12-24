@@ -28,7 +28,7 @@ def test_closed_ip_skips_masking(tmp_path):
         ran.append(step)
         return 1, 'ok'
 
-    async def say(prof_, text, markup=None, st=None, type_='node.repair'):
+    async def say(prof_, text, markup=None, st=None, type_='node.repair', **kw):
         said.append(text)
     mon.run_step, mon.say = run_step, say
     store.block_update(prof['id'], 'a.example.com', how='flow', neigh='single')
@@ -55,7 +55,7 @@ def test_subnet_ban_skips_useless_steps(tmp_path):
         ran.append(step)
         return 1, 'ok'
 
-    async def say(prof_, text, markup=None, st=None, type_='node.repair'):
+    async def say(prof_, text, markup=None, st=None, type_='node.repair', **kw):
         said.append(text)
     mon.run_step, mon.say = run_step, say
     assert mon.neigh_of(prof, st) == ''

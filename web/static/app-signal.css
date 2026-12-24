@@ -123,6 +123,7 @@ button.sg-c { cursor: pointer; }
   .signal .sg-tabbar .plus { width: 52px; height: 52px; border-radius: 26px; justify-content: center; background: var(--btn); color: var(--sg-on); }
   .signal[data-theme="dark"] .sg-tabbar button:not(.plus) { color: var(--sg); }
   .signal[data-theme="dark"] .sg-tabbar .cnt { background: var(--sg); color: #0D0F0A; }
+  @media (max-width: 350px) { .signal .sg-tabbar { padding-left: 12px; padding-right: 12px; } .signal .sg-tabbar button { font-size: 14px; gap: 3px; } .signal .sg-tabbar .cnt { min-width: 16px; height: 16px; padding: 0 4px; font: 700 10px/16px var(--font); } .signal .sg-tabbar .plus { width: 46px; height: 46px; } }
   .signal .seg { width: 100%; }
 }
 

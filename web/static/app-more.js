@@ -812,7 +812,8 @@ function setNotif() {
   if (P.error) return empty('alert', 'Не загрузилось', P.error, btn('Повторить', () => { D.np = null; render(); }, 'primary'));
   const save = async patch => { try { D.np = await api('notify/prefs', 'POST', patch); toast('Сохранено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
   return h('div', { style: 'max-width:720px' },
-    h('div', { class: 'list', style: 'margin-bottom:18px' }, switchRow(`Тихие часы ${P.quiet.from}:00–${P.quiet.to}:00`, 'Ночью некритичное — только в колокольчик', P.quiet.on, v => save({ quiet: { on: v } }))),
+    h('div', { class: 'list', style: 'margin-bottom:18px' }, switchRow(`Тихие часы ${P.quiet.from}:00–${P.quiet.to}:00`, 'Ночью некритичное — только в колокольчик', P.quiet.on, v => save({ quiet: { on: v } })),
+      switchRow('Спокойный режим', 'Авария — одним сообщением, которое обновляется на месте. Сразу приходят ещё вопросы и критичное, остальное ждёт утренней сводки', P.calm, v => save({ calm: v }))),
     P.categories.map(c => [h('div', { class: 'section-h' }, h('h2', null, c.title)),
       h('div', { class: 'list', style: 'margin-bottom:18px' }, P.catalog.filter(t => t.cat === c.id).map(t => h('div', { class: 'li', style: 'flex-wrap:wrap' },
         h('div', { class: 'grow', style: 'min-width:180px' }, h('div', { class: 't', style: 'white-space:normal;font-weight:500' }, t.title)),

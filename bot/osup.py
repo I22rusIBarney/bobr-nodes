@@ -152,12 +152,13 @@ class OsUpdates:
     def state(self, pid: int) -> dict:
         return {**self.p.get(f'ap:os:{pid}'), 'running': pid in self.running}
 
-    def start(self, prof: dict, date: str = '') -> bool:
+    def start(self, prof: dict, date: str = '', only: list[str] | None = None) -> bool:
+        """only — перезагрузить эти ноды (разрешено человеком), остальные не трогать."""
         pid = prof['id']
         if pid in self.running:
             return False
         self.running.add(pid)
-        self.p._bg_task(self.run(prof, date))
+        self.p._bg_task(self.run(prof, date, only))
         return True
 
     def targets(self, prof: dict, nodes: list[dict]) -> tuple[list[dict], list[str]]:
@@ -194,7 +195,7 @@ class OsUpdates:
         except Exception as e:  # noqa: BLE001 — один сервер не мешает остальным
             return {'error': str(e)[:200]}
 
-    async def run(self, prof: dict, date: str = '') -> None:
+    async def run(self, prof: dict, date: str = '', only: list[str] | None = None) -> None:
         from .autopilot import auto_cfg
         pid, key = prof['id'], f'ap:os:{prof["id"]}'
         st = {'date': date or self.p.get(key).get('date', ''), 'at': int(time.time()), 'done': [], 'left': 0}
@@ -202,6 +203,8 @@ class OsUpdates:
             async with self.lock:       # группы — по очереди: одновременно лежит не больше одного сервера
                 nodes = await asyncio.to_thread(lambda: self.p.panel(prof).call('GET', '/api/nodes'))
                 todo, st['noway'] = await asyncio.to_thread(self.targets, prof, nodes)
+                if only is not None:
+                    todo, st['noway'] = [t for t in todo if t['uuid'] in only], []
                 for _ in range(180):    # обновляется сама нода — сначала закончим с ней
                     upd = self.p.get(f'ap:upd:{pid}')
                     if not (upd.get('job') or upd.get('queue')):
@@ -214,8 +217,8 @@ class OsUpdates:
                     if self.busy(pid, t['uuid']):
                         res = {'skip': 'по ноде идёт другая задача'}
                     else:
-                        res = await asyncio.to_thread(self.one, prof, t, auto_cfg(self.p.store.profile(pid) or prof)['os_reboot'])
-                    st['done'].append({'name': t['name'], **res})
+                        res = await asyncio.to_thread(self.one, prof, t, only is not None or auto_cfg(self.p.store.profile(pid) or prof)['os_reboot'])
+                    st['done'].append({'uuid': t['uuid'], 'name': t['name'], **res})
                     if res.get('lost'):
                         st['stopped'] = [x['name'] for x in todo]
                         break
@@ -230,4 +233,7 @@ class OsUpdates:
             self.p.put(key, st)
         if st['done'] or st.get('noway'):
             await self.p.say(prof, report(prof, st), type_='task.osupdate')
+        need = [x for x in st['done'] if x.get('need') and not x.get('self') and not x.get('error') and x.get('uuid')]
+        if need and only is None and not st.get('stopped'):
+            await self.p.decisions.ask_reboot(prof, need)
 

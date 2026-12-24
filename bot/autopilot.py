@@ -142,6 +142,11 @@ def tz_of(v) -> int:
     return v
 
 
+def about(prof: dict, name: str, line: str, new: bool = False, end: bool = False) -> dict:
+    """О какой ноде сообщение — чтобы события одной аварии собрались вместе (см. duty)."""
+    return {'key': f'{prof["id"]}:{name}', 'name': name, 'group': prof.get('name', ''), 'line': line, 'src': 'panel', 'new': new, 'end': end}
+
+
 def summary_cfg(store: Store, uid: int) -> dict:
     try:
         s = json.loads(store.get(f'summary:{uid}') or '{}')
@@ -328,6 +333,8 @@ class Autopilot:
         from .peerwatch import PeerWatch
         from .sshlock import SshLock
         self.sshlock = SshLock(self)         # вход по SSH на ноды — только для бота
+        from .decisions import Decisions
+        self.decisions = Decisions(self)     # очередь вопросов: деньги, клиенты, рискованное
         self.peer = PeerWatch(store, self.notify, public_url)   # Bobr Cloud сторожит нас, мы — его
         from .clients import Clients
         self.clients = self.guard.clients = Clients(store, self.notify, self.guard, self.button)   # почему не работает, пропавшие, кого задела авария
@@ -363,9 +370,9 @@ class Autopilot:
         return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
             text='⚙️ Панель управления', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))]])
 
-    async def say(self, prof: dict, text: str, markup=None, type_: str = 'node.load') -> None:
+    async def say(self, prof: dict, text: str, markup=None, type_: str = 'node.load', **kw) -> None:
         """Событие группы — в ленту и в Telegram по настройкам получателей (см. notify)."""
-        await self.notify.emit(type_, text, prof, markup)
+        await self.notify.emit(type_, text, prof, markup, **kw)
 
     async def send(self, uid: int, text: str, markup=None) -> None:
         try:
@@ -562,7 +569,7 @@ class Autopilot:
             await self.say(prof, f'🔥 <b>{html.escape(n["name"])}</b> · {html.escape(prof["name"])}\n'
                                  f'{load_text(s)} — уже ~{s["high"] * LOAD_EVERY // 60} мин.\n\n'
                                  f'Ноде {why}: возьмите тариф помощнее или поставьте ещё одну ноду в этой стране — '
-                                 'нагрузка разделится.' + extra, markup or self.button(), type_='node.load')
+                                 'нагрузка разделится.' + extra, markup or self.button(), type_='node.load', ask=bool(markup))
         elif not h and prev.get('alerted') and prev.get('high', 0) >= HIGH_CYCLES:
             s['alerted'] = 0
             await self.say(prof, f'✅ <b>{html.escape(n["name"])}</b> · {html.escape(prof["name"])}\nнагрузка спала: {load_text(s)}.', type_='node.load')
@@ -865,7 +872,7 @@ class Autopilot:
                                  + ('нода заполнена: новым пользователям может не хватать скорости.' if full else
                                     'нода заполняется, ещё немного — и пользователям станет тесно.')
                                  + ' Поставьте ещё одну ноду в этой стране или поднимите предел в «Автоматизации», '
-                                   'если нода тянет больше.' + extra, markup or self.button(), type_='node.load')
+                                   'если нода тянет больше.' + extra, markup or self.button(), type_='node.load', ask=bool(markup))
         elif st.get('told') and ratio < FILL_OK:
             st['told'], st['alerted'] = False, 0
             await self.say(prof, f'✅ <b>{name}</b> · {g}\nна ноде снова свободно: онлайн {online} из {cap}.', type_='node.load')
@@ -972,13 +979,14 @@ class Autopilot:
             await self.say(prof, f'{head} · {g}\n{names}{more}\n\n' + ''.join(f'{x}\n' for x in notes) + ('\n' if notes else '')
                                  + f'Больше {NODE_DOWN // 60} мин без связи' + ('' if len(notes) == len(down) else ': сервер выключен, завис или до него нет сети') +
                                  '. Пользователи этих нод, скорее всего, без VPN.', self.button(),
-                           type_='node.down')
+                           type_='node.down', about=[about(prof, n.get('name', ''), f'нет связи с панелью больше {NODE_DOWN // 60} мин', new=True) for n in down])
         if back:
             parts = []
             for u, x in back[:15]:
                 state = 'снова на связи' if u in by_uuid and by_uuid[u].get('isConnected') else 'убрана или выключена'
                 parts.append(f'<b>{html.escape(x.get("name", ""))}</b> — {state}, не было ~{max(1, int((now - x["since"]) // 60))} мин')
-            await self.say(prof, f'🟢 Связь с панелью · {g}\n' + '\n'.join(parts), type_='node.up')
+            await self.say(prof, f'🟢 Связь с панелью · {g}\n' + '\n'.join(parts), type_='node.up',
+                           about=[about(prof, x.get('name', ''), 'снова на связи с панелью', end=True) for _, x in back])
 
     async def node_versions(self, prof: dict, nodes: list) -> None:
         """Сменилась версия ноды или Xray (обновили руками, ботом или в панели) — одним сообщением на группу."""
@@ -1515,7 +1523,11 @@ class Autopilot:
                 st = self.get(k)
                 if st.get('stage', 0) >= stage and st.get('exp') == x['expires_at']:
                     continue
-                self.put(k, {'stage': stage, 'exp': x['expires_at']})
+                self.put(k, {**({'no': st['no']} if st.get('no') == x['expires_at'] else {}), 'stage': stage, 'exp': x['expires_at']})
+                if x['auto_renew'] is False:    # можно продлить кнопкой — это вопрос, а не просто сообщение
+                    if st.get('no') != x['expires_at']:
+                        await self.decisions.ask_rent(prof, x)
+                    continue
                 await self.say(prof, f'💳 <b>Скоро конец аренды</b> · {html.escape(prof["name"])}\n'
                                      f'{x["flag"]} {html.escape(x["domain"] or x["name"])} · <code>{x["ip"]}</code> — '
                                      f'осталось {engine.days_ru(max(0, int(x["days_left"])))}: {html.escape(x["why"])}.\n\n'
@@ -1656,4 +1668,15 @@ class Autopilot:
             top = await aihelp.summary_top(self.store, uid, '\n\n'.join(blocks), profs)
             if top:
                 blocks.insert(0, top)
+        # имена клиентов в нейросеть не уходят — эти разделы добавляем после её вывода
+        if self.notify.prefs(uid)['calm']:   # что бот не стал присылать сразу
+            from . import duty
+            from .notify import TG, TYPES
+            hold = [t for t, d in TYPES.items() if self.notify.prefs(uid)['types'][t] == TG and t != 'system.decision' and not t.startswith(('security.login', 'system.backup'))]
+            did = duty.digest([r for r in self.store.events_for(uid, hold, limit=300) if r['ts'] >= day_ago], lambda t: TYPES[t][1])
+            if did:
+                blocks.append('🤖 <b>За сутки без вас</b>\n' + '\n'.join(did))
+        asks = await self.decisions.items(profs)
+        if asks:
+            blocks.insert(0, f'❓ <b>Ждут вашего решения: {len(asks)}</b>\n' + '\n'.join('• ' + html.escape(x['title']) for x in asks[:10]) + '\nОтветить: /decisions')
         return head + '\n\n' + '\n\n'.join(blocks)

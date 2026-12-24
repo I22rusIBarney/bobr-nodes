@@ -28,7 +28,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -4957,7 +4957,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     @r.get('/api/profiles/{pid}/auto')
     async def auto_get(request):
-        from . import autopilot as ap
+        from . import autopilot as ap, calm
         p = profile_or_404(request.match_info['pid'], request)
         st = pilot().get(f'ap:upd:{p["id"]}')
         try:
@@ -4965,7 +4965,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except Exception:  # noqa: BLE001 — панель не ответила: подсказка по онлайну просто не покажется
             nodes = []
         return J({**ap.auto_cfg(p), 'last': {k: st.get(k) for k in ('date', 'tag', 'done', 'failed', 'stopped', 'queue', 'reported')},
-                  'os_last': pilot().osup.state(p['id']), 'weekdays': ap.WEEKDAYS,
+                  'os_last': pilot().osup.state(p['id']), 'weekdays': ap.WEEKDAYS, 'calm': calm.view(store, p),
                   'ssh': pilot().sshlock.view(p, nodes if isinstance(nodes, list) else []), 'online': pilot().online_peaks(p['id'], nodes if isinstance(nodes, list) else [])})
 
     @r.post('/api/profiles/{pid}/auto')
@@ -5013,6 +5013,36 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not pilot().osup.start(p):
             raise ApiError('Обновление уже идёт')
         return J({'ok': True})
+
+    # ── решения и «Минимум участия» ──
+    @r.get('/api/decisions')
+    async def decisions_get(request):
+        return J({'items': await pilot().decisions.items(my_profiles(request))})
+
+    @r.post('/api/decisions')
+    async def decisions_answer(request):
+        b = await body(request)
+        try:
+            msg = await pilot().decisions.answer(str(b.get('key') or ''), b.get('yes') is True, my_profiles(request))
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        return J({'ok': not msg.startswith('❌'), 'message': msg, 'items': await pilot().decisions.items(my_profiles(request))})
+
+    @r.post('/api/profiles/{pid}/calm')
+    async def calm_save(request):
+        from . import calm
+        from .autopilot import summary_cfg
+        p, uid = profile_or_404(request.match_info['pid'], request), uid_of(request)
+        on = (await body(request)).get('on') is True
+        store.save_profile(calm.turn(store, p, on, is_admin(request)))
+        # сообщения — тому, кто включил: авария одним сообщением, остальное в сводке; выключили последнюю группу — как было
+        if on or not any(store.get(f'calm:{x["id"]}') for x in my_profiles(request)):
+            NT.save_prefs(uid, {'calm': on})
+        if on:
+            s = summary_cfg(store, uid)
+            tz = NT.prefs(uid)['tz']
+            store.set(f'summary:{uid}', json.dumps({**s, 'on': True, **({} if s['on'] or tz is None else {'tz': tz})}))
+        return J({'ok': True, **calm.view(store, store.profile(p['id']))})
 
     # ── страж подписок: раздача и перепродажа подписок ──
     def guard_of():
@@ -5201,6 +5231,19 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if d is None:
             raise ApiError('Клиент не найден: панель не ответила, а в последней проверке его нет', 404)
         return J(d)
+
+    @r.post('/api/profiles/{pid}/clients/{key}/answer')
+    async def client_answer(request):
+        """Готовый ответ на вопрос клиента. Нейросеть — на ключе администратора, остальным — заготовка по причине."""
+        from . import question
+        p, key = profile_or_404(request.match_info['pid'], request), request.match_info['key']
+        q = str((await body(request)).get('question') or '').strip()
+        if not re.fullmatch(r'[\w-]{1,64}', key) or not q:
+            raise ApiError('Вставьте вопрос клиента')
+        d = await question.draft(store, pilot().clients, p, key, q, use_ai=is_admin(request))
+        if d is None:
+            raise ApiError('Клиент не найден: панель не ответила, а в последней проверке его нет', 404)
+        return J({k: d[k] for k in ('answer', 'note', 'who')})
 
     @r.post('/api/profiles/{pid}/clients/{key}/hide')
     async def client_hide(request):

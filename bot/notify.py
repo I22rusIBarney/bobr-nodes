@@ -14,6 +14,8 @@ import logging
 import re
 import time
 
+from .duty import NOW, is_ask
+
 log = logging.getLogger(__name__)
 
 TG, BELL, OFF = 'tg', 'bell', 'off'
@@ -61,6 +63,7 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'security.guard_night': ('security', 'Страж подписок: итог дня от нейросети', TG, False, False),
     'security.ssh':     ('security', 'SSH на нодах: закрыл для посторонних или не получилось', TG, False, False),
     'system.peer':      ('system', 'Bobr Cloud не отвечает или снова работает', TG, True, True),
+    'system.decision':  ('system', 'Вопрос, на который нужен ваш ответ', TG, False, False),
     'system.host':      ('system', 'Серверу бота не хватает ресурсов', TG, False, True),
     'system.update':    ('system', 'Бот обновился', TG, False, True),
     'system.update_available': ('system', 'Вышла новая версия бота', TG, False, True),
@@ -99,6 +102,8 @@ def chunks(text: str, limit: int = 4096) -> list[str]:
 class Notifier:
     def __init__(self, store, bot, access=None, admins=None):
         self.store, self.bot, self.access = store, bot, access
+        from .duty import Duty
+        self.duty = Duty(store, bot)     # спокойный режим: авария — одним сообщением
         self.admins = set(admins if admins is not None else (access.admins if access is not None else ()))
 
     # ───────── настройки получателя ─────────
@@ -118,7 +123,7 @@ class Notifier:
             except ValueError:
                 tz = None
         return {'types': modes, 'quiet': {'on': bool(q['on']), 'from': int(q['from']) % 24, 'to': int(q['to']) % 24},
-                'tz': None if tz is None else int(tz)}
+                'tz': None if tz is None else int(tz), 'calm': bool(raw.get('calm'))}
 
     def save_prefs(self, uid: int, patch: dict) -> dict:
         cur = self.prefs(uid)
@@ -141,6 +146,8 @@ class Notifier:
                'quiet': {'on': bool(q['on']), 'from': int(q['from']), 'to': int(q['to'])}}
         if tz is not None:
             out['tz'] = tz
+        if bool(patch.get('calm', cur['calm'])):
+            out['calm'] = True
         self.store.set(f'notif:{uid}', json.dumps(out))
         return self.prefs(uid)
 
@@ -162,10 +169,13 @@ class Notifier:
         return sorted(self.admins)
 
     async def emit(self, type_: str, text: str, prof: dict | None = None, markup=None, to: list[int] | None = None,
-                   tg: bool = True, now: float | None = None, document=None, silent: bool = False) -> list[int]:
+                   tg: bool = True, now: float | None = None, document=None, silent: bool = False,
+                   about: list[dict] | None = None, ask: bool = False, auto: bool = False) -> list[int]:
         """Записать событие в ленту и отправить в Telegram тем, у кого это включено. tg=False — только лента
         (например, нода заглушена в мониторинге). document — путь к файлу: уйдёт файлом с текстом в подписи.
-        silent — без звука, зато и в тихие часы (резервная копия ночью). Возвращает, кому ушло сообщение."""
+        silent — без звука, зато и в тихие часы (резервная копия ночью). Возвращает, кому ушло сообщение.
+        about — о каких нодах речь ({key, name, group, new, end}): в спокойном режиме авария собирается в одно
+        сообщение (см. duty). ask — нужен ответ человека, auto — бот уже чинит сам."""
         if type_ not in TYPES:
             raise KeyError(type_)
         rcpt = list(dict.fromkeys(to if to is not None else self.recipients(prof, type_)))
@@ -181,6 +191,18 @@ class Notifier:
         crit = TYPES[type_][3]
         for uid in feed:
             p = prefs[uid]
+            if p['calm'] and p['types'][type_] == TG and not silent and document is None:
+                q = ask or is_ask(type_, markup)
+                t = now if now is not None else time.time()
+                night = self.quiet_now(p, now) and not crit
+                if about and (not night or not any(x.get('new') for x in about)):
+                    if await self.duty.add(uid, about, text, p['tz'], t, ask=q, auto=auto) and not q:
+                        sent.append(uid)
+                        continue
+                if about and not q and not any(x.get('new') for x in about):
+                    continue
+                if not (q or crit or type_ in NOW):
+                    continue            # подождёт утренней сводки, в колокольчике уже есть
             if p['types'][type_] != TG or (not crit and not silent and self.quiet_now(p, now)):
                 continue
             try:
