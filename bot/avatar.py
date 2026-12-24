@@ -109,7 +109,6 @@ class Avatar:
 
     # ── что сейчас ──
     def trouble(self) -> list[str]:
-        from .monitor import Monitor, settings_of
         out, admins = [], {'', *map(str, self.p.access.admins)}
         for p in self.p.profiles():
             if str(p.get('created_by') or '') not in admins:
@@ -117,9 +116,9 @@ class Avatar:
             if self.p.get(f'ap:pdown:{p["id"]}').get('told'):
                 out.append(f'панель «{p["name"]}»')
             names = {x.get('name') or u for u, x in self.p.get(f'ap:linktold:{p["id"]}').items()}
-            if settings_of(p)['mon_mode'] != 'watch':
-                names |= {st.get('name') or st.get('addr') or '' for st in self.store.mon_all(f'{p["id"]}:').values()
-                          if st.get('status') in DOWN and st.get('kind', 'node') == 'node' and not Monitor.muted(p, st)}
+            # заглушённые в мониторинге тоже: аватарка — тот же светофор, что и цвет панели управления
+            names |= {st.get('name') or st.get('addr') or '' for st in self.store.mon_all(f'{p["id"]}:').values()
+                      if st.get('status') in DOWN and st.get('kind', 'node') == 'node'}
             out += sorted(names)
         return out
 

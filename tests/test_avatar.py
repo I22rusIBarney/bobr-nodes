@@ -79,7 +79,9 @@ def test_switch(env, tmp_path):  # noqa: F811
         assert len(sent) == 2               # отказал — не долбим
         await tick(2800)
         assert sent[-1][0] == 'avatar-ok.mp4' and a.view()['err'] == '' and a.view()['now'] == 'ok'
-        store.save_profile({**prof, 'created_by': 555})
         store.set_mon(key, {'status': 'down', 'name': 'a', 'addr': 'a.x'})
+        store.save_profile({**prof, 'mon_quiet': True, 'mon_mode': 'watch'})
+        assert a.trouble() == ['a']         # как цвет панели: заглушённая нода тоже видна
+        store.save_profile({**prof, 'created_by': 555})
         assert a.trouble() == []            # чужая группа на аватарку не влияет
     asyncio.run(go())
