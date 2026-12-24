@@ -5047,7 +5047,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         out = []
         for p in my_profiles(request):
             last = g.get(f'guard:last:{p["id"]}', {})
-            found = last.get('found') or []
+            found = [f for f in last.get('found') or [] if not f.get('calm')]     # кого нейросеть сочла нормальным — не считаем
             out.append({'pid': p['id'], 'name': p['name'], **gd.cfg(p), 'at': last.get('at'), 'error': last.get('error', ''),
                         'users': last.get('users'), 'devices': last.get('devices'), 'ips': last.get('ips'), 'online': last.get('online'),
                         'crit': sum(f['level'] == 'crit' for f in found), 'warn': sum(f['level'] == 'warn' for f in found),

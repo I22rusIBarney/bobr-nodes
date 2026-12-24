@@ -24,7 +24,7 @@ function guardWatch(pid, apply) {
       if (!r.running) {
         GU.list = null; Object.keys(GU.card).filter(k => k.startsWith(pid + '/')).forEach(k => delete GU.card[k]);
         const l = r.last || {};
-        l.error ? toast('Проверка не прошла', l.error, 'bad') : toast('Проверено', `${(l.found || []).length} подозрительных · подписчиков ${l.users ?? '—'}`);
+        l.error ? toast('Проверка не прошла', l.error, 'bad') : toast('Проверено', `${(l.found || []).filter(f => !f.calm).length} подозрительных · подписчиков ${l.users ?? '—'}`);
       }
     }
     render(true);
@@ -137,11 +137,12 @@ function guardGroupView(pid) {
   const a = st.a, last = a.last || {}, lvl = GU.lvl[pid] || 'all', q = GU.q[pid] || '';
   const check = () => guardStart(pid, r => { st.a = r; });
   if (a.running) guardWatch(pid, r => { st.a = r; });
-  const found = (last.found || []).filter(f => lvl === 'all' || f.level === lvl);
+  const calm = (last.found || []).filter(f => f.calm), odd = (last.found || []).filter(f => !f.calm);
+  const found = lvl === 'calm' ? calm : odd.filter(f => lvl === 'all' || f.level === lvl);
   const search = async v => { GU.q[pid] = v; if (v.trim().length < 2) { GU.found[pid] = null; return render(); }
     try { GU.found[pid] = (await api(`profiles/${pid}/guard/users?q=${encodeURIComponent(v.trim())}`)).users; } catch (x) { GU.found[pid] = []; } render(); };
   const stat = (k, l, cls) => h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k ' + (cls || '') }, k), h('span', { class: 'l' }, l));
-  const crit = (last.found || []).filter(f => f.level === 'crit').length, warn = (last.found || []).filter(f => f.level === 'warn').length;
+  const crit = odd.filter(f => f.level === 'crit').length, warn = odd.filter(f => f.level === 'warn').length;
   return [back,
     pageH(g.name, last.at ? `Последняя проверка ${tsAgo(last.at)}` : 'Ещё не проверяли', [a.running ? guardRunning(a.running) : btn('Проверить сейчас', check, '', 'radar'), btn('Настройки', () => { go('group/' + pid + '/protect'); }, '', 'sliders')]),
     !a.on ? h('div', { class: 'notice', style: 'background:var(--warn-soft);margin-bottom:14px' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
@@ -158,7 +159,7 @@ function guardGroupView(pid) {
       btn('Снять', () => guardAct(pid, x, 'free', () => guardGroup(pid, true)), 's'))))) : null,
     nightBlock(pid, a),
     h('div', { class: 'chips', style: 'margin-bottom:10px;align-items:center' },
-      seg([{ v: 'all', l: 'Все' }, { v: 'crit', l: 'Критично' }, { v: 'warn', l: 'Внимание' }], lvl, v => { GU.lvl[pid] = v; render(); }, 'Уровень'),
+      seg([{ v: 'all', l: 'Все' }, { v: 'crit', l: 'Критично' }, { v: 'warn', l: 'Внимание' }, ...(calm.length ? [{ v: 'calm', l: `В норме по ИИ · ${calm.length}` }] : [])], lvl, v => { GU.lvl[pid] = v; render(); }, 'Уровень'),
       h('input', { class: 'inp', type: 'search', 'data-k': 'guard-q' + pid, placeholder: 'Найти подписчика: имя или TG ID', value: q, style: 'flex:1;min-width:180px', oninput: e => search(e.target.value) })),
     GU.found[pid] ? h('div', { class: 'list', style: 'margin-bottom:16px' }, GU.found[pid].length ? GU.found[pid].map(u => h('button', { type: 'button', class: 'li', onclick: () => go(`guard/${pid}/${encodeURIComponent(u.key)}`) },
       h('div', { class: 'grow' }, h('div', { class: 't' }, u.name), h('div', { class: 's' }, (STATUS_RU[u.status] || u.status || '') + (u.handle ? ` · ${u.handle}` : '') + (u.tg ? ` · TG ${u.tg}` : '') + (u.checked === false ? ' · не проверяется: системная или не по шаблону' : ''))), h('span', { class: 'chev' }, ic('chevR'))))
@@ -168,6 +169,7 @@ function guardGroupView(pid) {
       h('div', { class: 'grow', style: 'min-width:0' },
         h('div', { class: 't' }, f.name + (f.ok ? ' · «всё в порядке»' : '')),
         h('div', { class: 's' }, `баллов ${f.score} · устройств ${f.devices}` + (f.limit ? ` из ${f.limit}` : '') + (f.ips ? ` · IP сейчас ${f.ips}` : '') + (TRUST_RU[f.trust] ? ` · ${TRUST_RU[f.trust]}` : '') + (f.handle ? ` · ${f.handle}` : '')),
+        f.ai ? h('div', { class: 's' }, 'Нейросеть: ' + f.ai) : null,
         f.reasons.slice(0, 3).map(r => h('div', { class: 's' }, '• ' + r))),
       h('span', { class: 'chev' }, ic('chevR')))))
       : last.at ? empty('shield', lvl === 'all' ? 'Подозрительных нет' : 'Таких нет', 'Бот напишет, если кто-то начнёт раздавать или перепродавать подписку.') : null];

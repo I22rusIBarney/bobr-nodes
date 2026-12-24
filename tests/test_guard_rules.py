@@ -95,3 +95,41 @@ def test_ai_cannot_call_it_sharing_within_the_limit(tmp_path):
     assert sent['linked_accounts'][0]['expired_before_disable'] is False and 'active_addresses_right_now' in sent
     over = {'over': True, 'limit': 3, 'devices': 1}
     assert gd.settle({'verdict': 'sharing', 'action': 'message', 'summary': 'x'}, over)['verdict'] == 'sharing'
+
+
+def test_silent_when_ai_says_the_client_is_fine(tmp_path):
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Main', 'panel_url': 'https://p', 'panel_token': 't', 'guard': {'names': '', 'on': True, 'ai': True}})
+    prof, n = store.profile(pid), FakeNotify()
+    gem = FakeGemini({'verdict': 'honest', 'confidence': 62, 'summary': 'Второй VPN.', 'action': 'watch'})
+    g = gd.Guard(store, n, ipinfo=lambda ip: {'holder': 'M247'}, gemini=gem)
+
+    def d(ip, server=False):
+        ds = [device('phone0000001', 'u1', ua='NewApp/1', platform='', model='', ip=ip)]
+        if server:
+            ds.append(device('3x-ui-server-0001', 'u1', ua='3x-ui-outbound-sub/1.0', platform='', model=''))
+        return data([user('u1', 'a', hwidDeviceLimit=10)], ds)
+    asyncio.run(g.check(prof, NOW, d('84.20.4.225')))
+    f = g.get(f'guard:last:{pid}', {})['found'][0]
+    assert n.sent == [] and f['calm'] and f['ai'] == 'честный клиент' and len(gem.asked) == 1
+    assert list(g.get(f'guard:daily:{pid}', {}).values())[0]['warn'] == 0
+    asyncio.run(g.check(prof, NOW + 3600, d('84.20.9.9')))            # у чужого VPN другой выход — тот же признак
+    assert n.sent == [] and len(gem.asked) == 1 and g.get(f'guard:last:{pid}', {})['found'][0]['calm']
+    asyncio.run(g.check(prof, NOW + 7200, d('84.20.9.9', server=True)))   # критичный факт — пишем, что бы ни решила нейросеть
+    assert len(n.sent) == 1 and not g.get(f'guard:last:{pid}', {})['found'][0]['calm']
+
+
+def test_ai_agrees_or_is_silent_then_we_write(tmp_path):
+    for answer in ({'verdict': 'relay', 'confidence': 70, 'summary': 'x', 'action': 'watch'}, None):
+        store = Store(tmp_path / f'{bool(answer)}.sqlite')
+        pid = store.save_profile({'name': 'Main', 'panel_url': 'https://p', 'panel_token': 't', 'guard': {'names': '', 'on': True, 'ai': True}})
+        n = FakeNotify()
+        g = gd.Guard(store, n, ipinfo=lambda ip: {'holder': 'M247'}, gemini=FakeGemini(answer) if answer else None)
+        asyncio.run(g.check(store.profile(pid), NOW, data([user('u1', 'a')], [device('phone0000001', 'u1', ua='NewApp/1', platform='', model='', ip='84.20.4.225')])))
+        assert len(n.sent) == 1
+
+
+def test_uxway_is_an_ordinary_app():
+    ix = gd.index(data([user('u1', 'a')], [device('phone0000001', 'u1', ua='UXway/iPhone17,3/1.2.3', platform='IOS', model='iPhone17,3', ip='84.20.4.225')]))
+    j = gd.judge(ix, 'u1', CONF, {}, {'84.20.4.225': {'holder': 'CDNEXT Datacamp Limited'}}, NOW)
+    assert [r['w'] for r in j['reasons']] == [15] and j['level'] == ''
