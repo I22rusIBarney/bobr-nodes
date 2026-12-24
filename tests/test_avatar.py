@@ -85,3 +85,34 @@ def test_switch(env, tmp_path):  # noqa: F811
         store.save_profile({**prof, 'created_by': 555})
         assert a.trouble() == []            # чужая группа на аватарку не влияет
     asyncio.run(go())
+
+
+def test_background_changes_at_once(env, tmp_path):  # noqa: F811
+    from bot.access import Access
+    from bot.notify import set_background
+    store, prof, pilot, *_ = env
+    a, sent = pilot.avatar, []
+    pilot.data_dir, pilot.access = tmp_path, Access(store, {1})
+
+    class Bot:
+        async def __call__(self, m, request_timeout=None):
+            sent.append(m.photo.animation.path.name)
+    pilot.bot = Bot()
+    for k in av.KINDS:
+        a.upload(k, mp4())
+    key = f'{prof["id"]}:a.x'
+    store.set_mon(key, {'status': 'down', 'name': 'a', 'addr': 'a.x'})
+    a.put(on=True, set='alert', at=int(time.time()) - 900, good=0)
+
+    async def go():
+        await a.tick()
+        assert not sent and a.view()['back'] == 0
+        store.set_mon(key, {'status': 'ok'})
+        await a.tick()
+        assert not sent and a.view()['back'] == 10                     # починилась сама — ждём
+        store.set_mon(key, {'status': 'down', 'name': 'a', 'addr': 'a.x'})
+        await a.tick()
+        set_background(store, 1, prof['id'], True)
+        await a.recheck()
+        assert sent == ['avatar-ok.mp4']                               # убрали в фон — сразу
+    asyncio.run(go())

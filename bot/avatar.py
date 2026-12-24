@@ -87,8 +87,12 @@ class Avatar:
         return Path(self.p.data_dir or 'data') / 'media' / f'avatar-{kind}.mp4'
 
     def view(self) -> dict:
-        s = self.get()
-        return {'on': bool(s.get('on')), 'now': s.get('set') or '', 'err': s.get('err') or '', 'why': self.trouble()[:5],
+        s, why, now = self.get(), self.trouble(), time.time()
+        back = 0      # авария кончилась, но «Всё работает» ещё не вернули: когда вернём
+        if s.get('on') and not why and s.get('set') == 'alert':
+            back = max((s.get('good') or now) + CALM, s.get('at', 0) + GAP, s.get('until', 0))
+        return {'on': bool(s.get('on')), 'now': s.get('set') or '', 'err': s.get('err') or '', 'why': why[:5], 'retry': int(s.get('until', 0)) if s.get('until', 0) > now else 0,
+                'back': max(1, round((back - now) / 60)) if back else 0,
                 'clips': {k: {**(s.get(k) or {}), 'title': t, 'has': self.file(k).exists()} for k, t in KINDS.items()}}
 
     def upload(self, kind: str, data: bytes) -> None:
@@ -133,6 +137,11 @@ class Avatar:
         await self.p.bot(SetMyProfilePhoto(photo=InputProfilePhotoAnimated(animation=FSInputFile(self.file(kind)), main_frame_timestamp=float(c.get('frame') or 0))),
                          request_timeout=60)
         self.put(set=kind, at=int(time.time()), err='', until=0)
+
+    async def recheck(self) -> None:
+        """Человек сам убрал группу в фон или вернул: выжидать спокойные минуты незачем."""
+        self.put(good=1)
+        await self.tick()
 
     async def tick(self, now: float | None = None) -> None:
         now = now if now is not None else time.time()
