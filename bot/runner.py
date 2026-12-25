@@ -419,6 +419,18 @@ class Runner:
             self.store.update_job(then['id'], status='queued', error='')
             self.start(then['id'])
 
+    @staticmethod
+    def bind_hosts(prof: dict, node: dict, say) -> None:
+        """Отметить в панели, какой ноде принадлежат её хосты. Для удобства: не вышло — установка всё равно удалась."""
+        try:
+            panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+            n = panel.bind_hosts(node['panel_uuid'], {node.get('domain') or ''}, {node.get('ip') or '', *(node.get('entry_ips') or [])})
+            if n:
+                say(f'панель: хосты привязаны к ноде — {n}')
+        except Exception as e:  # noqa: BLE001
+            log.warning('bind hosts %s: %s', node.get('domain'), e)
+            say('⚠️ хосты к ноде в панели привязать не вышло — на работу это не влияет')
+
     async def _ip_blocked(self, jid: int, ip: str, prof: dict) -> dict | None:
         """Проверка нового IP из России: результат, если IP заблокирован; None — открыт, проверять нечем или выключено."""
         from .monitor import settings_of
@@ -908,6 +920,8 @@ class Runner:
                 with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
                     lf.write(f'\n\n===== {time.strftime("%Y-%m-%d %H:%M:%S")} запуск задачи #{jid}: {d["domain"]} {d["ip"]}\n')
                     await asyncio.to_thread(fn, node, pconf, lf, on_log, on_stage)
+                    if node.get('panel_uuid'):
+                        await asyncio.to_thread(self.bind_hosts, pconf, node, on_log)
             if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)
                 self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
                 if node.get('entry_ips'):  # дополнительные входы ноды: по ним бот найдёт и уберёт их хосты

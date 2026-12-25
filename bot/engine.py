@@ -1232,6 +1232,20 @@ class Panel:
         return [h for h in cand if pnode['uuid'] in (h.get('nodes') or []) or h.get('address') in names
                 or (h.get('address') and mine_ips & found.get(h['address'], set()))]
 
+    def bind_hosts(self, uuid: str, domains: set[str], ips: set[str]) -> int:
+        """Поле «Ноды» у хостов этой ноды: видно, чей это хост. На подключение не влияет. Хосты-балансировщики
+        общие для многих нод — их не привязываем: иначе они ушли бы вместе с одной нодой. Уже привязанные не трогаем."""
+        from .viaexit import is_copy
+        pnode = next((n for n in self.call('GET', '/api/nodes') if n['uuid'] == uuid), None)
+        if not pnode:
+            return 0
+        n, btpl = 0, self.balancer_templates()
+        for h in self.node_hosts(pnode, (domains | ips) - {''}, ips - {''}):
+            if not (h.get('nodes') or h.get('xrayJsonTemplateUuid') in btpl or is_copy(h)):
+                self.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'nodes': [uuid]})
+                n += 1
+        return n
+
     def upgrade_node(self, pnode: dict, extras: dict, hosts: list[dict], log) -> dict:
         """Переводит ноду в вариант её профиля с дополнениями: профиль-копия с выходами и правилами,
         нода, её хосты и сквады — на inbound'ы копии. Остальные ноды старого профиля не задеты."""
