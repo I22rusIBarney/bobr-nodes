@@ -209,16 +209,17 @@ function nodeXray(n, d) {
         X.error ? btn('Повторить', () => { D.xrv = null; render(); }, 's', 'refresh') : null))];
 }
 /* страница, которую видит проверяющий без ключа: своя у каждой ноды вместо общей у установщика Nuvrion */
-const DECOY_MODE = { masq: 'прокси на сайт-донор', static: 'свой статический сайт', installer: 'общий сайт установщика', other: 'не установщик Nuvrion — бот приманку не меняет' };
+const DECOY_MODE = { masq: 'прокси на сайт-донор', static: 'свой статический сайт', installer: 'общий сайт установщика', other: 'не установщик Nuvrion — бот приманку не меняет',
+  reality: 'подбираю сайт', reality_own: 'свой сайт' };
 function decoyNow(i) {
   if (!i) return null;
-  const what = i.mode === 'masq' ? `прокси на ${i.donor}` + (i.name ? ` · запасной сайт «${i.name}»` : '')
+  const what = i.mode === 'reality' ? (i.own ? `свой сайт на ${i.donor}` : i.donor) : i.mode === 'masq' ? `прокси на ${i.donor}` + (i.name ? ` · запасной сайт «${i.name}»` : '')
     : i.mode === 'static' ? `свой сайт «${i.name || '—'}»` + (i.kind ? ` (${String(i.kind).toLowerCase()})` : '') : DECOY_MODE[i.mode] || i.mode;
   const down = i.mode !== 'other' && i.up === false, mdown = i.mode === 'masq' && i.masq_up === false;
   return h('div', { class: 'li', style: 'padding:10px 12px' }, h('div', { class: 'ic-tile' }, ic('globe')),
     h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, 'Сейчас: ' + what),
       h('div', { class: 's', style: 'white-space:normal' }, (mdown ? 'прокси не запущен — показывается запасной сайт · ' : '') + (i.why ? i.why + ' · ' : '') + (i.ts ? 'проверено ' + ago(i.ts * 1000) : ''))),
-    h('span', { class: 'st ' + (down ? 'bad' : mdown ? 'warn' : i.mode === 'installer' ? 'off' : 'ok') }, down ? 'не работает' : mdown ? 'запасной' : i.mode === 'installer' ? 'общий' : 'работает'));
+    i.mode === 'reality' && i.up == null ? null : h('span', { class: 'st ' + (down ? 'bad' : mdown ? 'warn' : i.mode === 'installer' ? 'off' : 'ok') }, down ? 'не работает' : mdown ? 'запасной' : i.mode === 'installer' ? 'общий' : 'работает'));
 }
 function nodeDecoy(n, d) {
   if (d && !d.domain) return [h('div', { class: 'section-h' }, h('h2', null, 'Страница для проверяющих')),
@@ -248,6 +249,7 @@ function nodeDecoy(n, d) {
     try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/decoy`, 'POST', { undo: !!undo, mode, donor: mode === 'masq' ? S.donor : '' }); S.st = { ...(S.st || {}), run: r.run }; render(true); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
   });
+  const R = !!(S.st && S.st.reality);
   const log = run && run.log && run.log.length ? h('div', { class: 'mono', style: 'font-size:12px;line-height:1.5;max-height:180px;overflow:auto;white-space:pre-wrap;opacity:.85' }, run.log.slice(-12).join('\n')) : null;
   return [h('div', { class: 'section-h', 'data-decoy': '1' }, h('h2', null, 'Страница для проверяющих'),
       btn('Проверить', () => load(true), 's ghost', 'refresh', { disabled: busy || S.loading, title: 'Зайти на ноду и посмотреть, что стоит' })),
@@ -255,15 +257,18 @@ function nodeDecoy(n, d) {
       S.st && S.st.info ? decoyNow(S.st.info) : h('div', { class: 'muted' }, S.loading ? 'Смотрю, что стоит на ноде…' : S.st && S.st.error ? 'Не узнал, что стоит: ' + S.st.error : 'Ещё не проверял, что стоит на ноде.'),
       S.st && S.st.info && S.st.error ? h('div', { class: 'faint', style: 'font-size:13px' }, 'Не удалось обновить: ' + S.st.error) : null,
       busy ? h('div', { class: 'li', style: 'padding:10px 12px;display:grid;gap:8px' },
-        h('div', { class: 't' }, h('span', { class: 'st run' }, run.undo ? 'возвращаю' : 'ставлю'), ' ', run.undo ? 'сайт установщика' : DECOY_MODE[run.mode] + ' · обычно 1–3 минуты'), log)
+        h('div', { class: 't' }, h('span', { class: 'st run' }, run.undo ? 'возвращаю' : 'ставлю'), ' ', run.undo ? 'сайт установщика' : DECOY_MODE[run.mode] + (R ? ' · до 10 минут' : ' · обычно 1–3 минуты')), log)
         : run && run.ok === false ? h('div', { class: 'li', style: 'padding:10px 12px;display:grid;gap:8px' },
           h('div', { class: 't', style: 'white-space:normal' }, h('span', { class: 'st bad' }, 'не вышло'), ' ', run.message || ''), log, h('div', null, logBtn(`profiles/${n.pid}/nodes/${n.uuid}/decoy/log`))) : null,
-      h('div', { class: 'muted' }, 'Кто откроет ноду без ключа (например, проверка ТСПУ), увидит обычный сайт. Установщик ставит один и тот же сайт на все ноды — по нему их легко связать. '
+      R ? h('div', { class: 'muted' }, 'Кто откроет ноду без ключа, увидит этот сайт, а клиенты подключаются под его именем (SNI). Бот заново просмотрит соседей по сети и выберет живой сайт, '
+        + 'а если надёжного нет — поставит свой на домене ноды. Переустанавливать ноду не нужно: ключи прежние, перезапустится только Xray. Не заработает — вернёт как было.')
+        : h('div', { class: 'muted' }, 'Кто откроет ноду без ключа (например, проверка ТСПУ), увидит обычный сайт. Установщик ставит один и тот же сайт на все ноды — по нему их легко связать. '
         + '«Прокси на сайт-донор»: нода прозрачно показывает настоящий сайт — соседа по подсети (бот найдёт сам, как SNI для моста) или тот, что укажете; '
         + 'вход, загрузки и ссылки ведут на сам донор. Не откроется — будет свой небольшой сайт. Новые ноды получают это сами.'),
-      fld('Сайт-донор', h('input', { class: 'inp mono', placeholder: 'пусто — бот найдёт соседа по подсети', value: S.donor, oninput: e => { S.donor = e.target.value.trim(); } }),
+      fld(R ? 'Указать сайт вручную' : 'Сайт-донор', h('input', { class: 'inp mono', placeholder: R ? 'пусто — бот подберёт сам' : 'пусто — бот найдёт соседа по подсети', value: S.donor, oninput: e => { S.donor = e.target.value.trim(); } }),
         'Настоящий работающий сайт с HTTPS, главная страница должна открываться без переадресации.'),
-      h('div', { class: 'chips' }, btn('Прокси на сайт-донор', go_('masq'), 's primary', 'refresh', { disabled: busy }), btn('Свой статический сайт', go_('static'), 's', null, { disabled: busy }),
+      R ? h('div', { class: 'chips' }, btn('Подобрать и применить', go_('masq'), 's primary', 'refresh', { disabled: busy }), btn('Свой сайт на домене ноды', go_('static'), 's', null, { disabled: busy }))
+        : h('div', { class: 'chips' }, btn('Прокси на сайт-донор', go_('masq'), 's primary', 'refresh', { disabled: busy }), btn('Свой статический сайт', go_('static'), 's', null, { disabled: busy }),
         btn('Вернуть как было', go_('', true), 's ghost', null, { disabled: busy })))];
 }
 /* версия Xray, с которой в России заметно лучше (XHTTP + XMUX, свежие uTLS) */

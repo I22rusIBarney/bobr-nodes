@@ -258,11 +258,12 @@ def self_site(r: engine.Remote, domain: str, email: str, log) -> bool:
     return False
 
 
-def pick_sni(r: engine.Remote, node: dict, prof: dict, panel, log) -> tuple[str, str]:
+def pick_sni(r: engine.Remote, node: dict, prof: dict, panel, log, mine: set[str] = frozenset()) -> tuple[str, str]:
     """(SNI, dest) для REALITY: живой сайт из той же сети, иначе свой сайт на домене ноды, иначе сосед попроще.
-    Известные чужие сайты не ставим: их имя на IP хостера — готовый признак подмены."""
+    Известные чужие сайты не ставим: их имя на IP хостера — готовый признак подмены. mine — имена самой этой ноды: их можно оставить."""
     from . import donor
     used, own = donor.own_domains(panel)
+    used = used - set(mine)
     d = donor.find(r, node['ip'], log, skip=used, own=own | {node['domain']})
     if not (d and d['solid']):
         if d:
@@ -275,6 +276,115 @@ def pick_sni(r: engine.Remote, node: dict, prof: dict, panel, log) -> tuple[str,
                                    'Повторите задачу или поставьте ноду встроенным установщиком')
     log(f'SNI для REALITY: {d["name"]}' + (f' ({d["about"]})' if d['about'] else ''))
     return d['name'], ''
+
+
+# ───────── сменить сайт для маскировки без переустановки ─────────
+def reality_in(profile: dict | None) -> dict | None:
+    """Прямой inbound этого установщика (REALITY) в профиле панели; None — нода поставлена иначе."""
+    return next((i for i in ((profile or {}).get('config') or {}).get('inbounds') or [] if str(i.get('tag') or '').startswith(DIRECT_PREFIX)
+                 and (i.get('streamSettings') or {}).get('security') == 'reality'), None)
+
+
+def mask_now(profile: dict | None) -> dict | None:
+    """Под какой сайт нода спрятана сейчас: {'mode': 'reality', 'donor', 'own'} — own: свой сайт на самой ноде."""
+    i = reality_in(profile)
+    if not i:
+        return None
+    rs = i['streamSettings'].get('realitySettings') or {}
+    return {'mode': 'reality', 'donor': (rs.get('serverNames') or [''])[0], 'own': str(rs.get('dest') or rs.get('target') or '').startswith('127.0.0.1:')}
+
+
+def seen_cmd(name: str, wait: int = 0, trust: bool = True) -> str:
+    """Что нода отвечает на 443 тому, кто пришёл без ключа с этим именем. trust — сертификат должен быть настоящим и на это имя:
+    так видно, что новое имя уже действует. MASK_OK / MASK_BAD."""
+    q = shlex.quote(name)
+    return (f': BOBR_MASK; end=$(( $(date +%s) + {int(wait)} )); while :; do '
+            f'c=$(curl -s{"" if trust else "k"} -o /dev/null -w "%{{http_code}}" --max-time 8 --noproxy "*" --tlsv1.3 --resolve {q}:443:127.0.0.1 https://{q}/ 2>/dev/null); '
+            '[ -n "$c" ] && [ "$c" != 000 ] && { echo "MASK_OK $c"; exit 0; }; '
+            '[ "$(date +%s)" -ge "$end" ] && { echo MASK_BAD; exit 0; }; sleep 3; done')
+
+
+def fits_cmd(name: str) -> str:
+    """Годится ли сайт, который указали вручную: открывается с ноды по TLS 1.3 и HTTP/2, главная — 200, есть X25519."""
+    q = shlex.quote(name)
+    return (f': BOBR_MASK; curl -s -o /dev/null -w "FIT %{{http_code}} %{{http_version}}\n" --max-time 12 --noproxy "*" --tlsv1.3 --http2 https://{q}/ 2>/dev/null; '
+            f'timeout 12 openssl s_client -connect {q}:443 -servername {q} -tls1_3 -groups X25519 </dev/null 2>/dev/null | grep -q "TLSv1.3" && echo FIT_X25519; true')
+
+
+def check_manual(r: engine.Remote, name: str, own: set[str], log) -> None:
+    from . import donor
+    if donor.BRANDS.search(name):
+        raise engine.StepError(f'{name} — крупный бренд: его имя на IP хостера сразу выдаёт подмену. Укажите небольшой сайт')
+    if donor.base_of(name) in {donor.base_of(x) for x in own if x}:
+        raise engine.StepError('это домен ваших нод — для своего сайта есть кнопка «Свой сайт на домене ноды»')
+    log(f'проверяю {name} с ноды')
+    out = engine.strip_ansi(r.run(fits_cmd(name), 40)[1])
+    m = re.search(r'FIT (\d+) (\S+)', out)
+    code, ver = (m[1], m[2]) if m else ('000', '')
+    why = ('не открывается с ноды по TLS 1.3' if code == '000' else f'главная страница отвечает {code}, а нужно 200' if code != '200' else
+           'не умеет HTTP/2' if ver != '2' else 'не поддерживает X25519' if 'FIT_X25519' not in out else '')
+    if why:
+        raise engine.StepError(f'{name} не подходит: {why}')
+
+
+def change_mask(panel: engine.Panel, uuid: str, r: engine.Remote, node: dict, prof: dict, log, mode: str = 'auto', name: str = '') -> dict:
+    """Другой сайт для REALITY на работающей ноде: ключи, пути и порт прежние. mode: auto — подобрать (или взять name), own — свой сайт.
+    Прежнее имя остаётся вторым: клиенты со старой подпиской и мосты ходят дальше. Нода не заработала с новым — всё как было."""
+    from . import donor
+    pnode = next((n for n in panel.call('GET', '/api/nodes') if n['uuid'] == uuid), None) or {}
+    cp = (pnode.get('configProfile') or {}).get('activeConfigProfileUuid')
+
+    def load() -> tuple[dict, dict]:
+        pr = next((p for p in panel.call('GET', '/api/config-profiles')['configProfiles'] if p['uuid'] == cp), None)
+        i = reality_in(pr)
+        if not i:
+            raise engine.StepError('нода поставлена другим установщиком — у неё нет REALITY этого вида')
+        return pr, i
+    pr, i = load()
+    if sum((n.get('configProfile') or {}).get('activeConfigProfileUuid') == cp for n in panel.call('GET', '/api/nodes')) > 1:
+        raise engine.StepError(f'профиль «{pr["name"]}» общий у нескольких нод — смена сайта задела бы и их')
+    rs = i['streamSettings']['realitySettings']
+    names, was = [x for x in rs.get('serverNames') or [] if x], mask_now(pr)
+    if mode == 'own':
+        if not self_site(r, node['domain'], prof.get('email') or '', log):
+            raise engine.StepError('свой сайт не заработал — нода осталась с прежним')
+        sni, dest = node['domain'], f'127.0.0.1:{SELF_PORT}'
+    elif name:
+        check_manual(r, name, donor.own_domains(panel)[1], log)
+        sni, dest = name, ''
+    else:
+        sni, dest = pick_sni(r, node, prof, panel, log, mine=set(names))
+    dest = dest or f'{sni}:443'
+    if names[:1] == [sni] and dest == str(rs.get('dest') or rs.get('target') or ''):
+        log(f'лучше нынешнего не нашлось — остаётся {sni}')
+        return {**was, 'up': True, 'same': True}
+    old = names[0] if names and names[0] != sni and not donor.BRANDS.search(names[0]) else ''
+    moved: list[tuple[str, str]] = []    # хосты, где имя вписано вручную: (uuid, прежнее)
+
+    def put(new_names: list[str], new_dest: str) -> dict:
+        with engine.PANEL_LOCK:
+            fresh, inb = load()          # профиль мог измениться, пока шёл поиск
+            x = inb['streamSettings']['realitySettings']
+            x.pop('target', None)
+            x.update({'serverNames': new_names, 'dest': new_dest})
+            panel.call('PATCH', '/api/config-profiles', {'uuid': fresh['uuid'], 'config': fresh['config']})
+            return next((a for a in fresh.get('inbounds') or [] if a.get('tag') == inb['tag']), {})
+    log(f'меняю в панели: {names[0] if names else "—"} → {sni}')
+    a = put([sni, *([old] if old else [])], dest)
+    ok = 'MASK_OK' in r.run(seen_cmd(sni, 90), 130)[1]
+    if not ok:
+        put(names, str(rs.get('dest') or rs.get('target') or ''))
+        raise engine.StepError(f'с {sni} нода за полторы минуты не заработала — вернул {names[0] if names else "как было"}')
+    for h in panel.call('GET', '/api/hosts'):
+        if h.get('sni') and h['sni'] in names and h['sni'] != sni and a.get('uuid') and (h.get('inbound') or {}).get('configProfileInboundUuid') == a['uuid']:
+            panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'sni': sni})
+            moved.append((h['uuid'], h['sni']))
+    if moved:
+        log(f'имя сайта обновлено в хостах: {len(moved)}')
+    still = bool(old) and 'MASK_OK' in r.run(seen_cmd(old, 0, trust=False), 30)[1]
+    log(f'готово: нода спрятана под {sni}' + (' (свой сайт)' if dest.startswith('127.') else '') + '. '
+        + ('Прежние подписки тоже должны работать, новое имя клиенты получат при обновлении' if still else 'Клиентам нужно обновить подписку'))
+    return {'mode': 'reality', 'donor': sni, 'own': dest.startswith('127.'), 'up': True, 'old_ok': still}
 
 
 def tune_hosts(panel: engine.Panel, node: dict, direct_uuid: str, cdn_uuid: str | None, log) -> None:

@@ -1524,6 +1524,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         rr = engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
         return n, rr, dom, ip
 
+    async def mask_of_node(p, uuid) -> dict | None:
+        """Нода установщика «XHTTP + VLESS Encryption»: под какой сайт она спрятана (из профиля панели); None — другая."""
+        from . import xenc
+        try:
+            (nodes, profiles), _ = await cached(p, 'nodes', 'profiles')
+        except ApiError:
+            return None
+        cp = ((next((n for n in nodes if n['uuid'] == uuid), None) or {}).get('configProfile') or {}).get('activeConfigProfileUuid')
+        return xenc.mask_now(next((x for x in profiles['configProfiles'] if x['uuid'] == cp), None)) if cp else None
+
     def decoy_save(pid, uuid, info):
         """Что стоит на ноде — для страницы ноды и советника."""
         old = decoy_info(pid, uuid) or {}
@@ -1620,21 +1630,28 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         p = profile_or_404(request.match_info['pid'], request)
         uuid = request.match_info['uuid']
         run = decoy_runs.get((p['id'], uuid))
-        info = decoy_info(p['id'], uuid)
+        info, now = decoy_info(p['id'], uuid), await mask_of_node(p, uuid)
+        if now:   # что стоит, видно по профилю; работает ли — по последней проверке именно этого сайта
+            info = {**now, **({k: info[k] for k in ('up', 'ts') if k in info} if info and info.get('mode') == 'reality' and info.get('donor') == now['donor'] else {})}
         err = ''
         if request.query.get('check') and not (run and run['running']):
             try:
                 await ssh_auto(p, await asyncio.to_thread(node_of, p, uuid))
                 _, rr, _, _ = await asyncio.to_thread(decoy_target, request, p, uuid)
-                _, out = await asyncio.wait_for(asyncio.to_thread(rr.run, decoy.status_cmd(), 25), 40)
-                info = decoy.parse_status(out)
+                if now:
+                    from . import xenc
+                    _, out = await asyncio.wait_for(asyncio.to_thread(rr.run, xenc.seen_cmd(now['donor']), 25), 40)
+                    info = {**now, 'up': 'MASK_OK' in out}
+                else:
+                    _, out = await asyncio.wait_for(asyncio.to_thread(rr.run, decoy.status_cmd(), 25), 40)
+                    info = decoy.parse_status(out)
                 await asyncio.to_thread(decoy_save, p['id'], uuid, info)
                 info = decoy_info(p['id'], uuid)
             except ApiError as e:
                 err = str(e)
             except (engine.StepError, asyncio.TimeoutError, OSError) as e:
                 err = f'SSH: {e or "нода не ответила"}'
-        return J({'info': info, 'run': run and {k: v for k, v in run.items() if k != 'diag'}, 'error': err})
+        return J({'info': info, 'reality': bool(now), 'run': run and {k: v for k, v in run.items() if k != 'diag'}, 'error': err})
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/decoy')
     async def panel_node_decoy(request):
@@ -1659,7 +1676,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         n, rr, dom, ip = await asyncio.to_thread(decoy_target, request, p, uuid)
         undo = bool(b.get('undo'))
         masq = b.get('mode', 'masq') != 'static'
-        run = {'running': True, 'log': [], 'ok': None, 'message': '', 'undo': undo, 'mode': 'masq' if masq else 'static',
+        now = await mask_of_node(p, uuid)
+        if now and undo:
+            raise ApiError('У этой ноды нет сайта установщика — подберите другой сайт или поставьте свой')
+        run = {'running': True, 'log': [], 'ok': None, 'message': '', 'undo': undo, 'mode': ('reality' if masq else 'reality_own') if now else 'masq' if masq else 'static',
                'started': int(time.time())}
         decoy_runs[key] = run
         who = audit.who_of(request['user'])
@@ -1673,6 +1693,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     return {'mode': 'installer', 'up': True}, 'Вернул сайт установщика'
                 return None, 'Нечего возвращать: своей страницы на ноде не было'
             run['log'].append('подключаюсь к ноде…')
+            if now:
+                from . import xenc
+                try:
+                    info = xenc.change_mask(panel_of(p), uuid, rr, {'ip': ip, 'domain': dom}, p, run['log'].append, 'auto' if masq else 'own', donor)
+                finally:
+                    PC.drop(p['id'])
+                return info, run['log'][-1]
             info = decoy.install(rr, dom, run['log'].append, masq=masq, donor=donor, ip=ip, detail=run)
             return info, (run['log'][-1] if run['log'] else '')
 
@@ -1680,7 +1707,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             try:
                 info, msg = await asyncio.to_thread(work)
             except engine.StepError as e:
-                info, msg = None, f'SSH: {e}'
+                info, msg = None, str(e) if now else f'SSH: {e}'
             except Exception as e:  # noqa: BLE001 — итог должен дойти до страницы
                 info, msg = None, f'Ошибка: {e}'
             if info:
@@ -1691,7 +1718,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             run.update(running=False, ok=bool(info), message=msg.lstrip('⚠️ ') if not info else msg, finished=int(time.time()))
             audit.log(store, uid, 'node.decoy', f'{n["name"]}: ' + ('вернул сайт установщика' if undo else
                       'страница-приманка: ' + ('прокси на донора' if (info or {}).get('mode') == 'masq' else 'свой сайт')
-                      if info else 'приманка не поставилась'), who=who)
+                      if info and not now else f'сайт для маскировки: {info["donor"]}' if info else 'приманка не поставилась'), who=who)
         decoy_tasks.add(t := asyncio.get_running_loop().create_task(bg()))
         t.add_done_callback(decoy_tasks.discard)
         return J({'ok': True, 'run': run})
