@@ -401,3 +401,76 @@ def test_get_retries_timeout_then_says_it_in_russian(monkeypatch):
         U._get('https://example.com/sub', {}, False)
     assert len(calls) == U.GET_TRIES == 2
     assert 'не ответил вовремя' in str(e.value) and 'timed out' not in str(e.value)
+
+
+def test_own_profile_for_each_server():
+    """Обходы — на свой профиль, обычные — на профиль подписки; сквады подписки трогаем только ради её профиля."""
+    class Sq(Panel):
+        squads = {'s1': [], 's2': []}
+
+        def call(self, method, path, body=None):
+            if method == 'GET' and path.startswith('/api/internal-squads/'):
+                u = path.rsplit('/', 1)[1]
+                return {'uuid': u, 'name': u, 'inbounds': [{'uuid': i} for i in self.squads[u]]}
+            if (method, path) == ('PATCH', '/api/internal-squads'):
+                self.squads[body['uuid']] = body['inbounds']
+                return {}
+            return super().call(method, path, body)
+    items = U.items_of([cfg('DE', '1.2.3.4'), cfg('LTE | Обход', '1.2.3.5')])
+    src, lte, pl = {**SRC, 'squads': ['s1']}, {'profile': 'pl', 'inbound': 'il'}, Sq()
+    picks = [{'key': items[1]['key'], 'host': '', 'inbound': lte}]
+    U.default_squads(pl, src, picks, print)
+    assert pl.squads == {'s1': [], 's2': []}                     # свой профиль сервера в сквады не добавляем
+    picks.append({'key': 'de', 'host': ''})
+    U.default_squads(pl, src, picks, print)
+    assert pl.squads == {'s1': ['i1'], 's2': []}
+    links, errors = U.link_items(pl, src, picks, items, lambda t: None)
+    assert not errors and [pl.hosts[ln['host']]['inbound'] for ln in links] == [
+        {'configProfileUuid': 'pl', 'configProfileInboundUuid': 'il'}, {'configProfileUuid': 'p1', 'configProfileInboundUuid': 'i1'}]
+    links, errors = U.link_items(Sq(), {'id': 8}, picks, items, lambda t: None)          # у подписки профиля нет вовсе
+    assert len(links) == 1 and len(errors) == 1 and 'профиль' in errors[0]
+    # автодобавление — на свой профиль; без него — как раньше
+    au = {'on': True, 'section': '', 'title': ''}
+    assert all(pk['inbound'] == lte for pk in U.auto_picks({'auto': {**au, 'inbound': lte}}, items, set())[0])
+    assert all('inbound' not in pk for pk in U.auto_picks({'auto': au}, items, set())[0])
+    assert U.own_inbound({'profile': 'x'}) is None and U.own_inbound('x') is None and U.own_inbound({**lte, 'z': 1}) == lte
+
+
+def test_web_saves_profile_choice(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot import engine
+    from bot.access import Access
+    from bot.runner import Runner
+    from bot.web import build_web
+    from tests.test_tenant_guard import ADMIN, init_data
+    store = Store(tmp_path / 'bot.db')
+    pid = store.save_profile({'name': 'g', 'panel_url': 'https://p', 'panel_token': 't'})
+    raw = json.dumps([cfg('DE', '1.2.3.4'), cfg('LTE', '1.2.3.5')]).encode()
+    monkeypatch.setattr(U, '_get', lambda url, hdrs, public_only: (200, raw, {}))
+    pl = Panel()
+    monkeypatch.setattr(engine, 'Panel', lambda *a, **k: pl)
+
+    class Ups:
+        notify = None
+
+        async def refresh(self, sid, by_user=False):
+            return {'ok': True}
+
+    async def go():
+        c = TestClient(TestServer(build_web(store, Runner(store, None, tmp_path / 'logs'), '42:TEST', {ADMIN}, access=Access(store, {ADMIN}), data_dir=tmp_path, upstreams=Ups())))
+        await c.start_server()
+        hd, lte, al = {'X-Init-Data': init_data(ADMIN)}, {'profile': 'pl', 'inbound': 'il'}, {'profile': 'pa', 'inbound': 'ia'}
+        req = {'pid': pid, 'url': 'https://s.example/x', 'hwid': 'abcd', 'inbound': {}, 'picks': [{'key': 'de', 'host': ''}]}
+        assert (await c.post('/api/upstreams', json=req, headers=hd)).status == 400
+        req['picks'][0]['inbound'] = al
+        r = await (await c.post('/api/upstreams', json=req, headers=hd)).json()
+        assert r['ok'] and r['upstream']['inbound'] == al, r            # первый выбранный профиль — теперь профиль подписки
+        sid = r['upstream']['id']
+        r = await (await c.post(f'/api/upstreams/{sid}/link', json={'picks': [{'key': 'lte', 'host': '', 'inbound': lte}]}, headers=hd)).json()
+        assert r['ok'] and r['upstream']['inbound'] == al, r
+        r = await (await c.post(f'/api/upstreams/{sid}/auto', json={'on': True, 'section': '', 'inbound': lte}, headers=hd)).json()
+        assert r['upstream']['auto']['inbound'] == lte, r
+        await c.close()
+    asyncio.run(go())
+    assert [h['inbound']['configProfileInboundUuid'] for h in pl.hosts.values()] == ['ia', 'il']

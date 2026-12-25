@@ -389,7 +389,7 @@ def auto_picks(src: dict, items: list[dict], remarks: set[str]) -> tuple[list[di
                 n += 1
                 name = f'{au["title"]} {n}'
             taken.add(name)
-        out.append({'key': k, 'host': '', 'name': name})
+        out.append({'key': k, 'host': '', 'name': name, **({'inbound': au['inbound']} if own_inbound(au.get('inbound')) else {})})
     return out[:MAX_AUTO], ''
 
 
@@ -456,6 +456,21 @@ def ensure_squads(panel, inbound_uuid: str, squads: list[str], log) -> None:
             log(f'панель: inbound добавлен в сквад «{cur.get("name", sq)}»')
 
 
+def own_inbound(v) -> dict | None:
+    """Профиль и inbound, выбранные для сервера или автодобавления; None — как у подписки."""
+    v = v if isinstance(v, dict) else {}
+    a, b = str(v.get('profile') or '')[:64], str(v.get('inbound') or '')[:64]
+    return {'profile': a, 'inbound': b} if a and b else None
+
+
+def default_squads(panel, src: dict, picks: list[dict], log) -> None:
+    """Сквады подписки получают её inbound — только если на него и правда встают новые хосты. Свой профиль, выбранный для сервера, в сквады
+    не добавляем: кому его видеть, решили в панели."""
+    ib = (src.get('inbound') or {}).get('inbound')
+    if ib and src.get('squads') and any(not pk.get('host') and (pk.get('inbound') or {}).get('inbound', ib) == ib for pk in picks):
+        ensure_squads(panel, ib, src['squads'], log)
+
+
 def link_items(panel, src: dict, picks: list[dict], items: list[dict], log) -> tuple[list[dict], list[str]]:
     """Выбранные серверы → хосты. picks: [{key, host: uuid существующего хоста | ''}]; '' — новый хост
     на inbound источника. Возвращает новые записи src['links'] ([{key, remark, host, tpl, created}]) и ошибки по серверам:
@@ -514,9 +529,9 @@ def _link(panel, src: dict, picks: list[dict], items: list[dict], log, ctx: dict
                 panel.call('PATCH', '/api/hosts', {'uuid': hu, **patch})
             out.append({'key': it['key'], 'remark': it['remark'], 'host': hu, 'tpl': tu, 'created': False})
             continue
-        ib = src.get('inbound') or {}
+        ib = pk.get('inbound') or src.get('inbound') or {}
         if not ib.get('profile') or not ib.get('inbound'):
-            raise StepError('для новых хостов выберите inbound')
+            raise StepError('для новых хостов выберите профиль')
         name = tpl_name(src['id'], it['remark'], taken)
         t = panel.call('POST', '/api/subscription-templates', {'name': name, 'templateType': 'XRAY_JSON'})
         panel.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': template_json(it['config'], None)})
@@ -833,9 +848,7 @@ class Upstreams:
                 picks, err = auto_picks({**src, 'links': [*(src.get('links') or []), *now]}, items, {h.get('remark') for h in pl.call('GET', '/api/hosts')})
                 if not picks:
                     return [], [], err
-                ib = (src.get('inbound') or {}).get('inbound')
-                if ib and src.get('squads'):
-                    ensure_squads(pl, ib, src['squads'], lines.append)
+                default_squads(pl, src, picks, lines.append)
                 new, errors = link_items(pl, src, picks, items, lines.append)
                 named = {pk['key']: pk['name'] for pk in picks}
                 return [{**ln, 'auto': True} for ln in new], [named.get(ln['key']) or (src.get('prefix') or '') + ln['remark'] for ln in new], '; '.join(errors)

@@ -207,7 +207,32 @@ function upLoad(U) {
 // название хоста: своё, если ввели; для нового хоста — как у продавца или по-английски (+ начало названия)
 const upName = (F, it) => F.names[it.key] !== undefined ? F.names[it.key] : F.picks[it.key] ? '' : (F.prefix || '') + (F.en ? it.en || it.remark : it.remark);
 const upEnSaved = () => { try { return localStorage.getItem('bn_up_en') === '1'; } catch (e) { return false; } };
-function upPicker(F, hosts) {
+/* профиль (inbound) для хостов продавца: первыми — те, на которых такие хосты уже есть; рядом — в каких сквадах он виден */
+const WL_RE = /\blte\b|обход|бел\S* спис|white\s*-?list|\bбс\b/i;
+function upInbounds(M) {
+  if (!M || M.error) return [];
+  const used = {}; (M.hosts || []).forEach(x => { if (x.template_uuid && !x.balancer) used[x.inbound_uuid] = (used[x.inbound_uuid] || 0) + 1; });
+  const sq = M.squads || [];
+  return (M.profiles || []).flatMap(p => p.inbounds.map(i => { const seen = sq.filter(s => (s.inbounds || []).includes(i.uuid));
+    return { v: p.uuid + '|' + i.uuid, name: p.name, l: p.inbounds.length > 1 ? `${p.name} · ${i.tag}` : p.name, n: used[i.uuid] || 0, squads: seen.map(s => s.name), all: sq.length, wl: WL_RE.test(p.name.replace(/[_-]/g, ' ') + ' ' + i.tag.replace(/[_-]/g, ' ')) }; }))
+    .sort((a, b) => b.n - a.n);
+}
+const upIbSquads = o => !o || !o.all ? '' : !o.squads.length ? 'нет ни в одном скваде — клиенты его не увидят' : o.squads.length === o.all ? 'во всех сквадах' : 'в сквадах: ' + o.squads.join(', ');
+const upIbList = (opts, v) => { const row = o => h('option', { value: o.v, selected: v === o.v || null }, o.l + (o.all ? ` · ${o.squads.length === o.all ? 'все сквады' : `сквадов ${o.squads.length} из ${o.all}`}` : ''));
+  const a = opts.filter(o => o.n), b = opts.filter(o => !o.n);
+  return a.length && b.length ? [h('optgroup', { label: 'Здесь уже есть серверы продавцов' }, a.map(row)), h('optgroup', { label: 'Остальные' }, b.map(row))] : opts.map(row); };
+// сервер для белых списков — на профиль с таким же названием, обычный — на обычный; в обоих случаях среди тех, где серверы продавцов уже есть
+function upGuess(opts, wl, dflt) {
+  const d = opts.find(o => o.v === dflt);
+  if (d && d.wl === wl) return dflt;
+  const same = opts.filter(o => o.n && o.wl === wl);
+  return wl ? (same.length === 1 ? same[0].v : dflt) : d && d.wl && same.length ? same[0].v : dflt;
+}
+// заголовок раздела («⬇️ Обходы белых списков ⬇️») относится ко всем серверам под ним
+function upWl(items) { const out = {}; let head = ''; items.forEach(it => { if (it.stub) head = it.remark; out[it.key] = WL_RE.test(it.remark) || WL_RE.test(head); }); return out; }
+const upIb = (F, opts, it) => (F.ibs || {})[it.key] || upGuess(opts, (F.wl || (F.wl = upWl(F.prev.items)))[it.key], F.inbound || '');
+const upIbObj = v => { const [profile, inbound] = (v || '|').split('|'); return { profile, inbound }; };
+function upPicker(F, hosts, ibOpts) {
   const tplHosts = hosts.filter(x => x.template);
   const anyNew = F.prev.items.some(it => !it.stub && !it.linked && it.en && it.en !== it.remark);
   const free = F.prev.items.filter(it => !it.stub && !it.linked), nOn = free.filter(it => F.picks[it.key] !== undefined).length;
@@ -235,6 +260,10 @@ function upPicker(F, hosts) {
       on ? h('select', { class: 'sel', style: 'flex:1 1 180px;max-width:100%', 'aria-label': 'Куда ' + it.remark, onchange: e => { F.picks[it.key] = e.target.value; delete F.names[it.key]; render(); } },
         h('option', { value: '', selected: !F.picks[it.key] }, 'Новый хост'),
         tplHosts.map(o => h('option', { value: o.uuid, selected: F.picks[it.key] === o.uuid }, `В хост «${o.remark}»`))) : null,
+      on && !F.picks[it.key] && ibOpts.length ? (() => { const v = upIb(F, ibOpts, it), o = ibOpts.find(q => q.v === v);
+        return h('div', { style: 'flex:1 1 100%;min-width:0' }, h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Профиль для ' + it.remark,
+            onchange: e => { (F.ibs = F.ibs || {})[it.key] = e.target.value; render(); } }, o ? null : h('option', { value: '', selected: true }, '— выберите профиль —'), upIbList(ibOpts, v)),
+          o ? h('div', { class: 'hint', style: 'margin-top:4px' }, `Профиль ${upIbSquads(o)}`) : null); })() : null,
       on ? h('input', { class: 'inp', style: 'flex:1 1 100%;min-width:0', value: upName(F, it), 'aria-label': 'Название хоста для ' + it.remark,
         placeholder: F.picks[it.key] ? `название оставить: «${(hosts.find(o => o.uuid === F.picks[it.key]) || {}).remark || ''}»` : 'название хоста',
         oninput: e => { F.names[it.key] = e.target.value; } }) : null,
@@ -263,28 +292,29 @@ function upForm(U, M) {
     const b = e.currentTarget; b.classList.add('busy'); F.err = '';
     try {
       F.prev = F.id ? await api(`upstreams/${F.id}/items`) : await api('upstreams/preview', 'POST', { pid: U.pid, ...upConn(F) });
-      F.picks = {};
+      F.picks = {}; F.ibs = {}; F.wl = null;
       if (!F.id) { remember(); F.name = F.name || (F.prev.info && F.prev.info.title) || ''; if (F.prev.inbound && !F.inbound) F.inbound = F.prev.inbound.profile + '|' + F.prev.inbound.inbound; }
     } catch (x) { F.err = x.message; }
     b.classList.remove('busy'); render();
   };
   if (F.id && !F.prev && !F.loading && !F.err) {
     F.loading = true;
-    api(`upstreams/${F.id}/items`).then(r => { F.prev = r; F.picks = {}; })
+    api(`upstreams/${F.id}/items`).then(r => { F.prev = r; F.picks = {}; F.wl = null; if (!F.inbound && r.inbound) F.inbound = r.inbound.profile + '|' + r.inbound.inbound; })
       .catch(x => { F.err = x.message; }).finally(() => { F.loading = false; if (U.form === F) render(true); });
   }
   F.names = F.names || {}; if (F.en === undefined) F.en = upEnSaved();
+  const ibOpts = upInbounds(M);
   const picks = Object.entries(F.picks).map(([key, host]) => {
     const it = F.prev && F.prev.items.find(i => i.key === key);
-    return { key, host, name: it ? upName(F, it).trim() : '' };
+    const ib = !host && it ? upIb(F, ibOpts, it) : '';
+    return { key, host, name: it ? upName(F, it).trim() : '', ...(ib ? { inbound: upIbObj(ib) } : {}) };
   });
   const needIb = picks.some(p => !p.host);
   const submit = async e => {
     const b = e.currentTarget; b.classList.add('busy'); F.err = '';
     try {
-      const [profile, inbound] = (F.inbound || '|').split('|');
       const r = F.id ? await api(`upstreams/${F.id}/link`, 'POST', { picks })
-        : await api('upstreams', 'POST', { pid: U.pid, ...upConn(F), name: F.name, every: F.every, squads: [...F.squads], prefix: F.prefix, inbound: { profile, inbound }, picks,
+        : await api('upstreams', 'POST', { pid: U.pid, ...upConn(F), name: F.name, every: F.every, squads: [...F.squads], prefix: F.prefix, inbound: F.inbound ? upIbObj(F.inbound) : (picks.find(p => p.inbound) || {}).inbound || {}, picks,
           ignored: F.prev.items.filter(i => !i.stub && !i.linked && F.picks[i.key] === undefined).map(i => i.key) });
       U.result = r; haptic(r.ok ? 'ok' : 'bad');
       if (r.upstream) { U.form = null; U.listPid = null; U.metaPid = null; }
@@ -296,7 +326,6 @@ function upForm(U, M) {
     }
     b.classList.remove('busy'); render();
   };
-  const ibOpts = (M && M.profiles || []).flatMap(p => p.inbounds.map(i => ({ v: p.uuid + '|' + i.uuid, l: `${p.name} · ${i.tag}${i.port ? ':' + i.port : ''}` })));
   return h('div', { class: 'sheet form', 'data-upform': F.id || 'new', style: 'padding:16px;margin-bottom:16px;min-width:0;overflow:hidden' + (F.id ? ';margin:12px 0 0;box-shadow:inset 0 0 0 1.5px var(--air-blue)' : '') },
     h('h3', { style: 'margin:0' }, F.id ? 'Добавить серверы из подписки' : 'Новая подписка продавца'),
     F.id ? null : upConnFields(F),
@@ -307,20 +336,20 @@ function upForm(U, M) {
     F.prev ? [
       h('div', { class: 'hint' }, [pl(F.prev.items.length, 'сервер', 'сервера', 'серверов'), F.prev.kind === 'links' ? 'продавец отдал ссылки — конфиги собраны из них' : 'Xray JSON', upInfo(F.prev.info)].filter(Boolean).join(' · ')),
       (F.prev.skipped || []).length ? h('div', { class: 'hint' }, 'Не поддерживаются: ' + F.prev.skipped.slice(0, 5).join('; ')) : null,
-      upPicker(F, hosts),
+      upPicker(F, hosts, ibOpts),
       F.id ? null : [
-        needIb ? fld('Inbound для новых хостов', h('select', { class: 'sel', 'aria-label': 'Inbound', onchange: e => { F.inbound = e.target.value; render(); } },
-          h('option', { value: '', selected: !F.inbound }, '— выберите —'), ibOpts.map(o => h('option', { value: o.v, selected: F.inbound === o.v }, o.l))),
-          'Хосты с Xray JSON-шаблоном работают на любом inbound; по умолчанию — тот, что у ваших хостов продавца. Пользователи видят хост, если inbound есть в их скваде.') : null,
+        needIb ? fld('Профиль по умолчанию', h('select', { class: 'sel', 'aria-label': 'Inbound', onchange: e => { F.inbound = e.target.value; render(); } },
+          h('option', { value: '', selected: !F.inbound }, '— выберите —'), upIbList(ibOpts, F.inbound)),
+          'Для серверов, у которых вы не выбрали свой. Серверы продавца работают на любом профиле: от него зависит только, кто их увидит — клиенты сквадов, где есть этот профиль.') : null,
         needIb && M && M.squads ? fld('Сквады', h('div', { class: 'chips' }, M.squads.map(s => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(F.squads.has(s.uuid)),
-          onclick: () => { F.squads.has(s.uuid) ? F.squads.delete(s.uuid) : F.squads.add(s.uuid); render(); } }, s.name))), 'Inbound добавится в эти сквады. Пусто — сквады не трогать.') : null,
+          onclick: () => { F.squads.has(s.uuid) ? F.squads.delete(s.uuid) : F.squads.add(s.uuid); render(); } }, s.name))), 'Профиль по умолчанию добавится в эти сквады. Пусто — сквады не трогать.') : null,
         needIb ? fld('Начало названия хостов', h('input', { class: 'inp', value: F.prefix, placeholder: 'например 🛒 — можно пусто', oninput: e => { F.prefix = e.target.value; }, onchange: () => render() }),
           'Добавится к названиям новых хостов, которые вы не меняли.') : null,
         fld('Название подписки', h('input', { class: 'inp', value: F.name, placeholder: 'например Продавец Иван', oninput: e => { F.name = e.target.value; } })),
         fld('Как часто обновлять', h('select', { class: 'sel', style: 'max-width:340px', onchange: e => { F.every = +e.target.value; } }, UP_EVERY.map(m => h('option', { value: m, selected: F.every === m }, upEvery(m)))),
           'Кроме расписания бот перечитывает подписку сразу, как только чекеры в России перестают открывать сервер продавца. «Только когда сервер не открывается» — без расписания.')],
       h('div', { class: 'chips' }, btn(picks.length ? `${F.id ? 'Добавить' : 'Подключить'}: ${pl(picks.length, 'сервер', 'сервера', 'серверов')}` : 'Выберите серверы', submit, 'primary', null,
-        { disabled: !picks.length || (!F.id && needIb && !F.inbound) }), btn('Отмена', () => { U.form = null; render(); }, 's ghost'))] : null);
+        { disabled: !picks.length || picks.some(p => !p.host && !p.inbound) }), btn('Отмена', () => { U.form = null; render(); }, 's ghost'))] : null);
 }
 function upCard(U, x, hosts) {
   const H = u => (hosts.find(o => o.uuid === u) || {}).remark || HN[u];
@@ -415,19 +444,26 @@ function upCard(U, x, hosts) {
     const b0 = e.currentTarget; b0.classList.add('busy');
     let r; try { r = await api(`upstreams/${x.id}/sections`); } catch (er) { toast('Не получилось', er.message, 'bad'); b0.classList.remove('busy'); return; }
     b0.classList.remove('busy');
-    if (!r.ready) { toast('Сначала добавьте один сервер', 'Новым хостом: так бот узнает inbound и сквады', 'bad'); return; }
+    const ibOpts = upInbounds(U.meta), own = x.inbound && x.inbound.profile ? x.inbound.profile + '|' + x.inbound.inbound : '';
+    if (!r.ready && !ibOpts.length) { toast('Нет списка профилей', 'Панель ещё не ответила — попробуйте через минуту', 'bad'); return; }
     if (!r.sections.length) { toast('Серверов в подписке нет', '', 'bad'); return; }
     const A = r.auto || {}, S = { section: (r.sections.find(s => A.on && s.key === A.section) || r.sections.find(s => /бел|обход/i.test(s.name)) || r.sections[0]).key, title: A.title || '', rename: false };
+    const secWl = () => WL_RE.test(r.sections.find(q => q.key === S.section).name);
+    let ib = A.on && A.inbound ? A.inbound.profile + '|' + A.inbound.inbound : A.on ? own : upGuess(ibOpts, secWl(), own), touched = !!A.on;
+    const ibBox = h('div'), drawIb = () => { const o = ibOpts.find(q => q.v === ib);
+      ibBox.replaceChildren(...(ibOpts.length ? [fld('На какой профиль', h('select', { class: 'sel', 'aria-label': 'Профиль', onchange: e2 => { ib = e2.target.value; touched = true; drawIb(); } },
+        o ? null : h('option', { value: '', selected: true }, '— выберите —'), upIbList(ibOpts, ib)), o ? `Профиль ${upIbSquads(o)}. Уже добавленные серверы останутся на своих профилях.` : 'От профиля зависит, клиенты каких сквадов увидят серверы.')] : [])); };
+    drawIb();
     const what = h('div', { class: 'hint', style: 'overflow-wrap:anywhere' });
     const draw = () => { const s = r.sections.find(q => q.key === S.section); what.textContent = `Серверов: ${s.servers.length}, ещё не добавлено: ${s.new}. ${s.servers.slice(0, 6).join(', ')}${s.servers.length > 6 ? ' и другие' : ''}`; };
     draw();
     modal({ title: 'Добавлять новые серверы', icon: ['plus', 'run'], body: h('div', { class: 'form' },
-      fld('Откуда', h('select', { class: 'sel', 'aria-label': 'Раздел', onchange: e2 => { S.section = e2.target.value; draw(); } }, r.sections.map(s => h('option', { value: s.key, selected: s.key === S.section }, `${s.name} (${s.servers.length})`)))),
-      what,
+      fld('Откуда', h('select', { class: 'sel', 'aria-label': 'Раздел', onchange: e2 => { S.section = e2.target.value; draw(); if (!touched) { ib = upGuess(ibOpts, secWl(), own); drawIb(); } } }, r.sections.map(s => h('option', { value: s.key, selected: s.key === S.section }, `${s.name} (${s.servers.length})`)))),
+      what, ibBox,
       fld('Как называть', h('input', { class: 'inp', placeholder: 'пусто — как у продавца', value: S.title, oninput: e2 => { S.title = e2.target.value; } }), 'Например, «Белый список» → «Белый список 1», «Белый список 2»…'),
       switchRow('Назвать так и уже добавленные', 'Серверы этого раздела получат номера по порядку', false, v => { S.rename = v; }),
       h('div', { class: 'hint' }, 'Продавец убрал такой сервер больше чем на сутки — бот выключит его хост, вернул — включит. Удалённые и отвязанные вами серверы бот заново не добавит.')),
-      actions: [A.on ? { l: 'Выключить', fn: (c, b) => autoSet({ on: false }, c, b) } : { l: 'Отмена' }, { l: A.on ? 'Сохранить' : 'Включить', cls: 'primary', fn: (c, b) => autoSet({ on: true, ...S }, c, b) }] });
+      actions: [A.on ? { l: 'Выключить', fn: (c, b) => autoSet({ on: false }, c, b) } : { l: 'Отмена' }, { l: A.on ? 'Сохранить' : 'Включить', cls: 'primary', fn: (c, b) => { if (ibOpts.length && !ib) { toast('Выберите профиль', '', 'bad'); return; } return autoSet({ on: true, ...S, ...(ib ? { inbound: upIbObj(ib) } : {}) }, c, b); } }] });
   };
   const autoSet = async (body, c, b) => { b.classList.add('busy');
     try { const r = await api(`upstreams/${x.id}/auto`, 'POST', body); c(); U.listPid = null; U.metaPid = null; render();
@@ -444,7 +480,7 @@ function upCard(U, x, hosts) {
     } catch (er) { toast('Не получилось', er.message, 'bad'); U.listPid = null; render(); } };
   const viaOff = () => modal({ title: 'Пустить напрямую?', icon: ['chart', 'warn'], body: h('div', null, 'Клиенты снова пойдут в интернет с серверов продавца. Ваша панель перестанет считать их трафик на этих серверах.'),
     actions: [{ l: 'Отмена' }, { l: 'Пустить напрямую', cls: 'primary', fn: async (c, b) => { b.classList.add('busy'); await viaSet({ hosts: [] }, c); b.classList.remove('busy'); } }] });
-  const open = fresh => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), fresh: new Set(fresh) }; U.result = null; render();
+  const open = fresh => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), fresh: new Set(fresh), inbound: x.inbound && x.inbound.profile ? x.inbound.profile + '|' + x.inbound.inbound : '' }; U.result = null; render();
     setTimeout(() => { const el = document.querySelector(`[data-upform="${x.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); };
   const NEW = L.new || [], here = U.form && U.form.id === x.id;
   return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px;min-width:0;overflow-wrap:anywhere' },
