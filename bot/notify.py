@@ -61,6 +61,7 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'security.brute':   ('security', 'Подбор паролей к серверу бота', TG, False, True),
     'security.guard':   ('security', 'Страж подписок: подозрительные пользователи', TG, False, False),
     'security.guard_night': ('security', 'Страж подписок: итог дня от нейросети', TG, False, False),
+    'security.web':     ('security', 'Вход в панель через браузер', TG, True, False),
     'security.ssh':     ('security', 'SSH на нодах: закрыл для посторонних или не получилось', TG, False, False),
     'system.peer':      ('system', 'Bobr Cloud не отвечает или снова работает', TG, True, True),
     'system.decision':  ('system', 'Вопрос, на который нужен ваш ответ', TG, False, False),
@@ -100,6 +101,8 @@ def chunks(text: str, limit: int = 4096) -> list[str]:
 
 
 # о своих деньгах, отчётах и ответах пишем, даже если сообщение привязано к фоновой группе
+# приходит всегда: без этого сообщения человек не войдёт, поэтому выключить его нельзя
+MUST = {'security.web'}
 PERSONAL = {'money.balance', 'survey.ask', 'report.reply', 'report.new'}
 
 
@@ -131,7 +134,7 @@ class Notifier:
         except ValueError:
             raw = {}
         modes = {t: (raw.get('types') or {}).get(t, d[2]) for t, d in TYPES.items()}
-        modes = {t: m if m in MODES else TYPES[t][2] for t, m in modes.items()}
+        modes = {t: m if m in MODES and t not in MUST else TYPES[t][2] for t, m in modes.items()}
         q = {**QUIET_DEF, **(raw.get('quiet') or {})}
         tz = raw.get('tz')
         if tz is None:  # пояс ещё не сохранён — из утренней сводки, если она настроена; иначе тихих часов нет

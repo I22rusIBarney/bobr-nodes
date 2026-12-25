@@ -89,6 +89,9 @@ const flag = cc => (/^[A-Z]{2}$/.test(cc || '') ? String.fromCodePoint(...[...cc
 
 /* ── Telegram и запросы к боту ── */
 const tg = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData !== undefined) ? window.Telegram.WebApp : null;
+/* обычный браузер (/web): вместо подписи Telegram — вход по логину, ключ лежит в cookie */
+const WEB = document.documentElement.dataset.web === '1';
+const AUTH = () => (WEB ? { 'X-Web': '1' } : { 'X-Init-Data': tg ? tg.initData : '' });
 try { tg && tg.ready(); tg && tg.expand(); } catch (e) { /* старый клиент */ }
 /* Telegram: безопасные области, высота окна, нативная кнопка «Назад».
    В полноэкранном режиме Telegram рисует поверх страницы строку состояния и свои кнопки — контент начинается ниже них. */
@@ -122,7 +125,7 @@ async function api(path, method = 'GET', body) {
   let r;
   try {
     r = await fetch('/api/' + path, { method, signal: ctl.signal, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json', 'X-Init-Data': tg ? tg.initData : '' } });
+      headers: { 'Content-Type': 'application/json', ...AUTH() } });
   } catch (e) {
     const err = new Error(e && e.name === 'AbortError' ? 'Бот не ответил вовремя. Попробуйте ещё раз.' : 'Нет соединения с ботом. Проверьте интернет.');
     err.status = 0; throw err;
@@ -146,7 +149,7 @@ function avaPump() {
   while (avaBusy < AVA_PAR && avaQueue.length) {
     const id = avaQueue.shift();
     avaBusy++;
-    fetch('/api/avatar/' + id, { headers: { 'X-Init-Data': tg ? tg.initData : '' } })
+    fetch('/api/avatar/' + id, { headers: { ...AUTH() } })
       .then(r => (r.ok ? r.blob() : null)).then(b => { AVA.set(id, b && b.size ? URL.createObjectURL(b) : null); })
       .catch(() => { AVA.set(id, null); })
       .then(() => { avaBusy--; avaPump(); clearTimeout(avaRedraw); avaRedraw = setTimeout(() => window.render && render(true), 120); });  // одна перерисовка на пачку

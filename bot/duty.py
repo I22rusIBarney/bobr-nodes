@@ -24,7 +24,7 @@ NODES, LINES = 8, 6
 # вопросы и сбои, которые без человека не решатся, — сразу; эти типы — никогда не вопрос, даже с кнопками
 NEVER = {'survey.ask', 'system.update_available', 'node.load', 'node.version'}
 # сбой, о котором дежурный обязан сказать сразу, хотя он и не критичный для тихих часов
-NOW = {'security.ssh', 'system.host', 'panel.release', 'money.balance', 'report.new', 'system.decision', 'torrent.hook'}
+NOW = {'security.ssh', 'security.web', 'system.host', 'panel.release', 'money.balance', 'report.new', 'system.decision', 'torrent.hook'}
 
 
 def first(text: str) -> str:

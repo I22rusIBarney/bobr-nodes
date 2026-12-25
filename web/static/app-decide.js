@@ -52,7 +52,7 @@ function avatarLive() {
   const pick = kind => { const f = h('input', { type: 'file', accept: 'video/mp4,.mp4' }); f.onchange = async () => { if (!f.files[0]) return;
     if (f.files[0].size > 2 * 1024 * 1024) return toast('Ролик слишком большой', 'Telegram принимает до 2 МБ', 'bad');
     toast('Загружаю', '', 'info');
-    try { const r = await fetch('/api/avatar-live/' + kind, { method: 'PUT', body: f.files[0], headers: { 'Content-Type': 'video/mp4', 'X-Init-Data': tg ? tg.initData : '' } }), j = await r.json().catch(() => ({}));
+    try { const r = await fetch('/api/avatar-live/' + kind, { method: 'PUT', body: f.files[0], headers: { 'Content-Type': 'video/mp4', ...AUTH() } }), j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || j.detail || 'Ошибка ' + r.status); D.av = j; toast('Загружено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }; f.click(); };
   const clip = kind => { const c = A.clips[kind];
     const v = c.has ? h('video', { src: `/media/avatar/${kind}?v=${c.ver || 0}#t=${c.frame || 0.001}`, muted: '', playsinline: '', preload: 'auto', style: 'width:88px;height:88px;border-radius:50%;object-fit:cover;flex:none;background:var(--rule)' })
@@ -98,7 +98,7 @@ function setShop() {
     h('div', null, btn('Подключить', e => busyBtn(e, async () => { if (await save({ token: SHOP.token }, 'Бот подключён')) SHOP.token = ''; }), 'primary'))));
   const pick = id => { const f = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,video/mp4,.mp4' }); f.onchange = async () => { let x = f.files[0]; if (!x) return; toast('Загружаю', '', 'info');
     try { if (!/mp4/.test(x.type + x.name)) x = await toSquareJpg(x);
-      const r = await fetch('/api/shop-bot/' + id, { method: 'PUT', body: x, headers: { 'Content-Type': x.type || 'video/mp4', 'X-Init-Data': tg ? tg.initData : '' } }), j = await r.json().catch(() => ({}));
+      const r = await fetch('/api/shop-bot/' + id, { method: 'PUT', body: x, headers: { 'Content-Type': x.type || 'video/mp4', ...AUTH() } }), j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || j.detail || 'Ошибка ' + r.status); D.shop = j; toast('Загружено'); } catch (e) { toast('Не получилось', e.message, 'bad'); } render(); }; f.click(); };
   const face = c => { const st = 'width:72px;height:72px;border-radius:50%;object-fit:cover;flex:none;background:var(--rule)', src = '/media/shop/' + c.file;
     return !c.has ? h('div', { style: st }) : c.ext === 'mp4' ? h('video', { src: src + '#t=0.001', muted: '', playsinline: '', preload: 'auto', style: st }) : h('img', { src, alt: '', style: st }); };

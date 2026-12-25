@@ -21,13 +21,14 @@ let pollTimer = 0;
    Только то, что и так видно на экранах (без секретов); чужой аккаунт или старше суток — не берём. */
 const CACHE_KEY = 'bn:cache', CACHE_TTL = 86400e3;
 function cacheSave() {
-  if (!D.st || D.st.role === 'paused') return;
+  if (WEB || !D.st || D.st.role === 'paused') return;  // чужой компьютер: в браузере данные не оставляем
   const detail = {};  // подробности открытых нод — повторное открытие без ожидания (в них нет секретов: доступ SSH — только вид)
   for (const [k, v] of Object.entries(D.detail || {})) if (v && v.d) detail[k] = { d: v.d, at: 0 };
   try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), me: D.st.me_id, st: D.st, nodes: D.nodes, mon: D.mon, jobs: D.jobs, wallet: D.wallet, rent: D.rent, detail })); }
   catch (e) { /* переполнено или недоступно — без кэша */ }
 }
 function cacheLoad() {
+  if (WEB) return;
   let c = null;
   try { c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (e) { return; }
   const me = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id;
@@ -60,6 +61,7 @@ async function loadAll(force) {
   if (document.hidden && !force) return;  // вернётся к окну — обновим сразу (visibilitychange)
   try { const st = await api('state'); if (D.st && st.me_id !== D.st.me_id) { D.nodes = {}; D.rent = {}; D.mon = null; D.jobs = []; } D.st = st; D.err = null; }
   catch (e) {
+    if (WEB && e.status === 401) { webLogin(); return; }
     if ((UI.updating || D.cachedAt) && !D.loading && D.st) { pollTimer = setTimeout(loadAll, 5000); return; }  // бот перезапускается или из кэша — ждём молча
     D.err = e; D.loading = false; render(true); pollTimer = setTimeout(loadAll, 30000); return;
   }
@@ -164,6 +166,7 @@ function unshift() { document.querySelectorAll(NOSIDE).forEach(e => { if (e.scro
 document.addEventListener('scroll', e => { const t = e.target; if (t === document ? window.scrollX : t.scrollLeft && t.matches && t.matches(NOSIDE)) unshift(); }, { capture: true, passive: true });
 ['resize', 'orientationchange'].forEach(ev => addEventListener(ev, () => [0, 120, 400, 900].forEach(ms => setTimeout(unshift, ms))));
 function render(soft) {
+  if (WEB && UI.login) return;
   if (soft && pressed) { deferred = true; return; }
   if (soft && ((document.activeElement && document.activeElement.tagName === 'SELECT') || Date.now() < picking)) { clearTimeout(pending); pending = setTimeout(() => render(true), 600); return; }
   memo = null;
@@ -1028,5 +1031,5 @@ function openPalette() {
 
 const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
-render();
+if (!WEB) render();
 loadAll();

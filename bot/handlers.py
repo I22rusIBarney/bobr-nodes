@@ -63,7 +63,7 @@ class AdminOnly(BaseMiddleware):
         if role == 'member':
             self.access.touch(user)
         if role == 'paused':  # подписка на паузе: только оплата и пополнение
-            if isinstance(event, CallbackQuery) and (event.data or '').startswith('bill:'):
+            if isinstance(event, CallbackQuery) and (event.data or '').startswith(('bill:', 'wl:')):
                 data.update(role=role, uid=uid, username=uname(user) if user else '')
                 return await handler(event, data)
             if isinstance(event, CallbackQuery):
@@ -280,6 +280,19 @@ async def decision_button(c: CallbackQuery, store: Store, autopilot=None, access
             await c.message.edit_reply_markup(reply_markup=None)
         except Exception:  # noqa: BLE001
             pass
+    await c.answer(msg[:200], show_alert=True)
+
+
+@router.callback_query(F.data.regexp(r'^wl:[yn]:[0-9a-f]{12}$'))
+async def web_login_button(c: CallbackQuery, weblogin=None, uid: int = 0):
+    """Ответ на «Вход в панель через браузер. Это вы?»."""
+    if weblogin is None:
+        return await c.answer('Недоступно', show_alert=True)
+    msg = weblogin.answer(uid or c.from_user.id, c.data[5:], c.data[3] == 'y')
+    try:
+        await c.message.edit_reply_markup(reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
     await c.answer(msg[:200], show_alert=True)
 
 

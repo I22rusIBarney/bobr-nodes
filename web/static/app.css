@@ -648,3 +648,7 @@ body { overflow-wrap: break-word; }
   .li > .rm-dot ~ .ru { flex: 1 1 100%; padding-left: 24px; white-space: normal; }
 }
 .drawer-body .sheet + .section-h { margin-top: 24px; }
+
+/* вход через браузер */
+.web-in { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px 16px; }
+.web-in h1 { margin: 0; font-size: 26px; } .web-in img { border-radius: 20px; } .web-in .err:empty { display: none; }

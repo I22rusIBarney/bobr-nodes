@@ -141,9 +141,12 @@ async def main():
     tb_task = asyncio.create_task(tbhooks.run())  # срабатывания Torrent Blocker → вебхук бота пользователя
     host_task = asyncio.create_task(hostload.run())  # автообновление, нагрузка, аренда, утренняя сводка  # доступность нод из России: чекеры, сообщения, починка
     mover = migrate.Migration(store, runner, data_dir)
+    from bot.weblogin import WebLogin
+    weblogin = WebLogin(store, access, autopilot.notify, public_url)
+    dp['weblogin'] = weblogin
     app = build_web(store, runner, token, admins, public_url, me.username, security=watch, data_dir=data_dir, monitor=monitor,
                     access=access, autopilot=autopilot, hostload=hostload, mover=mover, feedback=feedback,
-                    billing=billing, backups=backups, upstreams=upstreams, tbhooks=tbhooks, activity=activity)
+                    billing=billing, backups=backups, upstreams=upstreams, tbhooks=tbhooks, activity=activity, weblogin=weblogin)
     web_runner = web.AppRunner(app, access_log=None)
     await web_runner.setup()
     await web.TCPSite(web_runner, os.environ.get('WEB_HOST', '0.0.0.0'), int(os.environ.get('WEB_PORT', '8080'))).start()
