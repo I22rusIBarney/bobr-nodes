@@ -112,6 +112,8 @@ def test_decisions(env, monkeypatch):  # noqa: F811
     d, pid, log = pilot.decisions, prof['id'], []
 
     class Mon:
+        tried = staticmethod(lambda st: '')
+
         async def action(self, tok, what):
             log.append((tok, what))
             return 'ок'

@@ -116,6 +116,8 @@ function allNodes() {
 }
 const N = id => allNodes().find(n => n.id === id);
 /* последняя проверка из России прошла, но бот ждёт ещё одну — пока не «недоступна», а «оживает» */
+/* что бот уже попробовал бесплатно: не делал — так и говорим */
+const freeDone = n => { const L = (D.mon && D.mon.steps) || {}, did = (n.mon.tried || []).filter(x => x !== 'reip' && x !== 'replace').map(x => L[x] || x); return did.length ? `Сделано: ${did.join(', ')} — не помогло.` : 'Бесплатные шаги тут не помогут.'; };
 const ruBack = n => !!(n.mon && ['down', 'gave_up', 'confirm', 'repairing'].includes(n.mon.status) && n.mon.data > 0 && n.mon.fail * 2 <= n.mon.data);
 const ruState = n => { const s = n.mon && n.mon.status; return !s || !n.mon.total ? 'none' : s === 'ok' ? 'ok' : ruBack(n) ? 'back' : ['down', 'gave_up', 'confirm'].includes(s) ? 'bad' : ['repairing', 'replaced'].includes(s) ? 'run' : 'ign'; };
 const waitsMe = n => !!(n.mon && n.mon.status === 'confirm' && n.mon.tok && !ruBack(n));  // починка остановилась перед платным шагом
@@ -418,12 +420,12 @@ function attention() {
   const asked = new Set(dec.map(x => x.key));
   for (const n of ns.filter(n => waitsMe(n) && !asked.has('mon:' + n.mon.tok)))
     out.push({ key: 'me:' + n.id + ':' + n.mon.step, sev: 'bad', icon: 'wallet', title: `${n.name}: нужно ваше решение`,
-      text: n.mon.step === 'replace' ? 'Бесплатные шаги починки не помогли. Купить новую ноду в той же локации? Домен, тариф и сквады — на ваш выбор.'
-        : 'Бесплатные шаги починки не помогли. Сменить IP в Bobr Cloud? Это платно.',
+      text: n.mon.step === 'replace' ? freeDone(n) + ' Купить новую ноду в той же локации? Домен, тариф и сквады — на ваш выбор.'
+        : freeDone(n) + ' Сменить IP в Bobr Cloud? Это платно.',
       acts: [{ l: n.mon.step === 'replace' ? 'Выбрать и купить' : 'Сменить IP', p: 1, fn: () => n.mon.step === 'replace' ? replaceNode(n, true) : confirmReip(n) }, { l: 'Не трогать', fn: () => ignoreNode(n) }] });
   for (const n of ns.filter(n => ruState(n) === 'bad' && !waitsMe(n) && !asked.has('mon:' + n.mon.tok)))
     out.push({ key: 'ru:' + n.id, sev: 'warn', icon: 'shieldX', title: `${n.name} не проходит из России`,
-      text: `${n.mon.since ? since(n.mon.since * 1000) + ' · ' : ''}${n.mon.status === 'gave_up' ? 'автопочинка не помогла · ' : ''}${n.online != null ? `у ${n.online} пользователей может не быть связи` : n.group}. Платное — только после вашего подтверждения`,
+      text: `${n.mon.since ? since(n.mon.since * 1000) + ' · ' : ''}${n.mon.dead ? 'сервер не отвечает нигде — проверьте оплату у хостера · ' : n.mon.status === 'gave_up' ? 'автопочинка не помогла · ' : ''}${n.online != null ? `у ${n.online} пользователей может не быть связи` : n.group}. Платное — только после вашего подтверждения`,
       acts: [{ l: 'Починить', p: 1, fn: () => fixNode(n) }, { l: 'Новая нода', fn: () => replaceNode(n, false) }, { l: 'Не чинить', fn: () => ignoreNode(n) }] });
   for (const a of (D.scale || []).filter(a => !asked.has('scale:' + a.tok)))
     out.push({ key: 'scale:' + a.name, sev: 'run', icon: 'plus', title: `${a.name} перегружена — докупить ноду рядом?`, text: `${a.group} · ${a.label}${a.price_kop ? ', ' + rubK(a.price_kop) + '/мес' : ''}. Без вашего подтверждения бот ничего не покупает`,
@@ -713,7 +715,7 @@ function nodeOverview(n, det) {
   const r = n.rent;
   return [
     waitsMe(n) ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('wallet')), h('div', { class: 'grow' }, h('b', null, 'Нужно ваше решение'),
-        n.mon.step === 'replace' ? 'Бесплатные шаги не помогли. Бот готов купить новую ноду — выберите домен, тариф и сквады.' : 'Бесплатные шаги не помогли. Следующий шаг — платная смена IP.'),
+        n.mon.step === 'replace' ? freeDone(n) + ' Бот готов купить новую ноду — выберите домен, тариф и сквады.' : freeDone(n) + ' Следующий шаг — платная смена IP.'),
       btn(n.mon.step === 'replace' ? 'Выбрать и купить' : 'Сменить IP', () => n.mon.step === 'replace' ? replaceNode(n, true) : confirmReip(n), 's primary')) : null,
     !n.disabled && ruState(n) === 'back' ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, 'Снова открывается из России'), 'Жду ещё одну удачную проверку, обычно это до 5 минут. Потом отметка снимется сама.')) : null,
     running ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, jobTitle(running)), 'Идёт сейчас'), btn('Подробнее', () => go('task/' + running.id), 's')) : null,

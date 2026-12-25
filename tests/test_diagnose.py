@@ -124,7 +124,7 @@ def test_alert_carries_full_diagnosis(tmp_path, monkeypatch):
     prof = store.profile(pid)
     sent = []
 
-    async def say(prof, text, markup=None, st=None, type_='', quiet=False):
+    async def say(prof, text, markup=None, st=None, type_='', quiet=False, **kw):
         sent.append(text)
     mon.say = say
 
@@ -134,7 +134,8 @@ def test_alert_carries_full_diagnosis(tmp_path, monkeypatch):
     st = {'addr': '10.0.0.1', 'uuid': 'u', 'tok': 't', 'connected': False, 'fail': 2, 'data': 2, 'fails': 3, 'by': {}}
     store.set_mon(f'{pid}:10.0.0.1', st)
     asyncio.run(mon.alert(prof, st, M.settings_of(prof) | {'mon_mode': 'ask'}))
-    assert 'Сервер не отвечает' in sent[0] and 'Проверить у хостера' in sent[0] and 'Новая нода (платно)' in sent[0]
+    assert len(sent) == 1 and 'не отвечает нигде' in sent[0] and 'не блокировка' in sent[0] and 'не кончилась ли оплата' in sent[0]
+    assert 'платн' not in sent[0] and 'Чиню' not in sent[0]             # замену не навязываем и починку не обещаем
     assert store.mon(f'{pid}:10.0.0.1')['cause'] == 'down'
 
 

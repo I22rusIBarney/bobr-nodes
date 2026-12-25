@@ -642,7 +642,8 @@ class Monitor:
                         self.store.set_mon(key, st)
                         continue
                     await self.recovered(prof, st)
-                st.pop('ok_at', None)
+                for k in ('ok_at', 'dead', 'parent', 'tried'):
+                    st.pop(k, None)
                 st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[])
                 if st.get('kind', 'node') == 'node':
                     await self.degradation(prof, st, cfg, now)
@@ -654,6 +655,16 @@ class Monitor:
                 st.update(off=0, seen=0, full=0, onl=None)
                 if self.clients is not None and v['kind'] == 'node':
                     self.clients.mark(prof, now)   # кто где был, пока люди не разошлись
+            if v['kind'] == 'node' and not st.get('job') and st.get('cause') == 'down' and not v['connected'] and not st.get('dead') \
+                    and st.get('status') == 'confirm' and st.get('step') == 'replace' and not self.tried(st):
+                st.update(dead=True, status='gave_up', step=None)   # до этой версии бот в таком случае зря предлагал замену
+            if st.get('dead') and v['connected']:   # сервер ожил, а из России не открывается — вот теперь это блокировка
+                for k in ('dead', 'cause', 'settled'):
+                    st.pop(k, None)
+                st.update(status='ok', fails=FAILS_TO_ALERT, steps_done=[])
+            if st.get('parent') and (self.store.mon(st['parent']) or {}).get('status') not in TROUBLE:
+                st.pop('parent')                    # нода ожила, а хост нет — теперь это его собственная беда
+                st.update(status='ok', fails=1)
             # видит ли ноду панель, пока её не видят чекеры; во время починки не считаем — бот сам перезапускает ноду
             if v['kind'] == 'node' and not st.get('job'):
                 st['seen'], st['off'] = int(st.get('seen') or 0) + 1, int(st.get('off') or 0) + (not v['connected'])
@@ -667,7 +678,12 @@ class Monitor:
                 flap = len(downs) >= FLAP_ALERTS
                 st.update(status='down', since=int(now), steps_done=[], downs=downs, flap=flap,
                           tok=st.get('tok') if flap and st.get('tok') else secrets.token_hex(4))
-                st.pop('settled', None)
+                for k in ('settled', 'dead', 'cause', 'tried'):
+                    st.pop(k, None)
+                if v['kind'] == 'host' and (par := self.parent_down(prof, v, nodes, dns)):
+                    st['parent'] = par
+                    self.store.set_mon(key, st)
+                    continue
                 st.pop('part_open', None)   # была частичной — та же запись станет полной
                 self.store.set_mon(key, st)
                 await self.alert(prof, st, cfg)
@@ -675,7 +691,7 @@ class Monitor:
                     self.clients.follow(prof, next(n for n in nodes if n['uuid'] == v['uuid']))
                 if st.get('kind', 'node') == 'node':
                     self.track_block(prof, self.store.mon(key) or st)
-                if cfg['mon_mode'] == 'auto' and st.get('kind', 'node') == 'node':
+                if cfg['mon_mode'] == 'auto' and st.get('kind', 'node') == 'node' and not (self.store.mon(key) or {}).get('dead'):
                     st = self.store.mon(key)
                     await self.start_repair(prof, st)
                 continue
@@ -713,14 +729,14 @@ class Monitor:
         return cfg['mon_quiet'] or bool(st and (st.get('addr') or '') in cfg['mon_mute'])
 
     async def say(self, prof: dict, text: str, markup=None, st: dict | None = None, type_: str = 'node.repair',
-                  quiet: bool = False, ask: bool = False) -> None:
+                  quiet: bool = False, ask: bool = False, line: str = '') -> None:
         """Событие — в ленту всегда, в Telegram — если нода или группа не заглушена в мониторинге
         и получатель не выключил этот тип в центре уведомлений. quiet — только в ленту (нода «мигает»)."""
         muted = self.muted(self.store.profile(prof['id']) or prof, st)
         about = [{'key': f'{prof["id"]}:{st.get("name") or st.get("addr")}', 'name': st.get('name') or st.get('addr') or '', 'group': prof['name'],
-                  'src': 'ru', 'new': type_ == 'node.ru_down', 'end': type_ == 'node.ru_up'}] if st and type_ != 'node.degraded' else None
+                  'src': 'ru', 'line': line, 'new': type_ == 'node.ru_down', 'end': type_ == 'node.ru_up'}] if st and type_ != 'node.degraded' else None
         await self.notify.emit(type_, text, prof, markup, to=self.recipients(prof), tg=not muted and not quiet, about=about, ask=ask,
-                               auto=bool(st) and (st.get('status') == 'repairing' or type_ == 'node.ru_down' and settings_of(prof)['mon_mode'] == 'auto'))
+                               auto=bool(st) and (st.get('status') == 'repairing' or type_ == 'node.ru_down' and not st.get('dead') and settings_of(prof)['mon_mode'] == 'auto'))
 
     @staticmethod
     def flap_quiet(st: dict) -> bool:
@@ -760,6 +776,8 @@ class Monitor:
         if st.get('kind') == 'host' and self.upstreams is not None and self.upstreams.source_of(prof['id'], st.get('uuid') or ''):
             return  # сервер из подписки продавца — о нём сообщает сама подписка, когда перечитает её
         quiet = self.flap_quiet(st)
+        if st.get('cause') == 'down' and st.get('kind', 'node') == 'node':   # это не блокировка, чинить нечем — одно сообщение и ничего не предлагаем
+            return await self.dead(prof, st, cfg, quiet)
         if st.get('kind') == 'host':  # хост, который проверяется отдельно: починить его бот не может — только сообщает
             if st.get('total'):
                 text += f'\nИз {st["total"]} выходов хоста не прошёл ни один.'
@@ -786,6 +804,46 @@ class Monitor:
             return await self.say(prof, text + text_end, InlineKeyboardMarkup(inline_keyboard=rows), st=st,
                                   type_='node.ru_down', quiet=quiet)
         await self.say(prof, text + text_end, st=st, type_='node.ru_down', quiet=quiet)
+
+    async def dead(self, prof: dict, st: dict, cfg: dict, quiet: bool = False) -> None:
+        """Сервер не отвечает нигде. Маскировка, переустановка и смена IP не помогут, а покупать замену рано: чаще всего кончилась
+        оплата. Говорим, что проверить; оживёт — мониторинг заметит сам."""
+        st.update(dead=True, status='gave_up', step=None, job=None, steps_done=[])
+        self.store.set_mon(f'{prof["id"]}:{st["addr"]}', st)
+        try:
+            why = await asyncio.wait_for(self.rent_why(prof, st['addr']), 40) if self.rent_why else ''
+        except Exception as e:  # noqa: BLE001 — справка, тревогу не задерживаем
+            log.info('rent why %s: %s', st['addr'], e)
+            why = ''
+        who = self.store.get(f'hoster:{prof["id"]}:{st["addr"]}') or ''
+        at = f'у хостера {who}' if who else 'у хостера'
+        do = {'rent': 'Кончилась аренда — продлите сервер.', 'off': f'Сервер выключен {at} — включите его.',
+              'host': f'Аренда оплачена, сервер включён — похоже на сбой {at}. Подождите или напишите в поддержку.'}.get(
+                  why, f'Проверьте {at}: не кончилась ли оплата и включён ли сервер.')
+        rows = []
+        if self.public_url.startswith('https://'):
+            from aiogram.types import WebAppInfo
+            rows = [[InlineKeyboardButton(text='⚙️ Открыть панель', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))]]
+        await self.say(prof, f'🔌 {self.head(prof, st)}\nсервер не отвечает нигде: ни панели, ни по SSH, ни чекерам. Это не блокировка из России, поэтому я ничего не чинил.\n\n'
+                             f'{html.escape(do)}\nЗаработает — замечу сам.' + self.flap_note(st),
+                       InlineKeyboardMarkup(inline_keyboard=rows) if rows else None, st=st, type_='node.ru_down', quiet=quiet,
+                       line=f'сервер не отвечает нигде — это не блокировка, чинить нечем. {do}')
+
+    @staticmethod
+    def tried(st: dict) -> str:
+        """Какие бесплатные шаги действительно сделаны (не пропущены)."""
+        return ', '.join(STEP_LABEL[x] for x in st.get('steps_done') or [] if x in (st.get('tried') or []) and x not in PAID)
+
+    def parent_down(self, prof: dict, v: dict, nodes: list[dict], dns: dict) -> str:
+        """Хост стоит на том же сервере, что и упавшая нода: об одной беде — одно сообщение. Возвращает ключ ноды."""
+        def ips(a: str) -> set[str]:
+            return {a} if engine.is_ip(a) else set(dns.get(a) or ())
+        mine, a = ips(v.get('address') or ''), v.get('address')
+        for n in nodes:
+            key = f'{prof["id"]}:{n["address"]}'
+            if (n['address'] == a or mine & ips(n['address'])) and (self.store.mon(key) or {}).get('status') in TROUBLE:
+                return key
+        return ''
 
     async def facts(self, prof: dict, st: dict) -> dict:
         """Факты для диагноза — те же, что на странице ноды: панель, DNS, порт, TLS и SSH с сервера бота (из-за рубежа),
@@ -835,7 +893,7 @@ class Monitor:
             if not st.get('en'):
                 self.store.block_cause(prof['id'], st['addr'], 'disabled')
             self.store.block_close(prof['id'], st['addr'], 'disabled', end=st.get('en') or None)
-        for k in ('ok_at', 'part_open', 'since', 'diag', 'cause'):
+        for k in ('ok_at', 'part_open', 'since', 'diag', 'cause', 'dead', 'tried'):
             st.pop(k, None)
         st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[], part=0, disabled=True)
 
@@ -1147,10 +1205,13 @@ class Monitor:
         rows.append([InlineKeyboardButton(text='🙈 Не трогать', callback_data=f'mon:i:{st["tok"]}')])
         what = ('купить новую ноду в той же локации. Выберите в панели домен, тариф и сквады — покупка только после вашего подтверждения'
                 if step == 'replace' else 'сменить IP в Bobr Cloud (платно). Подтвердите — и бот сменит адрес, DNS и панель сам')
-        await self.say(prof, f'🟠 {self.head(prof, st)}\nбесплатные шаги не помогли. Дальше — {what}.',
+        did = self.tried(st)
+        await self.say(prof, f'🟠 {self.head(prof, st)}\n' + (f'сделал бесплатные шаги: {did} — не помогло' if did else 'бесплатные шаги тут не помогут, я их не делал') + f'. Дальше — {what}.',
                        InlineKeyboardMarkup(inline_keyboard=rows), st=st, ask=True)
 
     async def recovered(self, prof: dict, st: dict) -> None:
+        if st.get('parent'):   # хост пропадал вместе с нодой — о нём отдельно не писали
+            return
         done = st.get('steps_done') or []
         self.store.block_close(prof['id'], st['addr'], done[-1] if done and st.get('status') == 'repairing' else '')
         if settings_of(prof)['mon_mode'] == 'watch':
@@ -1227,6 +1288,13 @@ class Monitor:
             return await self.start_repair(prof, st, only_replace=what == 'replace')
         if st.get('status') == 'confirm':
             return f'Бот ждёт вашего решения: «{STEP_LABEL[st["step"]]}» — подтвердите его или выберите «Не трогать»'
+        if st.get('dead') or st.get('cause') == 'down':   # «Починить»: вдруг с тех пор что-то изменилось
+            st['cause'] = await self.cause(prof, st)
+            if st['cause'] == 'down':
+                st.update(dead=True, status='gave_up')
+                self.store.set_mon(key, st)
+                return 'Сервер не отвечает нигде: ни панели, ни по SSH. Чинить нечем — проверьте оплату и питание у хостера'
+            st.pop('dead', None)
         st['steps_done'] = []
         self.store.set_mon(key, st)
         return await self.start_repair(prof, st)
@@ -1307,13 +1375,13 @@ class Monitor:
             except (ValueError, engine.StepError, BcloudError) as e:
                 await self.say(prof, f'⚠️ {self.head(prof, st)}\nшаг «{STEP_LABEL[step]}» пропущен: {html.escape(str(e))}', st=st)
                 continue
-            st.update(step=step, job=jid, job_done=False, fails=0)
+            st.update(step=step, job=jid, job_done=False, fails=0, tried=[*(st.get('tried') or []), step])
             self.store.set_mon(key, st)
             await self.say(prof, f'🛠 {self.head(prof, st)}\nшаг «{STEP_LABEL[step]}»: {html.escape(note)}', st=st)
             return f'Шаг: {STEP_LABEL[step]}'
         st.update(status='gave_up', step=None, job=None)
         self.store.set_mon(key, st)
-        await self.say(prof, f'❌ {self.head(prof, st)}\nвсе шаги починки испробованы — нода всё ещё недоступна. Посмотрите её сами.', st=st, ask=True)
+        await self.say(prof, f'❌ {self.head(prof, st)}\n' + (f'сделал: {self.tried(st)}' if self.tried(st) else 'подходящих шагов починки не нашлось') + ' — нода всё ещё недоступна. Посмотрите её сами.', st=st, ask=True)
         return 'Шагов больше нет'
 
     async def drive(self, prof: dict, st: dict) -> None:
