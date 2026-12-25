@@ -53,8 +53,10 @@ def device(ua: str) -> str:
 
 
 class WebLogin:
-    def __init__(self, store, access, notifier=None, public_url: str = ''):
-        self.store, self.access, self.notifier, self.url = store, access, notifier, public_url.rstrip('/')
+    def __init__(self, store, access, notifier=None, public_url: str = '', web_domain: str = ''):
+        self.store, self.access, self.notifier = store, access, notifier
+        self.domain = web_domain.strip().lower()     # отдельный адрес сайта (bnodes web …); пусто — сайт на адресе бота, /web
+        self.url = f'https://{self.domain}' if self.domain else public_url.rstrip('/') + '/web'
         self.pending: dict[str, dict] = {}       # вход ждёт ответа в Telegram
         self.bad: dict[str, list[float]] = {}    # ошибки и вопросы: ключ → когда
 
@@ -67,6 +69,10 @@ class WebLogin:
 
     def put(self, uid, d: dict) -> None:
         self.store.set(f'web:{uid}', json.dumps(d, ensure_ascii=False) if d else '')
+
+    def here(self, host: str) -> bool:
+        """Открыт ли сайт на этом адресе: если у него свой домен, то только там."""
+        return not self.domain or host.rsplit(':', 1)[0].lower() == self.domain
 
     @property
     def allowed(self) -> bool:
@@ -87,7 +93,7 @@ class WebLogin:
     def view(self, uid, cur: str = '') -> dict:
         d = self.get(uid)
         return {'allowed': self.allowed, 'on': bool(d.get('hash')), 'login': d.get('login') or '', 'confirm': d.get('confirm', True),
-                'url': self.url + '/web', 'codes_left': len(d.get('codes') or []),
+                'url': self.url, 'codes_left': len(d.get('codes') or []),
                 'sessions': [{'id': s['h'][:12], 'name': s['name'], 'ip': s['ip'], 'at': s['at'], 'seen': s['seen'], 'cur': s['h'] == cur}
                              for s in sorted(self.live(d), key=lambda s: -s['seen'])]}
 

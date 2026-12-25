@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 KEY = 'migrate'
 DEST = '/opt/bobr-nodes'
 REPO_DEFAULT = 'https://github.com/I22rusIBarney/bobr-nodes.git'
-ENV_KEYS = ('BOT_TOKEN', 'ADMIN_IDS', 'DOMAIN', 'PUBLIC_URL', 'BCLOUD_URL', 'BCLOUD_TOKEN', 'BCLOUD_TG_ID', 'CF_TOKEN',
+ENV_KEYS = ('BOT_TOKEN', 'ADMIN_IDS', 'DOMAIN', 'WEB_DOMAIN', 'PUBLIC_URL', 'BCLOUD_URL', 'BCLOUD_TOKEN', 'BCLOUD_TG_ID', 'CF_TOKEN',
             'GEMINI_KEY', 'WEB_HOST', 'WEB_PORT')
 MOVED = 'moved.json'        # на старом сервере: бот переехал — не запускаться
 ARRIVED = 'migrated.json'   # на новом: что написать администраторам после первого запуска
@@ -378,7 +378,10 @@ class Migration:
         self.push(t, work / 'data.tgz', '/root/bn-data.tgz')
         self.push(t, work / 'env', '/root/bn-env')
         dom = self.domain()
-        caddy = f'{dom} {{\n\treverse_proxy nodes:8080\n}}\n'
+        site = self.env.get('WEB_DOMAIN') or ''
+        caddy = ''.join(f'{d} {{\n\treverse_proxy nodes:8080\n}}\n' for d in (dom, site) if d)
+        if site:
+            self.say(f'у сайта для пользователей свой адрес: поменяйте A-запись {site} на {t["ip"]} сами')
         self.run(self.remote(t, False),
                  f'cd {DEST} && mkdir -p data && chmod 700 data && tar -xzf /root/bn-data.tgz -C data && '
                  'mv /root/bn-env .env && chmod 600 .env && rm -f /root/bn-data.tgz docker-compose.override.yml && '

@@ -134,6 +134,56 @@ EOF2
   fi
 }
 
+# Caddyfile своего Caddy: адрес бота и, если задан, отдельный адрес сайта для пользователей
+write_caddy() {  # $1 — домен бота, $2 — домен сайта или пусто
+  printf '%s {\n\treverse_proxy nodes:8080\n}\n' "$1" > Caddyfile
+  [[ -z "${2:-}" ]] || printf '%s {\n\treverse_proxy nodes:8080\n}\n' "$2" >> Caddyfile
+}
+
+# bnodes web ДОМЕН | off — отдельный адрес сайта для пользователей (вход через браузер)
+web_cmd() {
+  [[ -f .env ]] || die "Сначала установите бота: sudo ./install.sh"
+  local d="${1:-}" cur ip res bdir
+  cur="$(env_get WEB_DOMAIN)"
+  if [[ -z "$d" ]]; then
+    if [[ -n "$cur" ]]; then say "Сайт для пользователей: https://$cur"; else say "Отдельного адреса нет, сайт: $(env_get PUBLIC_URL)/web"; fi
+    say "Задать: bnodes web my.example.com · убрать: bnodes web off"; return 0
+  fi
+  if [[ "$d" == off ]]; then
+    [[ -n "$cur" ]] || { say "Отдельного адреса и так нет"; return 0; }
+    d=""
+  else
+    d="${d#https://}"; d="${d%%/*}"; d="${d,,}"
+    [[ "$d" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || die "Неверный домен: $d"
+    [[ "$d" != "$(env_get DOMAIN)" ]] || die "Это адрес самого бота — для сайта нужен другой поддомен"
+    ip="$(curl -fsS -4 -m 8 https://api.ipify.org 2>/dev/null || curl -fsS -4 -m 8 https://ifconfig.me 2>/dev/null || true)"
+    res="$(getent ahostsv4 "$d" 2>/dev/null | awk '{print $1; exit}' || true)"
+    if [[ -n "$ip" && "$res" != "$ip" ]]; then
+      die "$d указывает на «${res:-ничего}», а нужен $ip. Поправьте A-запись (в Cloudflare — серое облако), подождите минуту и повторите"
+    fi
+  fi
+  if [[ "$(env_get COMPOSE_PROFILES)" == *caddy* ]]; then
+    write_caddy "$(env_get DOMAIN)" "$d"
+    env_set WEB_DOMAIN "$d"
+    compose up -d nodes >/dev/null 2>&1 || die "Бот не перезапустился — посмотрите bnodes logs"
+    compose up -d --force-recreate caddy >/dev/null 2>&1 || die "Caddy не перезапустился: docker compose logs caddy"
+  else
+    bdir="$(bcloud_dir)"; [[ -n "$bdir" ]] || die "Не нашёл ни своего Caddy, ни bcloud"
+    [[ -z "$d" || "https://$d" != "$(benv "$bdir" PUBLIC_URL)" ]] || die "Это адрес Bobr Cloud — нужен другой поддомен"
+    if [[ -n "$d" ]]; then bcloud site add nodes-web "$d" nodes:8080 >/dev/null || die "bcloud не добавил сайт"; else bcloud site rm nodes-web >/dev/null || true; fi
+    env_set WEB_DOMAIN "$d"
+    compose up -d nodes >/dev/null 2>&1 || die "Бот не перезапустился — посмотрите bnodes logs"
+  fi
+  wait_ready || die "Бот не ответил — посмотрите bnodes logs"
+  [[ -n "$d" ]] || { ok "Отдельный адрес убран, сайт снова здесь: $(env_get PUBLIC_URL)/web"; return 0; }
+  say "Жду сертификат HTTPS (до минуты)…"
+  for _ in $(seq 1 20); do
+    if curl -fsS -m 5 -o /dev/null "https://$d/health" 2>/dev/null; then ok "Готово: https://$d"; return 0; fi
+    sleep 3
+  done
+  warn "Адрес настроен, но https://$d пока не отвечает. Подождите пару минут и откройте его; не поможет — проверьте A-запись"
+}
+
 # Папка bcloud на этом сервере (из команды bcloud) или пусто
 bcloud_dir() {
   [[ -x /usr/local/bin/bcloud ]] || return 0
@@ -333,6 +383,7 @@ ${C_B}bnodes${C_0} — управление Bobr Nodes
   (каждый день копия приходит в Telegram; восстановить — переслать файл копии новому боту)
   (переезд на другой сервер — в панели: Настройки → «Переезд на другой сервер»)
   bnodes setup     повторная настройка (токен, админы, домен, bcloud)
+  bnodes web       отдельный адрес сайта для пользователей (bnodes web my.example.com, убрать — off)
   bnodes harden    защитить сервер: файрвол, fail2ban, SSH, автообновления
   bnodes security  состояние защиты: файрвол, блокировки, вход по паролю
   bnodes help      эта справка
@@ -403,6 +454,7 @@ case "${1:-install}" in
     ls -1t /root/bnodes-backups/bnodes-*.tar.gz | tail -n +11 | xargs -r rm -f
     ok "Копия: $f"; exit 0 ;;
   harden)   harden; exit 0 ;;
+  web)      web_cmd "${2:-}"; exit 0 ;;
   security) security_status; exit 0 ;;
   help|-h|--help) usage; exit 0 ;;
   setup|install) ;;
@@ -531,6 +583,7 @@ cat > .env <<EOF
 BOT_TOKEN='${V[BOT_TOKEN]}'
 ADMIN_IDS='${V[ADMIN_IDS]}'
 DOMAIN='${V[DOMAIN]}'
+WEB_DOMAIN='${V[WEB_DOMAIN]:-}'
 PUBLIC_URL='https://${V[DOMAIN]}'
 BCLOUD_URL='${V[BCLOUD_URL]:-}'
 BCLOUD_TOKEN='${V[BCLOUD_TOKEN]:-}'
@@ -554,7 +607,7 @@ EOF
   rm -f Caddyfile
 else
   rm -f docker-compose.override.yml
-  printf '%s {\n\treverse_proxy nodes:8080\n}\n' "${V[DOMAIN]}" > Caddyfile
+  write_caddy "${V[DOMAIN]}" "${V[WEB_DOMAIN]:-}"
 fi
 ok "Конфигурация записана"
 

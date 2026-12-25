@@ -200,6 +200,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not request.path.startswith('/api/'):
             return await handler(request)
         browser = request.headers.get('X-Web') == '1' and not request.headers.get('X-Init-Data')   # свой заголовок чужой сайт поставить не может
+        if browser and not WL.here(request.host):
+            return web.json_response({'detail': 'Сайт переехал: ' + WL.url, 'login': True}, status=401)
         if browser and re.fullmatch(r'/api/web/(login(/[\w-]{1,64})?|logout)', request.path):
             try:
                 return await handler(request)
@@ -297,9 +299,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return p
 
     # ── страницы ──
+    def own_site(request) -> bool:
+        """Запрос пришёл на отдельный адрес сайта: там сайт — в корне, а панели для Telegram нет."""
+        return bool(WL.domain) and WL.here(request.host)
+
     @r.get('/')
-    async def root(_):
-        raise web.HTTPFound('/web')   # адрес открыли в браузере: из Telegram приходят сразу на /app
+    async def root(request):
+        if own_site(request):
+            return await app_page(request)
+        raise web.HTTPFound(WL.url if WL.domain else '/web')   # адрес открыли в браузере: из Telegram приходят сразу на /app
 
     @r.get('/admin')
     async def admin_page(request):  # прежний адрес панели (кнопки в старых сообщениях бота) — в приложение
@@ -324,15 +332,20 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/app')
     @r.get('/web')
     async def app_page(request):
-        ver = app_version()
-        got = WL.who(request.cookies.get(wl.COOKIE, '')) if request.path == '/web' else None
-        guest = request.path == '/web' and not (got and access.role(got[0]['id']) in ('member', 'paused'))   # ещё не вошёл — только экран входа
+        site = own_site(request)
+        if site and request.path != '/':
+            raise web.HTTPFound('/')
+        if WL.domain and not site and request.path == '/web':
+            raise web.HTTPFound(WL.url)
+        ver, site = app_version(), site or request.path == '/web'
+        got = WL.who(request.cookies.get(wl.COOKIE, '')) if site else None
+        guest = site and not (got and access.role(got[0]['id']) in ('member', 'paused'))   # ещё не вошёл — только экран входа
         html_ = (HERE / ('login.html' if guest else 'app.html')).read_text(encoding='utf-8')
-        if request.path == '/web':   # обычный браузер: без скрипта Telegram — там, где Telegram закрыт, страница ждала бы его
+        if site:   # обычный браузер: без скрипта Telegram — там, где Telegram закрыт, страница ждала бы его
             html_ = re.sub(r'<script src="https://telegram.org[^>]*></script>\n', '', html_).replace('<html lang="ru">', '<html lang="ru" data-web="1">', 1)
         html_ = re.sub(r'(/static/app[\w.-]*\.(?:js|css))"', lambda m: f'{m.group(1)}?v={ver}"', html_)
         html_ = html_.replace('</head>', f'<meta name="app-ver" content="{ver}">\n</head>', 1)  # сверка с /api/state: бот обновился — перезагрузить
-        return web.Response(text=html_, content_type='text/html', headers={'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY'} if request.path == '/web' else {'Cache-Control': 'no-cache'})
+        return web.Response(text=html_, content_type='text/html', headers={'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY'} if site else {'Cache-Control': 'no-cache'})
 
     # ── вход через браузер (weblogin.py) ──
     def web_in(res: dict):
@@ -364,7 +377,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/api/web')
     async def web_view(request):
         if is_admin(request):
-            return J({'admin': True, 'allowed': WL.allowed, 'url': WL.url + '/web', 'people': WL.people()})
+            return J({'admin': True, 'allowed': WL.allowed, 'url': WL.url, 'people': WL.people()})
         return J(WL.view(uid_of(request), request.get('web') or ''))
 
     @r.post('/api/web')
@@ -390,13 +403,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.post('/api/web/allow')
     async def web_allow(request):
         WL.allow(bool((await body(request)).get('on')))
-        return J({'admin': True, 'allowed': WL.allowed, 'url': WL.url + '/web', 'people': WL.people()})
+        return J({'admin': True, 'allowed': WL.allowed, 'url': WL.url, 'people': WL.people()})
 
     @r.get('/static/{name}')
     async def static(request):
         name = request.match_info['name']
         if name not in STATIC:
             raise web.HTTPNotFound()
+        if name == 'app.webmanifest' and own_site(request):   # на своём адресе сайт — в корне
+            text = (HERE / 'static' / name).read_text(encoding='utf-8').replace('"/web"', '"/"')
+            return web.Response(text=text, content_type=STATIC[name], headers={'Cache-Control': 'no-cache'})
         cache = ('public, max-age=31536000, immutable' if name.endswith(('.woff2', '.woff'))  # шрифты не меняются
                  else 'public, max-age=604800' if name.endswith(('.webp', '.png')) else 'no-cache')
         path = HERE / 'static' / name
@@ -7117,13 +7133,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except ValueError:
             return []
 
-    def mh_url(tok: str) -> str:
-        return (public_url or '').rstrip('/') + f'/mh/{tok}'
+    def mh_url(tok: str, request) -> str:
+        return (WL.url if own_site(request) else (public_url or '').rstrip('/')) + f'/mh/{tok}'   # на сайте адрес бота не показываем
 
     @r.get('/api/profiles/{pid}/mihomo')
     async def mihomo_list(request):
         p = profile_or_404(request.match_info['pid'], request)
-        return J({'links': [{'token': x['token'], 'name': x.get('name', ''), 'url': mh_url(x['token']),
+        return J({'links': [{'token': x['token'], 'name': x.get('name', ''), 'url': mh_url(x['token'], request),
                              'sub': x['url'][:40] + '…'} for x in mh_links(p['id'])]})
 
     @r.post('/api/profiles/{pid}/mihomo')
@@ -7145,7 +7161,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         links.append({'token': tok, 'url': url, 'name': re.sub(r'\s+', ' ', str(b.get('name') or '')).strip()[:40]})
         store.set(f'mihomo:{p["id"]}', json.dumps(links[-50:]))
         store.set(f'mihomotok:{tok}', str(p['id']))
-        return J({'token': tok, 'url': mh_url(tok)})
+        return J({'token': tok, 'url': mh_url(tok, request)})
 
     @r.delete('/api/profiles/{pid}/mihomo/{tok}')
     async def mihomo_del(request):

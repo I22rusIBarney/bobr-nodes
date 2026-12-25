@@ -187,3 +187,45 @@ def test_page_without_telegram(tmp_path):
             assert (await c.get('/static/' + f)).status == 200, f
         await c.close()
     asyncio.run(go())
+
+
+def test_own_domain(tmp_path):
+    """Сайт на своём адресе: только там, в корне; у бота остаётся только панель для Telegram."""
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot.web import build_web
+    store = Store(tmp_path / 'b.db')
+    store.save_user({'tg_id': ANN, 'username': 'ann', 'first_name': 'Ann'})
+    acc = Access(store, {ADMIN})
+    W = wl.WebLogin(store, acc, None, 'https://ugly.example.com', 'my.example.com')
+
+    async def go():
+        c = TestClient(TestServer(build_web(store, Runner(store, None, tmp_path), '42:TEST', {ADMIN}, 'https://ugly.example.com', access=acc, data_dir=tmp_path, weblogin=W)))
+        await c.start_server()
+
+        async def get(path, host, **h):
+            return await c.get(path, headers={'Host': host, **h}, allow_redirects=False)
+        await W.setup(ANN, 'ann', PW, False)
+        site, bot_ = 'my.example.com', 'ugly.example.com'
+        r = await get('/', site)
+        t = await r.text()
+        assert r.status == 200 and 'app-login.js' in t and 'ugly' not in t and 'telegram.org' not in t and r.headers['X-Frame-Options'] == 'DENY'
+        for p in ('/web', '/app'):
+            assert (await get(p, site)).headers['Location'] == '/'
+        for p in ('/', '/web'):
+            assert (await get(p, bot_)).headers['Location'] == 'https://my.example.com'
+        a = await (await get('/app', bot_)).text()
+        assert 'telegram.org' in a and 'app-core.js' in a                        # бот в Telegram — как раньше
+        assert (await (await get('/static/app.webmanifest', site)).json(content_type=None))['start_url'] == '/'
+        post = lambda host: c.post('/api/web/login', json={'login': 'ann', 'password': PW}, headers={'Host': host, 'X-Web': '1'})  # noqa: E731
+        assert (await post(bot_)).status == 401                                  # через прежний адрес не войти
+        r = await post(site)
+        assert r.status == 200
+        key = 'bn_web=' + ck(r.headers['Set-Cookie'])
+        assert 'app-core.js' in await (await get('/', site, Cookie=key)).text()
+        assert (await get('/api/state', site, **{'X-Web': '1', 'Cookie': key})).status == 200
+        assert (await get('/api/state', bot_, **{'X-Web': '1', 'Cookie': key})).status == 401
+        assert (await get('/api/state', bot_, **{'X-Init-Data': init_data(ANN)})).status == 200
+        assert W.view(ANN)['url'] == 'https://my.example.com' and wl.WebLogin(store, acc, None, 'https://ugly.example.com').view(ANN)['url'].endswith('/web')
+        await c.close()
+    asyncio.run(go())
