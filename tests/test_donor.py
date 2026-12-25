@@ -124,3 +124,23 @@ def test_kvn_slang_is_vpn():
     for t in ('КВН от дяди Миши', 'Обход блокировок за 100 рублей'):
         assert donor.VPN_TEXT.search(t), t
     assert not donor.VPN_TEXT.search('Интернет-радио и новости города')
+
+
+def test_free_subdomain_is_not_solid():
+    """Поддомен общего сервиса: чужие возраст и рейтинг не засчитываются, сайт на своём домене — выше."""
+    assert donor.shared_of('enterframe.isgood.host') == 'isgood.host' and donor.shared_of('a.b.duckdns.org') == 'duckdns.org'
+    assert donor.shared_of('x.us.to') == 'us.to' and donor.shared_of('www.garden-shop.com') == '' == donor.shared_of('isgood.host')
+    asked = []
+
+    def know(name):
+        asked.append(name)
+        return {'age': 9 * donor.YEAR, 'mx': True, 'rank': 5}
+    free = c(name='studio.isgood.host', ip='203.0.113.8', hash='h9')
+    d = donor.find(R([free]), '203.0.113.50', print, know=know, wide=lambda ip: [])
+    assert d['name'] == 'studio.isgood.host' and not d['solid'] and 'общего сервиса isgood.host' in d['about'] and not asked
+    d = donor.find(R([free, GOOD]), '203.0.113.50', print, know=know, wide=lambda ip: [])
+    assert d['name'] == GOOD['name'] and d['solid'] and d['more'] == []
+    # сервиса нет в списке, но его поддомены — у трёх соседей
+    crowd = [c(name=f'{n}.newfree.site', ip=f'203.0.113.{i}', hash=n) for i, n in enumerate(('studio', 'garden', 'bakery'), 10)]
+    assert donor.crowds(crowd) == {'newfree.site'} and donor.crowds(crowd[:2]) == set()
+    assert not donor.find(R(crowd), '203.0.113.50', print, know=know, wide=lambda ip: [])['solid']
