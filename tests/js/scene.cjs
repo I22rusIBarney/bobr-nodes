@@ -24,6 +24,9 @@ function advance(ms){
  for(const [id,t] of Array.from(timers))if(t.delay<=ms&&timers.has(id)){timers.delete(id);t.fn()}
 }
 password.focus();
+assert.equal(friend.dataset.act,undefined);assert.equal(words.textContent,'Ничего не вижу!');
+for(let i=0;i<3;i++){password.fire('input');assert.equal(friend.dataset.act,undefined)}
+password.fire('input');
 assert.equal(friend.dataset.act,'cover');
 assert.equal(words.textContent,'Ничего не вижу!');
 Object.defineProperty(password,'value',{get(){throw Error('Scene read the password')},configurable:true});

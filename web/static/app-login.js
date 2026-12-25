@@ -131,7 +131,7 @@ for(const el of [pass,login,code,eye]){
   el.addEventListener('focus',()=>{
     if(el===login)showPass(false);
     sync();
-    if(el===pass&&!played&&el.getAttribute('aria-invalid')!=='true')playScene();
+    if(el===pass)strokes=0;
   });
   el.addEventListener('blur',()=>requestAnimationFrame(()=>{
     if(![pass,eye].includes(document.activeElement))showPass(false);
@@ -149,6 +149,12 @@ login.addEventListener('compositionstart',()=>{composing=true;cancelReply()});
 login.addEventListener('compositionend',()=>{composing=false;sync(false);afterTyping()});
 login.addEventListener('input',()=>{clearErrors();sync(false);afterTyping()});
 for(const el of [code,pass])el.addEventListener('input',()=>{clearErrors();sync()});
+// сценка — когда человек уже печатает. Считаем нажатия, само поле не читаем
+let strokes=0;
+pass.addEventListener('input',e=>{
+  if(e&&e.inputType&&!e.inputType.startsWith('insert'))return;
+  if(++strokes>=4&&!played)playScene();
+});
 for(const event of ['keyup','click','select'])login.addEventListener(event,()=>{
   if(document.activeElement===login&&!friend.dataset.mood)look(Math.min(3,(login.selectionStart||0)*.44-2),3.1);
 });
