@@ -594,19 +594,17 @@ function sortedNodes(ns, f) {
       : f.sort === 'online' ? (b.online || 0) - (a.online || 0) : rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 function vNodes() {
-  if (UI.nodesTab === 'hosts') return vHosts();
   const all = allNodes(), f = UI.nf, gs = groups();
   if (f.group !== 'all' && !gs.some(p => String(p.id) === f.group)) f.group = 'all';
   const add = btn('Добавить ноды', () => openDeploy(), 'primary', 'plus');
   const loadingNodes = gs.some(p => !D.nodes[p.id] && !D.nerr[p.id]);
-  if (!all.length) return [pageH('Ноды'), nodesTabs(), nodesErrors(), loadingNodes ? skeleton() : empty('server', 'Нод пока нет', gs.length ? 'Выберите страны и тариф — бот купит серверы, поставит ноды и пропишет DNS.' : 'Сначала подключите панель Remnawave.', gs.length ? add : btn('Подключить панель', newGroup, 'primary', 'plus'))];
+  if (!all.length) return [pageH('Ноды'), nodesErrors(), loadingNodes ? skeleton() : empty('server', 'Нод пока нет', gs.length ? 'Выберите страны и тариф — бот купит серверы, поставит ноды и пропишет DNS.' : 'Сначала подключите панель Remnawave.', gs.length ? add : btn('Подключить панель', newGroup, 'primary', 'plus'))];
   const scoped = all.filter(n => (f.group === 'all' || String(n.pid) === f.group) && (!f.cc || (n.country || '—') === f.cc));
   const list = filtered(all, f);
   const mine = f.group === 'all' ? all : all.filter(n => String(n.pid) === f.group), others = all.length - mine.length ? all.filter(n => String(n.pid) !== f.group && urgent(n)).length : 0;
   const set = p => { UI.nf = { ...UI.nf, ...p }; render(); };
   return [
     pageH(signalOn() ? pl(mine.length, 'нода', 'ноды', 'нод') : 'Ноды', signalOn() ? null : `${pl(mine.length, 'нода', 'ноды', 'нод')} ${f.group === 'all' ? 'во всех группах' : 'в группе «' + G(+f.group).name + '»'} · строка открывает карточку`),
-    nodesTabs(),
     nodesErrors(),
     h('div', { class: 'toolbar' },
       seg(FILTERS.map(x => ({ v: x.v, l: x.l, n: scoped.filter(x.f).length })).filter(x => x.v === 'all' || x.n || x.v === f.status), f.status, v => set({ status: v }), 'Состояние'),
@@ -947,13 +945,13 @@ function openPalette() {
     scripts: 'установщик github скрипт', transfer: 'перенести хосты панель', routing: 'xray json шаблон архив zip', upstreams: 'подписка продавец happ hwid хосты автообновление', migrate: 'перенос сервер переезд',
     users: 'приглашение доступ инвайт', tariff: 'цена подписка оплата', look: 'тема тёмная светлая классический' };
   const GTABS = [['nodes', 'Ноды', 'список нод'], ['upstreams', 'Хосты: подписки продавцов', 'подписка продавец happ hwid'], ['routing', 'Хосты: роутинг', 'xray json шаблон архив zip'],
-    ['balancer', 'Хосты: балансировщик', 'балансир балансировщик тег скрытые хосты'], ['transfer', 'Хосты: перенос', 'перенести хосты панель'], ['protect', 'Защита', 'torrent blocker торренты вебхук сканеры ingress egress фильтр страж'],
+    ['watch', 'Хосты: проверка из России', 'что проверять чекеры белые списки балансировщик теги'], ['balancer', 'Хосты: балансировщик', 'балансир балансировщик тег скрытые хосты'], ['transfer', 'Хосты: перенос', 'перенести хосты панель'], ['protect', 'Защита', 'torrent blocker торренты вебхук сканеры ingress egress фильтр страж'],
     ['mon', 'Проверка и починка', 'мониторинг подписка чекеры починка замена'], ['auto', 'Автоматизация и аренда', 'автообновление нагрузка докупка продление сервер оплата'],
     ['settings', 'Настройки группы', 'панель токен домен сквады скрипт удалить лишнее уборка cloudflare дубли dns a-записи']];
   const tabGo = (pid, t) => () => { if (HOST_SET[t]) { UI.ghost = t; t = 'hosts'; } go(`group/${pid}/${t}`); };
   groups().forEach(p => loadHosts(p.id));  // хосты — для поиска; пока печатают, успеют загрузиться
   const hostCmds = () => groups().flatMap(p => (((D.hw || {})[p.id] || {}).hosts || []).map(x => [p, x])).slice(0, 500).map(([p, x]) => ({ g: 'Хосты', l: x.remark || x.address,
-    s: x.address + (x.port ? ':' + x.port : '') + ' · ' + p.name, i: 'radar', fn: () => { UI.nodesTab = 'hosts'; UI.hg = p.id; UI.hq = x.remark || x.address; go('nodes'); }, q: [x.remark, x.address, p.name, ...(x.tags || [])].join(' ') }));
+    s: x.address + (x.port ? ':' + x.port : '') + ' · ' + p.name, i: 'radar', fn: () => { UI.ghost = 'watch'; UI.hg = p.id; UI.hq = x.remark || x.address; go(`group/${p.id}/hosts`); }, q: [x.remark, x.address, p.name, ...(x.tags || [])].join(' ') }));
   const cmds = [
     ...NAV.filter(x => !x.admin || isAdmin()).map(x => ({ g: 'Разделы', q: x.id === 'agent' ? 'ии ai чат агент нейросеть спросить deepseek kimi claude' : '', l: x.l, i: x.i, fn: () => go(x.id) })),
     { g: 'Действия', l: 'Добавить ноды', i: 'plus', fn: () => openDeploy(), q: 'купить установить новая нода' },
@@ -961,7 +959,6 @@ function openPalette() {
     { g: 'Действия', l: 'Новая группа', i: 'layers', fn: () => newGroup(), q: 'панель remnawave подключить' },
     { g: 'Действия', l: 'Обновить устаревшие ноды', i: 'up', fn: () => updateNodes(allNodes().filter(outdated)) },
     { g: 'Действия', l: 'Проверить ноды из России', i: 'shield', fn: () => api('monitor/check', 'POST').then(() => toast('Проверка запущена', 'Результат — через 1–2 минуты')).catch(e => toast('Не получилось', e.message, 'bad')) },
-    { g: 'Действия', l: 'Хосты: что проверять из России', i: 'radar', fn: () => { UI.nodesTab = 'hosts'; go('nodes'); }, q: 'хосты белые списки балансировщик теги' },
     { g: 'Действия', l: 'У клиента не работает', i: 'users', k: 'clients', fn: () => go('clients'), q: 'клиенты у клиента не работает поддержка ответ пропали ушли подписчик' },
     { g: 'Действия', l: 'Разбор блокировок нейросетью', i: 'chart', fn: () => go('stats'), q: 'ии ai gemini почему банят статистика хостеры' },
     ...SETTINGS().map(x => ({ g: 'Настройки', l: x.l, s: x.s, i: x.i, k: 'settings/' + x.id, fn: () => go('settings/' + x.id), q: [x.l, x.s, KW[x.id] || ''].join(' ') })),

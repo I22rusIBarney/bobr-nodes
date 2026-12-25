@@ -564,7 +564,7 @@ const GSEC = (g, ns) => {
   const bad = ns.filter(ill).length, on = ns.reduce((s, n) => s + (n.online || 0), 0), rs = D.rent[g.id] || [];
   return [
     { id: 'nodes', l: 'Ноды', i: 'server', s: (D.nodes[g.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : 'загружаю…') + (on ? ` · ${on} онлайн` : ''), st: bad ? ['bad', `${bad} с проблемой`] : null },
-    { id: 'hosts', l: 'Хосты', i: 'route', s: 'Подписки продавцов, балансировщик, роутинг, перенос' },
+    { id: 'hosts', l: 'Хосты', i: 'route', s: 'Проверка из России, подписки продавцов, балансировщик, роутинг' },
     { id: 'protect', l: 'Защита', i: 'shield', s: 'Торренты, сканеры, Страж подписок' },
     { id: 'map', l: 'Пользователи на карте', i: 'globe', s: 'Откуда подключаются, история IP' },
     { id: 'mon', l: 'Проверка и починка', i: 'radar', s: 'Проверка из России, что делать при блокировке' },
@@ -577,14 +577,11 @@ function groupNodes(g, ns) {
   return [D.nerr[pid] ? nodesErrors() : null, ns.length ? [nodesTable(filtered(ns, f), false), nodeCards(filtered(ns, f)), bulkBar()]
     : D.nodes[pid] ? empty('server', 'В группе нет нод', 'Добавьте первые — выберите страны и тариф.', btn('Добавить ноды', () => openDeploy(pid), 'primary', 'plus')) : skeleton()];
 }
-const HOST_TOOLS = [['upstreams', 'Подписки продавцов'], ['balancer', 'Балансировщик'], ['routing', 'Роутинг'], ['transfer', 'Перенос'], ['mihomo', 'Для mihomo']];
+const HOST_TOOLS = [['watch', 'Проверка из России'], ['upstreams', 'Подписки продавцов'], ['balancer', 'Балансировщик'], ['routing', 'Роутинг'], ['transfer', 'Перенос'], ['mihomo', 'Для mihomo']];
 function groupHosts(g) {
-  const t = UI.ghost || 'upstreams';
+  const t = UI.ghost || 'watch';
   return [h('div', { style: 'margin-bottom:14px;max-width:820px' }, seg(HOST_TOOLS.map(([v, l]) => ({ v, l })), t, v => { UI.ghost = v; render(); }, 'Инструмент')),
-    { upstreams: setUpstreams, balancer: setBalancer, routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id),
-    h('div', { class: 'list', style: 'max-width:820px;margin-top:22px' }, h('button', { type: 'button', class: 'li', onclick: () => { UI.nodesTab = 'hosts'; go('nodes'); } },
-      h('div', { class: 'ic-tile' }, ic('radar')), h('div', { class: 'grow' }, h('div', { class: 't' }, 'Какие хосты проверять из России'), h('div', { class: 's' }, 'Белые списки, балансировщики, метки')),
-      h('span', { class: 'chev' }, ic('chevR'))))];
+    { watch: hostsWatch, upstreams: setUpstreams, balancer: setBalancer, routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
 }
 function vGroup(arg) {
   const [pidS, sec0] = String(arg).split('/'), pid = +pidS, g = groups().find(p => p.id === pid);
@@ -758,7 +755,7 @@ const SETTINGS = () => [
   { g: 'Сервер бота', id: 'migrate', l: 'Переезд бота', i: 'truck', s: 'На другой сервер со всеми данными', admin: 1 },
 ].filter(s => (!s.admin || isAdmin()) && (!s.member || !isAdmin()) && (!s.billing || (D.st.billing && D.st.billing.on)));
 // инструменты хостов переехали в группу: старые ссылки ведут туда
-const HOST_SET = { transfer: 1, routing: 1, upstreams: 1, balancer: 1 };
+const HOST_SET = { watch: 1, transfer: 1, routing: 1, upstreams: 1, balancer: 1 };
 function vSettings(sec) {
   if (HOST_SET[sec] && groups().length) { const pid = (UI.up || UI.rt || UI.tx || {}).pid || groups()[0].id; UI.ghost = sec; setTimeout(() => go(`group/${pid}/hosts`)); return skeleton(); }
   const list = SETTINGS(), mobile = innerWidth < 720;

@@ -233,10 +233,8 @@ function nodeNet(n, d) {
   ];
 }
 
-/* ── раздел «Хосты»: какие хосты панели проверять из России отдельно (по умолчанию — без нод, например обход белых
+/* ── группа, «Хосты»: какие хосты панели проверять из России отдельно (по умолчанию — без нод, например обход белых
    списков) и как они проходят. Хосты нод видны и на карточках нод; их и балансировщики можно включить вручную. ── */
-const nodesTabs = () => h('div', { style: 'margin-bottom:12px' }, seg([{ v: 'nodes', l: 'Ноды' }, { v: 'hosts', l: 'Хосты' }], UI.nodesTab || 'nodes',
-  v => { UI.nodesTab = v; render(); }, 'Раздел'));
 const HKIND = { loose: 'без ноды', node: 'вход ноды', balancer: 'балансировщик', disabled: 'выключен в панели', '': '' };
 function loadHosts(pid, force) {
   D.hw = D.hw || {};
@@ -254,13 +252,10 @@ function hostState(x) {
   if (m.fail) return { cls: 'warn', t: `не проходит у ${m.fail} из ${m.data}${best}` };
   return { cls: 'ok', t: `проходит у ${m.data} из ${m.data}${best}` };
 }
-function vHosts() {
-  // хосты — одной группы за раз: панелей может быть много, а читать все сразу долго
-  const all = groups(), q = (UI.hq || '').toLowerCase();
-  if (!UI.hg || !all.some(p => p.id === UI.hg)) { let v = 0; try { v = +localStorage.getItem('bn:hosts-group') || 0; } catch (e) { /* без памяти */ }
-    UI.hg = (all.find(p => p.id === v) || all[0] || {}).id; }
-  const gs = all.filter(p => p.id === UI.hg);
-  gs.forEach(p => loadHosts(p.id));
+function hostsWatch(pid) {   // «Группа → Хосты → Проверка из России»
+  if (UI.hg !== pid) { if (UI.hg) UI.hq = ''; UI.hg = pid; }   // поиск — свой у каждой группы
+  const q = (UI.hq || '').toLowerCase(), gs = groups().filter(p => p.id === pid);
+  loadHosts(pid);
   const setWatch = async (p, x, on, el) => {
     el.disabled = true;
     try { await api(`profiles/${p.id}/hosts/watch`, 'POST', { uuid: x.uuid, on }); x.watched = on; if (!on) x.mon = null;
@@ -290,13 +285,9 @@ function vHosts() {
       x.kind === 'disabled' ? null : toggle(x.watched, (on, el) => setWatch(p, x, on, el), 'Проверять ' + (x.remark || x.address)));
   };
   return [
-    pageH('Ноды', 'Хосты панели: какие проверять из России отдельно'),
-    nodesTabs(),
-    all.length > 1 ? h('div', { class: 'chips', style: 'margin-bottom:12px' }, all.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(p.id === UI.hg),
-      onclick: () => { UI.hg = p.id; try { localStorage.setItem('bn:hosts-group', String(p.id)); } catch (e) { /* без памяти */ } render(); } }, p.name))) : null,
     h('div', { class: 'toolbar' }, h('label', { class: 'field-s' }, ic('search'), h('span', { class: 'sr' }, 'Поиск'),
       h('input', { 'data-k': 'hq', placeholder: 'Название или адрес хоста', value: UI.hq || '', oninput: e => { UI.hq = e.target.value; render(); } }))),
-    h('div', { class: 'muted', style: 'margin-bottom:16px' }, 'Включённые хосты чекеры проверяют отдельно, и бот сообщит, если хост перестанет проходить. По умолчанию это хосты без нод (например, обход белых списков). Входы нод видны и на карточках нод; балансировщики и их можно включить здесь.'),
+    h('div', { class: 'muted', style: 'margin-bottom:16px' }, 'Включённые хосты чекеры проверяют отдельно, и бот сообщит, если хост перестанет проходить. Сам он включает только хосты без нод, например обход белых списков.'),
     gs.map(p => {
       const x = (D.hw || {})[p.id];
       if (!x || (!x.hosts && !x.err)) return h('section', { class: 'section' }, h('div', { class: 'sk', style: 'height:120px' }));
@@ -305,7 +296,7 @@ function vHosts() {
       const on = hs.filter(y => y.watched), off = hs.filter(y => !y.watched), canOn = off.filter(y => y.kind !== 'disabled');
       const what = q ? 'найденные' : 'все';
       return h('section', { class: 'section' },
-        h('div', { class: 'section-h' }, h('h2', null, p.name), h('span', { class: 'faint', style: 'font-size:13px' }, `${on.length} из ${x.hosts.length} проверяются`)),
+        h('div', { class: 'section-h' }, h('h2', null, `Проверяются ${x.hosts.filter(y => y.watched).length} из ${x.hosts.length}`)),
         !x.enabled ? h('div', { class: 'notice', style: 'margin-bottom:10px' }, h('span', { class: 'i' }, ic('radar')), h('div', { class: 'grow' }, 'У группы не включён мониторинг — без подписки чекеры хосты не проверят.')) : null,
         x.enabled && !x.known ? h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Бот разберёт, какие хосты без нод, при следующем опросе чекеров — до 5 минут.') : null,
         canOn.length || on.length ? h('div', { class: 'chips', style: 'margin-bottom:10px' },
