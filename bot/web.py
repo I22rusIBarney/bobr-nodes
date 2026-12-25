@@ -1350,7 +1350,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             except asyncio.TimeoutError:
                 info = None
         return {**{k: (info or {}).get(k, '') for k in ('asn', 'holder', 'prefix')}, 'net24': banlab.net24(ip or ''),
-                'hoster': store.get(f'hoster:{pid}:{addr}'), 'hoster_url': store.get(f'hosterurl:{pid}:{addr}') or '', 'neigh': json.loads(store.get(f'neigh:{ip}') or 'null') if ip else None}
+                'hoster': store.get(f'hoster:{pid}:{addr}'), 'hoster_url': store.get(f'hosterurl:{pid}:{addr}') or '', 'neigh': neigh_view(pid, addr, json.loads(store.get(f'neigh:{ip}') or 'null')) if ip else None}
+
+    def neigh_view(pid: int, addr: str, v: dict | None) -> dict | None:
+        """Проверка соседей говорит о блокировке ноды, только если нода закрыта из России сейчас и проверяли уже во время этой
+        блокировки. Иначе (нода работает, лежал сам сервер) это просто сведения о подсети: hit = False."""
+        if not v:
+            return None
+        from .monitor import TROUBLE
+        st = store.mon_all(f'{pid}:').get(f'{pid}:{addr}') or {}
+        hit = st.get('status') in TROUBLE and st.get('cause') != 'down' and v.get('ts', 0) >= float(st.get('since') or 0) - 3600
+        return {**v, 'hit': hit}
 
     def node_of(p: dict, uuid: str) -> dict:
         n = next((x for x in PC.peek(p, 'nodes') or [] if x['uuid'] == uuid), None)
@@ -1592,9 +1602,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         v = await monitor.probe_neighbors(ip)
         if v is None:
             raise ApiError('Нет работающего чекера в России — поставьте его в «Мониторинге»')
-        v['text'] = banlab.NEIGH_TEXT[v['kind']]
         store.set(f'neigh:{ip}', json.dumps(v, ensure_ascii=False))
-        return J(v)
+        v = neigh_view(p['id'], n['address'], v)
+        return J({**v, 'text': (banlab.NEIGH_TEXT if v['hit'] else banlab.NEIGH_CALM)[v['kind']]})
 
     @r.get('/api/profiles/{pid}/nodes/{uuid}/diagnose')
     async def panel_node_diagnose(request):
