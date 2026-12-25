@@ -41,6 +41,16 @@ RESTART = ('rs() { systemctl restart nuvrion-decoy >/dev/null 2>&1; sleep 1; sys
            'systemctl start nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
            'echo DECOY_DOWN; journalctl -u nuvrion-decoy -n 4 --no-pager -o cat 2>/dev/null | tail -4; return 1; }; ')
 
+# исходный nginx.conf и сайт сохраняются один раз. Но если с тех пор установщик обновили, копия устарела: в ней другие пути,
+# и собранный из неё конфиг не проходит проверку. Нынешние файлы не наши — значит, исходные именно они, копию обновляем
+FRESH = (f'if ! grep -q "bobr-masq\\|/api/game/ {{ return 404; }}" {NGINX} && [ ! -f {SITE}/.bobr-decoy ]; then '
+         f'cp -a {NGINX} {NGINX}.nuvrion; rm -rf {BACKUP}; cp -a {SITE} {BACKUP}; fi; ')
+# nginx -t пробует создать pid-файл, а его каталог в /run живёт, только пока служба запущена: служба лежит — проверка
+# падает «No such file or directory» и до запуска дело не доходит. Создаём каталог сами, дальше им займётся systemd
+RUNDIR = f'D=$(sed -n "s/^ *pid  *\\(\\/run\\/.*\\)\\/[^/]*;.*/\\1/p" {NGINX} | head -1); [ -z "$D" ] || [ -d "$D" ] || mkdir -p "$D"; '
+# служба может запуститься и тут же упасть — «поставлено» говорим, только если она прожила несколько секунд
+STAYS = ('{ sleep 4; systemctl is-active --quiet nuvrion-decoy || { echo "DECOY_WHY служба приманки запустилась и сразу упала"; false; }; } ')
+
 THEMES = [
     ('Interiors', 'Interior design studio', ['Residential interiors', 'Kitchen planning', 'Lighting design', 'Colour consultations',
                                               'Small office fit-outs'], ['room', 'light', 'texture', 'layout']),
@@ -344,7 +354,7 @@ def install_cmd(domain: str, files: dict[str, bytes], donor: str = '') -> str:
     def code(sock: str, path: str = '/') -> str:
         return f'"$(curl -s -o /dev/null -w "%{{http_code}}" --max-time 20 --unix-socket {sock} http://localhost{path})"'
     head = (f'{MARK}=1; set -u; {RESTART}[ -f /opt/remnanode/.nuvrion-managed ] && [ -d {SITE} ] && [ -f {NGINX} ] || {{ echo DECOY_NONUVRION; exit 0; }}; '
-            f'[ -d {BACKUP} ] || cp -a {SITE} {BACKUP}; [ -f {NGINX}.nuvrion ] || cp -a {NGINX} {NGINX}.nuvrion; '
+            f'[ -d {BACKUP} ] || cp -a {SITE} {BACKUP}; [ -f {NGINX}.nuvrion ] || cp -a {NGINX} {NGINX}.nuvrion; ' + FRESH +
             f'T=$(mktemp -d) && echo {q(pack(files))} | base64 -d | tar -xz -C "$T" && '
             f'cp -a {NGINX} "$T.conf" && rm -rf "$T.site" && cp -a {SITE} "$T.site" && find {SITE} -mindepth 1 -delete && '
             f'cp -a "$T"/. {SITE}/ && rm -rf "$T" && '
@@ -352,7 +362,7 @@ def install_cmd(domain: str, files: dict[str, bytes], donor: str = '') -> str:
             f'cp -a {NGINX}.nuvrion {NGINX} && ')
     masq_off = (f'systemctl disable --now {MASQ_UNIT} >/dev/null 2>&1; rm -f /etc/systemd/system/{MASQ_UNIT}.service; '
                 f'rm -rf {MASQ_DIR}; systemctl daemon-reload')
-    check = (f'{{ N=$(nginx -t -c {NGINX} 2>&1) || {{ echo "DECOY_WHY nginx: $(echo "$N" | tail -n 2 | tr "\\n" " ")"; false; }}; }}')
+    check = (f'{{ {RUNDIR}N=$(nginx -t -c {NGINX} 2>&1) || {{ echo "DECOY_WHY nginx: $(echo "$N" | tail -n 2 | tr "\\n" " ")"; false; }}; }}')
     if donor:
         mid = (f'rm -f "$T.masq"; [ -f {MASQ_DIR}/nginx.conf ] && cp -a {MASQ_DIR}/nginx.conf "$T.masq"; '
                f'mkdir -p {MASQ_DIR} && echo {q(base64.b64encode(masq_conf(donor).encode()).decode())} | base64 -d > {MASQ_DIR}/nginx.conf && '
@@ -360,10 +370,10 @@ def install_cmd(domain: str, files: dict[str, bytes], donor: str = '') -> str:
                f'systemctl daemon-reload && systemctl enable {MASQ_UNIT} >/dev/null 2>&1 && systemctl restart {MASQ_UNIT} && sleep 1 && '
                f'{{ [ {code(MASQ_SOCK)} = 200 ] || {{ echo DECOY_DONOR; false; }}; }} && '
                f'python3 -c {q(MASQ_NGINX)} {NGINX} && {check} && {{ rs || {{ echo "DECOY_WHY nginx не перезапустился"; false; }}; }} && '
-               f'{{ C={code(h1)}; [ "$C" = 200 ] || {{ echo "DECOY_WHY страница через ноду отвечает $C вместо 200"; false; }}; }} ')
+               f'{{ C={code(h1)}; [ "$C" = 200 ] || {{ echo "DECOY_WHY страница через ноду отвечает $C вместо 200"; false; }}; }} && {STAYS}')
     else:
         mid = (f'{{ {masq_off}; true; }} && python3 -c {q(PATCH_NGINX)} {NGINX} && {check} && {{ rs || {{ echo "DECOY_WHY nginx не перезапустился"; false; }}; }} && '
-               f'curl -s --unix-socket {h1} http://localhost/ | grep -qF {marker} && [ {code(h1, "/api/game/me")} = 404 ] ')
+               f'curl -s --unix-socket {h1} http://localhost/ | grep -qF {marker} && [ {code(h1, "/api/game/me")} = 404 ] && {STAYS}')
     tail = (f'&& {{ rm -rf "$T.conf" "$T.site" "$T.masq"; echo DECOY_OK; exit 0; }}; '
             f'echo DECOY_FAIL; [ -f "$T.conf" ] && cp -a "$T.conf" {NGINX}; '
             f'if [ -d "$T.site" ]; then find {SITE} -mindepth 1 -delete; cp -a "$T.site"/. {SITE}/; fi; '
@@ -371,6 +381,25 @@ def install_cmd(domain: str, files: dict[str, bytes], donor: str = '') -> str:
                f'systemctl restart {MASQ_UNIT} >/dev/null 2>&1; elif ! grep -q {MASQ_SOCK} {NGINX} 2>/dev/null; then {masq_off}; fi; ' if donor else '')
             + 'rm -rf "$T" "$T.conf" "$T.site" "$T.masq"; rs; exit 0')
     return head + mid + tail
+
+
+def diag_cmd() -> str:
+    """Всё, что нужно, чтобы понять, почему приманка не встала. Только чтение; ключей и паролей в этих файлах нет."""
+    def part(title: str, cmd: str) -> str:
+        return f'echo "=== {title}"; {{ {cmd}; }} 2>&1 | tail -n 45; '
+    return (f'{MARK}=diag; export LC_ALL=C SYSTEMD_COLORS=0; ' +
+            part('система', 'grep PRETTY_NAME /etc/os-release; nginx -v; uptime; df -h / /run /opt | sort -u; free -m | head -2') +
+            part('службы', f'systemctl --no-pager -n 0 status nuvrion-decoy {MASQ_UNIT}') +
+            part('описание службы', 'systemctl cat nuvrion-decoy') +
+            part('журнал приманки', 'journalctl -u nuvrion-decoy -n 40 --no-pager -o short-iso') +
+            part('журнал прокси', f'journalctl -u {MASQ_UNIT} -n 15 --no-pager -o short-iso') +
+            part('процессы nginx', 'ps -eo pid,ppid,lstart,args | grep "[n]ginx: " | cut -c1-220') +
+            part('сокеты', 'ss -xlpH | grep "remnanode\\|bobr-masq"; ls -la /opt/remnanode/fallback-sockets /run/nuvrion-nginx') +
+            part('проверка конфига', f'nginx -t -c {NGINX}') +
+            part('чем конфиг отличается от исходного', f'diff {NGINX}.nuvrion {NGINX} && echo одинаковые') +
+            part('пути в конфиге', f'grep -n "pid \\|_path\\|listen\\|error_log" {NGINX}') +
+            part('ошибки nginx', 'cat /var/log/nginx/nuvrion-error.log | tail -n 20') +
+            part('контейнеры', 'docker ps -a --format "{{.Names}} {{.Status}}"') + 'true')
 
 
 def rollback_cmd() -> str:
@@ -422,10 +451,10 @@ def why_failed(out: str) -> str:
     return rest[-300:] or 'сервер не сообщил причину'
 
 
-def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = '', ip: str = '') -> dict | None:
+def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = '', ip: str = '', detail: dict | None = None) -> dict | None:
     """Приманка на ноде: masq — прокси на сайт-донор (donor или найденный среди соседей по ip), не нашёлся или не
     открылся — свой статический сайт. Итог — {'mode', 'donor', 'name', 'kind', 'up'}; None — не установщик Nuvrion
-    или не вышло (тогда всё как было)."""
+    или не вышло (тогда всё как было). detail — сюда при неудаче кладём сведения с сервера для разбора ('diag')."""
     tries: list[dict] = [{'name': donor}] if masq and donor else []
     if masq and not donor and ip:
         try:
@@ -461,4 +490,9 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
             + out.split('DECOY_DOWN', 1)[1].strip()[-300:] + ' — проверьте: systemctl status nuvrion-decoy')
     else:
         log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {why_failed(out)}')
+    if detail is not None and 'DECOY_NONUVRION' not in out:
+        try:
+            detail['diag'] = engine.strip_ansi(r.run(diag_cmd(), 60)[1]).replace('\r', '')[-24000:]
+        except Exception as e:  # noqa: BLE001 — разбор необязателен
+            detail['diag'] = f'сведения с сервера собрать не вышло: {e}'
     return None

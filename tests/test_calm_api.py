@@ -63,3 +63,34 @@ def test_endpoints(tmp_path, monkeypatch):
             assert (await call('POST', f'profiles/{pid}/clients/u1/answer', question='не работает'))[1]['answer'] == 'Ответ'
             assert (await call('POST', f'profiles/{pid}/clients/u2/answer', question='не работает'))[0] == 404
     asyncio.run(go())
+
+
+def test_log_goes_to_chat_without_secrets(tmp_path):
+    store = Store(tmp_path / 'bot.db')
+    store.save_user({'tg_id': MEMBER, 'username': 'vasya'})
+    store.set('github_token', 'ghp_SuperSecret123')
+    runner, access = Runner(store, None, tmp_path / 'logs'), Access(store, {ADMIN})
+    ap, sent = Autopilot(store, runner, None, access), []
+
+    class Bot:
+        id = 1
+
+        async def send_document(self, uid, doc, **kw):
+            sent.append((uid, doc.filename, doc.data.decode()))
+    ap.bot = Bot()
+    pid = store.save_profile({'name': 'M', 'panel_url': 'https://p', 'panel_token': 'panel-token-12345'})
+
+    async def go():
+        app = build_web(store, runner, TOKEN, {ADMIN}, 'https://b.example.com', 'bot', data_dir=tmp_path, access=access, autopilot=ap)
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post(f'/api/profiles/{pid}/advice/log', headers=head(ADMIN), json={})
+            assert r.status == 400 and not sent                         # журнала нет
+            r = await c.post(f'/api/profiles/{pid}/advice/log', headers=head(MEMBER), json={})
+            assert r.status in (403, 404)
+            send = next(h for h in [f for f in app.router.routes()] if getattr(h.resource, 'canonical', '').endswith('/advice/log')).handler
+            cell = dict(zip(send.__code__.co_freevars, send.__closure__))
+            cell['advice_runs'].cell_contents[pid] = {'log': ['шаг ghp_SuperSecret123'], 'diag': 'panel-token-12345 inactive', 'running': False}
+            r = await c.post(f'/api/profiles/{pid}/advice/log', headers=head(ADMIN), json={})
+            assert r.status == 200 and sent[0][0] == ADMIN and sent[0][1].endswith('.txt')
+            assert 'шаг [секрет]' in sent[0][2] and 'inactive' in sent[0][2] and 'panel-token' not in sent[0][2]
+    asyncio.run(go())

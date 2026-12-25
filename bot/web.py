@@ -1511,7 +1511,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 err = str(e)
             except (engine.StepError, asyncio.TimeoutError, OSError) as e:
                 err = f'SSH: {e or "нода не ответила"}'
-        return J({'info': info, 'run': run, 'error': err})
+        return J({'info': info, 'run': run and {k: v for k, v in run.items() if k != 'diag'}, 'error': err})
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/decoy')
     async def panel_node_decoy(request):
@@ -1550,7 +1550,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     return {'mode': 'installer', 'up': True}, 'Вернул сайт установщика'
                 return None, 'Нечего возвращать: своей страницы на ноде не было'
             run['log'].append('подключаюсь к ноде…')
-            info = decoy.install(rr, dom, run['log'].append, masq=masq, donor=donor, ip=ip)
+            info = decoy.install(rr, dom, run['log'].append, masq=masq, donor=donor, ip=ip, detail=run)
             return info, (run['log'][-1] if run['log'] else '')
 
         async def bg():
@@ -1562,6 +1562,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 info, msg = None, f'Ошибка: {e}'
             if info:
                 await asyncio.to_thread(decoy_save, p['id'], uuid, info)
+            elif run.get('diag') and access.is_admin(uid):
+                run['log'].append('разбираю, почему не вышло…')
+                run['log'] += await aihelp.explain_decoy(store, p, run['log'], run['diag'])
             run.update(running=False, ok=bool(info), message=msg.lstrip('⚠️ ') if not info else msg, finished=int(time.time()))
             audit.log(store, uid, 'node.decoy', f'{n["name"]}: ' + ('вернул сайт установщика' if undo else
                       'страница-приманка: ' + ('прокси на донора' if (info or {}).get('mode') == 'masq' else 'свой сайт')
@@ -6669,8 +6672,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                             continue
                         dom = (bots.get(n['address']) or {}).get('domain') or n['address']
                         nip = (bots.get(n['address']) or {}).get('ip') or rr.n['ip']
+                        det: dict = {}
                         try:
-                            ok = await asyncio.to_thread(decoy.install, rr, dom, lambda t, nm=n['name']: say(f'{nm}: {t}'), True, '', nip)
+                            ok = await asyncio.to_thread(decoy.install, rr, dom, lambda t, nm=n['name']: say(f'{nm}: {t}'), True, '', nip, det)
                         except engine.StepError as e:
                             ok = None
                             say(f'{n["name"]}: SSH: {e}')
@@ -6678,6 +6682,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                             await asyncio.to_thread(decoy_save, p['id'], nu, ok)
                         else:
                             bad += 1
+                            if det.get('diag'):
+                                st['diag'] = (st.get('diag', '') + f'\n\n##### {n["name"]}\n{det["diag"]}')[-90000:]
+                                if access.is_admin(uid):   # нейросеть — на ключе администратора
+                                    st['step'] = 'разбираю, почему не вышло'
+                                    for t in await aihelp.explain_decoy(store, p, st['log'], det['diag']):
+                                        say(f'{n["name"]}: {t}')
                 elif r['kind'] == 'xray':
                     for nu in r['nodes']:
                         n = nodes.get(nu)
@@ -6747,7 +6757,34 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         else:
             recs = await advice_scan(p)
             advice_cache[p['id']] = (time.time(), recs)
-        return J({'recs': recs, 'run': run})
+        return J({'recs': recs, 'run': run and {k: v for k, v in run.items() if k != 'diag'}})
+
+    async def send_log(request, name: str, head: str, log_: list[str], diag: str) -> dict:
+        """Журнал файлом — в чат с ботом: переслать на разбор. Пароли, ключи и токены вырезаны."""
+        from aiogram.types import BufferedInputFile
+        from . import agent, selfupdate as su
+        if not log_ and not diag:
+            raise ApiError('Журнала нет: бот перезапускался. Повторите действие — он появится')
+        text = f'{head}\nBobr Nodes {su.current()}\n\n' + '\n'.join(log_) + (f'\n\n{diag.strip()}' if diag else '') + '\n'
+        for x in sorted(await asyncio.to_thread(agent.secret_values, store), key=len, reverse=True):
+            text = text.replace(x, '[секрет]')
+        try:
+            await pilot().bot.send_document(uid_of(request), BufferedInputFile(text.encode(), name), caption='Журнал для разбора. Пароли и ключи вырезаны.')
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(f'Telegram не принял файл: {str(e)[:150]}') from None
+        return {'ok': True}
+
+    @r.post('/api/profiles/{pid}/advice/log')
+    async def advice_log(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        run = advice_runs.get(p['id']) or {}
+        return J(await send_log(request, f'bobr-advice-{p["id"]}.txt', f'Рекомендации, группа «{p["name"]}»', run.get('log') or [], run.get('diag') or ''))
+
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/decoy/log')
+    async def decoy_log(request):
+        p, uuid = profile_or_404(request.match_info['pid'], request), request.match_info['uuid']
+        run = decoy_runs.get((p['id'], uuid)) or {}
+        return J(await send_log(request, f'bobr-decoy-{uuid[:8]}.txt', f'Страница-приманка, группа «{p["name"]}»', run.get('log') or [], run.get('diag') or ''))
 
     @r.post('/api/profiles/{pid}/advice/apply')
     async def advice_post(request):

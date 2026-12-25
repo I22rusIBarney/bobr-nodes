@@ -272,6 +272,30 @@ def changes(old: dict, new: dict) -> list[str]:
     return out[:60]
 
 
+DECOY = """Бот ставил на VPN-ноду страницу-приманку: обычный сайт, который видит тот, кто открыл ноду без ключа. Не вышло, прежняя страница возвращена.
+Её отдаёт nginx в службе systemd nuvrion-decoy через unix-сокеты, а служба bobr-masq — прокси на сайт-донор. По журналу бота и сведениям с сервера найди настоящую причину.
+- why — причина, 1–2 фразы, с опорой на конкретную строку. Не видна — так и напиши.
+- down — работает ли сейчас служба приманки: yes, no или unknown.
+- steps — что сделать, по порядку, до 3 коротких шагов. Команды — только если уверен, что они ничего не сломают.""" + COMMON + \
+    '{"why": "…", "down": "yes|no|unknown", "steps": ["…"]}'
+
+
+async def explain_decoy(store, prof: dict, log_: list[str], diag: str) -> list[str]:
+    """Строки для журнала: почему не вышло и что делать; [] — нейросети нет или ответила непонятно."""
+    if not ai.main(store):
+        return []
+
+    async def go():
+        mask = await asyncio.to_thread(mask_of, store, [prof])
+        return await ask(store, DECOY, {'журнал_бота': log_[-30:], 'сведения_с_сервера': diag[-20000:]}, mask, 90)
+    got = await quiet('decoy', go())
+    if not got or not s(got[0].get('why'), 400):
+        return []
+    raw, who = got
+    steps = [s(x, 300) for x in raw.get('steps') or [] if x][:3] if isinstance(raw.get('steps'), list) else []
+    return [f'🤖 {who}: {s(raw.get("why"), 400)}', *(['🤖 служба приманки сейчас не работает'] if raw.get('down') == 'no' else []), *[f'🤖 {i}. {x}' for i, x in enumerate(steps, 1)]]
+
+
 async def explain_sub(store, prof: dict, problems: list[str], old: dict | None, new: dict | None) -> dict | None:
     if not ai.main(store):
         return None

@@ -323,6 +323,8 @@ function loadAdvice(pid, force) {
       if (A[pid].run && A[pid].run.running) setTimeout(() => { if (D.advice[pid] && D.advice[pid].run && D.advice[pid].run.running) loadAdvice(pid); }, 4000);
     });
 }
+/* журнал файлом — в чат с ботом, чтобы переслать на разбор */
+const logBtn = path => btn('Прислать файлом', e => busyBtn(e, async () => { try { await api(path, 'POST', {}); toast('Отправил в чат с ботом', 'Там журнал и сведения с сервера, пароли вырезаны'); } catch (x) { toast('Не получилось', x.message, 'bad'); } }), 's', 'copy');
 function adviceSection(gs) {
   gs.forEach(p => loadAdvice(p.id));
   const A = D.advice || {};
@@ -351,7 +353,8 @@ function adviceSection(gs) {
         run.running ? h('div', { class: 'notice', style: 'margin:0' }, h('span', { class: 'i' }, ic('refresh')), h('div', null, h('b', null, 'Применяю' + (run.step ? ': ' + run.step : '')),
           'Ноды обновляются по одной, клиенты переподключатся за несколько секунд.')) : null,
         (run.log || []).length ? h('details', { open: run.running || null }, h('summary', null, run.running ? 'Журнал' : 'Журнал последнего применения'),
-          h('pre', { class: 'mono', style: 'white-space:pre-wrap;font-size:12px;margin:8px 0 0;max-height:260px;overflow:auto' }, run.log.slice(-60).join('\n'))) : null,
+          h('pre', { class: 'mono', style: 'white-space:pre-wrap;font-size:12px;margin:8px 0 0;max-height:260px;overflow:auto' }, run.log.slice(-60).join('\n')),
+          run.running ? null : h('div', { style: 'margin-top:10px' }, logBtn(`profiles/${p.id}/advice/log`))) : null,
         h('div', { class: 'chips' },
           !run.running && ready.length ? btn(ready.length > 1 ? 'Применить всё' : 'Применить', apply(p.id, ready.map(r => r.id)), 's primary', 'zap') : null,
           !run.running ? btn('Проверить заново', () => loadAdvice(p.id, true), 's', 'refresh') : null));
