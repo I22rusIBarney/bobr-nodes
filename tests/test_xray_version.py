@@ -99,3 +99,29 @@ def test_xray_in_dockerfile():
     assert up.xray_in('FROM alpine\nARG XRAY_CORE_VERSION=v26.10.31\nARG X=1') == 'v26.10.31'
     assert up.xray_in('RUN curl -L https://raw.githubusercontent.com/remnawave/scripts/main/scripts/install-latest-xray.sh | bash -s -- v25.6.8 \\') == 'v25.6.8'
     assert up.xray_in('FROM node') == ''
+
+
+def test_both_node_then_xray(monkeypatch):
+    """Одной задачей: сначала нода, потом Xray; нода не обновилась — Xray не трогаем; шаг в задаче назван честно."""
+    import pytest
+
+    from bot import engine
+    from bot.runner import stages_for
+    seen = []
+    monkeypatch.setattr(up, 'upgrade_node', lambda *a: seen.append('node') or '3.4.5 → 3.4.6')
+    monkeypatch.setattr(up, 'xray_node', lambda *a: seen.append('xray') or 'Xray 26.11.9 → 26.12.22')
+    assert up.both_node({}, {}, None, print, print) == 'нода 3.4.5 → 3.4.6, Xray 26.11.9 → 26.12.22' and seen == ['node', 'xray']
+
+    def bad(*a):
+        raise engine.StepError('не скачался')
+    monkeypatch.setattr(up, 'xray_node', bad)
+    with pytest.raises(engine.StepError, match='нода обновлена .*не скачался'):
+        up.both_node({}, {}, None, print, print)
+    monkeypatch.setattr(up, 'upgrade_node', bad)
+    seen.clear()
+    with pytest.raises(engine.StepError):
+        up.both_node({}, {}, None, print, print)
+    assert not seen
+    step = lambda **d: dict(stages_for({'kind': 'upgrade', **d}))['install']  # noqa: E731
+    assert step(tag='latest', xray='v26.12.22') == 'Xray v26.12.22' and step(tag='3.4.6') == 'Образ ноды 3.4.6'
+    assert step(tag='3.4.6', xray='v26.12.22', with_node=True) == 'Образ ноды 3.4.6 и Xray v26.12.22'

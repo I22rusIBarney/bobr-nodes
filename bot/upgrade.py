@@ -325,6 +325,16 @@ def xray_node(node: dict, prof: dict, logfile, log: Callable[[str], None], stage
     raise engine.StepError('с новым Xray нода не вышла на связь с панелью — ' + ('вернул прежний' if 'RB_DONE' in rb else 'и вернуть прежний не удалось — посмотрите сервер'))
 
 
+def both_node(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: Callable[[str], None],
+              check_tries: int = 12, check_every: float = 10) -> str:
+    """Сначала версия ноды, потом своя Xray. Нода не обновилась — Xray не трогаем; Xray не встал — нода остаётся новой."""
+    first = upgrade_node(node, prof, logfile, log, stage, check_tries, check_every)
+    try:
+        return f'нода {first}, ' + xray_node(node, prof, logfile, log, stage, check_tries, check_every)
+    except engine.StepError as e:
+        raise engine.StepError(f'нода обновлена ({first}), а Xray — нет: {e}') from None
+
+
 NODE_RAW = 'https://raw.githubusercontent.com/remnawave/node/{tag}/{path}'
 _ncache: dict = {'at': 0.0, 'map': {}}
 _XRAY_PIN = re.compile(r'XRAY_CORE_VERSION=(v\d+\.\d+\.\d+)|install-latest-xray\.sh \| bash -s -- (v\d+\.\d+\.\d+)')

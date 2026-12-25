@@ -188,11 +188,12 @@ function nodeXray(n, d) {
     .then(() => render(true));  // сопоставление с версиями ноды досчитывается в фоне
   if (!D.xrv || D.xrv.pid !== n.pid) { D.xrv = { loading: true, pid: n.pid }; loadX(); }
   const X = D.xrv, sel = UI.xsel && UI.xsel.id === n.id ? UI.xsel : (UI.xsel = { id: n.id, v: 'image' });
+  const upN = outdated(n), both = upN && sel.node !== false;
   const rel = X.releases || [], nodesOf = x => x.nodes && x.nodes.length ? (x.nodes.length > 2 ? `${x.nodes[x.nodes.length - 1]}–${x.nodes[0]}` : x.nodes.join(', ')) : '';
   const go_ = () => confirmAct({ title: sel.v === 'image' ? 'Вернуть Xray из образа ноды?' : `Поставить Xray ${sel.v} на ${n.name}?`, icon: ['up', 'run'], ok: 'Поставить',
-    text: (sel.v === 'image' ? 'Нода вернётся к версии Xray, которая идёт с её образом.' : `Бот скачает Xray ${sel.v} с GitHub (с проверкой контрольной суммы) и подключит его к ноде, не трогая её docker-compose.`)
+    text: (both ? `Сначала нода обновится с ${n.version} до ${n.target}. ` : '') + (sel.v === 'image' ? 'Нода вернётся к версии Xray, которая идёт с её образом.' : `Бот скачает Xray ${sel.v} с GitHub (с проверкой контрольной суммы) и подключит его к ноде, не трогая её docker-compose.`)
       + ' Нода перезапустится на несколько секунд. Если с новой версией она не выйдет на связь, бот вернёт прежнюю.',
-    fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/xray`, 'POST', { version: sel.v }); jobToast(`${n.name}: меняю Xray`, r.id); refreshSoon(); } });
+    fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/xray`, 'POST', { version: sel.v, node: both }); jobToast(`${n.name}: ${both ? 'обновляю ноду и Xray' : 'меняю Xray'}`, r.id); refreshSoon(); } });
   const old = xrayBelow(d.xray, XRAY_RU_MIN);
   return [h('div', { class: 'section-h' }, h('h2', null, 'Версия Xray')),
     old ? h('div', { class: 'notice', style: 'background:var(--warn-soft);margin:0 0 12px' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
@@ -205,6 +206,7 @@ function nodeXray(n, d) {
           x.tag + (x.tag === X.recommended ? ' ★ для вашей панели' : '') + (nodesOf(x) ? ` · в ноде ${nodesOf(x)}` : '') + (x.pre ? ' · тестовая' : '') + (x.date ? ` · ${x.date}` : '')))),
         X.error ? X.error : `Сейчас ${d.xray ? 'Xray ' + d.xray : 'версия неизвестна'}.` + (X.recommended ? ` Для вашей панели${X.panel ? ' ' + X.panel : ''} подходит нода ${X.node_target}, в ней Xray ${X.recommended} (★).` : '')
           + ' «В ноде» — в какие версии ноды этот Xray вшит. Свою версию ставьте, если в ней есть нужное исправление.'),
+      upN ? h('div', { class: 'list', style: 'margin:12px 0' }, switchRow(`Заодно обновить ноду до ${n.target}`, `Сейчас ${n.version}. Xray и нода — разные программы: смена Xray версию ноды не меняет.`, both, v => { sel.node = v; render(); })) : null,
       h('div', { class: 'chips' }, btn(sel.v === 'image' ? 'Вернуть из образа' : `Поставить ${sel.v}`, go_, 's primary', 'up'),
         X.error ? btn('Повторить', () => { D.xrv = null; render(); }, 's', 'refresh') : null))];
 }

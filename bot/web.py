@@ -1250,7 +1250,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             cached(p, 'nodes', 'profiles', stale_ok=stale_ok), node_versions(p))
         profiles = {x['uuid']: x for x in profiles['configProfiles']}
         bot = bot_jobs_by_ip(p['id'])
-        busy = {j['data'].get('node_uuid') for j in store.active_jobs() if j['profile_id'] == p['id']}
+        busy = {j['data'].get('node_uuid'): j['id'] for j in store.active_jobs() if j['profile_id'] == p['id']}
         # мосты: нода выхода (node_uuid) ↔ нода входа в панели (made.node) — показываем рядом и с общей историей
         entry_of, entries = {}, {}
         for x in store.relays():
@@ -1263,7 +1263,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             pr = profiles.get((n.get('configProfile') or {}).get('activeConfigProfileUuid')) or {}
             out.append({'version': up.node_version(n), 'xray': up.xray_version(n),
                         'load': autopilot.load_of(p['id'], n['uuid']) if autopilot else {},
-                        'has_ssh': bool(runner.ssh_of(p['id'], n['uuid']) or n['address'] in bot), 'busy': n['uuid'] in busy,
+                        'has_ssh': bool(runner.ssh_of(p['id'], n['uuid']) or n['address'] in bot), 'busy': n['uuid'] in busy, 'busy_job': busy.get(n['uuid']),
                         'uuid': n['uuid'], 'name': n['name'], 'address': n['address'], 'connected': bool(n.get('isConnected')),
                         'disabled': bool(n.get('isDisabled')), 'country': n.get('countryCode') or '',
                         'online': n.get('usersOnline'),
@@ -1345,8 +1345,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         n = await asyncio.to_thread(node_of, p, request.match_info['uuid'])
         if any(j['data'].get('node_uuid') == n['uuid'] for j in store.active_jobs() if j['profile_id'] == p['id']):
             raise ApiError('По ноде уже идёт задача — дождитесь её')
+        tag = 'latest'
+        if b.get('node'):   # заодно и сама нода — до версии, подходящей панели
+            try:
+                tag = (await node_versions(p))['target']
+            except engine.StepError as e:
+                raise ApiError(f'Не узнал версию ноды: {e}') from None
         try:
-            return J({'id': await svc.start_upgrade(store, runner, p, n, 'latest', uid_of(request), xray=ver)})
+            return J({'id': await svc.start_upgrade(store, runner, p, n, tag, uid_of(request), xray=ver, with_node=bool(b.get('node')))})
         except ValueError as e:
             raise ApiError(str(e)) from None
 
@@ -2959,7 +2965,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return ('Пароль здесь ни при чём: сервер сразу закрыл соединение. Если с вашего компьютера вход на этот порт работает, значит, на сервере '
                 f'заблокирован адрес бота{" " + me if me else ""} — чаще всего это fail2ban. '
                 + (f'Зайдите на сервер и выполните: fail2ban-client unban {me}; fail2ban-client set sshd addignoreip {me}. ' if me else '')
-                + 'Если не помогло, проверьте порт SSH и фаервол')
+                + 'Такая блокировка обычно временная: возможно, хватит повторить задачу. Не поможет — проверьте порт SSH и фаервол')
 
     async def ssh_check(ip: str, acc: dict) -> dict:
         """Войти на сервер с этим доступом и проверить права root: {ok, message}."""

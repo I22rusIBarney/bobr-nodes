@@ -720,7 +720,7 @@ function drawerNode(n) {
 const kv = (k, v, act) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', null, act || null)];
 const copyBtn = (v, what) => h('button', { type: 'button', class: 'icon-btn', style: 'width:30px;height:30px;border:0', onclick: () => copy(v, what), 'aria-label': 'Скопировать ' + what }, ic('copy'));
 function nodeOverview(n, det) {
-  const d = det.d, c = conn(n), running = activeJobs().find(j => j.profile_id === n.pid && (j.domain === n.domain || j.domain === n.address));
+  const d = det.d, c = conn(n), running = activeJobs().find(j => j.id === n.busy_job || j.profile_id === n.pid && (j.domain === n.domain || j.domain === n.address));
   const r = n.rent;
   return [
     waitsMe(n) ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('wallet')), h('div', { class: 'grow' }, h('b', null, 'Нужно ваше решение'),
@@ -739,7 +739,7 @@ function nodeOverview(n, det) {
     luxAccessNote(n, d),
     nodeDiag(n, det),
     h('div', { class: 'kv', style: 'margin-bottom:16px' },
-      kv('Состояние', h('span', { class: 'st ' + c.cls }, c.word)),
+      kv('Состояние', n.busy_job ? h('button', { type: 'button', class: 'st sg-job-st ' + c.cls, onclick: () => go('task/' + n.busy_job) }, c.word, ic('chevR')) : h('span', { class: 'st ' + c.cls }, c.word)),
       kv('Адрес', h('span', { style: 'display:grid;gap:6px;min-width:0' }, h('span', { class: 'mono', style: 'overflow-wrap:anywhere' }, n.address),
         d && d.address_is_ip && d.domain ? h('span', null, btn('Писать в панели домен', () => addressDomain(n, d), 's ghost', null, { title: `В панели вместо IP будет ${d.domain}: сменится IP — клиенты не заметят` })) : null),
         copyBtn(n.address, 'Адрес')),

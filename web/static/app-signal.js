@@ -64,7 +64,7 @@ function sgNodeHead(n) {
   const c = conn(n);
   return h('div', { class: 'drawer-h sg-node-h' },
     h('div', { style: 'min-width:0;flex:1' }, sgBig(n.name, 42, 104),
-      h('p', { class: 'sg-sub' }, c.word + (n.connected && !n.disabled && n.online != null ? `, ${n.online} ${plural(n.online, 'человек', 'человека', 'человек')} онлайн` : '')),
+      h('p', { class: 'sg-sub' }, n.busy_job ? h('button', { type: 'button', class: 'sg-job', onclick: () => go('task/' + n.busy_job) }, c.word) : c.word, (n.connected && !n.disabled && n.online != null ? `, ${n.online} ${plural(n.online, 'человек', 'человека', 'человек')} онлайн` : '')),
       h('p', { class: 'sg-note' }, `${n.domain || n.address} · ${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
     h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x')));
 }

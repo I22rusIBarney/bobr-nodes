@@ -213,8 +213,8 @@ def ssh_from_history(store: Store, pid: int, ip: str) -> dict:
     return d['ssh'] if d.get('ssh') else {'user': 'root', 'port': 22, 'password': d['password'], 'key': ''}
 
 
-async def start_upgrade(store: Store, runner: Runner, prof: dict, n: dict, tag: str, chat_id: int, xray: str = '') -> int:
-    """Задача «обновить ноду n из панели до tag» (или xray — своя версия Xray, 'image' — как в образе).
+async def start_upgrade(store: Store, runner: Runner, prof: dict, n: dict, tag: str, chat_id: int, xray: str = '', with_node: bool = False) -> int:
+    """Задача «обновить ноду n из панели до tag» (или xray — своя версия Xray, 'image' — как в образе; with_node — и нода, и Xray).
     ValueError — нет доступа по SSH."""
     ssh = node_ssh(store, runner, prof['id'], n['uuid'], n['address'])
     if not ssh:
@@ -222,8 +222,8 @@ async def start_upgrade(store: Store, runner: Runner, prof: dict, n: dict, tag: 
     bd = bot_jobs_by_ip(store, prof['id']).get(n['address']) or {}
     data = {'kind': 'upgrade', 'node_uuid': n['uuid'], 'name': n['name'], 'ip': bd.get('ip') or n['address'],
             'domain': bd.get('domain') or n['name'], 'flag': '⬆️', 'loc_name': n['name'],
-            'spec': (('Xray как в образе ноды' if xray == 'image' else f'Xray {xray}') if xray else f'обновление ноды до {tag}'),
-            'tag': tag, 'ssh': ssh, **({'xray': xray} if xray else {})}
+            'spec': ((f'нода {tag} и ' if with_node else '') + ('Xray как в образе ноды' if xray == 'image' else f'Xray {xray}') if xray else f'обновление ноды до {tag}'),
+            'tag': tag, 'ssh': ssh, **({'xray': xray, **({'with_node': True} if with_node else {})} if xray else {})}
     jid = store.add_job('up-' + n['uuid'][:8], prof['id'], chat_id, data)
     await runner.render(jid, force=True)
     runner.start(jid)
