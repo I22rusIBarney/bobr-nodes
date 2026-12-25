@@ -157,6 +157,12 @@ document.addEventListener('pointercancel', release, true);
 let picking = 0;
 document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('select')) picking = Date.now() + 15000; }, true);
 document.addEventListener('change', e => { if (e.target.tagName === 'SELECT') picking = 0; }, true);
+/* Окна, которые вбок не ездят. iOS при повороте экрана всё равно может сдвинуть их (overflow-x: hidden запрещает это только
+   пальцу), и содержимое остаётся наполовину за краем — возвращаем на место сразу и ещё раз, когда поворот доиграет */
+const NOSIDE = '.wiz-body, .drawer-body, .modal, .modal-b, .log, pre.mono';
+function unshift() { document.querySelectorAll(NOSIDE).forEach(e => { if (e.scrollLeft) e.scrollLeft = 0; }); if (window.scrollX) window.scrollTo(0, window.scrollY); }
+document.addEventListener('scroll', e => { const t = e.target; if (t === document ? window.scrollX : t.scrollLeft && t.matches && t.matches(NOSIDE)) unshift(); }, { capture: true, passive: true });
+['resize', 'orientationchange'].forEach(ev => addEventListener(ev, () => [0, 120, 400, 900].forEach(ms => setTimeout(unshift, ms))));
 function render(soft) {
   if (soft && pressed) { deferred = true; return; }
   if (soft && ((document.activeElement && document.activeElement.tagName === 'SELECT') || Date.now() < picking)) { clearTimeout(pending); pending = setTimeout(() => render(true), 600); return; }
@@ -180,7 +186,7 @@ function render(soft) {
   document.querySelectorAll('[data-keep]').forEach(e => {
     const v = scrolls[e.dataset.keep];
     if (!v) { if (e.dataset.tail != null) e.scrollTop = e.scrollHeight; return; }  // журнал впервые на экране — сразу его конец
-    e.scrollTop = e.dataset.tail != null && v.end ? e.scrollHeight : v.t; e.scrollLeft = v.l;
+    e.scrollTop = e.dataset.tail != null && v.end ? e.scrollHeight : v.t; if (!e.matches(NOSIDE)) e.scrollLeft = v.l;
   });
   if (changed && !(r.name in OVERLAYS)) window.scrollTo(0, 0);
 }
