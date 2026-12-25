@@ -32,7 +32,8 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
-          'mark.svg': 'image/svg+xml',
+          'favicon.ico': 'image/x-icon', 'app.webmanifest': 'application/manifest+json',  # ярлык на рабочем столе
+          **{f'app-icon-{k}.png': 'image/png' for k in ('32', '180', '192', '512', 'mask')},
           'app-login.css': 'text/css', 'app-login.js': 'application/javascript', 'app-beaver.js': 'application/javascript', 'app-jokes.js': 'application/javascript',  # экран входа /web
           'manrope-cyr.woff2': 'font/woff2', 'manrope-lat.woff2': 'font/woff2',  # Manrope (SIL OFL 1.1, manrope-OFL.txt)
           'world-map.json': 'application/json',  # карта мира (Natural Earth, общественное достояние; tools/build_world_map.py)

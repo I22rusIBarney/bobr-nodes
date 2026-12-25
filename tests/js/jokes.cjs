@@ -15,7 +15,7 @@ function element(){
 }
 const doc={getElementById:id=>els[id]??=element(),addEventListener(){}};
 doc.getElementById("words").parentElement=element();
-const context=vm.createContext({document:doc,window:{addEventListener(){}},matchMedia:()=>({matches:false}),createBeaver(){},requestAnimationFrame:cb=>cb(),setTimeout:(fn,delay)=>{timers.set(++number,{fn,delay});return number},clearTimeout:id=>timers.delete(id),clearInterval(){},setInterval(){return 0},Date,Math,sessionStorage:{getItem(){return null},setItem(){},removeItem(){}},location:{reload(){}},fetch:async()=>{throw Error('сети в тесте нет')},encodeURIComponent});
+const context=vm.createContext({document:doc,window:{addEventListener(){}},matchMedia:()=>({matches:false}),createBeaver(){},requestAnimationFrame:cb=>cb(),setTimeout:(fn,delay)=>{timers.set(++number,{fn,delay});return number},clearTimeout:id=>timers.delete(id),clearInterval(){},setInterval(){return 0},Date,Math,localStorage:{getItem(){return null},setItem(){},removeItem(){}},location:{reload(){}},fetch:async()=>{throw Error('сети в тесте нет')},encodeURIComponent});
 for(const name of ['jokes','login'])vm.runInContext(fs.readFileSync(__dirname+'/../../web/static/app-'+name+'.js','utf8'),context);
 const jokes=vm.runInContext('beaverJokes',context);
 function wait(ms=550){for(const [id,t] of Array.from(timers))if(t.delay<=ms&&timers.has(id)){timers.delete(id);t.fn()}}

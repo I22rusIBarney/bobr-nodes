@@ -1,0 +1,30 @@
+{
+ "id": "/web",
+ "name": "Bobr Nodes",
+ "short_name": "Bobr Nodes",
+ "description": "Панель управления нодами",
+ "lang": "ru",
+ "start_url": "/web",
+ "scope": "/",
+ "display": "standalone",
+ "background_color": "#0d100a",
+ "theme_color": "#0d100a",
+ "icons": [
+  {
+   "src": "/static/app-icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "/static/app-icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "/static/app-icon-mask.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}

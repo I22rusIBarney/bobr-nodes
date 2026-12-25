@@ -183,7 +183,7 @@ def test_page_without_telegram(tmp_path):
         r = await c.get('/web', headers={'Cookie': 'bn_web=' + key})
         t = await r.text()
         assert 'app-core.js?v=' in t and 'data-web="1"' in t and 'telegram.org' not in t and r.headers['Cache-Control'] == 'no-store'
-        for f in ('app-login.js', 'app-login.css', 'app-beaver.js', 'mark.svg', 'manrope-cyr.woff2', 'manrope-lat.woff2'):
+        for f in ('app-login.js', 'app-login.css', 'app-beaver.js', 'favicon.ico', 'app.webmanifest', 'app-icon-180.png', 'app-icon-192.png', 'app-icon-512.png', 'app-icon-mask.png', 'manrope-cyr.woff2', 'manrope-lat.woff2'):
             assert (await c.get('/static/' + f)).status == 200, f
         await c.close()
     asyncio.run(go())

@@ -14,6 +14,20 @@ async function webLogout() {
 }
 
 /* ── раздел настроек ── */
+/* установка на рабочий стол: Chrome и Edge отдают кнопку сами, на iPhone — только через «Поделиться» */
+let pwaAsk = null;
+const pwaOn = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+if (WEB) {
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); pwaAsk = e; if (D.st) render(true); });
+  addEventListener('appinstalled', () => { pwaAsk = null; toast('Ярлык добавлен'); render(true); });
+}
+function pwaBlock() {
+  if (pwaOn()) return null;
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return [h('h4', { style: 'margin:22px 0 8px' }, 'Ярлык на рабочем столе'),
+    h('p', { class: 'muted', style: 'margin:0 0 10px' }, 'Панель будет открываться отдельным окном, как приложение. ' + (pwaAsk ? '' : ios ? 'В Safari нажмите «Поделиться», потом «На экран «Домой»». В приложении понадобится войти ещё раз.' : 'В меню браузера выберите «Установить» или «Добавить на главный экран».')),
+    pwaAsk ? h('div', { class: 'chips' }, btn('Установить', async () => { const p = pwaAsk; pwaAsk = null; p.prompt(); await p.userChoice.catch(() => {}); render(); }, 'primary', 'plus')) : null];
+}
 function setWeb() {
   const x = GD.web || (GD.web = { d: null, err: '', f: null });
   if (!x.d && !x.err) { api('web').then(d => { x.d = d; }).catch(e => { x.err = e.message; }).then(() => render(true)); return h('div', { class: 'sk', style: 'height:220px' }); }
@@ -32,7 +46,7 @@ function setWeb() {
     h('div', { class: 't', style: 'white-space:normal' }, s.name, s.cur ? h('span', { class: 'faint' }, ' · этот') : null), h('div', { class: 's', style: 'white-space:normal' }, `${s.ip} · был ${ago(s.seen * 1000)}`)),
     btn('Закрыть', e => busyBtn(e, drop(s.id)), 's ghost')))), sess.length > 1 ? h('div', { class: 'chips', style: 'margin-top:10px' }, btn('Выйти везде', e => busyBtn(e, drop('')), 's')) : null] : null;
   if (WEB) return h('div', { style: 'max-width:680px' }, h('p', { class: 'muted', style: 'margin:0 0 14px' }, `Вы вошли как ${d.login}. Логин, пароль и запасные коды меняются в Telegram, в этом же разделе.`),
-    h('div', { class: 'chips' }, btn('Выйти', webLogout, '', 'x')), devices);
+    h('div', { class: 'chips' }, btn('Выйти', webLogout, '', 'x')), pwaBlock(), devices);
   if (!d.allowed) return empty('globe', 'Вход через браузер выключен', 'Администратор пока не разрешил его.');
   const f = x.f || (x.f = { login: d.login, password: '', confirm: d.confirm, err: '' });
   const show = r => { x.d = r; x.f = null; if (r.codes) webCodes(r.codes); };

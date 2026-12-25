@@ -208,7 +208,7 @@ async function call(path,body){
   if(!r.ok)throw new Error(j&&j.detail||'Ошибка '+r.status);
   return j;
 }
-const store=v=>{try{v?sessionStorage.setItem(PEND,JSON.stringify(v)):sessionStorage.removeItem(PEND)}catch(e){/* без хранилища */}};
+const store=v=>{try{v?localStorage.setItem(PEND,JSON.stringify(v)):localStorage.removeItem(PEND)}catch(e){/* без хранилища */}};
 async function busy(button,fn){
   if(button.disabled)return;
   button.disabled=true;
@@ -251,7 +251,7 @@ function enter(){
   screen('done');
   setTimeout(()=>location.reload(),motion.matches?0:900);
 }
-/* ждём ответа в Telegram; на телефоне страница засыпает, пока открыт Telegram, — номер запроса переживает и перезагрузку */
+/* ждём ответа в Telegram; на телефоне страница засыпает, пока открыт Telegram, — номер запроса переживает и перезагрузку, и закрытие приложения */
 async function waitFor(id,since){
   const turn=++asking;
   while(turn===asking&&Date.now()-since<LIVE){
@@ -355,6 +355,6 @@ if(newYear)friend.dataset.hat='1';
 createBeaver(friend.querySelector('canvas'),friend,motion);
 if(document.activeElement!==login)sync(false);
 try{
-  const was=JSON.parse(sessionStorage.getItem(PEND)||'null');
-  if(was&&Date.now()-was.since<LIVE){screen('confirm');waitFor(was.id,was.since)}
+  const was=JSON.parse(localStorage.getItem(PEND)||'null');
+  if(was&&Date.now()-was.since<LIVE){screen('confirm');waitFor(was.id,was.since)}else if(was)store(null)
 }catch(e){/* без хранилища */}
