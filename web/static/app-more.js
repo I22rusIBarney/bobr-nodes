@@ -36,8 +36,8 @@ function openRebuildOwn(n, t) {
         + 'установщик, домен, сквады и дополнения выберете в мастере. Прежняя нода уйдёт из панели. Пока ставится — 5–15 минут — нода не работает.'),
       fld('Сервер', t.lux ? seg([{ v: false, l: 'Почистить' }, { v: true, l: 'Чистая система' }], st.lux, v => { st.lux = v; draw(); }, 'Сервер')
           : seg([{ v: false, l: 'Почистит бот' }, { v: true, l: 'Переустановлю у хостера' }], st.fresh, v => { st.fresh = v; draw(); }, 'Сервер'),
-        st.lux ? 'LuxHost сотрёт все программы и файлы на сервере и заново поставит систему. Новый доступ бот возьмёт сам. Дольше на 3–15 минут.'
-          : t.lux ? 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — предложит переустановить систему через LuxHost.' : st.fresh ? null : 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — подскажет переустановить систему у хостера и продолжит, когда она будет готова.'),
+        st.lux ? `${t.lux_name || 'LuxHost'} сотрёт все программы и файлы на сервере и заново поставит систему. Новый доступ бот возьмёт сам. Дольше на 3–15 минут.`
+          : t.lux ? `Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — предложит переустановить систему через ${t.lux_name || 'LuxHost'}.` : st.fresh ? null : 'Бот зайдёт по SSH, остановит прежнюю ноду и уберёт её файлы. Не выйдет — подскажет переустановить систему у хостера и продолжит, когда она будет готова.'),
       st.fresh ? h('div', { class: 'sheet', style: 'padding:12px;display:grid;gap:10px' },
         h('b', null, st.opened ? '2. Когда система переустановится — вернитесь сюда' : '1. Переустановите систему у хостера'),
         h('div', { class: 'muted', style: 'font-size:13px' }, 'В кабинете хостера запросите переустановку ОС (Ubuntu 24.04 или Debian 12) и дождитесь, пока сервер включится. '
@@ -56,8 +56,8 @@ function openRebuildOwn(n, t) {
       if (!w) return;
       w.src = 'ssh';
       Object.assign(w.ssh, { ip: t.ip, cc: t.country || '', hoster: t.hoster || '', auth: t.has_ssh && !st.fresh ? 'saved' : 'password' });
-      if (st.lux) w.ssh.lux = { id: t.lux, ip: t.ip, name: n.name, place: '' };
-      w.rebuild = { uuid: n.uuid, own: true, fresh: st.fresh, lux: st.lux, hasSsh: !!t.has_ssh, from: n.name };
+      if (st.lux) w.ssh.lux = { id: t.lux, ip: t.ip, name: n.name, place: '', hoster: t.lux_name };
+      w.rebuild = { uuid: n.uuid, own: true, fresh: st.fresh, lux: st.lux, luxName: t.lux_name, hasSsh: !!t.has_ssh, from: n.name };
       render();
     } }] });
 }
@@ -247,7 +247,7 @@ function wizard() {
     h('div', { class: 'wiz-body', 'data-keep': 'wiz' + w.step }, h('div', { class: 'wiz-in' },
       w.rebuild && !w.ids ? h('div', { class: 'notice', style: 'margin:0 0 14px' }, h('span', { class: 'i' }, ic('refresh')),
         h('div', null, h('b', null, `Нода ${w.rebuild.from} — заново на своём сервере`),
-          (w.rebuild.own ? (w.rebuild.lux ? 'LuxHost сотрёт всё на сервере и поставит чистую систему, потом бот поставит ноду' : w.rebuild.fresh ? 'Систему вы переустановили у хостера — бот поставит ноду на чистый сервер' : 'Бот уберёт прежнюю ноду с сервера по SSH (не выйдет — подскажет переустановить систему у хостера)')
+          (w.rebuild.own ? (w.rebuild.lux ? (w.rebuild.luxName || 'LuxHost') + ' сотрёт всё на сервере и поставит чистую систему, потом бот поставит ноду' : w.rebuild.fresh ? 'Систему вы переустановили у хостера — бот поставит ноду на чистый сервер' : 'Бот уберёт прежнюю ноду с сервера по SSH (не выйдет — подскажет переустановить систему у хостера)')
             : w.rebuild.reinstall ? 'Bobr Cloud переустановит систему' : 'Бот уберёт прежнюю ноду с сервера (не выйдет — переустановит систему)')
           + ', прежняя нода уйдёт из панели, новая встанет с доменом.')) : null,
       body,
@@ -270,7 +270,7 @@ function wizWhere(w) {
     h('div', { class: 'block' }, h('h4', null, 'Серверы'), h('div', { class: 'choice' },
       w.cat ? opt(w.src === 'buy', 'Купить в Bobr Cloud', `Бот купит серверы (${cat.buyer}), поставит ноды, пропишет DNS и добавит в панель`, () => { w.src = 'buy'; render(); }) : null,
       w.cat ? opt(own, 'Уже купленные', 'Свободные серверы в Bobr Cloud — без новой покупки', () => { w.src = 'own'; render(); }) : null,
-      opt(w.src === 'ssh', 'Свой сервер', luxOn() ? 'LuxHost — выбрать или купить, другой хостер — по IP и SSH' : 'Купили у другого хостера — укажите IP и доступ по SSH', () => { w.src = 'ssh'; render(); }))),
+      opt(w.src === 'ssh', 'Свой сервер', luxOn() ? luxNames() + ' — выбрать или купить, другой хостер — по IP и SSH' : 'Купили у другого хостера — укажите IP и доступ по SSH', () => { w.src = 'ssh'; render(); }))),
     w.src === 'ssh' ? wizSsh(w, cat) : null,
     own ? h('div', { class: 'block' }, h('h4', null, 'Свободные серверы'),
       w.own == null ? h('div', { class: 'sk', style: 'height:120px' }) : w.ownErr ? h('div', { class: 'err' }, w.ownErr)
@@ -706,14 +706,14 @@ const WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 function groupRent(g) {
   const rs = D.rent[g.id];
   if (rs == null) return h('div', { class: 'sk', style: 'height:200px' });
-  const lerr = (D.rentErr || {})[g.id], warn = lerr ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'LuxHost не ответил'), lerr)) : null;
-  if (!rs.length) return warn || empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud, и ноды на серверах LuxHost, если вы его подключили.');
+  const lerr = (D.rentErr || {})[g.id], warn = lerr ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Хостер не ответил'), lerr)) : null;
+  if (!rs.length) return warn || empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud, и ноды на серверах LuxHost и TurtleGuard, если вы их подключили.');
   return [warn, h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
     const n = allNodes().find(x => x.pid === g.id && x.rent && x.rent.id === s.id) || { pid: g.id, name: s.name, rent: s };
     const soon = s.risk || (s.days_left <= 3 && !s.auto_renew);
     return h('div', { class: 'li', style: 'flex-wrap:wrap' }, h('span', { class: 'flag' }, s.flag || ''),
       h('div', { class: 'grow', style: 'flex:1 1 200px;min-width:0' }, h('div', { class: 't' }, s.name || s.domain), h('div', { class: 's', style: 'white-space:normal' },
-        `${s.domain || s.ip} · ${s.src === 'lux' ? `LuxHost · ${s.price_text.replace(' ', '\u00a0')}` : `${rubK(s.price_kop)} за 30 дней`}` + (s.risk ? ' · ' + s.risk : ''))),
+        `${s.domain || s.ip} · ${s.src === 'lux' ? `${s.hoster || 'LuxHost'} · ${s.price_text.replace(' ', '\u00a0')}` : `${rubK(s.price_kop)} за 30 дней`}` + (s.risk ? ' · ' + s.risk : ''))),
       h('span', { class: soon ? 'tag warn' : 'num muted' }, 'ещё ' + pl(Math.max(0, Math.round(s.days_left)), 'день', 'дня', 'дней')),
       s.mine === false ? null : h('label', { style: 'display:flex;align-items:center;gap:8px;cursor:pointer' }, toggle(s.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление ' + s.name), h('span', { class: 'muted' }, 'автопродление')),
       s.mine === false ? null : btn('Продлить', () => renew(n), 's'));
@@ -745,6 +745,7 @@ const SETTINGS = () => [
   { g: 'Пользователи и деньги', id: 'tariff', l: 'Подписка для пользователей', i: 'wallet', s: 'Цена, период, бесплатный срок', admin: 1 },
   { g: 'Пользователи и деньги', id: 'reports', l: 'Отзывы и ошибки', i: 'alert', s: 'Обращения пользователей и сбои задач', admin: 1 },
   { g: 'Основное', id: 'luxhost', l: 'LuxHost', i: 'server', s: 'Свой ключ: аренда и покупка серверов', member: 1 },
+  { g: 'Основное', id: 'turtle', l: 'TurtleGuard', i: 'server', s: 'Свой ключ: аренда и покупка серверов', member: 1 },
   { g: 'Основное', id: 'subscription', l: 'Подписка', i: 'wallet', s: 'Срок доступа и автопродление', member: 1, billing: 1 },
   { g: 'Основное', id: 'problem', l: 'Сообщить о проблеме', i: 'alert', s: 'Администратор ответит здесь же', member: 1 },
   { g: 'Сервер бота', id: 'bot', l: 'Обновление', i: 'up', s: 'Версия, автообновление', admin: 1 },
@@ -768,19 +769,19 @@ function vSettings(sec) {
   if (!cur) return [pageH('Настройки'), nav];
   const S_ = list.find(s => s.id === cur);
   const content = { health: setHealth, scripts: setScripts, reports: setReports, audit: setAudit, tariff: setTariff, subscription: setSubscription, problem: setProblem,
-    connections: setConnections, luxhost: setLux, notifications: setNotif, shop: setShop, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
+    connections: setConnections, luxhost: () => setLux(HOSTERS[0]), turtle: () => setLux(HOSTERS[1]), notifications: setNotif, shop: setShop, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('settings') }, ic('chevL'), 'Настройки'), pageH(S_.l), content]
     : [pageH('Настройки'), h('div', { class: 'set-grid' }, nav, h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
 }
 function setConnections() {
   const st = GD.set || (GD.set = { val: {}, res: {} }), S = D.st.settings || {};
-  const groupsOf = [['Bobr Cloud', 'bcloud', ['bcloud_url', 'bcloud_token', 'bcloud_tg_id']], ['LuxHost — серверы и аренда', 'luxhost', ['luxhost_key']], ['Cloudflare', 'cloudflare', ['cf_token']],
+  const groupsOf = [['Bobr Cloud', 'bcloud', ['bcloud_url', 'bcloud_token', 'bcloud_tg_id']], ['LuxHost — серверы и аренда', 'luxhost', ['luxhost_key']], ['TurtleGuard — серверы и аренда', 'turtle', ['turtle_key']], ['Cloudflare', 'cloudflare', ['cf_token']],
     ['GitHub — обновления бота, версии Xray и панели', 'github', ['github_token']], ['Установка', null, ['parallel', 'ssh_pubkey']]];
   const input = k => { const f = S[k]; if (!f) return null;
     return fld(f.label, h('input', { class: 'inp' + (k === 'parallel' ? '' : ' mono'), 'data-k': 'st-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
       value: st.val[k] ?? (f.secret ? '' : f.value || ''), placeholder: f.secret && f.set ? `сохранён ${f.hint} · можно заменить` : '', oninput: e => { st.val[k] = e.target.value; } }), rich(f.help)); };
   const save = e => busyBtn(e, async () => {
-    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; D.aiModels = {}; if ('luxhost_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
+    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; D.aiModels = {}; if ('luxhost_key' in st.val || 'turtle_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
     render();
   });
@@ -792,7 +793,7 @@ function setConnections() {
             Object.keys(mine).forEach(k => { if (st.val[k] === mine[k]) delete st.val[k]; }); toast('Сохранено');
           }
           st.res[chk] = await api('check/' + chk, 'POST');
-          if (chk === 'luxhost') { D.rent = {}; D.detail = {}; loadAll(); }  // аренда и хостер — сразу, а не через 10 минут
+          if (chk === 'luxhost' || chk === 'turtle') { D.rent = {}; D.detail = {}; loadAll(); }  // аренда и хостер — сразу, а не через 10 минут
         } catch (x) { st.res[chk] = { ok: false, message: x.message }; } render(); }), 's', 'refresh'),
         st.res[chk] ? h('span', { class: st.res[chk].ok ? 'ru ok' : 'ru bad', style: 'font-weight:500' }, ic(st.res[chk].ok ? 'check' : 'alert'), st.res[chk].message) : null);
   return h('div', { style: 'max-width:680px' }, D.st.issues && D.st.issues.length ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('sliders')),

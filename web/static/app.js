@@ -346,7 +346,7 @@ function updateNodes(list, pick) {  // pick — выбрать версию са
 function renew(n) {
   const r = n.rent;
   if (r.src === 'lux') return confirmAct({ title: `Продлить ${n.name}?`, icon: ['clock', 'warn'], ok: `Продлить за ${r.price_text}`,
-    text: `Сервер в LuxHost продлится на срок тарифа, ${r.price_text} спишется с баланса LuxHost.`,
+    text: `Сервер в ${r.hoster || 'LuxHost'} продлится на срок тарифа, ${r.price_text} спишется с баланса ${r.hoster || 'LuxHost'}.`,
     fn: async () => { const x = await api(`profiles/${n.pid}/rent/${r.id}/renew`, 'POST'); toast(`${n.name}: аренда продлена`, x.message); D.rent[n.pid] = null; refreshSoon(); } });
   confirmAct({ title: `Продлить ${n.name}?`, icon: ['clock', 'warn'], ok: `Продлить за ${rubK(r.price_kop)}`,
     text: `Ещё 30 дней аренды. ${rubK(r.price_kop)} спишется с баланса Bobr Cloud` + (D.wallet && D.wallet.balance_kop != null ? `, сейчас там ${rubK(D.wallet.balance_kop)}.` : '.'),
@@ -364,7 +364,7 @@ async function retryJob(j, reinstall, force) {
   if (rebuy) confirmAct({ title: 'Купить сервер заново?', icon: ['wallet', 'warn'], ok: 'Повторить с покупкой', cls: 'danger solid',
     text: 'В прошлый раз сервер так и не был создан, поэтому повтор купит его снова и спишет оплату с баланса Bobr Cloud. Bobr Cloud сам возвращает деньги за несозданный сервер.', fn: run });
   else if (reinstall) confirmAct({ title: 'Переустановить систему?', icon: ['refresh', 'warn'], ok: 'Переустановить и повторить', cls: 'danger solid',
-    text: (full.lux ? 'LuxHost' : 'Bobr Cloud') + ' сотрёт всё на сервере и поставит чистую систему (3–15 минут), потом бот поставит ноду заново. Нужно, только если установке мешает то, что осталось на сервере.', fn: run });
+    text: (full.lux ? full.lux_name || 'LuxHost' : 'Bobr Cloud') + ' сотрёт всё на сервере и поставит чистую систему (3–15 минут), потом бот поставит ноду заново. Нужно, только если установке мешает то, что осталось на сервере.', fn: run });
   else if (force) confirmAct({ title: 'Ставить на заблокированный IP?', icon: ['alert', 'warn'], ok: 'Ставить всё равно',
     text: 'Из России напрямую к этому IP не подключиться. Имеет смысл, если у ноды будет хост через Cloudflare CDN (установщик «XHTTP + VLESS Encryption») или вы скоро смените IP у хостера.', fn: run });
   else run().catch(e => toast('Не получилось', e.message, 'bad'));
@@ -401,7 +401,7 @@ function jobAccess(j) {
     F.user && F.user !== 'root' ? fld('Пароль sudo', inp('sudo_password', 'если sudo спрашивает пароль', { attrs: { type: 'password' } })) : null,
     F.res && !F.res.ok ? h('div', { class: 'err', role: 'alert' }, F.res.message) : null,
     h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Проверить и повторить', send, 'primary', 'retry'), btn('Повторить как есть', () => retryJob(j), 's ghost'),
-      luxJobMine(j) ? btn('Переустановить через LuxHost', () => retryJob(j, true), 's ghost') : null));
+      luxJobMine(j) ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null));
 }
 
 /* ── «Требует внимания» ── */
@@ -437,7 +437,7 @@ function attention() {
     acts: [{ l: 'Повторить', p: 1, fn: () => retryJob(j) }, { l: 'Подробнее', fn: () => go('task/' + j.id) }] });
   for (const n of ns.filter(n => rentSoon(n) && n.rent.mine !== false && !asked.has('rent:' + n.rent.id)))
     out.push({ key: 'rent:' + n.id, sev: 'warn', icon: 'clock', title: n.rent.src === 'lux' && !(n.rent.days_left > 0) ? `${n.name}: сервер отключают` : `Аренда ${n.name} кончится через ${pl(Math.max(0, Math.round(n.rent.days_left)), 'день', 'дня', 'дней')}`,
-      text: (n.rent.src === 'lux' ? `LuxHost · ${n.rent.price_text} · ` : '') + (n.rent.risk || `Автопродление выключено · ${rubK(n.rent.price_kop)} за 30 дней`), acts: [{ l: 'Продлить', p: 1, fn: () => renew(n) }, { l: 'Открыть', fn: () => go('node/' + n.id) }] });
+      text: (n.rent.src === 'lux' ? `${n.rent.hoster || 'LuxHost'} · ${n.rent.price_text} · ` : '') + (n.rent.risk || `Автопродление выключено · ${rubK(n.rent.price_kop)} за 30 дней`), acts: [{ l: 'Продлить', p: 1, fn: () => renew(n) }, { l: 'Открыть', fn: () => go('node/' + n.id) }] });
   const old = ns.filter(outdated);
   if (old.length) out.push({ key: 'old:' + old[0].target + ':' + old.length, sev: 'run', icon: 'up', title: `${pl(old.length, 'нода', 'ноды', 'нод')} на старой версии`, text: `Есть ${old[0].target}`,
     acts: [{ l: 'Обновить все', p: 1, fn: () => updateNodes(old) }, { l: 'Показать', fn: () => { UI.nf = { ...UI.nf, status: 'old', cc: null, q: '', group: 'all' }; go('nodes'); } }] });
@@ -746,7 +746,7 @@ function nodeOverview(n, det) {
       r ? kv('Аренда', h('span', { style: 'display:grid;gap:8px' },
         h('span', { style: 'display:flex;align-items:center;gap:8px;flex-wrap:wrap' },
           h('span', { class: rentSoon(n) ? 'tag warn' : '' }, 'ещё ' + pl(Math.max(0, Math.round(r.days_left)), 'день', 'дня', 'дней')),
-          h('span', { class: 'faint' }, r.src === 'lux' ? `LuxHost · ${r.price_text}` : rubK(r.price_kop) + ' за 30 дней'), r.mine === false ? null : btn('Продлить', () => renew(n), 's ghost')),
+          h('span', { class: 'faint' }, r.src === 'lux' ? `${r.hoster || 'LuxHost'} · ${r.price_text}` : rubK(r.price_kop) + ' за 30 дней'), r.mine === false ? null : btn('Продлить', () => renew(n), 's ghost')),
         r.mine === false ? null : h('label', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer' }, toggle(r.auto_renew, (v, el) => setAutoRenew(n, v, el), 'Автопродление'), h('span', { class: 'muted' }, 'Продлевать автоматически')))) : null),
     det.loading && !d ? h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:16px' }, h('div', { class: 'sk', style: 'height:120px' })) : null,
     det.err ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Подробности не загрузились'), det.err),

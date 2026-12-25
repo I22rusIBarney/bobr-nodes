@@ -74,14 +74,23 @@ def specs(conf) -> str:
     return ' · '.join(x for x in out if x)[:160]
 
 
+def hoster_of(s: dict) -> type[Lux]:
+    """Чей это сервер: ответы других хостеров приведены к этому же виду и помечены приставкой."""
+    if not s.get('_h'):
+        return Lux
+    from .hosters import split
+    return split(s['_h'])[0]
+
+
 def view(s: dict, now: float | None = None) -> dict:
     """Сервер для интерфейса — без пароля и прочего доступа."""
     exp, p, loc = _exp(s), s.get('price') or {}, (s.get('server') or {}).get('location') or {}
     ips = ips_of(s)
     days = round((exp.timestamp() - (now or time.time())) / 86400, 1) if exp else None
     kind, text = state_of(s, days)
-    return {'id': PRE + str(s.get('id')), 'src': 'lux', 'state': kind, 'state_text': text, 'name': str(s.get('name') or '')[:80], 'ip': ips[0] if ips else '', 'ips': ips,
-            'country': code_of(loc.get('country')), 'place': ', '.join(x for x in (loc.get('country'), loc.get('city')) if x),
+    h = hoster_of(s)
+    return {'id': h.PRE + str(s.get('id')), 'src': 'lux', 'hoster': h.NAME, 'cabinet': h.CABINET, 'state': kind, 'state_text': text, 'name': str(s.get('name') or '')[:80], 'ip': ips[0] if ips else '', 'ips': ips,
+            'country': code_of(loc.get('code') or loc.get('country')), 'place': ', '.join(x for x in (loc.get('country'), loc.get('city')) if x),
             'price': int(p.get('price') or 0), 'currency': p.get('currency') or '', 'price_kop': 0,
             'price_text': money(p.get('price'), p.get('currency')) if p.get('price') else '',
             'period': f'{p.get("period") or 1} {p.get("unit") or "month"}', 'auto_renew': bool(s.get('isAutoprolong')),
@@ -90,21 +99,22 @@ def view(s: dict, now: float | None = None) -> dict:
 
 
 OFF_STATUS = ('stopped', 'off', 'shutoff', 'shutdown', 'stop')
-BUSY_STATUS = ('pending', 'creating', 'installing', 'reinstalling', 'provisioning', 'restarting', 'rebooting', 'starting', 'stopping', 'processing')
+BUSY_STATUS = ('pending', 'creating', 'installing', 'reinstalling', 'provisioning', 'restarting', 'rebooting', 'starting', 'stopping', 'processing', 'migrating')
 BAD_LOGIN = re.compile(r'не принял пароль|спрашивает пароль, а он не задан|Permission denied', re.I)  # сервер отвечает, но не пускает
 
 
 def state_of(s: dict, days_left: float | None) -> tuple[str, str]:
-    """Что с сервером по данным LuxHost: (on | off | unpaid | busy | other, словами)."""
+    """Что с сервером по данным хостера: (on | off | unpaid | busy | other, словами)."""
+    name = hoster_of(s).NAME
     st = str(s.get('status') or '').lower()
     if days_left is not None and days_left <= 0 or st in ('expired', 'unpaid'):
         return 'unpaid', 'не оплачен: срок аренды вышел'
     if st in BUSY_STATUS:
-        return 'busy', 'LuxHost ещё выполняет с ним операцию'
+        return 'busy', f'{name} ещё выполняет с ним операцию'
     if st in OFF_STATUS or st in ('', 'active') and s.get('isRunning') is False:
         return 'off', 'выключен'
     if st and st not in ('active', 'running'):
-        return 'other', f'не активен (статус LuxHost: {st})'
+        return 'other', f'не активен (статус {name}: {st})'
     return 'on', 'включён'
 
 
@@ -124,7 +134,7 @@ def access(s: dict) -> dict:
     """Доступ по SSH: {ip, user, port, password}. LuxError — сервер ещё не готов."""
     c, ips = s.get('credentials') or {}, ips_of(s)
     if not ips or not c.get('password'):
-        raise LuxError('LuxHost ещё готовит сервер: нет IP или пароля')
+        raise LuxError(f'{hoster_of(s).NAME} ещё готовит сервер: нет IP или пароля')
     port = str(c.get('port') or '22')
     return {'ip': c['host'] if c.get('host') in ips else ips[0], 'user': c.get('username') or 'root',
             'port': int(port) if port.isdigit() else 22, 'password': c['password']}
@@ -157,33 +167,42 @@ def products(raw) -> list[dict]:
 
 
 class Lux:
+    PRE, NAME, CABINET, KEY, BASE = PRE, 'LuxHost', CABINET, 'luxhost_key', BASE
+    HUNG = 'restart'   # чем поднимать зависший сервер
+
     def __init__(self, key: str, transport=None):
         if not key:
-            raise LuxError('LuxHost не подключён: задайте ключ API в «Подключениях»')
+            raise LuxError(f'{self.NAME} не подключён: задайте ключ API в настройках')
         self.h = {'Authorization': f'Bearer {key}', 'Accept': 'application/json'}
         self.transport = transport
+
+    def why(self, status: int, data) -> str:
+        """Отказ хостера понятными словами."""
+        msg = data.get('message') if isinstance(data, dict) else ''
+        msg = '; '.join(map(str, msg)) if isinstance(msg, list) else str(msg or '')
+        return {401: 'ключ не подошёл или запрос с этого IP запрещён в кабинете LuxHost', 402: 'на балансе LuxHost не хватает денег',
+                404: 'сервера нет в LuxHost', 409: 'не хватает денег или действие сейчас невозможно',
+                429: 'слишком частые запросы, попробуйте позже'}.get(status, '') or msg[:200]
+
+    async def settle(self, sid: str, auto: bool) -> bool:
+        return True   # автопродление задано при покупке
 
     async def _call(self, method: str, path: str, timeout: float = 30, **kw):
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10), transport=self.transport) as c:
-                r = await c.request(method, BASE + path, headers=self.h, **kw)
+                r = await c.request(method, self.BASE + path, headers=self.h, **kw)
         except httpx.HTTPError as e:
             sent = method != 'GET' and not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
-            raise LuxError('LuxHost не отвечает', sent=sent) from None
+            raise LuxError(f'{self.NAME} не отвечает', sent=sent) from None
         try:
             data = r.json()
         except ValueError:
             data = None
         if r.status_code >= 300:
-            msg = data.get('message') if isinstance(data, dict) else ''
-            msg = '; '.join(map(str, msg)) if isinstance(msg, list) else str(msg or '')
-            hint = {401: 'ключ не подошёл или запрос с этого IP запрещён в кабинете LuxHost', 402: 'на балансе LuxHost не хватает денег',
-                    404: 'сервера нет в LuxHost', 409: 'не хватает денег или действие сейчас невозможно',
-                    429: 'слишком частые запросы, попробуйте позже'}.get(r.status_code, '')
-            raise LuxError(f'LuxHost: {hint or msg[:200] or "ошибка " + str(r.status_code)}', r.status_code,
+            raise LuxError(f'{self.NAME}: {self.why(r.status_code, data) or "ошибка " + str(r.status_code)}', r.status_code,
                            sent=method != 'GET' and r.status_code >= 500)
         if data is None:
-            raise LuxError('LuxHost ответил не JSON', r.status_code, sent=method != 'GET')
+            raise LuxError(f'{self.NAME} ответил не JSON', r.status_code, sent=method != 'GET')
         return data
 
     async def balance(self) -> dict:
@@ -290,16 +309,16 @@ class Lux:
 
 def risk(x: dict, bal: dict | None, need: dict[str, int]) -> str:
     """Почему сервер скоро отключат; '' — всё в порядке. need — сколько нужно на ближайшие продления по валютам."""
-    if x['days_left'] is not None and x['days_left'] <= 0:
-        return 'срок аренды вышел'
-    if x['status'] and x['status'].lower() not in ('active', 'running', 'pending', 'creating', 'installing'):
-        return f'сервер не активен в LuxHost ({x["status"]})'
+    if x['state'] == 'unpaid':
+        return 'срок аренды вышел' + (', без оплаты сервер удалят' if x['id'].startswith('tg-') else '')
+    if x['status'] and x['status'].lower() not in ('active', 'running', *OFF_STATUS, *BUSY_STATUS):
+        return f'сервер не активен в {x["hoster"]} ({x["status"]})'
     if x['days_left'] is None or x['days_left'] > 3:
         return ''
     if not x['auto_renew']:
         return 'автопродление выключено'
     if bal and bal['currency'] == x['currency'] and bal['minor'] < need.get(x['currency'], 0):
-        return f'на балансе LuxHost {bal["text"]}, на продление нужно {money(need[x["currency"]], x["currency"])}'
+        return f'на балансе {x["hoster"]} {bal["text"]}, на продление нужно {money(need[x["currency"]], x["currency"])}'
     return ''
 
 
