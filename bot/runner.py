@@ -41,7 +41,9 @@ REIP_IP = {'bcloud': 'Смена IP в Bobr Cloud', 'sync': 'Новый IP из 
 def stages_for(d: dict) -> list[tuple[str, str]]:
     """Этапы задачи с подписями. Дополнения — только если они есть; у задач по готовой ноде — без покупки и установки."""
     if d.get('kind') == 'upgrade':
-        return [('ssh', 'Вход по SSH'), ('install', f'Образ ноды {d.get("tag") or "latest"}'), ('check', 'Нода на связи')]
+        xr = '' if not d.get('xray') else 'Xray из образа ноды' if d['xray'] == 'image' else f'Xray {d["xray"]}'
+        image = f'Образ ноды {d.get("tag") or "latest"}'
+        return [('ssh', 'Вход по SSH'), ('install', (f'{image} и {xr}' if d.get('with_node') else xr) if xr else image), ('check', 'Нода на связи')]
     if d.get('kind') == 'reip':
         return [('ip', REIP_IP.get(d.get('mode'), 'Новый IP')), ('dns', 'DNS в Cloudflare'), ('ssh', 'Вход по SSH на новом IP'),
                 ('panel', 'Адрес в панели'), ('check', 'Нода на связи')]
@@ -754,7 +756,7 @@ class Runner:
 
             with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
                 lf.write(f'\n\n===== {time.strftime("%Y-%m-%d %H:%M:%S")} обновление ноды #{jid}: {d.get("name")} → {d.get("xray") or node["tag"]}\n')
-                fn = upgrade.xray_node if d.get('xray') else self.upgrade_node  # своя версия Xray — та же задача «обновление»
+                fn = upgrade.both_node if d.get('xray') and d.get('with_node') else upgrade.xray_node if d.get('xray') else self.upgrade_node  # своя версия Xray — та же задача «обновление»
                 res = await asyncio.to_thread(fn, node, prof, lf, on_log, on_stage)
         self.store.patch_job_data(jid, result=res)
 

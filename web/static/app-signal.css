@@ -43,6 +43,10 @@ html.signal.has-bg body { background: var(--paper); }
 .sg-big { margin: 0; white-space: nowrap; font-variant-numeric: normal; }
 .signal .page-h h1 { font-size: min(34px, 8.7vw); overflow-wrap: anywhere; }
 .sg-sub { margin: 8px 0 0; font-size: 18px; font-weight: 500; }
+.sg-job { font: inherit; color: inherit; background: none; border: 0; margin: -10px 0; padding: 10px 0; cursor: pointer; text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1.5px; }
+.sg-job-st { font-family: inherit; border: 0; cursor: pointer; position: relative; }
+.sg-job-st::after { content: ''; position: absolute; inset: -10px; }
+.sg-job-st svg { width: 14px; height: 14px; margin-left: 2px; }
 .sg-note { margin: 6px 0 0; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
 .signal[data-theme="dark"] :is(.sg-big, .sg-sub, .page-h h1) { color: var(--sg); }
 .sg-cells { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; margin: 20px 0 14px; max-width: 640px; }

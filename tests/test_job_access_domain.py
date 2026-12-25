@@ -56,3 +56,23 @@ def test_domain_node_access(tmp_path, monkeypatch):
         assert started == [jid, jid] and set(went) == {'95.85.233.86'}
         await c.close()
     asyncio.run(go())
+
+
+def test_busy_node_knows_its_job(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot import web
+    store = Store(tmp_path / 'bot.db')
+    pid = store.save_profile({'name': 'g', 'panel_url': 'https://p', 'panel_token': 't', 'base_domain': 'example.com'})
+    jid = store.add_job('b', pid, 1, {'kind': 'upgrade', 'domain': 'Germany', 'ip': 'market.example.com', 'node_uuid': 'n1', 'name': 'Germany'})
+    store.update_job(jid, status='deploying')
+    nodes = [{'uuid': u, 'name': u, 'address': f'{u}.example.com', 'countryCode': 'DE', 'isConnected': True, 'isDisabled': False, 'usersOnline': 1, 'configProfile': {}} for u in ('n1', 'n2')]
+    monkeypatch.setattr(engine.Panel, 'call', lambda self, m, path, *a, **k: nodes if path == '/api/nodes' else {'configProfiles': []} if path == '/api/config-profiles' else [])
+
+    async def go():
+        c = TestClient(TestServer(web.build_web(store, Runner(store, None, tmp_path / 'logs'), '42:TEST', {ADMIN}, access=Access(store, {ADMIN}), data_dir=tmp_path)))
+        await c.start_server()
+        r = await (await c.get(f'/api/profiles/{pid}/nodes?fresh=1', headers={'X-Init-Data': init_data(ADMIN)})).json()
+        await c.close()
+        return {n['uuid']: (n['busy'], n['busy_job']) for n in r['nodes']}
+    assert asyncio.run(go()) == {'n1': (True, jid), 'n2': (False, None)}
