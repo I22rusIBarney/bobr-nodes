@@ -1,5 +1,5 @@
 'use strict';
-// A 72 × 72 animated sprite. All drawing uses whole pixels.
+// Бобр 72 × 72: рисуется целыми пикселями на canvas. Состояния — классы и data-атрибуты у host (app-login.js)
 function createBeaver(canvas,host,reduce){
  const c=canvas.getContext('2d');
  const ink='#0b090f',black='#130f17',cloth='#2a2432',edge='#54495b',thread='#77667b',
@@ -51,7 +51,7 @@ function createBeaver(canvas,host,reduce){
    });
    poly(shade,32,19,41,20,40,26);
  }
- function face(alarm,blink,x,y,chat){
+ function face(alarm,blink,x,y,chat,wink){
    both(right=>{
      const dx=right?-x:x;
      if(alarm){
@@ -62,7 +62,10 @@ function createBeaver(canvas,host,reduce){
      }else{
        poly(ink,21,24,24,22,29,22,31,24,30,24,28,23,24,23,22,24);
        box(ink,20,28,11,1);
-       if(!blink){
+       if(wink&&right){
+         box(ink,22,27,6,1);
+         box(ink,22,29,6,1);
+       }else if(!blink){
          box(ink,21,27,9,1);
          box(ink,24+dx,28,6,3+y);
          box(ink,25+dx,31+y,4,1);
@@ -106,17 +109,61 @@ function createBeaver(canvas,host,reduce){
      }
    });
  }
+ function hat(){
+   poly(ink,17,10,24,3,33,0,46,0,54,4,59,11,61,12,61,19,54,19,54,16,17,16);
+   poly('#c8322b',20,11,26,4,34,1,45,1,53,5,57,12,54,13,49,11);
+   poly('#8f1f22',45,3,53,6,57,12,54,13,50,9);
+   poly('#e2574a',27,6,34,2,39,2,30,7);
+   poly(cream,18,11,53,11,53,15,18,15);
+   box('#d8c49a',18,14,35,1);
+   poly(cream,55,13,60,13,60,18,55,18);box('#d8c49a',55,17,5,1);
+ }
+ function sparks(tick){
+   both(right=>{
+     c.save();
+     c.translate(0,((tick+Number(right))%2)*2);
+     poly('#ffbc22',5,9,13,22,8,21,12,30,1,16,6,17);
+     poly('#fff4ab',6,13,10,20,6,19,9,25,3,18,8,19);
+     box(cream,2,6,2,2);
+     box('#ffdc45',11,4,2,5);box('#ffdc45',9,6,6,1);
+     poly('#ffdd45',1,34,8,42,5,42,8,49,0,40,4,40);
+     c.restore();
+   });
+ }
  function laptop(symbol,tick){
    box(ink,17,52,38,19);box(ink,15,69,42,3);
    poly(edge,17,53,19,51,53,51,55,53,55,68,53,70,19,70,17,68);
    box(thread,19,51,34,1);
    poly('#19161f',18,53,19,52,53,52,54,53,54,68,53,69,19,69,18,68);
    box(edge,16,70,40,1);box(cloth,31,70,10,1);
-   if(symbol==='lock'){
+   if(symbol==='peek'||symbol==='write'){
+     const shift=symbol==='write'?tick%3:0;
+     box(lime,25,65,10+shift,1);
+     c.save();c.translate(shift,shift%2);
+     poly('#ffd354',34,64,35,60,42,53,45,56,38,63);
+     poly(cream,34,64,35,60,38,63);
+     poly('#ff827e',41,54,43,52,46,55,44,57);
+     c.restore();
+   }else if(symbol==='zap'){
+     poly('#ffdf43',36,53,42,53,37,59,42,59,31,68,34,61,30,61);
+   }else if(symbol==='erase'){
+     poly('#ff7248',30,56,32,54,42,64,40,66);
+     poly('#ff7248',30,64,40,54,42,56,32,66);
+   }else if(symbol==='lock'){
      box(lime,31,59,10,7);box(lime,33,55,6,2);box(lime,32,56,2,4);box(lime,38,56,2,4);
      box(ink,35,61,2,3);
    }else if(symbol==='alert'){
      box(orange,34,54,4,6);box(orange,35,60,2,2);box(orange,34,64,4,3);
+   }else if(symbol==='sleep'){
+     const z=(x,y,s)=>{box(lime,x,y,s,1);for(let i=1;i<s-1;i++)box(lime,x+s-1-i,y+i,1,1);box(lime,x,y+s-1,s,1)};
+     const n=Math.floor(tick/6)%4;
+     if(n>0)z(27,62,4);if(n>1)z(33,58,5);if(n>2)z(40,54,6);
+   }else if(symbol==='heart'){
+     poly('#ff827e',29,57,31,55,34,55,36,57,38,55,41,55,43,57,43,60,36,67,29,60);
+     box(cream,31,57,2,1);
+   }else if(symbol==='wink'){
+     box(lime,29,56,2,4);box(lime,39,57,4,2);
+     poly(lime,29,61,31,61,34,64,38,64,41,61,43,61,39,66,33,66);
    }else if(symbol==='type'){
      for(let i=0;i<3;i++)box(lime,29+6*i,60-(tick%3===i?2:0),3,3);
    }else{
@@ -127,24 +174,28 @@ function createBeaver(canvas,host,reduce){
  let last=0,level=0,signature='';
  function frame(ms){
    const elapsed=Math.min(ms-last,65);last=ms;
-   const hidden=host.classList.contains('private')&&!host.classList.contains('alarm');
+   const act=reduce.matches?'':host.dataset.act;
+   const hidden=host.classList.contains('private')&&!host.classList.contains('alarm')&&(!act||act==='cover');
    const alarm=host.classList.contains('alarm');
+   const mood=hidden||alarm?'':host.dataset.mood;
    const typing=host.classList.contains('reading');
    const chat=host.classList.contains('talking')&&!reduce.matches;
    level=reduce.matches?Number(hidden):Math.max(0,Math.min(1,level+elapsed*(hidden?1:-1)/325));
    const tick=reduce.matches?0:Math.floor(ms/135);
    const x=reduce.matches?0:Math.round(parseFloat(host.style.getPropertyValue('--x')||0)/2.1);
    const y=reduce.matches?0:Number(parseFloat(host.style.getPropertyValue('--y')||0)>1.8);
-   const key=[level,hidden,alarm,typing,chat,tick,x,y].join('/');
+   const key=[level,hidden,alarm,typing,chat,tick,x,y,mood,act].join('/');
    if(key!==signature){
      signature=key;
      c.clearRect(0,0,72,72);
      torso();
      c.save();c.translate(0,tick%32>=18?1:0);
-     hood();face(alarm,tick%31===13,x,y,chat&&tick%2===0);
+     hood();face(alarm||act==='zap',tick%31===13||mood==='sleep',act==='write'?1:x,act==='write'?1:y,chat&&tick%2===0,mood==='wink'||act==='peek');
+     if(host.dataset.hat)hat();
      c.restore();
      paws(level);
-     laptop(alarm?'alert':hidden?'lock':typing?'type':'check',tick);
+     laptop(hidden?'lock':act||(alarm?'alert':mood||(typing?'type':'check')),tick);
+     if(act==='zap')sparks(tick);
    }
    requestAnimationFrame(frame);
  }
