@@ -215,7 +215,7 @@ function wizard() {
     names: items.every(({ loc, n }) => (w.domains[loc] || []).filter(Boolean).length === n) && !w.namesBusy && w.squads && w.squads.size > 0 && !wizHostsBad(w, items),
     review: own || bal == null || bal >= cost,
   }[kind];
-  const why = { where: w.src === 'ssh' ? 'Укажите IP, страну и пароль или ключ' : own ? 'Выберите серверы' : 'Выберите хотя бы одну страну', tariff: 'Выберите тариф для каждой страны', names: wizHostsBad(w, items) || (w.squads && w.squads.size ? 'Нужно имя для каждой ноды' : 'Выберите хотя бы один сквад'), review: 'Не хватает денег на балансе' }[kind];
+  const why = { where: luxCur(w) ? w.ssh.lux ? 'Выберите страну' : 'Купите или выберите сервер' : w.src === 'ssh' ? 'Укажите IP, страну и пароль или ключ' : own ? 'Выберите серверы' : 'Выберите хотя бы одну страну', tariff: 'Выберите тариф для каждой страны', names: wizHostsBad(w, items) || (w.squads && w.squads.size ? 'Нужно имя для каждой ноды' : 'Выберите хотя бы один сквад'), review: 'Не хватает денег на балансе' }[kind];
   const next = async e => {
     w.err = '';
     if (kind === 'tariff' || (kind === 'where' && own)) {  // дальше — имена: подбираем автоматически
@@ -263,14 +263,15 @@ function wizWhere(w) {
   const own = w.src === 'own', p = G(w.pid), cat = w.cat || { locations: [], buyer: '' };
   if (own) wizLoadOwn();
   const minPrice = l => Math.min(...l.offers.map(o => o.price_kop));
-  return [h('h3', null, 'Куда ставим'), h('p', null, w.src === 'ssh' ? 'Сервер у любого хостера: бот зайдёт по SSH, поставит ноду, пропишет DNS и добавит в панель.'
+  return [h('h3', null, 'Куда ставим'), h('p', null, luxCur(w) ? 'Выберите страну и тариф. Бот купит сервер, а когда тот будет готов, поставит на него ноду.' : w.src === 'ssh' ? 'Сервер у любого хостера: бот зайдёт по SSH, поставит ноду, пропишет DNS и добавит в панель.'
       : own ? 'Отметьте серверы — бот поставит на них ноды.' : 'Выберите группу и страны. Тариф для каждой страны — на следующем шаге.'),
     groups().length > 1 ? h('div', { class: 'block' }, h('h4', null, 'Группа'), h('div', { class: 'chips' }, groups().map(g => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.pid === g.id),
       onclick: () => { if (w.pid !== g.id) { w.pid = g.id; wizLoad(); render(); } } }, g.name)))) : null,
     h('div', { class: 'block' }, h('h4', null, 'Серверы'), h('div', { class: 'choice' },
       w.cat ? opt(w.src === 'buy', 'Купить в Bobr Cloud', `Бот купит серверы (${cat.buyer}), поставит ноды, пропишет DNS и добавит в панель`, () => { w.src = 'buy'; render(); }) : null,
+      w.rebuild ? null : HOSTERS.filter(hostOn).map(H => opt(luxCur(w) === H, 'Купить в ' + H.n, 'Новый сервер с вашего баланса или уже купленный свободный', () => luxSrc(w, H.h))),
       w.cat ? opt(own, 'Уже купленные', 'Свободные серверы в Bobr Cloud — без новой покупки', () => { w.src = 'own'; render(); }) : null,
-      opt(w.src === 'ssh', 'Свой сервер', luxOn() ? luxNames() + ' — выбрать или купить, другой хостер — по IP и SSH' : 'Купили у другого хостера — укажите IP и доступ по SSH', () => { w.src = 'ssh'; render(); }))),
+      opt(w.src === 'ssh' && !luxCur(w), 'Свой сервер', 'Купили у другого хостера — укажите IP и доступ по SSH', () => luxSrc(w, '')))),
     w.src === 'ssh' ? wizSsh(w, cat) : null,
     own ? h('div', { class: 'block' }, h('h4', null, 'Свободные серверы'),
       w.own == null ? h('div', { class: 'sk', style: 'height:120px' }) : w.ownErr ? h('div', { class: 'err' }, w.ownErr)
@@ -300,6 +301,7 @@ function wizSsh(w, cat) {
   const inp = (k, ph, extra) => h('input', { class: 'inp' + (extra && extra.mono ? ' mono' : ''), 'data-k': 'ssh-' + k, value: x[k], placeholder: ph, oninput: set(k, true), ...(extra || {}), mono: null });
   const L = luxBlock(w);
   if (x.lux) return h('div', { class: 'block' }, L, h('div', { class: 'sheet form', style: 'padding:16px' }, wizCountry(w, cat)));
+  if (luxCur(w)) return h('div', { class: 'block' }, L);
   return h('div', { class: 'block' }, L, h('h4', null, 'Сервер'), h('div', { class: 'sheet form', style: 'padding:16px' },
     fld('IP сервера', inp('ip', '203.0.113.10', { mono: true, inputmode: 'decimal' }), 'Публичный IPv4. Систему лучше свежую: Ubuntu или Debian.'),
     wizCountry(w, cat),

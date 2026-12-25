@@ -28,7 +28,7 @@ async function luxWatch(H, tok, title) {
     await new Promise(r => setTimeout(r, i ? 8000 : 3000));
     let r; try { r = await api('lux/buy/' + tok); } catch (x) { continue; }
     if (r.state === 'failed') { LX.buy = null; toast('Сервер не куплен', r.note, 'bad'); break; }
-    if (r.state === 'ready') { LX.buy = null; toast(`Сервер ${H.n} готов`, r.server.ip); luxLoad(H, true); if (UI.wiz && !UI.wiz.ids) luxPick(UI.wiz, r.server); break; }
+    if (r.state === 'ready') { LX.buy = null; toast(`Сервер ${H.n} готов`, r.server.ip); luxLoad(H, true); if (UI.wiz && !UI.wiz.ids && luxCur(UI.wiz) === H && !UI.wiz.ssh.lux) luxPick(UI.wiz, r.server); break; }
     LX.buy.note = r.note || LX.buy.note; render(true);
   }
   render(true);
@@ -47,27 +47,44 @@ function luxBuy(H, p) {
       catch (e) { err.textContent = e.message; b.classList.remove('busy'); b.disabled = false; }
     } }] });
 }
+/* выбор источника в мастере: код хостера или '' — любой другой сервер по IP и SSH */
+function luxSrc(w, code) {
+  if (w.src === 'ssh' && (w.hst || '') === code) return;
+  if ((w.hst || '') !== code) Object.assign(w.ssh, { lux: null, ip: '', hoster: '', cc: '', other: '' });
+  w.src = 'ssh'; w.hst = code; render();
+}
+const luxCur = w => w.src === 'ssh' && !w.rebuild ? HOSTERS.find(H => H.h === w.hst) : null;
 function luxBlock(w) {
   if (w.rebuild) return null;
-  if (!luxOn()) return isAdmin() ? null : h('div', { class: 'chips', style: 'margin-bottom:14px' }, HOSTERS.map(H => btn(`Серверы в ${H.n}? Подключите`, () => { closeOverlay(); setTimeout(() => go('settings/' + H.set)); }, 's ghost', 'key')));
-  if (w.ssh.lux) { const x = w.ssh; return [h('h4', null, 'Сервер ' + (x.lux.hoster || 'LuxHost')), h('div', { class: 'list', style: 'margin-bottom:16px' }, luxRow(x.lux.name || x.lux.ip, [x.lux.place, x.lux.ip].filter(Boolean).join(' · ') + '. Доступ по SSH бот возьмёт у хостера сам.',
-    btn('Другой', () => { Object.assign(x, { lux: null, ip: '', hoster: '', cc: '', other: '' }); render(); }, 's')))]; }
-  return HOSTERS.filter(hostOn).map(H => luxShop(w, H));
+  const x = w.ssh, H = luxCur(w);
+  if (x.lux) return [h('h4', null, 'Сервер ' + (x.lux.hoster || 'LuxHost')), h('div', { class: 'list', style: 'margin-bottom:16px' }, luxRow(x.lux.name || x.lux.ip, [x.lux.place, x.lux.ip].filter(Boolean).join(' · ') + '. Доступ по SSH бот возьмёт у хостера сам.',
+    btn('Другой', () => { Object.assign(x, { lux: null, ip: '', hoster: '', cc: '', other: '' }); render(); }, 's')))];
+  if (H) return luxShop(w, H);
+  const off = isAdmin() ? [] : HOSTERS.filter(H => !hostOn(H));
+  return off.length ? h('div', { class: 'chips', style: 'margin-bottom:14px' }, off.map(H => btn(`Серверы в ${H.n}? Подключите`, () => { closeOverlay(); setTimeout(() => go('settings/' + H.set)); }, 's ghost', 'key'))) : null;
 }
 const luxRow = (t, s, act) => h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, t), h('div', { class: 's', style: 'white-space:normal' }, s)), act);
+const luxLand = p => { if (p.country === 'us') return 'США'; try { return new Intl.DisplayNames(['ru'], { type: 'region' }).of(p.country.toUpperCase()); } catch (e) { return p.place; } };
+/* страны плитками, как у Bobr Cloud; нажали — ниже тарифы этой страны */
 function luxShop(w, H) {
-  const LX = lxOf(H), row = luxRow;
-  if (LX.buy) return [h('h4', null, H.n), h('div', { class: 'notice info', role: 'status' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, LX.buy.title), `${LX.buy.note}. Обычно это несколько минут, страницу можно закрыть.`))];
+  const LX = lxOf(H);
+  if (LX.buy) return h('div', { class: 'notice info', role: 'status' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, LX.buy.title), `${LX.buy.note}. Обычно это несколько минут, страницу можно закрыть.`));
   luxLoad(H);
-  if (LX.err) return [h('h4', null, H.n), h('div', { class: 'err', role: 'alert' }, LX.err), h('div', { class: 'chips', style: 'margin:8px 0 16px' }, btn('Повторить', () => { luxLoad(H, true); render(); }, 's'))];
-  if (!LX.d) return [h('h4', null, H.n), h('div', { class: 'sk', style: 'height:90px;margin-bottom:16px' })];
-  const free = LX.d.servers.filter(s => !s.busy && s.ip), places = [...new Set(LX.d.products.map(p => p.place))].sort(), at = places.includes(LX.place) ? LX.place : '';
-  return [h('h4', null, H.n), h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13px' }, `На балансе ${LX.d.balance.text}. Выберите сервер, купите новый или укажите любой другой ниже.`),
-    free.length ? h('div', { class: 'list', style: 'margin-bottom:10px' }, free.map(s => row(s.name || s.ip, [s.place, s.ip].filter(Boolean).join(' · '), btn('Выбрать', () => luxPick(w, s), 's')))) : null,
-    LX.shop ? h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:10px' },
-      fld('Где', h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Место', onchange: e => { LX.place = e.target.value; render(); } }, h('option', { value: '', selected: !at || null }, 'Выберите место'), places.map(p => h('option', { value: p, selected: at === p || null }, p)))),
-      at ? h('div', { class: 'list', style: 'background:var(--sheet-2)' }, LX.d.products.filter(p => p.place === at).map(p => row(p.name, [p.specs, LUX_UNIT(p)].filter(Boolean).join(' · '), btn(p.price_text, () => luxBuy(H, p), 's primary')))) : null) : null,
-    h('div', { class: 'chips', style: 'margin-bottom:18px' }, btn(LX.shop ? 'Скрыть тарифы' : 'Купить новый', () => { LX.shop = !LX.shop; render(); }, 's', LX.shop ? null : 'plus'), btn('Обновить', () => luxLoad(H, true), 's ghost', 'refresh'))];
+  if (LX.err) return [h('div', { class: 'err', role: 'alert' }, LX.err), h('div', { class: 'chips', style: 'margin:8px 0 16px' }, btn('Повторить', () => { luxLoad(H, true); render(); }, 's'))];
+  if (!LX.d) return h('div', { class: 'sk', style: 'height:160px;margin-bottom:16px' });
+  const bal = LX.d.balance, free = LX.d.servers.filter(s => !s.busy && s.ip), by = new Map();
+  LX.d.products.forEach(p => { const k = p.country || p.place; if (!by.has(k)) by.set(k, []); by.get(k).push(p); });
+  const month = p => p.term === 1 && p.unit === 'month', low = ps => [...ps].sort((a, b) => month(b) - month(a) || a.price - b.price)[0];
+  const lands = [...by].map(([k, ps]) => ({ k, ps, name: luxLand(ps[0]) })).sort((a, b) => a.name.localeCompare(b.name, 'ru')), at = lands.find(l => l.k === LX.place);
+  const cities = at && new Set(at.ps.map(p => p.place)).size > 1;
+  const pick = k => { LX.place = LX.place === k ? '' : k; render(); if (LX.place) setTimeout(() => { const el = document.getElementById('lx-plans'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60); };
+  return [h('div', { class: 'chips', style: 'align-items:center;margin-bottom:16px' }, h('span', { class: 'muted' }, 'На балансе ', h('b', null, bal.text)), btn('Обновить', () => luxLoad(H, true), 's ghost', 'refresh')),
+    free.length ? [h('h4', null, 'Свободные серверы'), h('div', { class: 'list', style: 'margin-bottom:20px' }, free.map(s => luxRow(s.name || s.ip, [s.place, s.ip].filter(Boolean).join(' · '), btn('Выбрать', () => luxPick(w, s), 's'))))] : null,
+    h('h4', null, 'Страны'), !lands.length ? h('div', { class: 'muted' }, `В ${H.n} сейчас нет подходящих тарифов.`)
+      : h('div', { class: 'chips' + (signalOn() ? ' sg-locs' : '') }, lands.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(l === at), onclick: () => pick(l.k) },
+        flag((l.ps[0].country || '').toUpperCase()) ? h('span', { class: 'flag' }, flag(l.ps[0].country.toUpperCase())) : null, h('span', l.name.length > 12 ? { style: 'font-size:13.5px' } : null, l.name), h('span', { class: 's' }, 'от ' + low(l.ps).price_text.replace(' ', '\u00a0'))))),
+    at ? h('div', { id: 'lx-plans', style: 'margin-top:20px' }, h('h4', null, 'Тарифы · ' + at.name), h('div', { class: 'list' }, [...at.ps].sort((a, b) => a.price - b.price).map(p => luxRow(p.name,
+      [cities ? p.place : '', p.specs, LUX_UNIT(p), bal.currency === p.currency && bal.minor < p.price ? 'не хватает денег на балансе' : ''].filter(Boolean).join(' · '), btn(p.price_text.replace(' ', '\u00a0'), () => luxBuy(H, p), 's primary'))))) : null];
 }
 const LUX_UNIT = p => { const u = { month: ['месяц', 'месяца', 'месяцев'], day: ['день', 'дня', 'дней'], year: ['год', 'года', 'лет'], hour: ['час', 'часа', 'часов'] }[p.unit]; return 'срок ' + (u ? pl(p.term, ...u) : `${p.term} ${p.unit}`); };
 

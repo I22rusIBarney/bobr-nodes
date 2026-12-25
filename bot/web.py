@@ -4181,6 +4181,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 b = {**{k: v for k, v in b.items() if k not in ('key', 'key_text', 'sudo_password', 'use_saved')},
                      **lx.access(await hc.server(lid)), 'hoster': hc.NAME}
                 lux_sid = hc.PRE + lid
+                if not rb_in.get('uuid') and (node := (await ips_used(request, jobs=False)).get(b['ip'])):
+                    raise ApiError(f'На этом сервере уже стоит нода «{node}». Чтобы поставить её заново, откройте её страницу')
             except lx.LuxError as e:
                 raise ApiError(str(e), 502) from None
         ip = str(b.get('ip') or '').strip()
@@ -6262,6 +6264,24 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         box[tok] = {**box.get(tok, {}), **kw}
         store.set('lux:buys', json.dumps(box, ensure_ascii=False))
 
+    async def ips_used(request, jobs: bool = True) -> dict[str, str]:
+        """IP → нода, которая на нём стоит: по адресу в панели (домен — через DNS) и, если jobs, по задачам бота."""
+        from .monitor import resolve_all
+        used, names = {}, {}
+        for p in my_profiles(request):
+            for a, d in bot_jobs_by_ip(p['id']).items() if jobs else ():
+                used[d.get('ip') or a] = d.get('name') or a
+            try:
+                nodes, _ = await asyncio.wait_for(PC.get(p, 'nodes'), 10)
+            except (asyncio.TimeoutError, engine.StepError):
+                nodes = PC.peek(p, 'nodes') or []
+            names.update({n['address']: n.get('name') or n['address'] for n in nodes if n.get('address')})
+        dns = await asyncio.to_thread(resolve_all, set(names))
+        for a, name in names.items():
+            for ip in {a} | set(dns.get(a) or ()):
+                used.setdefault(ip, name)
+        return used
+
     @r.get('/api/lux')
     async def lux_all(request):
         """?h=lux|tg — тарифы и уже купленные серверы хостера (без доступов); busy — на сервере уже стоит нода."""
@@ -6271,12 +6291,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             prods, srv, bal = await asyncio.gather(c.products(), c.servers(), c.balance())
         except lx.LuxError as e:
             raise ApiError(str(e), 502) from None
-        used = {}
-        for p in my_profiles(request):
-            for a, d in bot_jobs_by_ip(p['id']).items():
-                used[d.get('ip') or a] = d.get('name') or a
-            for n in PC.peek(p, 'nodes') or []:
-                used.setdefault(n.get('address') or '', n.get('name') or '')
+        used = await ips_used(request)
         rows = [lx.view(s) for s in srv]
         for x in rows:
             x['busy'] = next((used[ip] for ip in x['ips'] if ip in used), '')
