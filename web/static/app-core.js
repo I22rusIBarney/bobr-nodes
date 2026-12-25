@@ -257,6 +257,8 @@ function tgColors() {  // шапка Telegram — в цвет экрана
     const c = uiPref === 'signal' ? getComputedStyle(document.documentElement).getPropertyValue('--sg-page').trim() || '#0D0F0A' : dark ? '#0E1421' : '#F3F4F7';
     tg.setHeaderColor(c); tg.setBackgroundColor(c);
   } } catch (e) { /* старый клиент */ }
+  const m = WEB && document.querySelector('meta[name=theme-color]');   // полоса браузера и ярлыка — в цвет экрана
+  if (m) m.content = getComputedStyle(document.documentElement).getPropertyValue('--sg-page').trim() || '#0d100a';
 }
 function applyTheme() {
   const dark = themePref === 'auto' ? (tg && tg.colorScheme ? tg.colorScheme === 'dark' : mq.matches) : themePref === 'dark';
