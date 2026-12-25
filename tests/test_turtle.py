@@ -278,3 +278,18 @@ def test_unknown_password(env, fake, tmp_path, monkeypatch):
         d = (await call('POST', u, {'uuid': 'u', 'change': True}))[1]
         assert d['state'] == 'changed' and d['ok'], d
     web(store, Runner(store, None, tmp_path / 'logs'), ap, tmp_path, fn)
+
+
+def test_busy_by_domain(env, fake, tmp_path, monkeypatch):
+    """Нода записана в панели доменом: её сервер не свободен, вторую ноду на него не ставим."""
+    from bot import monitor
+    store, pid, ap, nodes = env
+    nodes[0].update(name='Hy2', address='can.example.com')
+    monkeypatch.setattr(monitor, 'resolve_all', lambda names: {'can.example.com': {'45.0.0.1'}})
+    a = fake.add('45.0.0.1', 9)
+
+    async def fn(call):
+        assert (await call('GET', '/api/lux?h=tg'))[1]['servers'][0]['busy'] == 'Hy2'
+        s, d = await call('POST', '/api/deploy/own', {'pid': pid, 'lux_id': 'tg-' + a, 'country': 'CA', 'domain': 'ca1.example.com', 'squads': ['s1']})
+        assert s == 400 and 'уже стоит нода «Hy2»' in str(d)
+    web(store, Runner(store, None, tmp_path / 'logs'), ap, tmp_path, fn)
