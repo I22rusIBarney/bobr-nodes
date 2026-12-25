@@ -61,7 +61,7 @@ async function loadAll(force) {
   if (document.hidden && !force) return;  // вернётся к окну — обновим сразу (visibilitychange)
   try { const st = await api('state'); if (D.st && st.me_id !== D.st.me_id) { D.nodes = {}; D.rent = {}; D.mon = null; D.jobs = []; } D.st = st; D.err = null; }
   catch (e) {
-    if (WEB && e.status === 401) { webLogin(); return; }
+    if (WEB && e.status === 401) { webGate(); return; }
     if ((UI.updating || D.cachedAt) && !D.loading && D.st) { pollTimer = setTimeout(loadAll, 5000); return; }  // бот перезапускается или из кэша — ждём молча
     D.err = e; D.loading = false; render(true); pollTimer = setTimeout(loadAll, 30000); return;
   }
@@ -166,7 +166,6 @@ function unshift() { document.querySelectorAll(NOSIDE).forEach(e => { if (e.scro
 document.addEventListener('scroll', e => { const t = e.target; if (t === document ? window.scrollX : t.scrollLeft && t.matches && t.matches(NOSIDE)) unshift(); }, { capture: true, passive: true });
 ['resize', 'orientationchange'].forEach(ev => addEventListener(ev, () => [0, 120, 400, 900].forEach(ms => setTimeout(unshift, ms))));
 function render(soft) {
-  if (WEB && UI.login) return;
   if (soft && pressed) { deferred = true; return; }
   if (soft && ((document.activeElement && document.activeElement.tagName === 'SELECT') || Date.now() < picking)) { clearTimeout(pending); pending = setTimeout(() => render(true), 600); return; }
   memo = null;
@@ -261,7 +260,7 @@ function shell(base, changed) {
   const bal = D.wallet && D.wallet.balance_kop != null ? D.wallet.balance_kop : null;
   return h('div', { class: 'app' },
     h('aside', { class: 'rail', 'aria-label': 'Разделы' },
-      h('div', { class: 'brand' }, h('img', { src: '/static/logo.png', alt: '' }), h('span', null, 'Bobr Nodes')),
+      h('div', { class: 'brand' }, h('span', null, 'Bobr Nodes')),
       NAV.filter(x => !x.admin || isAdmin()).map(navBtn),
       h('div', { class: 'spacer' }),
       h('button', { type: 'button', class: 'me nav-a', style: 'height:auto', onclick: () => go('settings/look'), title: 'Интерфейс и тема' },
@@ -1031,5 +1030,5 @@ function openPalette() {
 
 const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
-if (!WEB) render();
+render();
 loadAll();

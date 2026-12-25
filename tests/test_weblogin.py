@@ -84,7 +84,7 @@ def test_flow(tmp_path):
         assert W.answer(BOB, btn[5:], True).startswith('❌')                # чужую кнопку не нажать
         assert W.answer(ANN, btn[5:], True).startswith('✅')
         s, r, c = await br('GET', '/api/web/login/' + d['id'])
-        assert r == {'state': 'ok'} and 'HttpOnly' in c and 'Secure' in c and 'SameSite=Strict' in c
+        assert r == {'state': 'ok'} and 'HttpOnly' in c and 'Secure' in c and 'SameSite=Lax' in c
         assert (await br('GET', '/api/web/login/' + d['id']))[1]['state'] == 'expired'   # второй раз тем же номером — нельзя
         cookie = ck(c)
         assert cookie.split('.')[1] not in store.get(f'web:{ANN}')
@@ -175,5 +175,15 @@ def test_page_without_telegram(tmp_path):
         a, b = await (await c.get('/app')).text(), await c.get('/')
         t = await b.text()
         assert 'telegram.org' in a and 'data-web' not in a and 'telegram.org' not in t and 'data-web="1"' in t and b.headers['X-Frame-Options'] == 'DENY'
+        assert 'app-login.js?v=' in t and 'app-core.js' not in t                 # чужому — только экран входа, без кода панели
+        store.save_user({'tg_id': ANN, 'username': 'ann', 'first_name': 'Ann'})
+        W = wl.WebLogin(store, Access(store, {ADMIN}))
+        await W.setup(ANN, 'ann', PW, False)
+        key = (await W.login('ann', PW, '', '1.1.1.1', ''))['cookie']
+        r = await c.get('/web', headers={'Cookie': 'bn_web=' + key})
+        t = await r.text()
+        assert 'app-core.js?v=' in t and 'data-web="1"' in t and 'telegram.org' not in t and r.headers['Cache-Control'] == 'no-store'
+        for f in ('app-login.js', 'app-login.css', 'app-beaver.js', 'mark.svg', 'manrope-cyr.woff2', 'manrope-lat.woff2'):
+            assert (await c.get('/static/' + f)).status == 200, f
         await c.close()
     asyncio.run(go())
