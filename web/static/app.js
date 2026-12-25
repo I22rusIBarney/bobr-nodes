@@ -398,6 +398,7 @@ function jobAccess(j) {
   return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' },
     h('div', null, h('b', null, 'Вход на сервер'), h('div', { class: 'hint', style: 'margin-top:4px' },
       'Поменяли пароль, пользователя или IP у хостера — укажите новые. Бот проверит вход и сам повторит задачу.')),
+    A.why && !F.res ? h('div', { class: 'hint', style: 'user-select:text' }, A.why + '.') : null,
     h('div', { style: 'display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:10px' },
       fld('IP сервера', inp('ip', '203.0.113.10', { attrs: { inputmode: 'decimal' } })), fld('Порт', inp('port', '22', { attrs: { inputmode: 'numeric' } }))),
     moved && A.node ? h('div', { class: 'hint' }, `IP другой: сначала бот перепривяжет ноду на ${F.ip} — DNS и адрес в панели, — потом повторит эту задачу.`) : null,

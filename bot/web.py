@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote
 
+import httpx
 from aiohttp import web
 
 from . import agent as agent_mod, ai, aihelp, audit, engine, forms, hosters, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, searchrank, services as svc, upgrade as up
@@ -2937,6 +2938,29 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     lines.append(f'Bobr Cloud: {e} — удалите сервер сами')
         return J({'ok': True, 'message': 'Вход убран' + (' и сервер удалён' if any('удалён' in t for t in lines) else ''), 'log': lines})
 
+    bot_ip_seen: dict = {}
+
+    def bot_ip() -> str:
+        """Адрес, с которого бот ходит на серверы (раз в час); не узнал — ''."""
+        if time.time() - bot_ip_seen.get('at', 0) > 3600:
+            v = ''
+            try:
+                v = httpx.get('https://api.ipify.org', timeout=6).text.strip()
+            except httpx.HTTPError:
+                pass
+            bot_ip_seen.update(at=time.time(), ip=v if engine.is_ip(v) else '')
+        return bot_ip_seen['ip']
+
+    def ssh_hint(err: str) -> str:
+        """«Connection refused»: пароль тут ни при чём — сервер не дал боту даже начать вход."""
+        if 'Connection refused' not in err:
+            return ''
+        me = bot_ip()
+        return ('Пароль здесь ни при чём: сервер сразу закрыл соединение. Если с вашего компьютера вход на этот порт работает, значит, на сервере '
+                f'заблокирован адрес бота{" " + me if me else ""} — чаще всего это fail2ban. '
+                + (f'Зайдите на сервер и выполните: fail2ban-client unban {me}; fail2ban-client set sshd addignoreip {me}. ' if me else '')
+                + 'Если не помогло, проверьте порт SSH и фаервол')
+
     async def ssh_check(ip: str, acc: dict) -> dict:
         """Войти на сервер с этим доступом и проверить права root: {ok, message}."""
         from . import sshaccess
@@ -2951,7 +2975,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return {'ok': good, 'message': ('Вход по SSH работает, права root ' + ('через sudo' if acc['user'] != 'root' else 'есть'))
                     if good else 'Вход есть, но прав root нет — укажите пользователя root или пароль sudo'}
         except engine.StepError as e:
-            return {'ok': False, 'message': f'SSH: {e}'}
+            why = await asyncio.to_thread(ssh_hint, str(e))
+            return {'ok': False, 'message': f'SSH: {e}' + (f'. {why}' if why else '')}
         except Exception as e:  # noqa: BLE001
             return {'ok': False, 'message': f'SSH: {type(e).__name__}: {e}'}
 
@@ -4830,7 +4855,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 out['hoster_url'] = store.get(f'hosterurl:{j["profile_id"]}:{rb.get("ip") or d.get("ip")}') or ''
             if j['status'] == 'failed' and SSH_FAIL.search(j['error'] or ''):  # упала на входе — окно нового доступа
                 acc = (runner.ssh_of(j['profile_id'], d['node_uuid']) if d.get('node_uuid') else {}) or d.get('ssh') or {}
-                out['access'] = {'ip': (d.get('new_ip') or d.get('old_ip')) if d.get('kind') == 'reip' else d.get('ip') or '',
+                at = ((d.get('new_ip') or d.get('old_ip')) if d.get('kind') == 'reip' else d.get('ip')) or ''
+                if at and not engine.is_ip(at):   # нода, поставленная не ботом, записана по домену
+                    at = resolve(at)
+                out['access'] = {'ip': at, 'why': ssh_hint(j['error'] or ''),
                                  'user': acc.get('user') or 'root', 'port': acc.get('port') or 22, 'key': acc.get('key') or '',
                                  'node': bool(d.get('node_uuid'))}
             path = runner.log_path(j['id'])
@@ -4865,7 +4893,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     @r.get('/api/jobs/{jid}')
     async def job(request):
-        return J(job_view(job_or_404(request.match_info['jid'], request), full=True))
+        return J(await asyncio.to_thread(job_view, job_or_404(request.match_info['jid'], request), True))   # внутри бывают DNS и сеть
 
     @r.post('/api/jobs/{jid}/explain')
     async def job_explain(request):
@@ -4953,6 +4981,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(str(e)) from None
         old_ip = (d.get('new_ip') or d.get('old_ip')) if d.get('kind') == 'reip' else d.get('ip')  # куда задача заходит по SSH
         ip = str(b.get('ip') or '').strip() or old_ip or ''
+        if old_ip and not engine.is_ip(old_ip):   # в задаче — домен ноды: тот же сервер по IP — это не переезд
+            here = await asyncio.to_thread(resolve, old_ip)
+            ip = here if ip == old_ip else ip
+            old_ip = here or old_ip
         if not engine.is_ip(ip) or ':' in ip:
             raise ApiError('IP сервера: адрес IPv4, например 203.0.113.10')
         if svc.tenant_group(store, p, admins) and ip != old_ip:  # адрес задаёт пользователь: во внутреннюю сеть и на чужие серверы бота — нет
