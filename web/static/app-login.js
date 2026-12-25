@@ -276,7 +276,7 @@ form.onsubmit=e=>{
   e.preventDefault();
   if(!filled())return;
   busy(form.querySelector('.primary'),async()=>{
-    const mine={login:login.value.trim(),password:pass.value};
+    const mine={login:login.value.trim(),password:pass.value,keep:byId('keep').checked};
     try{
       const r=await call('login',mine);
       if(r.state==='ok')return enter();
@@ -299,7 +299,7 @@ spare.onsubmit=e=>{
 byId('change').onclick=()=>screen('code');
 byId('backup').onclick=()=>{
   if(!filled()){byId('error').textContent='Сначала логин и пароль, потом запасной код';return}
-  creds={login:login.value.trim(),password:pass.value};
+  creds={login:login.value.trim(),password:pass.value,keep:byId('keep').checked};
   screen('code');
 };
 byId('back').onclick=()=>screen('login');

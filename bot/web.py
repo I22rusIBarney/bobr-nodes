@@ -347,19 +347,25 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         html_ = html_.replace('</head>', f'<meta name="app-ver" content="{ver}">\n</head>', 1)  # сверка с /api/state: бот обновился — перезагрузить
         return web.Response(text=html_, content_type='text/html', headers={'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY'} if site else {'Cache-Control': 'no-cache'})
 
+    @r.get('/privacy')
+    async def privacy(_):
+        """Какие данные хранит сайт — открыта всем, без входа."""
+        text = re.sub(r'(/static/app[\w.-]*\.css)"', lambda m: f'{m.group(1)}?v={app_version()}"', (HERE / 'privacy.html').read_text(encoding='utf-8'))
+        return web.Response(text=text, content_type='text/html', headers={'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY'})
+
     # ── вход через браузер (weblogin.py) ──
     def web_in(res: dict):
-        cookie = res.pop('cookie', '')
+        cookie, keep = res.pop('cookie', ''), res.pop('keep', False)
         out = J(res)
         if cookie:
-            out.set_cookie(wl.COOKIE, cookie, max_age=wl.TTL, path='/', httponly=True, secure=True, samesite='Lax')
+            out.set_cookie(wl.COOKIE, cookie, max_age=wl.TTL if keep else None, path='/', httponly=True, secure=True, samesite='Lax')
         return out
 
     @r.post('/api/web/login')
     async def web_login(request):
         """{login, password, code?} → {state: ok | confirm, id}."""
         b = await body(request)
-        return web_in(await WL.login(b.get('login'), str(b.get('password') or '')[:512], b.get('code'), client_ip(request), request.headers.get('User-Agent', '')[:300]))
+        return web_in(await WL.login(b.get('login'), str(b.get('password') or '')[:512], b.get('code'), client_ip(request), request.headers.get('User-Agent', '')[:300], b.get('keep') is True))
 
     @r.get('/api/web/login/{id}')
     async def web_login_wait(request):

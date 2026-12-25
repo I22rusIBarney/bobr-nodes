@@ -19,7 +19,8 @@ import secrets
 import time
 
 COOKIE = 'bn_web'
-TTL = 30 * 86400          # браузер помним 30 дней
+TTL = 30 * 86400          # «Запомнить» — браузер помним 30 дней
+SHORT = 86400             # без «Запомнить» cookie живёт до закрытия браузера, а ключ — не дольше суток
 WAIT = 5 * 60             # столько ждём ответа в Telegram
 MAX_SESS, CODES = 10, 8
 WINDOW, BY_IP, BY_LOGIN, ASKS = 900, 15, 30, 5   # за 15 минут: ошибок с одного IP, ошибок на один логин, вопросов в Telegram
@@ -59,6 +60,7 @@ class WebLogin:
         self.url = f'https://{self.domain}' if self.domain else public_url.rstrip('/') + '/web'
         self.pending: dict[str, dict] = {}       # вход ждёт ответа в Telegram
         self.bad: dict[str, list[float]] = {}    # ошибки и вопросы: ключ → когда
+        self.swept = 0.0
 
     # ── хранение ──
     def get(self, uid) -> dict:
@@ -88,7 +90,18 @@ class WebLogin:
 
     def live(self, d: dict, now: float | None = None) -> list[dict]:
         now = now or time.time()
-        return [s for s in d.get('sess') or [] if s['at'] > now - TTL]
+        return [s for s in d.get('sess') or [] if s['at'] > now - s.get('ttl', TTL)]
+
+    def sweep(self) -> None:
+        """Раз в сутки стираем закончившиеся входы: IP и браузер дольше срока не храним."""
+        now = time.time()
+        if now - self.swept < 86400:
+            return
+        self.swept = now
+        for u in self.store.users():
+            d = self.get(u['tg_id'])
+            if d.get('sess') and len(live := self.live(d, now)) != len(d['sess']):
+                self.put(u['tg_id'], {**d, 'sess': live})
 
     def view(self, uid, cur: str = '') -> dict:
         d = self.get(uid)
@@ -180,17 +193,18 @@ class WebLogin:
             self.bad.setdefault(k, []).append(now)
 
     # ── вход ──
-    def _open(self, uid: int, ua: str, ip: str) -> str:
+    def _open(self, uid: int, ua: str, ip: str, keep: bool) -> str:
         now, raw = time.time(), secrets.token_urlsafe(32)
         d = self.get(uid)
         sess = sorted(self.live(d), key=lambda s: s['seen'])[-(MAX_SESS - 1):]
-        self.put(uid, {**d, 'sess': [*sess, {'h': _sha(raw), 'at': now, 'seen': now, 'name': device(ua), 'ip': ip}]})
+        self.put(uid, {**d, 'sess': [*sess, {'h': _sha(raw), 'at': now, 'seen': now, 'name': device(ua), 'ip': ip, 'ttl': TTL if keep else SHORT}]})
         from . import audit
         audit.log(self.store, uid, 'web.login', f'Вошёл через браузер: {device(ua)}, {ip}', who=audit.who_of(self.store.user(uid) or {}))
         return f'{uid}.{raw}'
 
-    async def login(self, login: str, password: str, code: str, ip: str, ua: str) -> dict:
-        """{state: ok, cookie} | {state: confirm, id, sent}."""
+    async def login(self, login: str, password: str, code: str, ip: str, ua: str, keep: bool = False) -> dict:
+        """{state: ok, cookie, keep} | {state: confirm, id, sent}. keep — помнить браузер 30 дней."""
+        self.sweep()
         login = str(login or '').strip().lower()[:64]
         if not self.allowed:
             raise WebError('Вход через браузер выключен администратором')
@@ -215,28 +229,28 @@ class WebLogin:
                 raise WebError('Запасной код не подошёл или уже использован')
             self.put(uid, {**d, 'codes': [c for c in d['codes'] if c != h]})
         elif d.get('confirm', True):
-            res = await self._ask(uid, ip, ua)
+            res = await self._ask(uid, ip, ua, keep)
             self._forgive(ki, kl)
             return res
         self._forgive(ki, kl)
-        cookie = self._open(uid, ua, ip)
+        cookie = self._open(uid, ua, ip, keep)
         await self._tell(uid, f'🔐 <b>Вход через браузер</b>\n{html.escape(device(ua))} · {html.escape(ip)}'
                               + ('\nПо запасному коду.' if norm_code(code) else '') + '\nНе вы? Закройте браузеры и смените пароль: «Настройки → Вход через браузер».')
-        return {'state': 'ok', 'cookie': cookie}
+        return {'state': 'ok', 'cookie': cookie, 'keep': keep}
 
     def _forgive(self, *keys: str) -> None:
         for k in keys:
             if self.bad.get(k):
                 self.bad[k].pop()
 
-    async def _ask(self, uid: int, ip: str, ua: str) -> dict:
+    async def _ask(self, uid: int, ip: str, ua: str, keep: bool) -> dict:
         if self._hits(f'ask:{uid}') >= ASKS:
             raise WebError('Слишком много запросов на вход. Подождите 15 минут или войдите по запасному коду')
         self._hit(f'ask:{uid}')
         now = time.time()
         self.pending = {k: x for k, x in self.pending.items() if x['at'] > now - WAIT}
         pid, btn = secrets.token_urlsafe(24), secrets.token_hex(6)   # на кнопке — другой номер: по нему браузер не войдёт
-        self.pending[pid] = {'uid': uid, 'ip': ip, 'ua': ua, 'at': now, 'state': 'wait', 'btn': btn}
+        self.pending[pid] = {'uid': uid, 'ip': ip, 'ua': ua, 'at': now, 'state': 'wait', 'btn': btn, 'keep': keep}
         from aiogram.types import InlineKeyboardButton as B
         from aiogram.types import InlineKeyboardMarkup
         mk = InlineKeyboardMarkup(inline_keyboard=[[B(text='✅ Да, это я', callback_data=f'wl:y:{btn}'), B(text='⛔ Не я', callback_data=f'wl:n:{btn}')]])
@@ -267,11 +281,12 @@ class WebLogin:
         self.pending.pop(pid, None)
         if x['state'] == 'no' or not self.allowed or self.access.role(x['uid']) not in ('member', 'paused') or not self.get(x['uid']).get('hash'):
             return {'state': 'denied'}
-        return {'state': 'ok', 'cookie': self._open(x['uid'], x['ua'], x['ip'])}
+        return {'state': 'ok', 'cookie': self._open(x['uid'], x['ua'], x['ip'], x['keep']), 'keep': x['keep']}
 
     # ── каждый запрос ──
     def who(self, cookie: str) -> tuple[dict, str] | None:
         """(пользователь, хеш ключа) по cookie браузера; None — входа нет."""
+        self.sweep()
         uid, _, raw = (cookie or '').partition('.')
         if not raw or not re.fullmatch(r'\d{1,20}', uid, re.A) or not self.allowed or self.access.is_admin(int(uid)):
             return None
