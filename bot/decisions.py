@@ -88,11 +88,14 @@ class Decisions:
                 step, name = st.get('step') if st['status'] == 'confirm' else '', st.get('name') or st.get('addr') or ''
                 base = {'key': f'mon:{st["tok"]}', 'pid': p['id'], 'uuid': st.get('uuid') or '', 'at': int(st.get('since') or 0), 'no': 'Не трогать'}
                 if step == 'reip':
-                    out.append({**base, 'kind': 'reip', 'can': True, 'title': f'Сменить IP у {name}?', 'what': 'Из России нода не открывается, бесплатные шаги починки не помогли.',
+                    out.append({**base, 'kind': 'reip', 'can': True, 'title': f'Сменить IP у {name}?', 'what': 'Из России нода не открывается, ' + (f'сделано: {did} — не помогло.' if (did := self.monitor.tried(st) if self.monitor else '') else 'бесплатные шаги тут не помогут.'),
                                 'price': 'платно, с баланса Bobr Cloud', 'risk': 'адрес, DNS и панель бот обновит сам; клиенты этой ноды переподключатся', 'yes': 'Сменить IP'})
                 elif step == 'replace':
-                    out.append({**base, 'kind': 'replace', 'can': False, 'title': f'Купить новую ноду вместо {name}?', 'what': 'Из России нода не открывается, остальные шаги починки не помогли.',
+                    out.append({**base, 'kind': 'replace', 'can': False, 'title': f'Купить новую ноду вместо {name}?', 'what': 'Из России нода не открывается, ' + (f'сделано: {did} — не помогло.' if (did := self.monitor.tried(st) if self.monitor else '') else 'остальные шаги тут не помогут.'),
                                 'price': 'по тарифу, который выберете', 'risk': '', 'yes': 'Выбрать и купить'})
+                elif st.get('dead'):
+                    out.append({**base, 'kind': 'node', 'can': False, 'title': f'{name}: сервер не отвечает', 'what': 'Не отвечает нигде: ни панели, ни по SSH. Проверьте у хостера, не кончилась ли оплата. '
+                                'Нужна замена — её можно купить на странице ноды.', 'price': '', 'risk': '', 'yes': 'Открыть ноду'})
                 else:
                     out.append({**base, 'kind': 'node', 'can': False, 'title': f'{name}: починить не получилось', 'what': 'Из России нода не открывается, все разрешённые шаги испробованы.',
                                 'price': '', 'risk': '', 'yes': 'Открыть ноду'})
