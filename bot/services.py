@@ -98,9 +98,9 @@ def lux_who(store: Store, prof: dict | None, admins) -> str:
     return next((str(u.get('tg_id', u.get('id'))) for u in store.users() if (u.get('username') or '').lower() == name), '?')
 
 
-def lux_key(store: Store, who: str) -> str:
-    """Ключ LuxHost: администратора (who пусто) или пользователя."""
-    return store.get(f'luxhost_key:{who}' if who else 'luxhost_key')
+def lux_key(store: Store, who: str, name: str = 'luxhost_key') -> str:
+    """Ключ хостера (LuxHost, TurtleGuard): администратора (who пусто) или пользователя."""
+    return store.get(f'{name}:{who}' if who else name)
 
 
 def internal_host(url: str) -> bool:

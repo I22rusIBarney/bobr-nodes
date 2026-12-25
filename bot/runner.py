@@ -445,10 +445,10 @@ class Runner:
     LUX_CLEAN = ('{ [ -e /root/.bnodes-old ] || ls -d /opt/remnanode* >/dev/null 2>&1; } && echo BN_OLD || echo BN_CLEAN')
 
     async def _lux_reinstall(self, jid: int, d: dict, rb: dict, say) -> dict:
-        """Чистая система через LuxHost. Запрос — один раз; потом ждём, пока сервер пустит с паролем из LuxHost и
+        """Чистая система через хостера. Запрос — один раз; потом ждём, пока сервер пустит с паролем от хостера и
         на нём не будет следов прежней ноды: статуса «переустановка закончена» в API нет."""
-        from . import luxhost as lx, services, sshaccess
-        c, sid = lx.Lux(services.lux_key(self.store, d.get('lux_by') or '')), rb['lux']
+        from . import hosters, luxhost as lx, sshaccess
+        c, sid = hosters.client(self.store, d.get('lux_by') or '', rb['lux'])
         kh = self.known_hosts()
         remote = lambda acc: engine.Remote({'ip': d['ip'], **sshaccess.to_node(acc, self.bot_key()[0]), 'known_hosts': kh}, None)  # noqa: E731
         if not rb.get('reinstall_at'):
@@ -456,7 +456,7 @@ class Runner:
                 await asyncio.to_thread(remote(d.get('ssh') or {}).run, 'touch /root/.bnodes-old', 25)
             except Exception:  # noqa: BLE001
                 pass
-            await say('переустанавливаю систему через LuxHost, обычно 3–15 минут')
+            await say(f'переустанавливаю систему через {c.NAME}, обычно 3–15 минут')
             rb = {**rb, 'reinstall_at': int(time.time())}
             d = self.store.patch_job_data(jid, rebuild=rb)
             try:
@@ -465,9 +465,9 @@ class Runner:
                 if not e.sent:
                     d = self.store.patch_job_data(jid, rebuild={k: v for k, v in rb.items() if k != 'reinstall_at'})
                     raise Fail(str(e)) from None
-                await say('LuxHost долго отвечает — переустановка, скорее всего, уже идёт, жду её')
+                await say(f'{c.NAME} долго отвечает — переустановка, скорее всего, уже идёт, жду её')
         else:
-            await say('переустановка системы уже запущена — жду, пока LuxHost её закончит')
+            await say(f'переустановка системы уже запущена — жду, пока {c.NAME} её закончит')
         end, last = rb['reinstall_at'] + 40 * 60, ''
         while True:
             await asyncio.sleep(self.poll_every)
@@ -476,7 +476,7 @@ class Runner:
                 acc = lx.access(s)
                 kind = lx.view(s)['state']
                 if str(s.get('status') or '').lower() in ('failed', 'error', 'deleted'):
-                    raise Fail(f'переустановка системы в LuxHost не удалась (статус {s["status"]})')
+                    raise Fail(f'переустановка системы в {c.NAME} не удалась (статус {s["status"]})')
                 if kind == 'on':
                     ssh = {'user': acc['user'], 'port': acc['port'], 'password': acc['password'], 'key': ''}
                     if acc['ip'] != d['ip']:
@@ -493,7 +493,7 @@ class Runner:
                 last = str(e)
             if time.time() > end:
                 self.store.patch_job_data(jid, rebuild={k: v for k, v in rb.items() if k != 'reinstall_at'})
-                raise Fail(f'система переустанавливается дольше 40 минут ({last}) — проверьте сервер в кабинете LuxHost, потом нажмите «Переустановить систему»')
+                raise Fail(f'система переустанавливается дольше 40 минут ({last}) — проверьте сервер в кабинете {c.NAME}, потом нажмите «Переустановить систему»')
         await say('система переустановлена, жду SSH')
         await asyncio.to_thread(engine.wait_ssh, remote(d['ssh']), lambda t: None)
         return d
@@ -546,7 +546,7 @@ class Runner:
                         raise Fail(f'не удалось войти на сервер по SSH ({why}) — укажите новый доступ ниже, бот повторит сам')
                     if rb.get('lux'):
                         raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}). Нажмите «Переустановить систему» — '
-                                   'бот сделает это через LuxHost и поставит ноду на чистый сервер')
+                                   'бот сделает это через хостера и поставит ноду на чистый сервер')
                     # свой сервер: переустановить систему может только хостер — дальше бот ставит на чистую
                     self.store.patch_job_data(jid, rebuild={**rb, 'fresh': True})
                     raise Fail(f'прежнюю ноду с сервера убрать не вышло ({why}). Переустановите систему у хостера '

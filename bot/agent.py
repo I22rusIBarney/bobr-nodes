@@ -74,7 +74,7 @@ def tools() -> list[dict]:
         {'name': 'block_stats', 'title': 'Считаю статистику блокировок', 'schema': _OBJ(days={'type': 'integer', 'description': 'за сколько дней, 7–365'}),
          'description': 'Частота блокировок по хостерам, странам, подсетям, портам и настройкам. rate — блокировок на ноду в месяц, rate_lo и rate_hi — границы погрешности: если они перекрываются, разницы нет. who — какие ноды (имя · группа: число блокировок). partial, calm, blips и outages — не блокировки и в rate не входят.'},
         {'name': 'rent', 'title': 'Смотрю аренду', 'schema': _OBJ(group=dict(grp)),
-         'description': 'Серверы Bobr Cloud и LuxHost: сколько дней осталось, автопродление, цена, баланс и на сколько его хватит.'},
+         'description': 'Серверы Bobr Cloud, LuxHost и TurtleGuard: сколько дней осталось, автопродление, цена, баланс и на сколько его хватит.'},
         {'name': 'tasks', 'title': 'Смотрю задачи', 'schema': _OBJ(status={'type': 'string', 'enum': ['all', 'failed', 'active'], 'description': 'какие задачи'}),
          'description': 'Последние задачи бота: установки, обновления, замены, смены IP — с итогом и ошибкой.'},
         {'name': 'task_log', 'title': 'Читаю журнал задачи', 'schema': _OBJ(id={'type': 'integer', 'description': 'номер задачи', 'req': True}),
@@ -397,7 +397,7 @@ class Tools:
             fc = r.get('forecast') or {}
             out[p['name']] = {
                 'баланс Bobr Cloud': f'{(r.get("balance_kop") or 0) / 100:.0f} ₽', 'продления в месяц': f'{(fc.get("monthly_kop") or 0) / 100:.0f} ₽',
-                'денег не хватит через дней': fc.get('days'), 'LuxHost': r.get('lux_error') or None,
+                'денег не хватит через дней': fc.get('days'), 'ошибка хостера': r.get('lux_error') or None,
                 'серверы': [{'имя': x.get('domain') or x.get('name'), 'дней осталось': x.get('days_left'), 'автопродление': x.get('auto_renew'),
                              'цена': x.get('price_text') or f'{(x.get("price_kop") or 0) / 100:.0f} ₽', 'риск': x.get('risk') or None} for x in r.get('servers') or []]}
         return out

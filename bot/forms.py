@@ -151,6 +151,8 @@ SETTINGS = {
     'bcloud_tg_id': ('Ваш аккаунт в Bobr Cloud (Telegram ID)', 'С его баланса покупаются серверы групп без своего клиента.', False, v_int),
     'luxhost_key': ('Ключ API LuxHost', 'Создаётся в кабинете LuxHost. Если там включён список разрешённых IP, добавьте адрес сервера бота. '
                     'С ключом можно тратить баланс — никому его не присылайте', True, v_nonempty),
+    'turtle_key': ('Токен TurtleGuard', 'Кабинет TurtleGuard → Настройки → API-токены, право «Управление VPS». '
+                   'С токеном можно тратить баланс — никому его не присылайте', True, v_nonempty),
     'cf_token': ('Токен Cloudflare', 'Права: Zone → DNS → Edit и Zone → Zone → Read', True, v_nonempty),
     'ssh_pubkey': ('Мой SSH-ключ', 'Публичный ключ (содержимое .pub) — добавим на каждый сервер. «-» — не добавлять', False, v_pubkey),
     'parallel': ('Параллельных установок', 'Сколько нод ставить одновременно, 1–10', False, v_parallel),
