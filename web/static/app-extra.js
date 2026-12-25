@@ -257,7 +257,7 @@ function nodeDecoy(n, d) {
       busy ? h('div', { class: 'li', style: 'padding:10px 12px;display:grid;gap:8px' },
         h('div', { class: 't' }, h('span', { class: 'st run' }, run.undo ? 'возвращаю' : 'ставлю'), ' ', run.undo ? 'сайт установщика' : DECOY_MODE[run.mode] + ' · обычно 1–3 минуты'), log)
         : run && run.ok === false ? h('div', { class: 'li', style: 'padding:10px 12px;display:grid;gap:8px' },
-          h('div', { class: 't', style: 'white-space:normal' }, h('span', { class: 'st bad' }, 'не вышло'), ' ', run.message || ''), log) : null,
+          h('div', { class: 't', style: 'white-space:normal' }, h('span', { class: 'st bad' }, 'не вышло'), ' ', run.message || ''), log, h('div', null, logBtn(`profiles/${n.pid}/nodes/${n.uuid}/decoy/log`))) : null,
       h('div', { class: 'muted' }, 'Кто откроет ноду без ключа (например, проверка ТСПУ), увидит обычный сайт. Установщик ставит один и тот же сайт на все ноды — по нему их легко связать. '
         + '«Прокси на сайт-донор»: нода прозрачно показывает настоящий сайт — соседа по подсети (бот найдёт сам, как SNI для моста) или тот, что укажете; '
         + 'вход, загрузки и ссылки ведут на сам донор. Не откроется — будет свой небольшой сайт. Новые ноды получают это сами.'),

@@ -162,3 +162,40 @@ def test_install_script_is_valid_bash():
     for donor in ('', 'radio.example.org'):
         c = decoy.install_cmd('nl1.example.com', decoy.site('nl1.example.com'), donor)
         assert subprocess.run(['bash', '-n', '-c', c], capture_output=True).returncode == 0
+
+
+def test_failure_collects_details_and_explains(tmp_path, monkeypatch):
+    import asyncio
+    from bot import ai, aihelp
+    from bot.store import Store
+    log, det = [], {}
+    r = FakeRemote('DECOY_WHY nginx: open() failed\nDECOY_FAIL', '=== службы\ninactive')
+    assert decoy.install(r, 'nl1.example.com', log.append, False, detail=det) is None
+    assert det['diag'].startswith('=== службы') and r.cmds[-1] == decoy.diag_cmd()
+    det = {}
+    assert decoy.install(FakeRemote('DECOY_NONUVRION'), 'nl1.example.com', log.append, False, detail=det) is None and not det
+    assert decoy.install(FakeRemote('DECOY_OK'), 'nl1.example.com', log.append, False, detail=det) and not det
+    assert subprocess.run(['bash', '-n', '-c', decoy.diag_cmd()], capture_output=True).returncode == 0
+    assert 'node.env' not in decoy.diag_cmd()
+
+    store, sent = Store(tmp_path / 'b.db'), []
+
+    async def ask(_s, _p, data, _m, _w=0):
+        sent.append(data)
+        return {'why': 'Служба остановлена', 'down': 'yes' if len(sent) > 1 else 'no', 'steps': ['Запустить']}, 'DeepSeek'
+    monkeypatch.setattr(aihelp, 'ask', ask)
+    go = lambda: asyncio.run(aihelp.explain_decoy(store, {'id': 1, 'name': 'Г'}, log, 'inactive'))  # noqa: E731
+    assert go() == [] and not sent                      # нейросеть не подключена
+    monkeypatch.setattr(ai, 'main', lambda s: 'deepseek')
+    assert go() == ['🤖 DeepSeek: Служба остановлена', '🤖 служба приманки сейчас не работает', '🤖 1. Запустить']
+    assert len(go()) == 2
+
+
+def test_run_dir_is_created_before_check(tmp_path):
+    """nginx -t пробует создать pid-файл: каталога в /run нет, пока служба лежит."""
+    conf = tmp_path / 'nginx.conf'
+    conf.write_text('user www-data;\npid /run/bobr-test-x/nginx.pid;\nevents {}\n')
+    out = subprocess.run(['bash', '-c', 'mkdir() { echo "MK $*"; }; ' + decoy.RUNDIR.replace(decoy.NGINX, str(conf))], capture_output=True, text=True).stdout
+    assert out.strip() == 'MK -p /run/bobr-test-x'
+    c = decoy.install_cmd('nl1.example.com', decoy.site('nl1.example.com'))
+    assert c.index('D=$(sed') < c.index('nginx -t -c') and decoy.STAYS.strip() in c and c.index(decoy.FRESH) < c.index('.nuvrion /opt/remnanode/nginx.conf &&')
