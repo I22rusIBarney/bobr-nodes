@@ -32,7 +32,9 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
-          'logo.png': 'image/png',
+          'mark.svg': 'image/svg+xml',
+          'app-login.css': 'text/css', 'app-login.js': 'application/javascript', 'app-beaver.js': 'application/javascript',  # экран входа /web
+          'manrope-cyr.woff2': 'font/woff2', 'manrope-lat.woff2': 'font/woff2',  # Manrope (SIL OFL 1.1, manrope-OFL.txt)
           'world-map.json': 'application/json',  # карта мира (Natural Earth, общественное достояние; tools/build_world_map.py)
           'ru-map.json': 'application/json',  # карта округов России (Natural Earth, общественное достояние; tools/build_ru_map.py)
           'flags2.woff2': 'font/woff2',  # круглые флаги стран (circle-flags, MIT, web/static/flags-LICENSE.txt)
@@ -322,19 +324,21 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/web')
     async def app_page(request):
         ver = app_version()
-        html_ = (HERE / 'app.html').read_text(encoding='utf-8')
+        got = WL.who(request.cookies.get(wl.COOKIE, '')) if request.path == '/web' else None
+        guest = request.path == '/web' and not (got and access.role(got[0]['id']) in ('member', 'paused'))   # ещё не вошёл — только экран входа
+        html_ = (HERE / ('login.html' if guest else 'app.html')).read_text(encoding='utf-8')
         if request.path == '/web':   # обычный браузер: без скрипта Telegram — там, где Telegram закрыт, страница ждала бы его
             html_ = re.sub(r'<script src="https://telegram.org[^>]*></script>\n', '', html_).replace('<html lang="ru">', '<html lang="ru" data-web="1">', 1)
         html_ = re.sub(r'(/static/app[\w.-]*\.(?:js|css))"', lambda m: f'{m.group(1)}?v={ver}"', html_)
         html_ = html_.replace('</head>', f'<meta name="app-ver" content="{ver}">\n</head>', 1)  # сверка с /api/state: бот обновился — перезагрузить
-        return web.Response(text=html_, content_type='text/html', headers={'Cache-Control': 'no-cache', **({'X-Frame-Options': 'DENY'} if request.path == '/web' else {})})
+        return web.Response(text=html_, content_type='text/html', headers={'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY'} if request.path == '/web' else {'Cache-Control': 'no-cache'})
 
     # ── вход через браузер (weblogin.py) ──
     def web_in(res: dict):
         cookie = res.pop('cookie', '')
         out = J(res)
         if cookie:
-            out.set_cookie(wl.COOKIE, cookie, max_age=wl.TTL, path='/api', httponly=True, secure=True, samesite='Strict')
+            out.set_cookie(wl.COOKIE, cookie, max_age=wl.TTL, path='/', httponly=True, secure=True, samesite='Lax')
         return out
 
     @r.post('/api/web/login')
@@ -353,7 +357,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if got := WL.who(request.cookies.get(wl.COOKIE, '')):
             WL.drop(got[0]['id'], got[1][:12])
         out = J({'ok': True})
-        out.del_cookie(wl.COOKIE, path='/api')
+        out.del_cookie(wl.COOKIE, path='/')
         return out
 
     @r.get('/api/web')

@@ -76,7 +76,6 @@ svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none;
 @media (max-width: 720px) { :root { --rail: 0px; } }
 .rail { position: sticky; top: 0; height: var(--app-h, 100dvh); display: flex; flex-direction: column; gap: 4px; padding: calc(18px + var(--sa-top)) 12px calc(18px + var(--sa-bottom)); background: var(--sheet); border-right: 1px solid var(--rule); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; font-weight: 700; font-size: var(--fs-l); letter-spacing: -0.02em; }
-.brand img { width: 28px; height: 28px; border-radius: 7px; }
 .nav-a { display: flex; align-items: center; gap: 11px; height: 40px; padding: 0 10px; border-radius: var(--r-s); color: var(--ink-2); font-weight: 500; border: 0; background: none; cursor: pointer; text-align: left; width: 100%; position: relative; }
 .nav-a:hover { background: var(--sheet-2); color: var(--ink); }
 .nav-a[aria-current="page"] { background: var(--air-blue-soft); color: var(--air-blue); font-weight: 600; }
@@ -395,7 +394,7 @@ textarea.inp { height: auto; padding: 10px 12px; resize: vertical; min-height: 8
 
 @media (max-width: 1100px) {
   :root { --rail: 72px; }
-  .rail .brand span, .nav-a .lbl, .rail .me .who { display: none; }
+  .rail .brand, .nav-a .lbl, .rail .me .who { display: none; }
   .nav-a { justify-content: center; padding: 0; }
   .nav-a .cnt { position: absolute; top: 4px; right: 6px; margin: 0; padding: 2px 4px; font-size: 10px; }
   .rail .me { justify-content: center; padding: 6px; }
@@ -648,7 +647,3 @@ body { overflow-wrap: break-word; }
   .li > .rm-dot ~ .ru { flex: 1 1 100%; padding-left: 24px; white-space: normal; }
 }
 .drawer-body .sheet + .section-h { margin-top: 24px; }
-
-/* вход через браузер */
-.web-in { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px 16px; }
-.web-in h1 { margin: 0; font-size: 26px; } .web-in img { border-radius: 20px; } .web-in .err:empty { display: none; }
