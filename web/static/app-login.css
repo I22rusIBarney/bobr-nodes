@@ -102,3 +102,12 @@ dialog .primary{margin-top:0}
 .primary:disabled{opacity:.6;cursor:default}
 #next .field{margin-top:0}
 #next>p.error{margin:0 0 14px}
+#scribble{display:table;position:relative;margin:4px auto 0;color:#24271b;font:bold 1.18rem/1.2 monospace;letter-spacing:.06em}
+#scribble.crossed::after,#scribble.crossed::before{content:'';position:absolute;left:-9%;width:118%;height:3px;top:50%;background:#c6341b;transform-origin:left center;rotate:-9deg;animation:strike .22s ease-out both}
+#scribble.crossed::after{top:28%;rotate:11deg;animation-delay:.15s}
+@keyframes strike{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.friend[data-act="zap"]{animation:zap .38s ease-out}
+@keyframes zap{0%,100%{transform:none}20%{transform:translate(-3px,-7px) rotate(-4deg)}45%{transform:translate(3px,-5px) rotate(4deg)}70%{transform:translate(-2px,-3px) rotate(-2deg)}}
+.friend[data-act] + .speech #words{display:block;overflow:visible}
+.friend[data-mood] + .speech #words{display:block;overflow:visible;text-wrap:pretty}
+@media(max-width:365px){.friend[data-mood] + .speech{padding:9px 10px;font-size:.84rem;line-height:1.28}}

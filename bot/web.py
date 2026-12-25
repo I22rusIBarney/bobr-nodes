@@ -33,7 +33,7 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
           'mark.svg': 'image/svg+xml',
-          'app-login.css': 'text/css', 'app-login.js': 'application/javascript', 'app-beaver.js': 'application/javascript',  # экран входа /web
+          'app-login.css': 'text/css', 'app-login.js': 'application/javascript', 'app-beaver.js': 'application/javascript', 'app-jokes.js': 'application/javascript',  # экран входа /web
           'manrope-cyr.woff2': 'font/woff2', 'manrope-lat.woff2': 'font/woff2',  # Manrope (SIL OFL 1.1, manrope-OFL.txt)
           'world-map.json': 'application/json',  # карта мира (Natural Earth, общественное достояние; tools/build_world_map.py)
           'ru-map.json': 'application/json',  # карта округов России (Natural Earth, общественное достояние; tools/build_ru_map.py)
