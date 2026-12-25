@@ -139,6 +139,8 @@ const STATS_BY = [['locations', 'Локации'], ['hosters', 'Хостеры']
   ['stealth', 'Уникальные настройки'], ['hy2', 'Hysteria2'], ['ports', 'Порты'], ['fps', 'TLS-отпечатки']];
 const NEIGH = { subnet: 'режут и соседей — бан подсети или хостера', single: 'соседи открываются — узнали именно ноду',
   mixed: 'часть соседей тоже недоступна', unknown: 'живых соседей мало — вывода нет' };
+/* нода не заблокирована: говорим только о соседях */
+const NEIGH_CALM = { ...NEIGH, subnet: 'соседи из России не открываются — подсеть под угрозой', single: 'соседи из России открываются, с подсетью порядок', mixed: 'часть соседей из России не открывается' };
 const HOW = { ip: 'закрыт весь IP', port: 'закрыт только порт ноды', closed: 'порт закрыт', tls: 'режут рукопожатие по имени',
   flow: 'IP открыт, замораживают соединение', freeze: 'замораживают сеть хостера после 16 КБ' };
 /* сигналы из истории: пачки блокировок в одной сети за сутки и итоги проверок соседей по /24 */
@@ -227,7 +229,7 @@ function nodeNet(n, d) {
           toast('Сохранено', r.url ? 'Ссылка на кабинет хостера' : 'Ссылка убрана'); } catch (er) { toast('Не сохранилось', er.message, 'bad'); } } }),
       x.hoster_url ? btn('Открыть', () => openExternal(x.hoster_url), 's ghost') : null)),
     kv('Соседи', h('span', { style: 'display:grid;gap:8px;justify-items:start;min-width:0' },
-      h('span', { style: 'white-space:normal' }, nb ? `${NEIGH[nb.kind] || nb.kind}` + (nb.checked ? ` (недоступны ${nb.blocked} из ${nb.checked})` : '') + ' · ' + ago(nb.ts * 1000)
+      h('span', { style: 'white-space:normal' }, nb ? `${(nb.hit ? NEIGH : NEIGH_CALM)[nb.kind] || nb.kind}` + (nb.checked ? ` (недоступны ${nb.blocked} из ${nb.checked})` : '') + ' · ' + ago(nb.ts * 1000)
         : h('span', { class: 'faint' }, 'по /24 не проверялись')),
       btn('Проверить соседей', probe, 's', 'radar'))),
   ];
