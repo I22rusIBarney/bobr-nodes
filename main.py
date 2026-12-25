@@ -142,7 +142,7 @@ async def main():
     host_task = asyncio.create_task(hostload.run())  # автообновление, нагрузка, аренда, утренняя сводка  # доступность нод из России: чекеры, сообщения, починка
     mover = migrate.Migration(store, runner, data_dir)
     from bot.weblogin import WebLogin
-    weblogin = WebLogin(store, access, autopilot.notify, public_url)
+    weblogin = WebLogin(store, access, autopilot.notify, public_url, os.environ.get('WEB_DOMAIN', ''))
     dp['weblogin'] = weblogin
     app = build_web(store, runner, token, admins, public_url, me.username, security=watch, data_dir=data_dir, monitor=monitor,
                     access=access, autopilot=autopilot, hostload=hostload, mover=mover, feedback=feedback,
