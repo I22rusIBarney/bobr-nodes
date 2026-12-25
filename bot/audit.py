@@ -106,6 +106,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/wallet/topup', 'wallet', 'Пополнение Bobr Cloud'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/renew', 'rent.renew', 'Продлил аренду сервера'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/autorenew', 'rent.autorenew', 'Изменил автопродление сервера'),
+    ('POST', r'/api/names', 'names.set', 'Изменил язык названий хостов'),
     ('POST', r'/api/web', 'web.set', 'Настроил вход через браузер'),
     ('DELETE', r'/api/web', 'web.off', 'Выключил вход через браузер'),
     ('POST', r'/api/web/codes', 'web.codes', 'Создал новые запасные коды для входа'),

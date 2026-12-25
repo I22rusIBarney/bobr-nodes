@@ -400,7 +400,7 @@ function wizHostsState(w) {
   // extra — теги вдобавок к тегу страны («Ещё теги»); раньше был переключатель NORMAL
   const extra = saved.extra != null ? saved.extra : saved.normal === false ? '' : 'NORMAL';
   return (w.hosts = { pid: w.pid, mode: saved.mode || 'simple', tags: saved.tags || 'NORMAL', extra, ctags: saved.ctags || {},
-    remark: saved.remark || '{flag} {country} {n}', lang: saved.lang || 'ru', place: 'end' });
+    remark: saved.remark || '{flag} {country} {n}', lang: D.st.hosts_en ? 'en' : saved.lang || 'ru', place: 'end' });
 }
 function wizHostsSave(H) { try { localStorage.setItem(HKEY(H.pid), JSON.stringify({ mode: H.mode, tags: H.tags, extra: H.extra, ctags: H.ctags, remark: H.remark, lang: H.lang })); } catch (e) { /* без хранилища */ } }
 const countryEn = l => { try { const c = (l.code || '').replace(/[^a-z]/gi, '').slice(0, 2).toUpperCase(); const n = new Intl.DisplayNames(['en'], { type: 'region' }).of(c); return n && n !== c ? n : l.name; } catch (e) { return l.name; } };
@@ -741,6 +741,7 @@ const SETTINGS = () => [
   { g: 'Основное', id: 'notifications', l: 'Уведомления', i: 'bell', s: 'Что присылать в Telegram' },
   { g: 'Основное', id: 'summary', l: 'Утренняя сводка', i: 'clock', s: 'Итог по всем группам раз в день' },
   { g: 'Основное', id: 'checkers', l: 'Чекеры в России', i: 'radar', s: 'Кто проверяет ноды' },
+  { g: 'Основное', id: 'names', l: 'Названия хостов', i: 'edit', s: 'По-английски или как есть', q: 'язык английский перевод имена серверов' },
   { g: 'Основное', id: 'look', l: 'Интерфейс и тема', i: 'contrast', s: 'Тема и живая аватарка бота', q: 'аватар ролик бобр фон' },
   { g: 'Основное', id: 'shop', l: 'Бот продаж', i: 'grid', s: 'Аватарки по временам года и на Новый год', q: 'аватар сезон зима весна лето осень новый год магазин', admin: 1 },
   { g: 'Пользователи и деньги', id: 'users', l: 'Пользователи', i: 'users', s: 'Приглашения и доступ', admin: 1 },
@@ -772,9 +773,17 @@ function vSettings(sec) {
   if (!cur) return [pageH('Настройки'), nav];
   const S_ = list.find(s => s.id === cur);
   const content = { health: setHealth, scripts: setScripts, reports: setReports, audit: setAudit, tariff: setTariff, subscription: setSubscription, problem: setProblem,
-    connections: setConnections, web: setWeb, luxhost: () => setLux(HOSTERS[0]), turtle: () => setLux(HOSTERS[1]), notifications: setNotif, shop: setShop, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
+    connections: setConnections, names: setNames, web: setWeb, luxhost: () => setLux(HOSTERS[0]), turtle: () => setLux(HOSTERS[1]), notifications: setNotif, shop: setShop, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('settings') }, ic('chevL'), 'Настройки'), pageH(S_.l), content]
     : [pageH('Настройки'), h('div', { class: 'set-grid' }, nav, h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
+}
+function setNames() {
+  const on = !!D.st.hosts_en;
+  const save = async v => { try { const r = await api('names', 'POST', { en: v }); D.st.hosts_en = r.hosts_en; if (UI.up && UI.up.form) UI.up.form.en = undefined; toast('Сохранено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
+  return h('div', { style: 'max-width:640px' },
+    h('div', { class: 'list', style: 'margin-bottom:12px' }, switchRow('Новые хосты — по-английски', 'Во всех ваших группах', on, save)),
+    h('div', { class: 'hint', style: 'margin-bottom:12px' }, '«🇩🇪 Германия II 🔥» станет «🇩🇪 Germany II 🔥». Действует для серверов продавцов, в том числе добавленных автоматически, для новых нод и мостов. Название по-прежнему можно поправить перед добавлением.'),
+    h('div', { class: 'hint' }, 'Страны, города и частые слова бот переводит, незнакомые пишет латиницей. Уже созданные хосты не меняются: серверы продавца можно переименовать в карточке его подписки.'));
 }
 function setConnections() {
   const st = GD.set || (GD.set = { val: {}, res: {} }), S = D.st.settings || {};

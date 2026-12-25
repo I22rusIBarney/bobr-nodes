@@ -152,7 +152,7 @@ function nodeEntries(n, d) {
   const ips = ipList(st.ips), badIp = ips.filter(x => !/^\d{1,3}(\.\d{1,3}){3}$/.test(x));
   const tagIn = (k, ph) => h('input', { class: 'inp mono', value: st[k], placeholder: ph, spellcheck: 'false', style: 'max-width:240px;text-transform:uppercase',
     oninput: e => { st[k] = e.target.value.toUpperCase(); } });
-  let lang = 'ru'; try { lang = (JSON.parse(localStorage.getItem('bn:hosts:' + n.pid) || '{}').lang) || 'ru'; } catch (e) { /* без хранилища */ }
+  let lang = 'ru'; if (D.st.hosts_en) lang = 'en'; else try { lang = (JSON.parse(localStorage.getItem('bn:hosts:' + n.pid) || '{}').lang) || 'ru'; } catch (e) { /* без хранилища */ }
   const go_ = () => confirmAct({ title: `Несколько входов для ${n.name}?`, icon: ['layers', 'run'], ok: 'Добавить',
     text: 'Бот зайдёт на сервер по SSH, найдёт его IPv4' + (ips.length ? ` и поднимет ${ips.join(', ')}` : '') + ', проверит каждый снаружи и сделает хост на каждом рабочем адресе. '
       + (tagged ? 'Хосты ноды уже с тегами — новые встанут в те же балансировщики.' : st.mode === 'balancer'

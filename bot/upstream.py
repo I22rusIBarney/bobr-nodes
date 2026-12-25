@@ -20,6 +20,7 @@ import time
 import urllib.parse
 
 from .engine import FP, StepError
+from .names_en import key as names_key
 from .names_en import to_en
 
 UA_DEFAULT = 'Happ/6.4.0'
@@ -370,7 +371,7 @@ def sections(items: list[dict]) -> list[dict]:
     return [s for s in out if s['keys']]
 
 
-def auto_picks(src: dict, items: list[dict], remarks: set[str]) -> tuple[list[dict], str]:
+def auto_picks(src: dict, items: list[dict], remarks: set[str], en: bool = False) -> tuple[list[dict], str]:
     """Новые серверы из выбранного раздела — что добавить и под каким именем. Второе — что не так с разделом."""
     au = src.get('auto') or {}
     if not au.get('on'):
@@ -380,6 +381,7 @@ def auto_picks(src: dict, items: list[dict], remarks: set[str]) -> tuple[list[di
         return [], f'раздела «{au.get("name") or au.get("section")}» больше нет в подписке — новые серверы не добавляю, выберите раздел заново'
     have = {ln['key'] for ln in src.get('links') or []} | set(src.get('ignored') or [])
     out, taken, n = [], set(remarks), 0
+    names = {it['key']: it['remark'] for it in items}
     for k in sec['keys']:
         if k in have:
             continue
@@ -389,6 +391,8 @@ def auto_picks(src: dict, items: list[dict], remarks: set[str]) -> tuple[list[di
                 n += 1
                 name = f'{au["title"]} {n}'
             taken.add(name)
+        elif en:
+            name = ((src.get('prefix') or '') + to_en(names[k]))[:100]
         out.append({'key': k, 'host': '', 'name': name, **({'inbound': au['inbound']} if own_inbound(au.get('inbound')) else {})})
     return out[:MAX_AUTO], ''
 
@@ -845,7 +849,8 @@ class Upstreams:
         def run():
             with engine.PANEL_LOCK:
                 pl = self.panel(prof)
-                picks, err = auto_picks({**src, 'links': [*(src.get('links') or []), *now]}, items, {h.get('remark') for h in pl.call('GET', '/api/hosts')})
+                picks, err = auto_picks({**src, 'links': [*(src.get('links') or []), *now]}, items, {h.get('remark') for h in pl.call('GET', '/api/hosts')},
+                                        self.store.get(names_key(src.get('created_by'))) == '1')
                 if not picks:
                     return [], [], err
                 default_squads(pl, src, picks, lines.append)
