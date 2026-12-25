@@ -61,7 +61,7 @@ def test_install_cmd_markers():
     c = decoy.install_cmd('n1.example.org', files)
     assert c.startswith(decoy.MARK) and 'DECOY_NONUVRION' in c and '.nuvrion-managed' in c
     assert f'cp -a {decoy.SITE} {decoy.BACKUP}' in c and 'nginx -t -c /opt/remnanode/nginx.conf' in c
-    assert '/api/game/me' in c and 'DECOY_FAIL' in c and 'systemctl restart nuvrion-decoy' in c and 'pkill -QUIT' in c and 'ss -xlH' in c and 'rm -f /opt/remnanode/fallback-sockets/h1.sock' in c
+    assert '/api/game/me' in c and 'DECOY_FAIL' in c and 'systemctl restart nuvrion-decoy' in c and 'kill -QUIT' in c and 'pkill -QUIT -f' not in c and 'ss -xlH' in c and 'rm -f /opt/remnanode/fallback-sockets/h1.sock' in c
     assert 'DECOY_BACK' in decoy.rollback_cmd()
 
 
@@ -199,3 +199,26 @@ def test_run_dir_is_created_before_check(tmp_path):
     assert out.strip() == 'MK -p /run/bobr-test-x'
     c = decoy.install_cmd('nl1.example.com', decoy.site('nl1.example.com'))
     assert c.index('D=$(sed') < c.index('nginx -t -c') and decoy.STAYS.strip() in c and c.index(decoy.FRESH) < c.index('.nuvrion /opt/remnanode/nginx.conf &&')
+
+
+def test_restart_does_not_kill_itself(tmp_path):
+    """Служба не поднимается: команда доходит до конца. Шаблон без ^ находил в списке процессов её саму, и pkill -KILL обрывал её."""
+    b = tmp_path / 'bin'
+    b.mkdir()
+    for name, body in (('systemctl', 'case "$1" in is-active|cat) exit 1;; esac'), ('journalctl', 'echo "bind() failed"'), ('ss', ':'), ('sleep', ':'), ('rm', 'echo "RM $*"')):
+        (b / name).write_text(f'#!/bin/bash\n{body}\n')
+        (b / name).chmod(0o755)
+    r = subprocess.run(['bash', '-c', f'export PATH={b}:$PATH; ' + decoy.RESTART + 'rs; echo DECOY_FAIL'], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and r.stdout.split() == ['RM', '-f', *decoy.SOCKS.split(), 'DECOY_DOWN', 'bind()', 'failed', 'DECOY_FAIL']
+    assert 'ExecStartPre=/bin/rm -f ' + decoy.SOCKS in decoy.RESTART
+
+
+def test_broken_off_command_is_not_success():
+    logs = []
+
+    class R:
+        def run(self, cmd, timeout=0):
+            return 0, 'OK200 shop.nl' if 'OK200' in cmd and 'DECOY_OK' not in cmd else ''
+    assert decoy.install(R(), 'nl1.example.com', logs.append, donor='shop.nl') is None
+    assert 'оборвалась на полпути' in logs[-1] and 'оставлена прежняя' not in logs[-1]
+    assert any('прокси на shop.nl не заработал' in x for x in logs)

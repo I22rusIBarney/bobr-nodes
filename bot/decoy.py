@@ -31,12 +31,20 @@ NGINX = '/opt/remnanode/nginx.conf'
 # установке): restart его не трогает, и новый nginx не может занять сокеты — «Address already in use». Или файлы
 # сокетов остались от nginx, который завершился, не убрав их. Тогда останавливаем службу, гасим такой nginx,
 # убираем никем не слушаемые файлы сокетов и запускаем службу заново
-RESTART = ('rs() { systemctl restart nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
-           'systemctl stop nuvrion-decoy >/dev/null 2>&1; pkill -QUIT -f "nginx: master process.*/opt/remnanode/nginx.conf"; sleep 2; '
-           'pkill -KILL -f "nginx: .*process.*/opt/remnanode/nginx.conf"; sleep 1; '
-           # файлы сокетов от nginx, который завершился, не убрав их: bind() на существующий файл — тоже «Address already in use».
-           # Удаляем, только если их никто не слушает
-           'ss -xlH 2>/dev/null | grep -q "/opt/remnanode/fallback-sockets/" || rm -f /opt/remnanode/fallback-sockets/h1.sock /opt/remnanode/fallback-sockets/h2.sock; '
+SOCKS = '/opt/remnanode/fallback-sockets/h1.sock /opt/remnanode/fallback-sockets/h2.sock'
+# сервер выключился рывком — файлы сокетов остались, и служба установщика не поднимается уже никогда: bind() на существующий файл —
+# «Address already in use». Дополнение к службе убирает их перед каждым запуском (к этому времени прежний nginx службы уже остановлен)
+DROPIN = '/etc/systemd/system/nuvrion-decoy.service.d/bobr-sockets.conf'
+# процессы ищем с начала строки (^): без этого шаблон находит в списке процессов и саму эту команду, и pkill убивает её на полпути
+RESTART = ('rs() { '
+           f'if systemctl cat nuvrion-decoy >/dev/null 2>&1 && [ ! -f {DROPIN} ]; then mkdir -p $(dirname {DROPIN}); '
+           f'printf "[Service]\\nExecStartPre=/bin/rm -f {SOCKS}\\n" > {DROPIN}; systemctl daemon-reload; fi; '
+           'systemctl reset-failed nuvrion-decoy >/dev/null 2>&1; '
+           'systemctl restart nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
+           'systemctl stop nuvrion-decoy >/dev/null 2>&1; '
+           'for p in $(pgrep -f "^nginx: master process .*/opt/remnanode/nginx[.]conf"); do kill -QUIT $p; sleep 2; pkill -KILL -P $p; kill -KILL $p 2>/dev/null; done; '
+           # файлы убираем, только если их никто не слушает
+           f'ss -xlH 2>/dev/null | grep -q "/opt/remnanode/fallback-sockets/" || rm -f {SOCKS}; '
            'systemctl reset-failed nuvrion-decoy >/dev/null 2>&1; '
            'systemctl start nuvrion-decoy >/dev/null 2>&1; sleep 1; systemctl is-active --quiet nuvrion-decoy && return 0; '
            'echo DECOY_DOWN; journalctl -u nuvrion-decoy -n 4 --no-pager -o cat 2>/dev/null | tail -4; return 1; }; ')
@@ -448,6 +456,8 @@ def why_failed(out: str) -> str:
     if 'DECOY_DONOR' in out:
         return 'сайт не ответил 200 через прокси'
     rest = ' '.join(ln for ln in out.splitlines() if ln.strip() and not ln.startswith('DECOY_')).strip()
+    if 'DECOY_FAIL' not in out:   # даже до отката не дошло
+        return 'команда на сервере оборвалась на полпути' + (f': {rest[-250:]}' if rest else '')
     return rest[-300:] or 'сервер не сообщил причину'
 
 
@@ -469,7 +479,7 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
     out, files, won = '', site(domain), None
     for i, d in enumerate(tries):
         out = engine.strip_ansi(r.run(install_cmd(domain, files, d['name']), 240)[1])
-        if 'DECOY_FAIL' not in out or 'DECOY_DOWN' in out:
+        if 'DECOY_OK' in out or 'DECOY_NONUVRION' in out or 'DECOY_DOWN' in out:
             won = d
             break
         log(f'прокси на {d["name"]} не заработал: {why_failed(out)} — ' + (f'пробую {tries[i + 1]["name"]}' if i + 1 < len(tries) else 'ставлю свой сайт'))
@@ -489,7 +499,7 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
         log('⚠️ страница-приманка не поставилась, и служба приманки (nginx) не поднялась даже с прежним сайтом: '
             + out.split('DECOY_DOWN', 1)[1].strip()[-300:] + ' — проверьте: systemctl status nuvrion-decoy')
     else:
-        log(f'⚠️ страница-приманка не поставилась, оставлена прежняя: {why_failed(out)}')
+        log(f'⚠️ страница-приманка не поставилась{", оставлена прежняя" if "DECOY_FAIL" in out else ""}: {why_failed(out)}')
     if detail is not None and 'DECOY_NONUVRION' not in out:
         try:
             detail['diag'] = engine.strip_ansi(r.run(diag_cmd(), 60)[1]).replace('\r', '')[-24000:]
