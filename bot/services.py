@@ -42,6 +42,19 @@ def bot_jobs_by_ip(store: Store, pid: int) -> dict[str, dict]:
     return store.cached(('bot_jobs', pid), lambda: _bot_jobs_by_ip(store, pid))  # пересобирается при изменении задач
 
 
+def own_node_jobs(store: Store, pid: int, ip: str = '', addrs=(), uuid: str = '') -> list[dict]:
+    """Удачные установки на свои серверы (не из Bobr Cloud): на этом IP, с этим адресом или давшие эту ноду."""
+    addrs = set(addrs) - {''}
+    return [j for j in store.done_jobs(pid) if (d := j['data']).get('kind') not in SERVICE_KINDS and not d.get('server_id') and not d.get('removed')
+            and (ip and d.get('ip') == ip or uuid and d.get('node_uuid') == uuid or addrs & {d.get('ip'), d.get('domain')})]
+
+
+def free_own(store: Store, jobs: list[dict]) -> None:
+    """Ноды больше нет: её сервер и имя свободны для новой."""
+    for j in jobs:
+        store.patch_job_data(j['id'], removed=True, removed_at=int(time.time()))
+
+
 def _bot_jobs_by_ip(store: Store, pid: int) -> dict[str, dict]:
     out = {}
     for j in store.done_jobs(pid):

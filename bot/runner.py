@@ -521,7 +521,11 @@ class Runner:
         if not rb.get('wiped'):
             why = ''
             if not rb.get('reinstall'):  # пользователь мог сразу попросить чистую систему
-                await say('убираю прежнюю ноду с сервера')
+                if rb.get('left'):   # ноду раньше убрали из панели; систему могли с тех пор переустановить — ключ SSH другой
+                    engine.forget_host(self.known_hosts(), d['ip'], int((d.get('ssh') or {}).get('port') or 22))
+                    await say('проверяю, не осталось ли на сервере прежней ноды')
+                else:
+                    await say('убираю прежнюю ноду с сервера')
                 if d.get('own'):  # свой сервер: доступ, который указали в мастере
                     from . import services, sshaccess
                     acc = services.guard_bot_key(self.store, prof, d.get('ssh') or {}, d['ip'], self.admins)
@@ -530,6 +534,8 @@ class Runner:
                     login = {'ssh_user': 'root', 'ssh_password': d['password']}
                 r = engine.Remote({'ip': d['ip'], **login, 'known_hosts': self.known_hosts()}, None)
                 cmd = rl.convert_cmd('').replace('set +e; ', 'set +e; ' + self.WIPE_EXTRA, 1)
+                if rb.get('left'):   # следов нет — ничего на сервере не трогаем
+                    cmd = 'if [ ! -d /opt/remnanode ] && ! docker inspect remnanode >/dev/null 2>&1; then echo CONVERT_OK; exit 0; fi; ' + cmd
                 try:
                     _, out = await asyncio.to_thread(r.run, cmd, 300)
                     out = engine.strip_ansi(out)
