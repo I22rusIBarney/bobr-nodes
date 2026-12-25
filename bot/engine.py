@@ -1035,7 +1035,8 @@ class Panel:
 
     def meta(self) -> dict:
         """Сквады и Xray-шаблоны панели (для выбора при установке)."""
-        squads = [{'uuid': x['uuid'], 'name': x['name']} for x in self.call('GET', '/api/internal-squads')['internalSquads']]
+        squads = [{'uuid': x['uuid'], 'name': x['name'], 'inbounds': [i.get('uuid') for i in x.get('inbounds') or [] if isinstance(i, dict)]}
+                  for x in self.call('GET', '/api/internal-squads')['internalSquads']]
         tpls = []
         for t in self.templates():
             if t.get('templateType') == 'XRAY_JSON':

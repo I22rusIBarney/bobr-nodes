@@ -3742,7 +3742,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     def ups_picks(b: dict) -> list[dict]:
         picks = [{'key': str(pk.get('key') or '')[:200], 'host': str(pk.get('host') or '')[:64],
-                  'name': str(pk.get('name') or '').strip()[:100]}
+                  'name': str(pk.get('name') or '').strip()[:100],
+                  **({'inbound': ib} if not pk.get('host') and (ib := ups.own_inbound(pk.get('inbound'))) else {})}
                  for pk in (b.get('picks') or []) if isinstance(pk, dict) and pk.get('key')]
         if len({pk['key'] for pk in picks}) != len(picks):
             raise ApiError('Один сервер выбран дважды')
@@ -3761,9 +3762,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         def run():
             with engine.PANEL_LOCK:
                 pl = panel_of(p)
-                ib = (x.get('inbound') or {}).get('inbound')
-                if ib and x.get('squads') and any(not pk['host'] for pk in picks):
-                    ups.ensure_squads(pl, ib, x['squads'], lines.append)
+                ups.default_squads(pl, x, picks, lines.append)
                 return ups.link_items(pl, x, picks, items, lines.append)
         try:
             new, errors = await asyncio.to_thread(run)
@@ -3773,6 +3772,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not cur:  # подписку отключили, пока добавлялись хосты
             return {'ok': False, 'error': 'Подписку отключили, пока добавлялись серверы', 'log': lines}
         keys = {ln['key'] for ln in new}
+        if not ups.own_inbound(cur.get('inbound')):   # до сих пор были только привязки к готовым хостам
+            cur['inbound'] = next((pk['inbound'] for pk in picks if pk.get('inbound') and pk['key'] in keys), cur.get('inbound'))
         cur['links'] = [ln for ln in cur.get('links') or [] if ln['key'] not in keys] + new
         cur['ignored'] = [k for k in cur.get('ignored') or [] if k not in keys]
         last = cur.get('last') or {}
@@ -3801,8 +3802,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(str(e)) from None
         ib = b.get('inbound') or {}
         inbound = {'profile': str(ib.get('profile') or '')[:64], 'inbound': str(ib.get('inbound') or '')[:64]}
-        if any(not pk['host'] for pk in picks) and not (inbound['profile'] and inbound['inbound']):
-            raise ApiError('Для новых хостов выберите inbound')
+        if any(not pk['host'] and not pk.get('inbound') for pk in picks) and not (inbound['profile'] and inbound['inbound']):
+            raise ApiError('Для новых хостов выберите профиль')
         squads = [str(s)[:64] for s in (b.get('squads') or []) if s][:20]
         mine = store.upstreams(p['id'])
         if any(s.get('url') == conn['url'] and s.get('hwid') == conn['hwid'] for s in mine):
@@ -3938,13 +3939,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             au = {}
             if b.get('on'):
                 ib = x.get('inbound') or {}
-                if not (ib.get('profile') and ib.get('inbound')):
-                    raise ApiError('Сначала добавьте хотя бы один сервер новым хостом: так бот узнает inbound и сквады')
+                own = ups.own_inbound(b.get('inbound'))
+                if not own and not (ib.get('profile') and ib.get('inbound')):
+                    raise ApiError('Выберите профиль для новых серверов')
                 _data, items = await ups_fetch(x, p)
                 sec = next((s for s in ups.sections(items) if s['key'] == str(b.get('section') or '')), None)
                 if not sec:
                     raise ApiError('Такого раздела в подписке нет — обновите список')
-                au = {'on': True, 'section': sec['key'], 'name': sec['name'], 'title': title}
+                au = {'on': True, 'section': sec['key'], 'name': sec['name'], 'title': title, **({'inbound': own} if own else {})}
                 if title and b.get('rename'):
                     order = {k: i for i, k in enumerate(sec['keys'])}
                     mine = sorted((ln for ln in x.get('links') or [] if ln['key'] in order), key=lambda ln: order[ln['key']])
