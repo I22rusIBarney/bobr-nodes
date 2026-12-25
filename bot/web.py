@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, unquote
 import httpx
 from aiohttp import web
 
-from . import agent as agent_mod, ai, aihelp, audit, engine, forms, hosters, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, searchrank, services as svc, upgrade as up
+from . import agent as agent_mod, ai, aihelp, audit, engine, forms, hosters, names_en, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, searchrank, services as svc, upgrade as up
 from .pcache import CACHE as PC
 from .pcache import HOT as PC_HOT
 from .access import INVITE_PREFIX, Access, uname
@@ -774,11 +774,18 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                            'done': sum(1 for j in jobs if j['status'] == 'done'),
                            'failed': sum(1 for j in jobs if j['status'] == 'failed')},
                   'notif_unread': NT.unread(uid_of(request)), 'bg': sorted(notify.background(store, uid_of(request))),
-                  'tour_done': bool(store.get(f'tour_done:{uid_of(request)}')), 'search': searchrank.weights(store, uid_of(request)),
+                  'tour_done': bool(store.get(f'tour_done:{uid_of(request)}')), 'hosts_en': store.get(names_en.key(uid_of(request))) == '1', 'search': searchrank.weights(store, uid_of(request)),
                   'billing': billing_state(request),
                   'reports_open': len(store.reports(status='open', limit=1000)) if admin else None,
                   'backup': backup_state() if admin else None,
                   'me': request['user'].get('first_name', ''), 'me_id': uid_of(request), 'app_ver': app_version()})
+
+    @r.post('/api/names')
+    async def names_set(request):
+        """{en} — названия новых хостов по-английски во всех группах этого человека."""
+        on = bool((await body(request)).get('en'))
+        store.set(names_en.key(uid_of(request)), '1' if on else '')
+        return J({'ok': True, 'hosts_en': on})
 
     @r.post('/api/settings')
     async def save_settings(request):
@@ -2165,6 +2172,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         elif any(o.get('mode') in xb.ROUTED for o in others):
             raise ApiError('На этом сервере стоит мост с серверным роутингом — проброс туда не добавить')
         remark = str(b.get('remark') or '').strip()[:90] or (f'🇷🇺 {n["name"]}' if source == 'ssh' and mode == 'haproxy' else svc.bridge_remark(n))
+        if not str(b.get('remark') or '').strip() and store.get(names_en.key(uid_of(request))) == '1':
+            remark = to_en(remark)
         x = {'pid': p['id'], 'node_uuid': uuid, 'node_name': n['name'], 'ip': ip, 'address': address, 'listen': listen,
              'target': target, 'target_port': tport, 'remark': remark, 'ssh': acc, 'status': 'new', 'hosts': [],
              'created_by': uid_of(request), 'created_at': int(time.time()), **extra}

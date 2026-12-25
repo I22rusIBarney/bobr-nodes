@@ -59,6 +59,21 @@ _PLACES = {
     'Премиум': 'Premium', 'Бесплатный': 'Free', 'Торренты': 'Torrents', 'Стриминг': 'Streaming', 'Ютуб': 'YouTube',
     'Авто': 'Auto', 'Автовыбор': 'Auto select', 'Лучший': 'Best', 'Трафик': 'Traffic', 'Осталось': 'Left',
     'Истекает': 'Expires', 'дней': 'days', 'день': 'day', 'дня': 'days', 'Безлимит': 'Unlimited', 'Тест': 'Test',
+    'Белый список': 'Whitelist', 'Белые списки': 'Whitelists', 'Чёрные списки': 'Blacklists', 'БС': 'Whitelist', 'Автоматический выбор': 'Auto select',
+    'Авто выбор': 'Auto select', 'Авто-выбор': 'Auto select', 'Автоматически': 'Auto', 'Автоматический': 'Auto', 'Выбор': 'Select',
+    'Балансировщик': 'Balancer', 'Мобильный интернет': 'Mobile data', 'Интернет': 'Internet', 'Операторы': 'Carriers', 'Оператор': 'Carrier',
+    'МТС': 'MTS', 'Мегафон': 'MegaFon', 'Билайн': 'Beeline', 'Теле2': 'Tele2', 'Йота': 'Yota', 'Т-Мобайл': 'T-Mobile', 'Ростелеком': 'Rostelecom',
+    'Быстрая': 'Fast', 'Быстрые': 'Fast', 'Быстро': 'Fast', 'Скоростной': 'High speed', 'Скоростные': 'High speed', 'Скорость': 'Speed', 'Медленный': 'Slow',
+    'Стабильный': 'Stable', 'Стабильные': 'Stable', 'Надёжный': 'Reliable', 'Надежный': 'Reliable', 'Рекомендуем': 'Recommended', 'Рекомендуется': 'Recommended',
+    'Популярный': 'Popular', 'Основные': 'Main', 'Основная': 'Main', 'Запасные': 'Backup', 'Запасная': 'Backup', 'Резервные': 'Reserve', 'Резервная': 'Reserve',
+    'Новые': 'New', 'Новая': 'New', 'Лучшие': 'Best', 'Все': 'All', 'Универсальный': 'Universal', 'Обычный': 'Standard', 'Обычные': 'Standard',
+    'Прямой': 'Direct', 'Напрямую': 'Direct', 'Мост': 'Bridge', 'Каскад': 'Cascade', 'Через Россию': 'via Russia', 'Через': 'via', 'для игр': 'for gaming', 'для ТВ': 'for TV',
+    'для телевизора': 'for TV', 'для телефона': 'for mobile', 'для': 'for', 'Игровые': 'Gaming', 'Игра': 'Game', 'без рекламы': 'no ads', 'Реклама': 'Ads', 'без': 'no',
+    'и': 'and', 'или': 'or', 'на': 'on', 'в': 'in', 'с': 'with', 'только': 'only', 'только для': 'only for', 'Обхода': 'Bypass', 'Обходом': 'Bypass', 'Обход блокировок': 'Unblock',
+    'Телеграм': 'Telegram', 'Телеграмм': 'Telegram', 'Ютуба': 'YouTube', 'Инстаграм': 'Instagram', 'Ютьюб': 'YouTube', 'Нейросети': 'AI', 'ИИ': 'AI', 'Музыка': 'Music',
+    'Дом': 'Home', 'Домашний': 'Home', 'Домашний интернет': 'Home internet', 'Вайфай': 'Wi-Fi', 'Телефон': 'Phone', 'Компьютер': 'PC', 'Телевизор': 'TV',
+    'Север': 'North', 'Юг': 'South', 'Запад': 'West', 'Восток': 'East', 'Центр': 'Center', 'Город': 'City', 'Страна': 'Country', 'Локация': 'Location', 'Нода': 'Node', 'Ноды': 'Nodes',
+    'Поддержка': 'Support', 'Подписка': 'Subscription', 'Выделенный': 'Dedicated', 'Общий': 'Shared', 'Дополнительный': 'Extra', 'Экстра': 'Extra', 'Турбо': 'Turbo',
 }
 _KEYS = sorted(_PLACES, key=len, reverse=True)
 _RX = re.compile(r'(?<![А-Яа-яЁё])(' + '|'.join(re.escape(k) for k in _KEYS) + r')(?![А-Яа-яЁё])', re.IGNORECASE)
@@ -79,6 +94,11 @@ def _translit(s: str) -> str:
         else:
             out.append(ch)
     return ''.join(out)
+
+
+def key(uid) -> str:
+    """Настройка человека «названия хостов по-английски» в базе."""
+    return f'hosts_en:{uid}'
 
 
 def to_en(name: str) -> str:

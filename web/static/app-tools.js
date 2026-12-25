@@ -206,7 +206,8 @@ function upLoad(U) {
 /* выбор серверов: новый хост, привязать к существующему или не брать; заглушки и уже привязанные — без выбора */
 // название хоста: своё, если ввели; для нового хоста — как у продавца или по-английски (+ начало названия)
 const upName = (F, it) => F.names[it.key] !== undefined ? F.names[it.key] : F.picks[it.key] ? '' : (F.prefix || '') + (F.en ? it.en || it.remark : it.remark);
-const upEnSaved = () => { try { return localStorage.getItem('bn_up_en') === '1'; } catch (e) { return false; } };
+const upEnSave = v => { if (!D.st.hosts_en) try { localStorage.setItem('bn_up_en', v); } catch (e) { /* без памяти */ } };   // при общей настройке выбор здесь разовый
+const upEnSaved = () => { if (D.st.hosts_en) return true; try { return localStorage.getItem('bn_up_en') === '1'; } catch (e) { return false; } };
 /* профиль (inbound) для хостов продавца: первыми — те, на которых такие хосты уже есть; рядом — в каких сквадах он виден */
 const WL_RE = /\blte\b|обход|бел\S* спис|white\s*-?list|\bбс\b/i;
 function upInbounds(M) {
@@ -241,8 +242,8 @@ function upPicker(F, hosts, ibOpts) {
       btn('Снять все', () => { free.forEach(it => { delete F.picks[it.key]; delete F.names[it.key]; }); render(); }, 's ghost', null, { disabled: !nOn }),
       h('span', { class: 'faint s' }, `выбрано ${nOn} из ${free.length}`)) : null,
     anyNew ? h('div', { class: 'chips', style: 'margin:0;padding:0' },
-      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!F.en), onclick: () => { F.en = false; F.names = {}; try { localStorage.setItem('bn_up_en', '0'); } catch (e) { /* без памяти */ } render(); } }, 'Названия как у продавца'),
-      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!!F.en), onclick: () => { F.en = true; F.names = {}; try { localStorage.setItem('bn_up_en', '1'); } catch (e) { /* без памяти */ } render(); } }, 'По-английски')) : null,
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!F.en), onclick: () => { F.en = false; F.names = {}; upEnSave('0'); render(); } }, 'Названия как у продавца'),
+      h('button', { type: 'button', class: 'chip', 'aria-pressed': String(!!F.en), onclick: () => { F.en = true; F.names = {}; upEnSave('1'); render(); } }, 'По-английски')) : null,
     h('div', { class: 'list', style: 'margin-bottom:16px' }, F.prev.items.map(it => {
     const m = it.main || {}, on = F.picks[it.key] !== undefined;
     const sub = [m.address ? `${m.protocol || ''} ${m.address}:${m.port}`.trim() : 'без сервера', m.sni ? 'SNI ' + m.sni : ''].filter(Boolean).join(' · ');
