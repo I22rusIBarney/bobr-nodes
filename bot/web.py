@@ -1905,6 +1905,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             n, removed = await asyncio.to_thread(run)
         except engine.StepError as e:
             raise ApiError(f'Панель: {e}') from None
+        if not any(x['address'] == n['address'] and x['uuid'] != uuid for x in PC.peek(p, 'nodes') or []):   # на том же адресе другой ноды нет
+            svc.free_own(store, svc.own_node_jobs(store, p['id'], addrs={n['address']}, uuid=uuid))
         logging.getLogger(__name__).info('node %s removed from panel of profile %s by %s: %s', uuid, p['id'], uid_of(request), removed)
         return J({'ok': True, 'removed': removed, 'log': lines,
                   'message': f'Нода «{n["name"]}» убрана: хостов {removed["hosts"]}, DNS-записей {removed["dns"]}'})
@@ -4300,7 +4302,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import banlab
         if not banlab.is_public(ip):
             raise ApiError('Это внутренний адрес — нужен публичный IPv4 сервера')
-        rebuild, saved_acc = None, None
+        rebuild, saved_acc, left_jobs = None, None, []
         if isinstance(b.get('rebuild'), dict) and b['rebuild'].get('uuid'):  # нода заново на этом же сервере
             t = await rebuild_target(p, str(b['rebuild']['uuid']))
             if not t.get('own'):
@@ -4314,8 +4316,22 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     raise ApiError('Сохранённого доступа к ноде нет — укажите пароль или ключ')
                 saved_acc = saved
                 b = {k: v for k, v in b.items() if k not in ('user', 'port', 'key', 'password', 'key_text', 'sudo_password')}
-        if not rebuild and ip in {d.get('ip') for d in bot_jobs_by_ip(p['id']).values()}:
-            raise ApiError('На этом IP уже стоит нода бота в этой группе')
+        if not rebuild and ip in {d.get('ip') for d in bot_jobs_by_ip(p['id']).values()}:   # ставили сюда раньше — стоит ли она ещё
+            was = svc.own_node_jobs(store, p['id'], ip)
+            if not was:
+                raise ApiError('Это сервер из Bobr Cloud — выберите его в «Уже купленные»')
+            try:
+                nodes = await asyncio.to_thread(lambda: panel_of(p).call('GET', '/api/nodes'))
+            except engine.StepError as e:
+                raise ApiError(f'На этом IP бот уже ставил ноду, а проверить, есть ли она в панели, не вышло: {e}') from None
+            known, ids = {ip} | {j['data'].get('domain') for j in was}, {j['data'].get('node_uuid') for j in was}
+            live = next((n for n in nodes if n['address'] in known or n['uuid'] in ids), None)
+            if live:
+                raise ApiError(f'На этом сервере уже стоит нода «{live["name"]}». Удалите её из панели или поставьте заново на её странице')
+            if any(svc.own_node_jobs(store, x['id'], ip) for x in store.profiles() if x['id'] != p['id']):   # уборка остановила бы и её
+                raise ApiError('На этом сервере стоит нода другой группы бота — установка её остановит. Сначала удалите ту ноду')
+            left_jobs = was   # ноду из панели убрали: запись снимем, когда создадим задачу, а остатки на сервере уберёт установка
+            rebuild = {'uuid': '', 'ip': '', 'own': True, 'left': True}
         if any(j['status'] in ACTIVE and j['data'].get('ip') == ip for j in store.active_jobs()):
             raise ApiError('По этому IP уже идёт установка')
         cc = str(b.get('country') or '').strip().lower()
@@ -4356,6 +4372,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         try:
             dom = str(b.get('domain') or '').strip()
             free = await rebuild_free(p, rebuild['uuid']) if rebuild else set()
+            free |= {naming.norm_domain(j['data']['domain']) for j in left_jobs if j['data'].get('domain')}   # её имя тоже свободно
             doms = await svc.check_domains(store, p, [dom], 1, **({'free': free} if free else {})) if dom else await svc.auto_domains(store, p, cc, 1)
             host = svc.host_options(cc, b.get('host_mode') or 'simple', b.get('tags'), str(b.get('balancer_tag') or ''),
                                     str(b.get('balancer_remark') or ''), b.get('balancer_template'))
@@ -4364,6 +4381,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         host.update({'stealth': True} if b.get('stealth') else {'final_mask': mask, 'port': port})
         if entries:
             host['entries'] = entries
+        svc.free_own(store, left_jobs)
         if hoster:  # для статистики блокировок — сразу подписан
             store.set(f'hoster:{p["id"]}:{doms[0]}', hoster)
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
