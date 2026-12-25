@@ -44,6 +44,15 @@ STUB = re.compile(r'welcome to (nginx|caddy|openresty|centos)|nginx (http server
                   r'plesk|cpanel|ispmanager|fastpanel|hestia|vestacp|aapanel|cyberpanel|directadmin|proxmox|portainer|grafana|'
                   r'phpmyadmin|roundcube|nextcloud|gitlab|keycloak|webmin|^(log ?in|sign ?in|вход|авторизация|login page)\b|'
                   r'^(404|403|401|400|50\d|error|ошибка)\b', re.I)
+# сервисы, где поддомен берёт кто угодно: возраст, почта и рейтинг — их, а не сайта на поддомене
+SHARED = set('''isgood.host duckdns.org chickenkiller.com mooo.com crabdance.com strangled.net ignorelist.com jumpingcrab.com twilightparadox.com
+us.to uk.to my.to afraid.org no-ip.org no-ip.com no-ip.biz ddns.net hopto.org zapto.org sytes.net myftp.org myftp.biz servebeer.com servehttp.com
+redirectme.net serveo.net ddns.me dynu.net dynv6.net dedyn.io freeddns.org accesscam.org gleeze.com camdvr.org loseyourip.com kozow.com ooguy.com
+theworkpc.com giize.com casacam.net nip.io sslip.io traefik.me eu.org is-a.dev js.org pp.ua eu.cc github.io gitlab.io pages.dev workers.dev web.app
+firebaseapp.com netlify.app vercel.app onrender.com fly.dev herokuapp.com surge.sh glitch.me repl.co replit.app ngrok.io ngrok.app ngrok-free.app
+trycloudflare.com loca.lt wixsite.com weebly.com wordpress.com blogspot.com tilda.ws ucoz.ru ucoz.net narod.ru 000webhostapp.com infinityfreeapp.com
+rf.gd epizy.com altervista.org synology.me myqnapcloud.com keenetic.pro keenetic.link keenetic.name mywire.org webredirect.org'''.split())
+CROWD = 3           # столько разных поддоменов одного домена на разных IP соседей — тоже общий сервис
 SECOND = {'co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go', 'in'}
 
 
@@ -51,6 +60,26 @@ def base_of(name: str) -> str:
     """Домен, который регистрируют: www.shop.co.uk → shop.co.uk (упрощённо, без полного списка суффиксов)."""
     p = name.lower().rstrip('.').split('.')
     return '.'.join(p[-3:] if len(p) > 2 and p[-2] in SECOND and len(p[-1]) == 2 else p[-2:])
+
+
+def crowds(cs: list[dict]) -> set[str]:
+    """Домены, чьи поддомены стоят сразу у нескольких соседей: их раздают разным людям, хоть домена и нет в списке."""
+    by: dict[str, dict] = {}
+    for c in cs:
+        n = c.get('name') or ''
+        if n and n not in (base_of(n), 'www.' + base_of(n)):
+            by.setdefault(base_of(n), {})[c.get('ip')] = n
+    return {b for b, ips in by.items() if len(set(ips.values())) >= CROWD}
+
+
+def shared_of(name: str, more: set[str] = frozenset()) -> str:
+    """Общий сервис, на поддомене которого стоит сайт; '' — у сайта свой домен."""
+    p = name.lower().rstrip('.').split('.')
+    for i in range(1, len(p) - 1):
+        d = '.'.join(p[i:])
+        if (d in SHARED or d in more) and p[:i] != ['www']:
+            return d
+    return ''
 
 
 def name_bad(name: str) -> str:
@@ -272,7 +301,7 @@ def facts(name: str, get=None) -> dict:
 
 def score(c: dict, f: dict, near: str = '') -> float:
     """Чем больше похож на обычный сайт, которым пользуются, тем выше."""
-    s = min(c.get('words', 0) / 300, 1.5) + min(c.get('links', 0) / 20, 1.5)
+    s = min(c.get('words', 0) / 300, 1.5) + min(c.get('links', 0) / 20, 1.5) - (3 if f.get('shared') else 0)
     s += .5 if not c.get('free', True) else 0           # платный сертификат — заглушке он ни к чему
     s += .5 if near and c['ip'].startswith(near + '.') else 0
     age = f.get('age')
@@ -285,13 +314,17 @@ def score(c: dict, f: dict, near: str = '') -> float:
 
 def solid(f: dict) -> bool:
     """Есть ли подтверждение, что сайтом живут: домену больше года, у него почта или он в рейтинге. Справочники
-    не ответили вовсе — судим только по странице."""
+    не ответили вовсе — судим только по странице. Поддомен общего сервиса не подтверждён ничем."""
+    if (f or {}).get('shared'):
+        return False
     return not f or bool(f.get('rank') or f.get('age', 0) > YEAR or f.get('mx') and f.get('age', YEAR) > YEAR / 3)
 
 
 def about(c: dict, f: dict) -> str:
     """Чем хорош донор — для журнала."""
     parts = [f'«{c["title"][:60]}»' if c.get('title') else '']
+    if f.get('shared'):
+        parts.append(f'поддомен общего сервиса {f["shared"]}')
     if f.get('age'):
         y = int(f['age'] / YEAR)
         parts.append(f'домену {y} ' + ('год' if y % 10 == 1 and y % 100 != 11 else 'года' if y % 10 in (2, 3, 4) and y % 100 not in (12, 13, 14) else 'лет')
@@ -341,7 +374,7 @@ def find(r, ip: str, log, skip: set[str] = frozenset(), own: set[str] = frozense
             continue
         log(f'ищу настоящий сайт среди соседей: {", ".join(n + ".0/24" for n in nets)} (до трёх минут)')
         cs = parse(r.run(scan_cmd(ip, nets, skip), 260)[1])
-        twins = twins_of(cs)
+        twins, many = twins_of(cs), crowds(cs)
         good, out = [], {}
         for c in cs:
             why = 'уже занят другой нодой' if c.get('name') in skip else judge(c, twins, own)
@@ -358,7 +391,7 @@ def find(r, ip: str, log, skip: set[str] = frozenset(), own: set[str] = frozense
         if not good:
             continue
         with ThreadPoolExecutor(4) as ex:
-            fs = list(ex.map(lambda c: know(c['name']), good))
+            fs = list(ex.map(lambda c: {'shared': sh} if (sh := shared_of(c['name'], many)) else know(c['name']), good))
         ranked = sorted(zip(good, fs), key=lambda x: (not solid(x[1]), -score(x[0], x[1], net)))
         ranked, said = advise(ranked, net, log)
         if not ranked:
