@@ -79,7 +79,7 @@ function setTransfer(pid) {
 // присланные Xray JSON (по одному или архивом) → в шаблоны выбранных хостов; хост, профиль и адрес не меняются
 async function rtUpload(pid, file) {
   const r = await fetch('/api/hosts/templates/files?pid=' + pid, { method: 'PUT', body: file,
-    headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Init-Data': tg ? tg.initData : '' } });
+    headers: { 'X-File-Name': encodeURIComponent(file.name), ...AUTH() } });
   let j = null; try { j = await r.json(); } catch (e) { /* не JSON */ }
   if (!r.ok) throw new Error((j && (j.detail || j.error)) || `Ошибка ${r.status}`);
   return j.files;

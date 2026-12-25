@@ -28,7 +28,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -119,12 +119,16 @@ ADMIN_ONLY = [
     (r'.*', r'/api/users/\d+/access'),
     (r'.*', r'/api/backup(/.*)?'),
     (r'.*', r'/api/audit'),
+    (r'POST', r'/api/web/allow'),
     (r'POST', r'/api/stats/ask'),  # нейросеть — на ключе администратора
     (r'POST', r'/api/stats/export'),  # все группы и ответ нейросети
     (r'POST', r'/api/profiles/\d+/guard/users/[^/]+/ai'),
     (r'POST', r'/api/profiles/\d+/guard/night'),
 ]
 
+
+# то, что из браузера не меняют: сам вход и ключи хостеров, с которых списываются деньги, — только из Telegram
+TG_ONLY = re.compile(r'^(POST|PUT|DELETE) /api/(web|web/(codes|allow)|lux/key)$')
 
 # подписка на паузе: только состояние, оплата, кошелёк, аватарка и оформление
 PAUSED_OK = re.compile(r'^(GET /api/state|GET /api/billing|POST /api/billing/(pay|autorenew)|GET /api/wallet|POST /api/wallet/topup'
@@ -163,10 +167,12 @@ def client_ip(request) -> str:
 def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], public_url: str = '',
               bot_username: str = '', security=None, data_dir: str | Path = 'data', monitor=None,
               access: Access | None = None, autopilot=None, hostload=None, mover=None, feedback=None,
-              billing=None, backups=None, upstreams=None, tbhooks=None, activity=None) -> web.Application:
+              billing=None, backups=None, upstreams=None, tbhooks=None, activity=None, weblogin=None) -> web.Application:
     media = Path(data_dir) / 'media'
     access = access or Access(store, admins)
     NT = notify.Notifier(store, None, access, admins)  # веб: только лента и настройки, без отправки
+    from . import weblogin as wl
+    WL = weblogin or wl.WebLogin(store, access, getattr(autopilot, 'notify', None), public_url)
     fails: dict[str, list[float]] = {}
 
     @web.middleware
@@ -190,8 +196,23 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     async def guard(request: web.Request, handler):
         if not request.path.startswith('/api/'):
             return await handler(request)
-        user = validate_init_data(request.headers.get('X-Init-Data', ''), bot_token)
-        role = access.role(int(user.get('id', 0))) if user else None
+        browser = request.headers.get('X-Web') == '1' and not request.headers.get('X-Init-Data')   # свой заголовок чужой сайт поставить не может
+        if browser and re.fullmatch(r'/api/web/(login(/[\w-]{1,64})?|logout)', request.path):
+            try:
+                return await handler(request)
+            except (ApiError, wl.WebError) as e:
+                return web.json_response({'detail': str(e)}, status=getattr(e, 'status', 400))
+        if browser:
+            got = WL.who(request.cookies.get(wl.COOKIE, ''))
+            role = access.role(got[0]['id']) if got else None
+            if role not in ('member', 'paused'):
+                return web.json_response({'detail': 'Войдите в панель', 'login': True}, status=401)
+            user, request['web'] = got
+            if TG_ONLY.match(f'{request.method} {request.path}'):
+                return web.json_response({'detail': 'Это меняется только в Telegram — откройте панель из бота'}, status=403)
+        else:
+            user = validate_init_data(request.headers.get('X-Init-Data', ''), bot_token)
+            role = access.role(int(user.get('id', 0))) if user else None
         if not role:
             ip, now = client_ip(request), time.time()
             recent = [t for t in fails.get(ip, []) if t > now - FAIL_WINDOW]
@@ -275,7 +296,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     # ── страницы ──
     @r.get('/')
     async def root(_):
-        raise web.HTTPFound('/app')
+        raise web.HTTPFound('/web')   # адрес открыли в браузере: из Telegram приходят сразу на /app
 
     @r.get('/admin')
     async def admin_page(request):  # прежний адрес панели (кнопки в старых сообщениях бота) — в приложение
@@ -298,12 +319,73 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return _ver[0]
 
     @r.get('/app')
-    async def app_page(_):
+    @r.get('/web')
+    async def app_page(request):
         ver = app_version()
         html_ = (HERE / 'app.html').read_text(encoding='utf-8')
+        if request.path == '/web':   # обычный браузер: без скрипта Telegram — там, где Telegram закрыт, страница ждала бы его
+            html_ = re.sub(r'<script src="https://telegram.org[^>]*></script>\n', '', html_).replace('<html lang="ru">', '<html lang="ru" data-web="1">', 1)
         html_ = re.sub(r'(/static/app[\w.-]*\.(?:js|css))"', lambda m: f'{m.group(1)}?v={ver}"', html_)
         html_ = html_.replace('</head>', f'<meta name="app-ver" content="{ver}">\n</head>', 1)  # сверка с /api/state: бот обновился — перезагрузить
-        return web.Response(text=html_, content_type='text/html', headers={'Cache-Control': 'no-cache'})
+        return web.Response(text=html_, content_type='text/html', headers={'Cache-Control': 'no-cache', **({'X-Frame-Options': 'DENY'} if request.path == '/web' else {})})
+
+    # ── вход через браузер (weblogin.py) ──
+    def web_in(res: dict):
+        cookie = res.pop('cookie', '')
+        out = J(res)
+        if cookie:
+            out.set_cookie(wl.COOKIE, cookie, max_age=wl.TTL, path='/api', httponly=True, secure=True, samesite='Strict')
+        return out
+
+    @r.post('/api/web/login')
+    async def web_login(request):
+        """{login, password, code?} → {state: ok | confirm, id}."""
+        b = await body(request)
+        return web_in(await WL.login(b.get('login'), str(b.get('password') or '')[:512], b.get('code'), client_ip(request), request.headers.get('User-Agent', '')[:300]))
+
+    @r.get('/api/web/login/{id}')
+    async def web_login_wait(request):
+        """Ответили ли в Telegram: {state: wait | ok | denied | expired}."""
+        return web_in(WL.poll(request.match_info['id']))
+
+    @r.post('/api/web/logout')
+    async def web_logout(request):
+        if got := WL.who(request.cookies.get(wl.COOKIE, '')):
+            WL.drop(got[0]['id'], got[1][:12])
+        out = J({'ok': True})
+        out.del_cookie(wl.COOKIE, path='/api')
+        return out
+
+    @r.get('/api/web')
+    async def web_view(request):
+        if is_admin(request):
+            return J({'admin': True, 'allowed': WL.allowed, 'url': WL.url + '/web', 'people': WL.people()})
+        return J(WL.view(uid_of(request), request.get('web') or ''))
+
+    @r.post('/api/web')
+    async def web_setup(request):
+        b = await body(request)
+        return J(await WL.setup(uid_of(request), b.get('login'), str(b.get('password') or ''), b.get('confirm') is not False))
+
+    @r.delete('/api/web')
+    async def web_off(request):
+        WL.off(uid_of(request))
+        return J(WL.view(uid_of(request)))
+
+    @r.post('/api/web/codes')
+    async def web_codes(request):
+        return J(WL.new_codes(uid_of(request)))
+
+    @r.post('/api/web/drop')
+    async def web_drop(request):
+        """{id} — закрыть один браузер, без id — все."""
+        WL.drop(uid_of(request), str((await body(request)).get('id') or ''))
+        return J(WL.view(uid_of(request), request.get('web') or ''))
+
+    @r.post('/api/web/allow')
+    async def web_allow(request):
+        WL.allow(bool((await body(request)).get('on')))
+        return J({'admin': True, 'allowed': WL.allowed, 'url': WL.url + '/web', 'people': WL.people()})
 
     @r.get('/static/{name}')
     async def static(request):
@@ -5817,7 +5899,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     def notify_view(request) -> dict:
         admin = is_admin(request)
         cat = [{'type': t, 'cat': d[0], 'title': d[1], 'default': d[2], 'crit': d[3]}
-               for t, d in notify.TYPES.items() if admin or not d[4]]
+               for t, d in notify.TYPES.items() if (admin or not d[4]) and t not in notify.MUST]
         return {**NT.prefs(uid_of(request)), 'pin': bool(autopilot is not None and autopilot.status.get(uid_of(request)).get('pin')), 'catalog': cat,
                 'categories': [{'id': k, 'title': v} for k, v in notify.CATEGORIES.items() if any(x['cat'] == k for x in cat)]}
 
@@ -7018,6 +7100,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.delete_user(u['tg_id'])
         for h in hosters.ALL:
             store.set(f'{h.KEY}:{u["tg_id"]}', '')  # чужой ключ без хозяина не храним
+        WL.off(u['tg_id'])
         return J({'ok': True})
 
     # ── подписка для mihomo: Xray JSON панели (с нодами за балансировщиками и хостами продавцов) → конфиг mihomo ──
