@@ -229,3 +229,39 @@ def test_own_domain(tmp_path):
         assert W.view(ANN)['url'] == 'https://my.example.com' and wl.WebLogin(store, acc, None, 'https://ugly.example.com').view(ANN)['url'].endswith('/web')
         await c.close()
     asyncio.run(go())
+
+
+def test_remember(tmp_path):
+    """Без галочки — cookie до закрытия браузера и ключ на сутки; с галочкой — 30 дней. Просроченное стирается."""
+    async def fn(store, W, bot, tg, br):
+        import time
+        await tg(ANN, 'POST', '/api/web', {**on, 'confirm': False})
+        a = (await br('POST', '/api/web/login', {'login': 'ann', 'password': PW}))[2]
+        b = (await br('POST', '/api/web/login', {'login': 'ann', 'password': PW, 'keep': True}))[2]
+        assert 'Max-Age' not in a and 'Max-Age=2592000' in b
+        await tg(ANN, 'POST', '/api/web', {**on, 'password': '', 'confirm': True})
+        d = (await br('POST', '/api/web/login', {'login': 'ann', 'password': PW, 'keep': True}))[1]
+        W.answer(ANN, bot.btn()[5:], True)
+        assert 'Max-Age=2592000' in (await br('GET', '/api/web/login/' + d['id']))[2]          # выбор переживает подтверждение
+        d = W.get(ANN)
+        W.put(ANN, {**d, 'sess': [{**s, 'at': time.time() - 2 * 86400} for s in d['sess']]})
+        assert (await br('GET', '/api/state', cookie=ck(a)))[0] == 401 and (await br('GET', '/api/state', cookie=ck(b)))[0] == 200
+        W.swept = 0
+        W.sweep()
+        assert len(W.get(ANN)['sess']) == 2
+    site(tmp_path, fn)
+
+
+def test_privacy_page(tmp_path):
+    """Страница открыта без входа, а сроки на ней — те же, что в коде."""
+    from pathlib import Path
+
+    from bot import activity
+    text = (Path(__file__).parent.parent / 'web/privacy.html').read_text(encoding='utf-8')
+    assert wl.TTL == 30 * 86400 and wl.SHORT == 86400 and max(activity.DAYS) == 30 and 'До 30 дней, а без галочки «Запомнить» до суток' in text
+    src = (Path(__file__).parent.parent / 'bot/store.py').read_text(encoding='utf-8')
+    assert 'FROM audit WHERE ts < ? OR id <= ?\', (time.time() - 365 * 86400' in src and 'FROM events WHERE ts < ? OR id <= ?\', (time.time() - 30 * 86400' in src
+
+    async def fn(store, W, bot, tg, br):
+        pass
+    site(tmp_path, fn)

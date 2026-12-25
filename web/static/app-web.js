@@ -52,7 +52,7 @@ function setWeb() {
   const show = r => { x.d = r; x.f = null; if (r.codes) webCodes(r.codes); };
   const save = e => busyBtn(e, async () => { f.err = ''; try { const was = d.on; show(await api('web', 'POST', { login: f.login, password: f.password, confirm: f.confirm })); toast(was ? 'Сохранено' : 'Вход через браузер включён'); } catch (er) { f.err = er.message; } render(); });
   return h('div', { style: 'max-width:680px' },
-    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Панель можно открыть на компьютере без Telegram. Придумайте логин и пароль, браузер запомнится на 30 дней.'),
+    h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Панель можно открыть на компьютере без Telegram. Придумайте логин и пароль. Браузер можно запомнить на 30 дней.'),
     h('div', { class: 'sheet form', style: 'padding:16px' },
       fld('Логин', h('input', { class: 'inp', 'data-k': 'web-l', value: f.login, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', placeholder: 'например, ivan', oninput: e => { f.login = e.target.value; } }), 'Латинские буквы и цифры, от 3 символов.'),
       fld(d.on ? 'Новый пароль' : 'Пароль', h('input', { class: 'inp', 'data-k': 'web-p', type: 'password', autocomplete: 'new-password', value: f.password, placeholder: d.on ? 'пусто — оставить прежний' : 'от 10 символов', oninput: e => { f.password = e.target.value; } }),
