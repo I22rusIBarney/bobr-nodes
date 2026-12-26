@@ -723,7 +723,7 @@ def test_places_and_facts():
     town = {'1.1.1.1': 'Казань', '1.1.1.2': 'Казань', '2.2.2.2': 'Уфа', '9.9.9.9': 'Амстердам', '4.4.4.4': 'Пермь'}
     find = lambda ip: ip in town and {'id': town[ip], 'city': town[ip], 'country': 'Россия', 'cc': 'RU', 'lat': 1, 'lon': 2} or None  # noqa: E731
     d = {'limit': 3, 'devices': 3, 'ips': 2, 'nets': 2, 'addrs': 2, 'nets_checks': 0, 'conc_history': [{}] * 5, 'level': '', 'trust': 'trusted',
-         'daily': 4.3 * 2**30, 'norm': 2**30, 'torrents': 0, 'links': [{'name': 'z', 'status': 'DISABLED', 'via': ['IP 1.1.1.1']}],
+         'daily': 4.3 * 2**30, 'norm': 2**30, 'much': 10 * 2**30, 'torrents': 0, 'links': [{'name': 'z', 'status': 'DISABLED', 'via': ['IP 1.1.1.1']}],
          'conn_list': [{'ip': '1.1.1.1', 'net': n(), 'last': 50, 'live': True, 'nodes': ['nl1']}, {'ip': '9.9.9.9', 'net': n(own=True), 'last': 60, 'live': False, 'nodes': []}],
          'device_list': [{'ip': '1.1.1.1', 'model': 'iPhone', 'platform': 'iOS', 'hwid': 'h', 'net': n(), 'server': False}],
          'sub_ips': [{'ip': '2.2.2.2', 'at': 40, 'net': n()}, {'ip': '7.7.7.7', 'at': 1, 'net': n()}]}
@@ -735,7 +735,7 @@ def test_places_and_facts():
     bad = gd.facts({**d, 'devices': 5, 'nets_checks': 4, 'daily': 60 * 2**30, 'links': [{'name': 'z', 'status': 'DISABLED', 'via': ['устройство']}],
                     'conn_list': [{**d['conn_list'][0], 'net': n(hosting=True, holder='Hetzner')}]}, pts)
     text = ' '.join(x['text'] for x in bad['items'])
-    assert bad['tone'] == 'bad' and 'больше лимита' in text and 'Hetzner' in text and 'отключённого аккаунта: z' in text and '60 раз' in text
+    assert bad['tone'] == 'bad' and 'больше лимита' in text and 'Hetzner' in text and 'отключённого аккаунта: z' in text and 'много, уже от 10.0 ГБ' in text
     assert gd.facts({**d, 'conn_err': 'x'}, [])['items'][-1]['tone'] == ''
 
 
@@ -775,3 +775,10 @@ def test_seller_servers_are_not_relay_or_extra_networks(tmp_path):
     assert [p['id'] for p in pts] == ['31.1.1.1']
     # хостинг на обычной ноде — по-прежнему признак
     assert gd.seller_ips(d, {ip: {'holder': h} for ip, h in who.items()}) == {'95.1.1.1', '95.1.1.2', '77.7.7.7'}
+
+
+def test_middle_of_group_is_not_a_limit():
+    pr = {'by': {3: 3.9 * GB}, 'top': {3: 12 * GB}, 'one': None}
+    assert gd.much_for(pr, 11) == 33 * GB                               # запас на каждое устройство
+    assert gd.much_for({**pr, 'top': {3: 50 * GB}}, 11) == 50 * GB      # девять из десяти похожих тратят до 50
+    assert gd.much_for({'by': {0: GB}, 'one': None}, 1) == 10 * GB and gd.much_for({'by': {}, 'one': None}, 1) is None
