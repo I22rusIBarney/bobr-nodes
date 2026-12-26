@@ -273,6 +273,44 @@ function guardTraffic(ck, m) {
         d.nodes.length ? h('div', { class: 's', style: 'white-space:normal' }, d.nodes.map(n => `${n[0]} ${gbs(n[2])}`).join(', ')) : null), h('span', { class: 'num', style: spike.has(d.day) ? 'font-weight:700;color:var(--warn)' : '' }, gbs(d.bytes))))),
       m.source === 'panel' ? h('div', { class: 'hint', style: 'margin-top:6px' }, 'Дни считает панель по UTC: новый начинается в 03:00 по Москве.') : null)];
 }
+/* Характер трафика: на что похоже то, что делал клиент. Списка сайтов нет ни здесь, ни на ноде */
+const FLW = {};
+function flowAsk(pid, ck, n, on) {
+  const run = async () => { await api(`profiles/${pid}/nodes/${n.uuid}/flow`, 'POST', { on }); toast(on ? 'Включено' : 'Выключено', on ? 'Первые числа появятся через пару минут' : ''); Object.keys(FLW).forEach(k => delete FLW[k]); render(); };
+  confirmAct(on ? { title: `Считать на ${n.name}?`, icon: ['chart', 'run'], ok: 'Включить', fn: run, text: h('div', null,
+      h('p', { style: 'margin:0 0 8px' }, 'На ноду встанет небольшая служба. Она посчитает подключения всех клиентов этой ноды и сутки будет хранить только числа: сколько подключений и разных адресов, TCP или UDP, какие порты.'),
+      h('p', { style: 'margin:0 0 8px' }, 'Сайты не сохраняются. Сейчас Xray сам пишет их в журнал на ноде — служба будет стирать их оттуда каждые полминуты.'),
+      h('p', { style: 'margin:0' }, 'Xray не перезапускается, связь у клиентов не прервётся. Упомяните об учёте в правилах для клиентов.')) }
+    : { title: `Не считать на ${n.name}?`, icon: ['chart', 'warn'], ok: 'Выключить', fn: run, text: 'Служба и накопленные числа удалятся с ноды. Xray снова будет хранить последние подключения с адресами в своём журнале, до 10 МБ.' });
+}
+function guardFlow(pid, key, ck) {
+  const S = FLW[ck] || (FLW[ck] = {});
+  if (!S.load && Date.now() - (S.at || 0) > 60e3) { S.load = true; S.at = Date.now();
+    api(`profiles/${pid}/guard/users/${encodeURIComponent(key)}/flow`).then(r => { S.d = r; S.err = ''; }).catch(e => { S.err = e.message; }).then(() => { S.load = false; render(true); }); }
+  const d = S.d;
+  if (!d) return h('div', { class: 'sheet', style: 'padding:14px 16px' }, S.err || 'Спрашиваю ноды…');
+  const pick = () => { const list = [...d.pick].sort((a, b) => b.exit - a.exit || a.name.localeCompare(b.name));
+    const m = modal({ title: 'На какой ноде считать', icon: ['chart', 'run'], body: h('div', { class: 'list', style: 'max-height:55vh;overflow:auto' }, list.map(n => h('button', { type: 'button', class: 'li', onclick: () => { if (m && m.close) m.close(); else if (typeof m === 'function') m(); flowAsk(pid, ck, n, true); } },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, n.name), n.exit ? h('div', { class: 's' }, 'через неё идут серверы продавца') : null), h('span', { class: 'chev' }, ic('chevR'))))), actions: [{ l: 'Отмена' }] }); };
+  const add = d.pick.length ? btn(d.nodes.length ? 'Добавить ноду' : 'Выбрать ноду', pick, d.nodes.length ? 's' : 'primary', d.nodes.length ? 'plus' : 'chart') : null;
+  if (!d.nodes.length) return h('div', { class: 'sheet', style: 'padding:14px 16px' }, h('p', { style: 'margin:0 0 12px' }, 'Бот может показать, на что похож трафик клиента: торрент, зависшее приложение, толпа людей или обычные сайты. Нода считает только числа, список сайтов не сохраняется.'), add);
+  const st = d.story, half = {};
+  for (const r of d.rows) { const t = Math.floor(r.t / 1800) * 1800, x = half[t] || (half[t] = { t, n: 0, uniq: 0, udp: 0, top: 0, dns: 0 }); x.n += r.n; x.udp += r.udp; x.dns += r.dns; x.uniq = Math.max(x.uniq, r.uniq); x.top = Math.max(x.top, r.n > r.dns ? r.top / (r.n - r.dns) : 0); }
+  const end = Math.floor(Date.now() / 1000 / 1800) * 1800, H = Array.from({ length: 48 }, (_, i) => half[end - (47 - i) * 1800] || { t: end - (47 - i) * 1800, n: 0 });
+  const mx = Math.max(1, ...H.map(x => x.n)), hm = t => new Date(t * 1000).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  if (S.b == null) S.b = H.findIndex(x => x.n === mx) < 0 ? 47 : H.findIndex(x => x.n === mx);
+  return [h('div', { class: 'sheet ut' },
+      st ? h('div', { class: 'ut-top' }, h('b', { style: `color:var(--${st.tone})` }, st.title), h('div', null, st.text),
+        st.peak ? h('div', { style: 'margin-top:8px' }, h('b', null, `Самый большой расход: ${gbs(st.peak.bytes)} с ${hm(st.peak.from)} до ${hm(st.peak.to)}. `), st.peak.kind === st.kind ? 'Тогда это и происходило.' : st.peak.text[0].toUpperCase() + st.peak.text.slice(1) + '.') : null)
+        : h('div', { class: 'ut-top' }, d.since ? 'Через эти ноды клиент за сутки не ходил.' : 'Учёт только включён: первые числа появятся через пару минут.'),
+      d.rows.length ? [h('div', { class: 'ut-h' }, h('b', null, 'Подключений за полчаса')),
+        barPick(S, 'b', 48, i => { const x = H[i]; return [h('b', null, String(x.n)), h('span', null, `${hm(x.t)}–${hm(x.t + 1800)}`), h('span', { class: 'ut-n' }, x.n ? `разных адресов до ${x.uniq} за 10 минут · на самый частый ${Math.round(x.top * 100)}% · UDP ${Math.round(x.udp / Math.max(1, x.n) * 100)}%` : '')]; },
+          H.map((x, i) => h('div', { class: 'ut-b' }, h('i', { class: i === 47 ? 'now' : '', style: `height:${x.n ? Math.max(2, x.n / mx * 100) : 0}%` })))),
+        h('div', { class: 'axis-x' }, h('span', null, hm(H[0].t)), h('span', null, 'сейчас'))] : null,
+      d.errors.map(e => h('div', { class: 'hint', style: 'color:var(--warn);overflow-wrap:anywhere' }, e)),
+      h('div', { class: 'hint' }, 'Это догадка по числам, а не доказательство. Объём и оборванные загрузки по журналу не видны.')),
+    h('div', { class: 'chips', style: 'margin-top:10px;align-items:center' }, d.nodes.map(n => btn(`${n.name}: выключить`, () => flowAsk(pid, ck, n, false), 's ghost')), add)];
+}
 const factIc = t => h('span', { style: 'flex:none;color:' + ({ ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad, var(--air-red))' }[t] || 'var(--muted)') }, ic({ ok: 'check', warn: 'alert', bad: 'x' }[t] || 'info'));
 function guardCard(pid, key) {
   const back = h('button', { type: 'button', class: 'back', onclick: () => go('guard/' + pid) }, ic('chevL'), (groups().find(p => p.id === pid) || {}).name || 'Группа');
@@ -300,6 +338,7 @@ function guardCard(pid, key) {
       d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : r.w ? `+${r.w}` : 'не в счёт'))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Признаков нет: устройства обычные, IP подключений не больше устройств, трафик в норме.')),
     d.month ? sec('Трафик', '', guardTraffic(ck, d.month)) : null,
+    sec('Характер трафика', '', guardFlow(pid, key, ck)),
     d.places ? sec('Откуда подключался', d.places.length ? pl(d.places.length, 'город', 'города', 'городов') : '', guardPlaces({ id: pid }, ck, d)) : null,
     isAdmin() ? sec('Разбор нейросетью', d.ai ? `${ago(d.ai.at * 1000)}` : '', aiBlock(pid, key, d)) : null,
     sec('Цифры', '', h('div', { class: 'sheet', style: 'padding:14px 16px' },

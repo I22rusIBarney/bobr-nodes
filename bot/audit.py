@@ -82,6 +82,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/profiles/(?P<pid>\d+)/background', 'group.bg', 'Убрал группу в фон или вернул'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/advice/log', 'log.send', 'Запросил журнал рекомендаций файлом'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/decoy/log', 'log.send', 'Запросил журнал приманки файлом'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/flow', 'node.flow', 'Включил или выключил учёт характера трафика'),
     ('POST', r'/api/decisions', 'decision', 'Ответил на вопрос бота'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/calm', 'calm', 'Переключил «Минимум участия»'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/ssh', 'ssh', 'Открыл или закрыл SSH на нодах'),
