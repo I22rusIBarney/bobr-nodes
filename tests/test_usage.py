@@ -44,7 +44,7 @@ def test_story(vals, kind):
 
 def test_story_words_and_seller_node():
     s = us.story(month([1.5] * 24 + [140]), exits=['Finland'])
-    assert 'Сегодня — 140.0 ГБ' in s['text'] and '93 раза больше' in s['text'] and 'серверы продавца' in s['via'] and s['spikes'] == ['2026-12-25']
+    assert 'Сегодня — 140.0 ГБ' in s['text'] and '93 раза больше' in s['text'] and 'серверы продавца' in s['via'] and s['tone'] == '' and s['spikes'] == ['2026-12-25']
     assert 'круглые сутки' in us.story(month([1.5] * 25), even=True)['title']
 
 
@@ -126,3 +126,44 @@ def test_card_over_http(tmp_path, monkeypatch):
             gate.set()
             await c.close()
     asyncio.run(go())
+
+
+def test_guard_does_not_judge_volume_behind_seller(tmp_path, monkeypatch):
+    """Залп через ноду-выход баллов не даёт, а через обычную ноду или у того, кого за продавцом не видели, — даёт."""
+    import asyncio
+
+    from bot import engine, guard as gd
+    from bot.store import Store
+    from tests.test_guard import FakeNotify, conn, data, device, user
+    from tests.test_guard import NOW as T
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Main', 'panel_url': 'https://p', 'panel_token': 't', 'guard': {'names': '', 'on': True, 'ai': False}})
+    g = gd.Guard(store, FakeNotify(), ipinfo=lambda ip: {'holder': 'M247' if ip == '95.1.1.1' else 'MTS'})
+    node = {'u1': 'Finland', 'u2': 'de1', 'u3': 'Finland'}
+    asked = []
+
+    def call(self, method, path, body=None):
+        k = path.split('/users/')[1].split('?')[0]
+        asked.append(k)
+        return {'categories': ['2025-11-09', '2025-11-10'], 'sparklineData': [0, 140 * GB], 'series': [{'name': node[k], 'countryCode': 'FI', 'data': [0, 140 * GB]}]}
+    monkeypatch.setattr(engine.Panel, 'call', call)
+    g.put(f'guard:hourly:{pid}', {k: [[T - 14400 + i * 3600, i * 100 * GB] for i in range(4)] for k in node})
+    d = {**data([user(k, k, used=400 * GB) for k in node], [device(f'hwid0000000{k}', k) for k in node]),
+         'conn': [conn('u1', '95.1.1.1', node='Finland'), conn('u2', '95.1.1.1', node='Finland'), conn('u3', '31.1.1.1', node='Finland')],
+         'via': {'nodes': ['Finland'], 'ips': []}}
+    found = asyncio.run(g.check(store.profile(pid), T, d))
+    assert sorted(f['key'] for f in found) == ['u2', 'u3'] and sorted(asked) == ['u1', 'u2']
+    card = g.detail(store.profile(pid), 'u1', T)
+    assert card['score'] == 0 and card['reasons'][0]['w'] == 0 and 'завышена' in card['reasons'][0]['text'] and card['exits'] == ['Finland']
+    assert g.detail(store.profile(pid), 'u3', T)['exits'] == []
+
+
+def test_seller_volume_when_panel_is_silent():
+    from bot import guard as gd
+    f = [{'key': 'a', 'reasons': [{'code': 'rate'}, {'code': 'conn-host:1'}]}]
+    ix = {'users': {'a': {'ids': {'a'}}}}
+
+    def down(ids):
+        raise RuntimeError('timeout')
+    assert gd.seller_volume(f, ix, {'a': 1}, ['Finland'], down) == {'a': ['rate']}
+    assert gd.seller_volume(f, ix, {}, ['Finland'], down) == {} and gd.seller_volume(f, ix, {'a': 1}, [], down) == {}

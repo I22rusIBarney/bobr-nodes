@@ -886,6 +886,9 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     uniq = {}
     for r in reasons:  # одна и та же причина — один раз
         uniq.setdefault(r['code'], r)
+    for code in (ex.get('soft') or {}).get(k) or ():      # объём посчитан за сервером продавца: он завышен, судить по нему нельзя
+        if code in uniq:
+            uniq[code] = {**uniq[code], 'w': 0, 'text': uniq[code]['text'] + usage.SOFT}
     mute = set(conf.get('mute') or ())
     reasons = sorted((r for r in uniq.values() if r['crit'] or gx.sign_of(r['code']) not in mute), key=lambda r: -r['w'])
     score = sum(r['w'] for r in reasons)
@@ -905,6 +908,25 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
             'nets_checks': sum(1 for e in past if e[1] > lim), 'limit': u['limit'], 'yesterday': y, 'usual': base,
             'week_devices': len(week), 'sub_ips': len(subips), 'active_hours': hours['active'] if hours else None,
             'torrents': len(tor), 'trust': level_of, 'strikes': len(strikes)}
+
+
+def seller_volume(found: list[dict], ix: dict, seen: dict, exits, month) -> dict:
+    """У кого объём трафика — это в основном ноды-выходы для серверов продавца: {ключ: [признаки, которым нельзя верить]}.
+    Нода качает с запасом, клиент обрывает — лишнее уже посчитано. seen — кого видели за продавцом; month(ids) — расход по дням."""
+    out: dict[str, list] = {}
+    for f in found:
+        codes = [r['code'] for r in f['reasons'] if r['code'] in usage.VOLUME]
+        if not codes or f['key'] not in seen or not exits or len(out) >= 40:
+            continue
+        try:
+            m = month(ix['users'][f['key']]['ids'])
+        except Exception as e:  # noqa: BLE001 — панель не ответила: он ходит через продавца, лучше не обвинять зря
+            log.info('guard seller volume: %s', e)
+            m = None
+        bad = [c for c in codes if m is None or usage.share(m, exits, usage.VOLUME[c]) >= .5]
+        if bad:
+            out[f['key']] = bad
+    return out
 
 
 def analyze(data: dict, conf: dict, hist: dict, ipinfo: dict, now: float, ix: dict | None = None, ex: dict | None = None) -> list[dict]:
@@ -1630,7 +1652,7 @@ class Guard:
         return {'hw': self.get(f'guard:hw:{pid}', {}), 'subip': self.get(f'guard:subip:{pid}', {}),
                 'hourly': self.get(f'guard:hourly:{pid}', {}), 'ban': others(self.get(self.ban_key(prof), {}), pid),
                 'conc': self.get(f'guard:conc:{pid}', {}), 'fetch': self.get(f'guard:fetch:{pid}', {}),
-                'strike': self.get(f'guard:strike:{pid}', {}), 'off': self.get(f'guard:off:{pid}', {})}
+                'strike': self.get(f'guard:strike:{pid}', {}), 'off': self.get(f'guard:off:{pid}', {}), 'soft': self.get(f'guard:soft:{pid}', {})}
 
     # ───────── сети: свои и государственные ─────────
     def gov_nets(self, now: float | None = None) -> gx.Nets:
@@ -1682,6 +1704,14 @@ class Guard:
         self.stage(pid, 'Разбираю признаки')
         ex = self.memory(prof, ix, data, now, info)
         found = analyze(data, conf, hist, info, now, ix, ex)
+        via = {k: t for k, t in self.get(f'guard:sold:{pid}', {}).items() if t >= now - 8 * 86400}
+        via.update({k: now for k, c in ix['conn'].items() if ix['sellers'] & set(c)})
+        self.put(f'guard:sold:{pid}', via)
+        call = self.panel(prof).call
+        ex['soft'] = seller_volume(found, ix, via, (data.get('via') or {}).get('nodes') or (), lambda ids: usage.fetch(call, ids, now))
+        self.put(f'guard:soft:{pid}', ex['soft'])
+        if ex['soft']:
+            found = analyze(data, conf, hist, info, now, ix, ex)
         self.put(f'guard:strike:{pid}', gx.remember_strikes(ex['strike'], found, now, lambda t: day_of(t, conf['tz'])))
         self.put(f'guard:snap:{pid}', snapshot(data, now))  # до сообщений: разбор нейросетью берёт карточку из среза
         return found, ix, conn_ips
@@ -1847,7 +1877,7 @@ class Guard:
                                      for c in (ix['conn'].get(key) or {}).values()), key=lambda c: -(c['last'] or 0)),
                 'subs': [{**r, 'blocked': r['type'] in BLOCKED, **({'net': net(r['ip'])} if r['ip'] else {})}
                          for r in (ix['subs'].get(key) or [])[:SUBS_KEEP]],
-                'traffic': traffic_days[-8:], 'ids': sorted(u['ids']), 'exits': (snap.get('via') or {}).get('nodes') or [],
+                'traffic': traffic_days[-8:], 'ids': sorted(u['ids']), 'exits': (snap.get('via') or {}).get('nodes') or [] if key in self.get(f'guard:sold:{pid}', {}) else [],
                 'today': {'day': days[-1], 'bytes': u['used'] - h[days[-1]]} if days and u['used'] >= h[days[-1]] else None,
                 'steps': usage.steps(ex['hourly'].get(key), at), 'even': bool(hours and hours['total'] >= 5 * 2**30 and hours['active'] >= 22 and steady(hours['hours'])),
                 'links': [{'key': o, 'name': ix['users'][o]['name'], 'status': ix['users'][o]['status'], 'via': sorted(v), **off_info(o)}

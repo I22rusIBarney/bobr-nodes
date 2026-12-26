@@ -432,6 +432,7 @@ function upCard(U, x, hosts) {
           h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, o.name), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, o.address))))),
         h('div', { class: 'hint' }, 'Выберите два или больше: приложение само берёт самый быстрый из работающих. Лучше из одной страны, иначе страна у клиента будет меняться.')),
       more,
+      h('div', { class: 'hint' }, 'Подсчёт приблизительный. Если у клиента медленный интернет и он обрывает загрузки, нода насчитает в разы больше, чем он получил. Лимит трафика у таких клиентов сгорит быстрее.'),
       h('div', { class: 'hint' }, 'Если не отвечает ни один, клиент выходит прямо с сервера продавца — связь остаётся, но этот трафик не считается. Скорость ниже: путь длиннее. Трафик тратится и у продавца, и на вашей ноде.'),
       off.length ? h('details', null, h('summary', { class: 'muted' }, 'Не подходят: ' + off.length), h('div', { class: 'hint', style: 'overflow-wrap:anywhere' }, off.slice(0, 30).map(o => h('div', null, `${o.name} — ${o.why}`)))) : null),
       actions: [{ l: 'Отмена' }, { l: V ? 'Сохранить' : 'Включить', cls: 'primary', fn: async (c, b) => {

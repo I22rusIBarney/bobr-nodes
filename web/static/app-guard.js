@@ -297,7 +297,7 @@ function guardCard(pid, key) {
       h('div', { style: 'margin-top:14px' }, actBtns(pid, d, refresh)),
       d.ok ? h('div', { class: 'hint', style: 'margin-top:8px' }, 'Отмечен «всё в порядке»: бот напишет только о новом критичном признаке.') : null) : null,
     sec('Почему подозрительно', d.reasons.length ? `${d.reasons.length}` : '',
-      d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : `+${r.w}`))))
+      d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : r.w ? `+${r.w}` : 'не в счёт'))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Признаков нет: устройства обычные, IP подключений не больше устройств, трафик в норме.')),
     d.month ? sec('Трафик', '', guardTraffic(ck, d.month)) : null,
     d.places ? sec('Откуда подключался', d.places.length ? pl(d.places.length, 'город', 'города', 'городов') : '', guardPlaces({ id: pid }, ck, d)) : null,
