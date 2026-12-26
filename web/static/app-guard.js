@@ -8,8 +8,8 @@ const tsAgo = t => t ? ago(t * 1000) : '—';
 const STATUS_RU = { ACTIVE: 'активен', DISABLED: 'отключён', LIMITED: 'лимит трафика', EXPIRED: 'истёк' };
 const TRUST_RU = { new: 'новый клиент', trusted: 'давний, без нарушений' };
 const lvlChip = l => h('span', { class: 'st ' + (l === 'crit' ? 'bad' : l === 'warn' ? 'warn' : 'ok') }, l === 'crit' ? 'критично' : l === 'warn' ? 'внимание' : 'чисто');
-const netTag = n => n ? h('span', { class: 's', style: 'color:' + (n.own ? 'var(--muted)' : n.hosting ? 'var(--air-red)' : 'inherit') },
-  n.own ? 'своя нода или вход' : (n.holder || 'сеть неизвестна') + (n.hosting ? ' · хостинг' : n.relay ? ' · WARP или iCloud Private Relay' : '')) : null;
+const netTag = n => n ? h('span', { class: 's', style: 'color:' + (n.own || n.seller ? 'var(--muted)' : n.hosting ? 'var(--air-red)' : 'inherit') },
+  n.own ? 'своя нода или вход' : n.seller ? 'сервер продавца' + (n.holder ? ` · ${n.holder}` : '') + ' — за ним клиент' : (n.holder || 'сеть неизвестна') + (n.hosting ? ' · хостинг' : n.relay ? ' · WARP или iCloud Private Relay' : '')) : null;
 
 /* «Проверить сейчас»: проверка идёт в фоне (большая панель — минуты), раздел раз в 3 секунды спрашивает, как дела */
 const GW = {};

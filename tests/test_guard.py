@@ -737,3 +737,41 @@ def test_places_and_facts():
     text = ' '.join(x['text'] for x in bad['items'])
     assert bad['tone'] == 'bad' and 'больше лимита' in text and 'Hetzner' in text and 'отключённого аккаунта: z' in text and '60 раз' in text
     assert gd.facts({**d, 'conn_err': 'x'}, [])['items'][-1]['tone'] == ''
+
+
+class ViaPanel:
+    """Finland — выход для серверов продавца; de1 — обычная нода на том же профиле."""
+    def call(self, method, path, body=None):
+        node = lambda n, a: {'uuid': n, 'name': n, 'address': a, 'configProfile': {'activeInbounds': [{'uuid': 'ib'}]}}  # noqa: E731
+        host = lambda u, a, **k: {'uuid': u, 'address': a, 'inbound': {'configProfileInboundUuid': 'ib'}, 'tags': [], **k}  # noqa: E731
+        return {'/api/nodes': [node('Finland', '10.0.0.1'), node('de1', '10.0.0.2')],
+                '/api/hosts': [host('f', '10.0.0.1'), host('copy', '10.0.0.1', tags=['BN_VIA_1', 'BNS_F'], isHidden=True),
+                               host('sold', '77.7.7.7'), host('other', '88.8.8.8')]}[path]
+
+
+def test_via_exits_finds_only_exit_node_and_seller_address():
+    pl = ViaPanel()
+    assert gd.via_exits(pl, pl.call('GET', '/api/nodes'), {'sold'}) == {'nodes': ['Finland'], 'ips': ['77.7.7.7']}
+
+
+def test_seller_servers_are_not_relay_or_extra_networks(tmp_path):
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Main', 'panel_url': 'https://p', 'panel_token': 't', 'guard': {'names': '', 'on': True, 'ai': False}})
+    prof = store.profile(pid)
+    who = {'95.1.1.1': 'M247', '95.1.1.2': 'CDNEXT Datacamp', '95.1.1.3': 'AEZA-AS', '77.7.7.7': 'SomeTelecom', '31.1.1.1': 'MTS'}
+    g = gd.Guard(store, FakeNotify(), ipinfo=lambda ip: {'holder': who.get(ip, 'MTS')})
+    d = {**data([user('u1', 'alice', hwidDeviceLimit=1), user('u2', 'old', status='DISABLED')], [device('phone0000001', 'u1', ip='31.1.1.1')]),
+         'conn': [conn('u1', '95.1.1.1', node='Finland'), conn('u1', '95.1.1.2', node='Finland'), conn('u1', '77.7.7.7', node='Finland'),
+                  conn('u1', '31.1.1.1'), conn('u2', '95.1.1.1', node='Finland'), conn('u2', '95.1.1.3')],
+         'via': {'nodes': ['Finland'], 'ips': ['77.7.7.7']}}
+    assert asyncio.run(g.check(prof, NOW, d)) == []
+    card = g.detail(prof, 'u1', NOW)
+    assert card['reasons'] == [] and card['nets'] == 1 and card['links'] == []
+    net = {c['ip']: c['net'] for c in card['conn_list']}
+    assert net['95.1.1.1']['seller'] and not net['95.1.1.1']['hosting'] and not net['31.1.1.1']['seller']
+    text = ' '.join(x['text'] for x in gd.facts(card)['items'])
+    assert 'Через серверы продавца: 3 IP' in text and 'не с хостинга' in text
+    pts, _, _ = gd.places(card, lambda ip: {'id': ip, 'city': ip, 'country': '', 'cc': ''})
+    assert [p['id'] for p in pts] == ['31.1.1.1']
+    # хостинг на обычной ноде — по-прежнему признак
+    assert gd.seller_ips(d, {ip: {'holder': h} for ip, h in who.items()}) == {'95.1.1.1', '95.1.1.2', '77.7.7.7'}

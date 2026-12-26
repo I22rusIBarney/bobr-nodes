@@ -175,7 +175,7 @@ def remember_way(mem: dict, ix: dict, info: dict, names: dict, now: float) -> di
     out = {}
     for k, u in ix['users'].items():
         cur = list(mem.get(k) or [0, '', '', ''])
-        conns = [c for c in (ix['conn'].get(k) or {}).values() if c['last']]
+        conns = [c for c in (ix['conn'].get(k) or {}).values() if c['last'] and c['ip'] not in ix['sellers']]
         if conns:
             c = max(conns, key=lambda c: c['last'])
             cur = [int(c['last']), (c['nodes'] or [cur[1]])[-1], gd.holder(info, c['ip']) or cur[2], cur[3]]
