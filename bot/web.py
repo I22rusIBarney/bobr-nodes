@@ -5466,6 +5466,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         guard_of().start(p)  # в фоне: большая панель проверяется минуты, а запрос ждать столько не может
         return J(guard_view(p, request))
 
+    @r.post('/api/profiles/{pid}/guard/geo')
+    async def guard_geo(request):
+        """Скачать базу городов для карты в карточке подписчика (в фоне)."""
+        profile_or_404(request.match_info['pid'], request)
+        if activity is None:
+            raise ApiError('Карта на этом сервере недоступна')
+        asyncio.get_running_loop().run_in_executor(None, lambda: activity.geo.ensure(force=not activity.geo.file.exists()))
+        return J({'ok': True})
+
     @r.post('/api/profiles/{pid}/guard/night')
     async def guard_night(request):
         """Итог дня сейчас (администратор): в фоне — нейросеть думает до минуты; придёт в Telegram и появится в разделе."""
@@ -5497,13 +5506,31 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         p = profile_or_404(request.match_info['pid'], request)
         return J({'users': await asyncio.to_thread(guard_of().search, p['id'], request.query.get('q', ''))})
 
+    seen_history: dict = {}
+
+    def guard_places(p: dict, d: dict, request) -> dict:
+        """Карточка + города подключений и «Коротко». История адресов — если в группе включена карта пользователей."""
+        from . import activity as act, guard as gd
+        pts, where, lost, past, geo = [], {}, 0, [], {'state': 'off', 'error': ''}
+        if activity is not None:
+            if act.cfg(p)['on']:
+                past = ((activity.history(p['id'], d['key']) or {}).get('ips') or [])[:200]
+                who = (uid_of(request), p['id'], d['key'])
+                if past and time.time() - seen_history.get(who, 0) > 3600:   # карточка обновляется сама — в журнал раз в час
+                    seen_history[who] = time.time()
+                    audit.log(store, who[0], 'activity.view', 'Смотрел историю IP подписчика', p['id'], d['name'], who=audit.who_of(request['user']))
+            activity.geo.open()
+            pts, where, lost = gd.places(d, activity.geo.find, past)
+            geo = {'state': activity.geo.state, 'error': activity.geo.error}
+        return {**d, 'places': pts, 'where': where, 'places_lost': lost, 'geo': geo, 'past': bool(past), 'facts': gd.facts(d, pts)}
+
     @r.get('/api/profiles/{pid}/guard/users/{key}')
     async def guard_user(request):
         p = profile_or_404(request.match_info['pid'], request)
         d = await asyncio.to_thread(guard_of().detail, p, request.match_info['key'])
         if d is None:
             raise ApiError('Подписчик не найден в последней проверке — нажмите «Проверить сейчас»', 404)
-        return J(d)
+        return J(await asyncio.to_thread(guard_places, p, d, request))
 
     @r.post('/api/profiles/{pid}/guard/users/{key}/{what}')
     async def guard_act(request):

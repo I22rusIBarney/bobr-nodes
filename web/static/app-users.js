@@ -58,7 +58,7 @@ function umMap(g, S) {
       layer.innerHTML = clusters.map((c, i) => { const r = (9 + Math.min(13, Math.sqrt(c.n) * 2)) * k, on = S.sel && c.items.some(p => S.sel.ids.includes(p.id));
         return `<g class="um-p${on ? ' on' : ''}" data-i="${i}" tabindex="0" role="button" aria-label="${esc(c.items.slice(0, 3).map(p => p.city || p.country).join(', '))}: ${c.n}"><circle cx="${c.x}" cy="${c.y}" r="${Math.max(r, 20 * k)}" fill="transparent"/><circle class="um-c" cx="${c.x}" cy="${c.y}" r="${r}"/><text x="${c.x}" y="${c.y}" font-size="${12 * k}" dy="${4.2 * k}">${c.n}</text></g>`; }).join('');
     };
-    const pick = c => umPick(g, S, c.items.map(p => p.id), c.items);
+    const pick = c => S.pick ? S.pick(c.items) : umPick(g, S, c.items.map(p => p.id), c.items);
     const zoom = (f, cx, cy) => { const v = S.vb, hh = v.w * H() / W(), px = cx == null ? .5 : cx / W(), py = cy == null ? .5 : cy / H(); const w = Math.max(1.5, Math.min(360, v.w * f));
       v.x += (v.w - w) * px; v.y += (hh - w * H() / W()) * py; v.w = w; draw(); };
     const at = e => { const b = box.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };

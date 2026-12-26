@@ -905,7 +905,7 @@ async def guard_button(c: CallbackQuery, store: Store, guard=None, access: Acces
     except ValueError as e:
         msg = str(e)
     try:
-        await c.message.edit_reply_markup(reply_markup=None)
+        await c.message.edit_reply_markup(reply_markup=guard.list_markup(int(pid), tok))   # карточка остаётся под рукой
     except Exception:  # noqa: BLE001
         pass
     await c.answer(msg[:200], show_alert=True)

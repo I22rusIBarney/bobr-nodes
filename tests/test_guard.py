@@ -693,3 +693,47 @@ def test_traffic_watch_is_calm_and_text_is_whole():
     card = {'level': 'warn', 'name': 'bobr_1', 'devices': 6, 'reasons': [{'text': 'причина', 'crit': False}], 'dev_list': [dev] * 6}
     out = gd.text({'name': 'g'}, card, ai={**a, 'summary': long[:880] + ' КОНЕЦ.'})
     assert len(out) <= 3900 and 'КОНЕЦ.</i>' in out and '… и ещё' in out
+
+
+def test_alert_opens_card(tmp_path):
+    """Кнопка под тревогой открывает приложение на карточке; под списком — раздел группы; без https — кнопки нет."""
+    from types import SimpleNamespace
+    from urllib.parse import parse_qs, urlsplit
+
+    from bot.autopilot import Autopilot
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Main', 'panel_url': 'https://p', 'panel_token': 't', 'guard': {'names': '', 'on': True}})
+    g = gd.Guard(store, FakeNotify(), ipinfo=lambda ip: {})
+    link = lambda url: lambda p: Autopilot.app_link(SimpleNamespace(public_url=url), p)  # noqa: E731
+    go = lambda b: parse_qs(urlsplit(b.web_app.url).query)['go'][0]  # noqa: E731
+    tok = g.token(pid, {'key': 'name:Вася/1 & co', 'name': 'x'}, NOW)
+    assert g.markup(pid, tok).inline_keyboard[0][0].callback_data                       # адреса ещё нет — только действия
+    g.app_link = link('http://bot')
+    assert g.open_row(pid, tok) == [] and g.list_markup(pid) is None
+    g.app_link = link('https://bot.example/')
+    first = g.markup(pid, tok).inline_keyboard[0][0]
+    assert first.web_app.url.startswith('https://bot.example/app?go=')
+    assert go(first) == f'guard/{pid}/name%3A%D0%92%D0%B0%D1%81%D1%8F%2F1%20%26%20co'   # ключ — одним куском, как в адресе приложения
+    assert go(g.list_markup(pid).inline_keyboard[0][0]) == f'guard/{pid}'
+    assert len(g.list_markup(pid, tok).inline_keyboard) == 1
+
+
+def test_places_and_facts():
+    n = lambda **k: {'holder': 'Tele', 'hosting': False, 'own': False, 'relay': False, **k}  # noqa: E731
+    town = {'1.1.1.1': 'Казань', '1.1.1.2': 'Казань', '2.2.2.2': 'Уфа', '9.9.9.9': 'Амстердам', '4.4.4.4': 'Пермь'}
+    find = lambda ip: ip in town and {'id': town[ip], 'city': town[ip], 'country': 'Россия', 'cc': 'RU', 'lat': 1, 'lon': 2} or None  # noqa: E731
+    d = {'limit': 3, 'devices': 3, 'ips': 2, 'nets': 2, 'addrs': 2, 'nets_checks': 0, 'conc_history': [{}] * 5, 'level': '', 'trust': 'trusted',
+         'daily': 4.3 * 2**30, 'norm': 2**30, 'torrents': 0, 'links': [{'name': 'z', 'status': 'DISABLED', 'via': ['IP 1.1.1.1']}],
+         'conn_list': [{'ip': '1.1.1.1', 'net': n(), 'last': 50, 'live': True, 'nodes': ['nl1']}, {'ip': '9.9.9.9', 'net': n(own=True), 'last': 60, 'live': False, 'nodes': []}],
+         'device_list': [{'ip': '1.1.1.1', 'model': 'iPhone', 'platform': 'iOS', 'hwid': 'h', 'net': n(), 'server': False}],
+         'sub_ips': [{'ip': '2.2.2.2', 'at': 40, 'net': n()}, {'ip': '7.7.7.7', 'at': 1, 'net': n()}]}
+    pts, where, lost = gd.places(d, find, [{'ip': '1.1.1.2', 'last': 5, 'nodes': []}, {'ip': '4.4.4.4', 'last': 6, 'nodes': []}])
+    assert [(p['city'], p['n'], p['live']) for p in pts] == [('Казань', 2, True), ('Пермь', 1, False), ('Уфа', 1, False)] and lost == 2   # своя нода и неизвестный
+    assert pts[0]['ips'][0]['kinds'] == ['подключение', 'устройство iPhone'] and where['9.9.9.9']['text'] == 'Амстердам, Россия'
+    f = gd.facts(d, pts)
+    assert f['tone'] == 'ok' and f['title'] == 'На нарушителя не похож' and not [x for x in f['items'] if x['tone'] in ('bad', 'warn')]
+    bad = gd.facts({**d, 'devices': 5, 'nets_checks': 4, 'daily': 60 * 2**30, 'links': [{'name': 'z', 'status': 'DISABLED', 'via': ['устройство']}],
+                    'conn_list': [{**d['conn_list'][0], 'net': n(hosting=True, holder='Hetzner')}]}, pts)
+    text = ' '.join(x['text'] for x in bad['items'])
+    assert bad['tone'] == 'bad' and 'больше лимита' in text and 'Hetzner' in text and 'отключённого аккаунта: z' in text and '60 раз' in text
+    assert gd.facts({**d, 'conn_err': 'x'}, [])['items'][-1]['tone'] == ''

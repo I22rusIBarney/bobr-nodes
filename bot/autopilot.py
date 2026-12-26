@@ -328,6 +328,7 @@ class Autopilot:
         from .guard import Guard
         self.guard = Guard(store, self.notify)  # страж подписок: раздача и перепродажа (сам решает, кого пора проверить)
         self.guard.panel_button = self.button
+        self.guard.app_link = self.app_link
         from .osup import OsUpdates
         self.osup = OsUpdates(self)          # пакеты самих серверов
         from .peerwatch import PeerWatch
@@ -369,6 +370,11 @@ class Autopilot:
 
     def panel(self, prof: dict) -> engine.Panel:
         return engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+
+    def app_link(self, path: str) -> str | None:
+        """Ссылка, которая открывает приложение сразу на нужном экране: путь — как после # в адресе."""
+        from urllib.parse import quote
+        return f'{self.public_url.rstrip("/")}/app?go={quote(path, safe="")}' if self.public_url.startswith('https://') else None
 
     def button(self):
         if not self.public_url.startswith('https://'):

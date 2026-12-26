@@ -2,7 +2,7 @@
 /* Раздел «Страж»: подозрительные подписчики по группам, сводка по дням и карточка подписчика — всё, чтобы решить,
    жулик клиент или нет: признаки, устройства, IP подключений с сетями, запросы подписки, трафик, связанные аккаунты. */
 
-const GU = { list: null, grp: {}, card: {}, q: {}, found: {}, lvl: {} };
+const GU = { list: null, grp: {}, card: {}, map: {}, q: {}, found: {}, lvl: {} };
 const gbs = b => b == null ? '—' : (b / 2 ** 30).toFixed(b >= 10 * 2 ** 30 ? 0 : 1).replace('.', ',') + ' ГБ';
 const tsAgo = t => t ? ago(t * 1000) : '—';
 const STATUS_RU = { ACTIVE: 'активен', DISABLED: 'отключён', LIMITED: 'лимит трафика', EXPIRED: 'истёк' };
@@ -194,6 +194,29 @@ function aiBlock(pid, key, d) {
     h('div', { style: 'margin-top:12px' }, btn('Разобрать заново', e => ask(e, true), 's', 'refresh')),
     h('div', { class: 'hint', style: 'margin-top:6px' }, 'Нейросеть может ошибаться: решение — за вами.'));
 }
+/* города, из которых подключался клиент: та же карта, что в «Пользователях»; нажали на город — его адреса */
+function guardPlaces(g, ck, d) {
+  const S = GU.map[ck] || (GU.map[ck] = {}); S.d = { points: d.places }; S.dh = d.places.map(p => p.id).join('|');
+  S.pick = items => { S.sel = { ids: items.map(p => p.id) }; render(); };
+  const geo = d.geo || {}, load = geo.state === 'loading';
+  if (!d.places.length) return h('div', { class: 'sheet', style: 'padding:14px 16px' },
+    geo.state === 'off' ? 'Карта на этом сервере недоступна.' : load ? 'Скачиваю базу городов (около 60 МБ) — карта появится через пару минут.'
+    : geo.state === 'ok' ? 'Адресов, по которым можно узнать город, пока нет.'
+    : ['Чтобы показать города, боту нужна база адресов: около 60 МБ, на диске — до 700 МБ.' + (geo.error ? ` Прошлый раз не вышло: ${geo.error}.` : ''),
+      h('div', { style: 'margin-top:10px' }, btn('Скачать базу', e => busyBtn(e, async () => { try { await api(`profiles/${g.id}/guard/geo`, 'POST', {}); toast('Скачиваю базу городов', 'Пара минут'); GU.card[ck].at = 0; } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }), 's', 'globe'))]);
+  const sel = S.sel && d.places.filter(p => S.sel.ids.includes(p.id)), list = sel && sel.length ? sel : d.places;
+  return [umMap(g, S),
+    sel && sel.length ? h('div', { class: 'chips', style: 'margin:10px 0 0;align-items:center' }, h('b', null, sel.map(p => p.city || p.country).join(', ')), btn('Все города', () => { S.sel = null; render(); }, 's ghost')) : null,
+    h('div', { class: 'list', style: 'margin-top:10px' }, list.slice(0, S.all || sel ? 60 : 6).map(p => h('div', { class: 'li', style: 'align-items:flex-start' },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, umFlag(p.cc) + (p.city || 'город неизвестен') + (p.country ? `, ${p.country}` : '')),
+        p.ips.slice(0, sel ? 40 : 3).map(x => h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, h('span', { class: 'mono' }, x.ip), [x.holder, x.kinds.join(', '), x.live ? 'сейчас' : x.last ? ago(x.last * 1000) : ''].filter(Boolean).map(t => ' · ' + t).join(''))),
+        !sel && p.ips.length > 3 ? h('div', { class: 's' }, `и ещё ${p.ips.length - 3} — нажмите на город на карте`) : null),
+      h('span', { class: 'st ' + (p.live ? 'ok' : '') }, p.live ? 'сейчас' : 'раньше')))),
+    !sel && !S.all && d.places.length > 6 ? h('div', { style: 'margin-top:8px' }, btn(`Показать все города: ${d.places.length}`, () => { S.all = true; render(); }, 's')) : null,
+    h('div', { class: 'hint', style: 'margin-top:8px' }, 'Город приблизительный: мобильный оператор часто выпускает в интернет из другого города.' + (d.places_lost ? ` Не на карте: ${d.places_lost} — свои ноды, WARP или место неизвестно.` : '')
+      + (d.past ? '' : ' Здесь только последние сутки. Включите «Пользователи на карте» в группе — будет видно и прошлые дни.'))];
+}
+const factIc = t => h('span', { style: 'flex:none;color:' + ({ ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad, var(--air-red))' }[t] || 'var(--muted)') }, ic({ ok: 'check', warn: 'alert', bad: 'x' }[t] || 'info'));
 function guardCard(pid, key) {
   const back = h('button', { type: 'button', class: 'back', onclick: () => go('guard/' + pid) }, ic('chevL'), (groups().find(p => p.id === pid) || {}).name || 'Группа');
   const ck = pid + '/' + key, st = GU.card[ck];
@@ -207,10 +230,21 @@ function guardCard(pid, key) {
   const sec = (title, sub, ...kids) => h('section', { class: 'section', style: 'margin-top:18px' }, h('div', { class: 'section-h' }, h('h2', null, title), sub ? h('span', { class: 'faint' }, sub) : null), ...kids);
   const row = (main, sub, right, extra) => h('div', { class: 'li', style: 'align-items:flex-start' + (extra || '') },
     h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'overflow-wrap:anywhere' }, main), sub), right || null);
+  const at = ip => { const w = (d.where || {})[ip]; return w && w.text ? ' · ' + w.text : ''; };
   const maxT = Math.max(1, ...d.traffic.map(t => t.bytes));
   return [back,
     pageH(d.name, [STATUS_RU[d.status] || d.status, d.handle || '', d.tg ? `TG ${d.tg}` : '', `проверено ${tsAgo(d.at)}`].filter(Boolean).join(' · '), [lvlChip(d.level), btn('История IP', () => umHistory(pid, key, d.name), 's', 'globe')]),
-    h('div', { class: 'sheet', style: 'padding:14px 16px' },
+    d.facts ? h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:12px' },
+      h('div', { style: 'font-weight:700;margin-bottom:8px' }, d.facts.title),
+      d.facts.items.map(x => h('div', { style: 'display:flex;gap:10px;align-items:flex-start;margin-top:8px' }, factIc(x.tone), h('div', { style: 'min-width:0;overflow-wrap:anywhere' }, x.text))),
+      h('div', { style: 'margin-top:14px' }, actBtns(pid, d, refresh)),
+      d.ok ? h('div', { class: 'hint', style: 'margin-top:8px' }, 'Отмечен «всё в порядке»: бот напишет только о новом критичном признаке.') : null) : null,
+    sec('Почему подозрительно', d.reasons.length ? `${d.reasons.length}` : '',
+      d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : `+${r.w}`))))
+        : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Признаков нет: устройства обычные, IP подключений не больше устройств, трафик в норме.')),
+    d.places ? sec('Откуда подключался', d.places.length ? pl(d.places.length, 'город', 'города', 'городов') : '', guardPlaces({ id: pid }, ck, d)) : null,
+    isAdmin() ? sec('Разбор нейросетью', d.ai ? `${ago(d.ai.at * 1000)}` : '', aiBlock(pid, key, d)) : null,
+    sec('Цифры', '', h('div', { class: 'sheet', style: 'padding:14px 16px' },
       h('div', { class: 'stats' },
         ...[[d.score, 'баллов риска', d.level === 'crit' ? 'bad' : d.level === 'warn' ? 'warn' : ''], [d.devices + (d.limit ? ` / ${d.limit}` : ''), 'устройств / лимит'],
           [d.nets ?? '—', 'сетей одновременно', d.limit && d.nets > d.limit ? 'warn' : ''], [d.addrs ?? d.ips, 'активных IP сейчас', d.limit && d.addrs > d.limit ? 'warn' : ''],
@@ -220,22 +254,16 @@ function guardCard(pid, key) {
           [`${d.sub_nets ?? '—'} / ${(d.sub_ips || []).length}`, 'сетей / IP ссылки за сутки'],
           [d.active_hours ?? '—', 'часов с трафиком из 24', d.active_hours >= 22 ? 'warn' : ''],
           ...(d.torrents ? [[d.torrents, 'торренты за неделю', 'warn']] : [])]
-          .map(([k, l, c]) => h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k ' + (c || '') }, String(k)), h('span', { class: 'l' }, l)))),
-      h('div', { style: 'margin-top:12px' }, actBtns(pid, d, refresh)),
-      d.ok ? h('div', { class: 'hint', style: 'margin-top:8px' }, 'Отмечен «всё в порядке»: бот напишет только о новом критичном признаке.') : null),
-    sec('Почему подозрительно', d.reasons.length ? `${d.reasons.length}` : '',
-      d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : `+${r.w}`))))
-        : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Признаков нет: устройства обычные, IP подключений не больше устройств, трафик в норме.')),
-    isAdmin() ? sec('Разбор нейросетью', d.ai ? `${ago(d.ai.at * 1000)}` : '', aiBlock(pid, key, d)) : null,
+          .map(([k, l, c]) => h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k ' + (c || '') }, String(k)), h('span', { class: 'l' }, l)))))),
     sec('Устройства', `${d.device_list.length}`,
       d.device_list.length ? h('div', { class: 'list' }, d.device_list.map(x => row(
         [x.platform, x.os, x.model].filter(Boolean).join(' · ') || 'платформа неизвестна',
         h('div', null, h('div', { class: 's mono', style: 'overflow-wrap:anywhere' }, (x.ua || 'без User-Agent') + ' · ' + x.hwid),
-          h('div', { class: 's' }, (x.ip ? `IP ${x.ip}` : 'IP неизвестен') + (x.created ? ` · добавлено ${ago(x.created * 1000)}` : '')), x.net ? netTag(x.net) : null),
+          h('div', { class: 's' }, (x.ip ? `IP ${x.ip}` + at(x.ip) : 'IP неизвестен') + (x.created ? ` · добавлено ${ago(x.created * 1000)}` : '')), x.net ? netTag(x.net) : null),
         x.server ? h('span', { class: 'st bad' }, 'сервер') : null))) : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Устройств нет — подписку ещё не добавляли или HWID не присылают.')),
     sec('IP подключений на нодах', d.conn_err ? 'ноды не отдали' : `${d.conn_list.length}`,
       h('div', { class: 'hint', style: 'margin-bottom:8px' }, 'Важно, больше ли активных IP одновременно, чем устройств в подписке, и повторяется ли это. Соседние адреса одного оператора считаются за один: телефон меняет их сам.'),
-      d.conn_list.length ? h('div', { class: 'list' }, d.conn_list.map(c => row(c.ip,
+      d.conn_list.length ? h('div', { class: 'list' }, d.conn_list.map(c => row(c.ip + at(c.ip),
         h('div', null, netTag(c.net), h('div', { class: 's' }, (c.nodes.length ? 'ноды: ' + c.nodes.join(', ') : '') + (c.last ? ` · виден ${ago(c.last * 1000)}` : ''))),
         h('span', { class: 'st ' + (c.live ? 'ok' : '') }, c.live ? 'сейчас' : 'раньше'))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, d.conn_err ? 'Ноды не отдали IP подключений (нужна панель 2.7+): ' + d.conn_err : 'Сейчас не подключён.')),
@@ -244,7 +272,7 @@ function guardCard(pid, key) {
         h('div', { class: 's' }, `впервые ${ago(x.first * 1000)}` + (x.current ? '' : ` · пропало ${ago(x.last * 1000)}`)),
         h('span', { class: 'st ' + (x.current ? 'ok' : '') }, x.current ? 'сейчас' : 'удалено'))))) : null,
     (d.sub_ips || []).length ? sec('С каких IP забирали ссылку подписки', `за сутки · ${d.sub_ips.length}`,
-      h('div', { class: 'list' }, d.sub_ips.map(x => row(x.ip, h('div', null, netTag(x.net), h('div', { class: 's' }, ago(x.at * 1000))))))) : null,
+      h('div', { class: 'list' }, d.sub_ips.map(x => row(x.ip + at(x.ip), h('div', null, netTag(x.net), h('div', { class: 's' }, ago(x.at * 1000))))))) : null,
     d.hourly ? sec('Трафик по часам', `за сутки · с трафиком ${d.active_hours} ч из 24`,
       h('div', { class: 'sheet', style: 'padding:14px 16px' }, (() => { const mx = Math.max(1, ...d.hourly);
         return h('div', { style: 'display:flex;align-items:flex-end;gap:2px;height:60px', 'aria-label': 'Трафик по часам' },
