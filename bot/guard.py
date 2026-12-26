@@ -74,7 +74,7 @@ AI_DAY = 60               # разборов нейросетью в уведо�
 NIGHT_MAX = 30            # подписчиков в ночном разборе группы (самые подозрительные за сутки)
 NIGHT_KEEP = 14           # сколько ночных итогов помним для раздела
 AI_TTL = 24 * 3600        # разбор с тем же набором признаков — из кэша
-RULES = 2                 # версия правил: выводы и «нарушения» по прежним правилам не в счёт
+RULES = 3                 # версия правил: выводы и «нарушения» по прежним правилам не в счёт
 PEER_MIN = 10 * 2**30     # меньше в сутки — не аномалия, сколько бы ни было у других
 PEER_X, PEER_XX = 5, 10   # во столько раз больше, чем у подписчиков с тем же числом устройств
 PEER_GROUP = 10           # столько похожих подписчиков нужно для сравнения
@@ -518,6 +518,23 @@ def addresses(ips: list[str]) -> int:
     return max(len(v4), len(v6))
 
 
+def fold(x: float) -> str:
+    """2,0 → «2 раза», 4,3 → «4,3 раза», 12 → «12 раз»."""
+    v = f'{x:.0f}' if x >= 10 or abs(x - round(x)) < .05 else f'{x:.1f}'.replace('.', ',')
+    n = int(v) if v.isdigit() else 2
+    return f'{v} раз' + ('а' if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else '')
+
+
+def shorten(t: str, n: int) -> str:
+    """Не длиннее n: режем по концу предложения, а нет его — по слову с многоточием. Обрывать на полуслове нельзя."""
+    t = (t or '').strip()
+    if len(t) <= n:
+        return t
+    cut = t[:n]
+    end = max(cut.rfind(x) for x in ('. ', '! ', '? '))
+    return cut[:end + 1] if end >= n // 2 else cut[:n - 1].rsplit(' ', 1)[0].rstrip(' ,;:—-') + '…'
+
+
 def gb(b: float) -> str:
     return f'{b / 2**30:.1f} ГБ'
 
@@ -773,10 +790,10 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
         add('subnets', 25, f'за сутки ссылку подписки забирали из {subnets} разных сетей при лимите {lim} устройств — '
                            f'похоже, ссылкой делятся')
     hours = active_hours((ex.get('hourly') or {}).get(k), now)
-    # у семьи с десятком устройств трафик и так круглые сутки — признак только при одном-трёх
-    if len(devs) <= 3 and hours is not None and hours['active'] >= 22 and hours['total'] >= 5 * 2**30:
-        add('flat', 30, f'трафик идёт почти круглые сутки: {hours["active"]} часов из 24, {gb(hours["total"])} — '
-                        f'так качает сервер или раздача, а не люди')
+    # у двух-трёх телефонов разных людей часы с трафиком складываются в круглые сутки сами: признак — только если он ещё и ровный, как у сервера
+    if len(devs) <= 3 and hours is not None and hours['active'] >= 22 and hours['total'] >= 5 * 2**30 and (len(devs) <= 1 or steady(hours['hours'])):
+        add('flat', 30, f'трафик идёт почти круглые сутки{" и ровно, без пауз" if len(devs) > 1 else ""}: {hours["active"]} ч из 24, {gb(hours["total"])} — '
+                        f'так чаще качает сервер, чем человек')
     tor = [t for t in ix['torrent'].get(k, []) if t >= now - 7 * 86400]
     if len(tor) >= 3:
         add('torrent', 20, f'торренты: {len(tor)} срабатываний Torrent Blocker за неделю')
@@ -802,7 +819,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
         ex['peers'] = peers(ix, hist, now, conf['tz'])
     avg, norm = daily(hist.get(k) or {}, now, conf['tz']), norm_for(ex['peers'], len(devs))
     if avg is not None and norm and avg >= PEER_MIN and avg >= PEER_X * norm:
-        add('peer', 75 if avg >= PEER_XX * norm else 50, f'трафик в {avg / norm:.0f} раз больше, чем у подписчиков с таким же числом '
+        add('peer', 75 if avg >= PEER_XX * norm else 50, f'трафик в {fold(avg / norm)} больше, чем у подписчиков с таким же числом '
                                                        f'устройств: в среднем {gb(avg)} в сутки против обычных {gb(norm)}')
     if y is not None:
         if conf['day_gb'] and y > conf['day_gb'] * 2**30:
@@ -810,7 +827,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
             add('day', 10 if usual_here else 40, f'за вчера {gb(y)} — больше порога {conf["day_gb"]} ГБ'
                 + (', но для такого числа устройств это обычно' if usual_here else ''))
         if conf['spike'] and base and base > 2**30 and y > 5 * 2**30 and y > conf['spike'] * base:
-            add('spike', 30, f'за вчера {gb(y)} — в {y / base:.0f} раз больше обычного ({gb(base)} в сутки)')
+            add('spike', 30, f'за вчера {gb(y)} — в {fold(y / base)} больше обычного ({gb(base)} в сутки)')
     uniq = {}
     for r in reasons:  # одна и та же причина — один раз
         uniq.setdefault(r['code'], r)
@@ -893,7 +910,7 @@ def dev_line(b: dict) -> str:
     return out
 
 
-def text(prof: dict, f: dict, done: str = '', ai: dict | None = None) -> str:
+def text(prof: dict, f: dict, done: str = '', ai: dict | None = None, show: int = 6) -> str:
     """Сообщение о подозрительном: имя и @ копируются нажатием, у признаков — какое устройство и откуда, ниже — все устройства."""
     e = html.escape
     who = f'<code>{e(f["name"])}</code>' + (f' · <code>{e(f["handle"])}</code>' if f.get('handle') else '')
@@ -911,14 +928,16 @@ def text(prof: dict, f: dict, done: str = '', ai: dict | None = None) -> str:
             shown.add(r['dev']['hwid'])
     rest = [b for b in f.get('dev_list') or [] if b['hwid'] not in shown]
     if rest:
-        lines += ['', '<b>Устройства:</b>'] + [dev_line(b) for b in rest[:6]]
-        if len(rest) > 6:
-            lines.append(f'… и ещё {len(rest) - 6}')
+        lines += ['', '<b>Устройства:</b>'] + [dev_line(b) for b in rest[:show]]
+        if len(rest) > show:
+            lines.append(f'… и ещё {len(rest) - show}' if show else f'{len(rest)} — в карточке подписчика')
     if ai:
         lines += ['', ai_line(ai)]
     if done:
         lines += ['', done]
     out = '\n'.join(lines)
+    if len(out) > 3900 and rest and show:   # не влезло — меньше устройств, а вывод нейросети оставляем целиком
+        return text(prof, f, done, ai, show - 1)
     if len(out) > 3900:  # Telegram: не больше 4096 — срезаем по строкам, чтобы не порвать разметку
         keep, n = [], 0
         for line in lines:
@@ -951,7 +970,8 @@ devices не больше device_limit. Общее устройство с др�
    = true — аккаунт, вероятно, отключили после окончания срока, это не бан. Оба аккаунта давно существуют
    параллельно — может быть один владелец: предложи проверить, за что отключили первый.
 3. Аномальный трафик при прочих равных: average_gb_per_day против typical_gb_per_day_for_same_device_count (обычный расход
-   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 3 раз — норма.
+   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 5 раз — норма.
+   hours_with_traffic_last_24h 22–24 при двух и более устройствах — норма: телефоны разных людей вместе закрывают сутки.
    Большой трафик сам по себе не раздача: назови аномалию, во сколько раз больше, и что проверить.
 4. Устройство-сервер (3x-ui, xray, curl), постоянное подключение с хостинга, сбор пробных периодов.
 Обычное приложение, забравшее подписку с IP хостинга, — чаще всего человек с включённым вторым VPN.
@@ -979,7 +999,7 @@ def night_clean(raw: dict, ids: dict) -> dict:
         seen.add(x['id'])
         a = ai_clean({**x, 'summary': x.get('why')})
         users.append({'key': ids[x['id']], 'verdict': a['verdict'], 'confidence': a['confidence'], 'action': a['action'],
-                      'why': a['summary'][:400]})
+                      'why': shorten(a['summary'], 400)})
     return {'summary': str(raw.get('summary') or '')[:1500], 'users': users}
 
 
@@ -999,7 +1019,7 @@ def night_text(prof: dict, rep_: dict) -> str:
                          f'совет: {e(AI_ACTIONS[u["action"]])}\n   <i>{e(u["why"])}</i>')
     if watch:
         lines += ['', f'<b>Понаблюдать ({len(watch)}):</b>']
-        lines += [f'🟡 {who(u)} — {e(VERDICTS[u["verdict"]])}: <i>{e(u["why"][:160])}</i>' for u in watch[:10]]
+        lines += [f'🟡 {who(u)} — {e(VERDICTS[u["verdict"]])}: <i>{e(shorten(u["why"], 220))}</i>' for u in watch[:10]]
     if calm:
         lines += ['', f'<b>Похоже, ложная тревога ({len(calm)}):</b> ' + ', '.join(f'<code>{e(u["name"])}</code>' for u in calm[:15])
                   + (f' и ещё {len(calm) - 15}' if len(calm) > 15 else '')]
@@ -1050,6 +1070,12 @@ def remember_hourly(mem: dict, users: list[dict], now: float) -> dict:
         pts = [p for p in (mem.get(u['key']) or []) if p[0] >= now - HOURLY_KEEP and p[1] <= u['used']] + [[now, u['used']]]
         out[u['key']] = pts[-30:] if len({p[1] for p in pts}) > 1 else pts[-1:]
     return out
+
+
+def steady(hours: list[int]) -> bool:
+    """Ровный расход: почти в каждом часе не меньше трети среднего. У людей есть ночь и вечерние пики, у сервера — нет."""
+    avg = sum(hours) / len(hours) if hours else 0
+    return avg > 0 and sum(1 for x in hours if x >= avg / 3) >= len(hours) - 2
 
 
 def active_hours(pts: list | None, now: float) -> dict | None:
@@ -1118,7 +1144,8 @@ devices не больше device_limit. Общее устройство с др�
    = true — аккаунт, вероятно, отключили после окончания срока, это не бан. Оба аккаунта давно существуют
    параллельно — может быть один владелец: предложи проверить, за что отключили первый.
 3. Аномальный трафик при прочих равных: average_gb_per_day против typical_gb_per_day_for_same_device_count (обычный расход
-   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 3 раз — норма.
+   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 5 раз — норма.
+   hours_with_traffic_last_24h 22–24 при двух и более устройствах — норма: телефоны разных людей вместе закрывают сутки.
    Большой трафик сам по себе не раздача: назови аномалию, во сколько раз больше, и что проверить.
 4. Устройство-сервер (3x-ui, xray, curl), постоянное подключение с хостинга, сбор пробных периодов.
 Обычное приложение, забравшее подписку с IP хостинга, — чаще всего человек с включённым вторым VPN.
@@ -1131,7 +1158,7 @@ traffic — аномальный трафик без других фактов; 
 Ответ — строго JSON на русском:
 {"verdict": "honest"|"family"|"sharing"|"traffic"|"reselling"|"relay"|"evasion"|"unclear",
  "confidence": 0-100,
- "summary": "2–3 предложения простыми словами: что происходит",
+ "summary": "2–3 коротких предложения, до 350 знаков: сначала что именно подозрительно (или что ничего), потом почему. Не перечисляй всё, что в порядке",
  "evidence": ["до 5 фактов из сводки, на которых основан вывод"],
  "doubts": ["до 3 фактов, которые говорят в пользу клиента или против вывода"],
  "action": "none"|"watch"|"message"|"revoke"|"disable",
@@ -1207,7 +1234,7 @@ def ai_clean(raw: dict) -> dict:
     except (TypeError, ValueError):
         conf = 0
     return {'verdict': raw.get('verdict') if raw.get('verdict') in VERDICTS else 'unclear', 'confidence': conf,
-            'summary': str(raw.get('summary') or '')[:1000], 'evidence': lst('evidence', 5), 'doubts': lst('doubts', 3),
+            'summary': shorten(str(raw.get('summary') or ''), 1000), 'evidence': lst('evidence', 5), 'doubts': lst('doubts', 3),
             'action': raw.get('action') if raw.get('action') in AI_ACTIONS else 'watch', 'check': lst('check', 3)}
 
 
@@ -1219,8 +1246,11 @@ def settle(a: dict, card: dict, field: str = 'summary') -> dict:
             field: 'Лимит устройств не превышен, поэтому это не раздача. ' + str(a.get(field) or '')}
 
 
-def wrong(a: dict) -> bool:
-    """Нейросеть считает, что с клиентом что-то не так: такой вывод или совет действовать."""
+def wrong(a: dict, f: dict | None = None) -> bool:
+    """Нейросеть считает, что с клиентом что-то не так: такой вывод или совет действовать. Один только «аномальный трафик» с советом
+    «понаблюдать» — не повод писать, если расход не в разы выше, чем у похожих подписчиков (признак peer)."""
+    if f and a['verdict'] == 'traffic' and a['action'] in ('none', 'watch') and not f.get('over') and not any(r['code'] == 'peer' for r in f['reasons']):
+        return False
     return a['verdict'] not in ('honest', 'family', 'unclear') or a['action'] in ('message', 'revoke', 'disable')
 
 
@@ -1228,7 +1258,7 @@ def ai_line(a: dict) -> str:
     """Одна-две строки разбора для сообщения в Telegram (HTML)."""
     e = html.escape
     return (f'🤖 <b>Нейросеть:</b> {e(VERDICTS[a["verdict"]])} ({a["confidence"]}%) — совет: {e(AI_ACTIONS[a["action"]])}'
-            + (f'\n<i>{e(a["summary"][:400])}</i>' if a.get('summary') else ''))
+            + (f'\n<i>{e(shorten(a["summary"], 900))}</i>' if a.get('summary') else ''))
 
 
 def snapshot(data: dict, now: float) -> dict:
@@ -1525,7 +1555,7 @@ class Guard:
             seen[f['key']] = {'sig': signature(f), 'ts': now, 'codes': [r['code'] for r in f['reasons']],
                               **({'ai': a['verdict'], 'sure': a['confidence']} if a else {})}
             # критичный признак — факт (сервер, устройство отключённого), о нём пишем всегда
-            if a and not wrong(a) and not f['crit'] and f['key'] not in punish:
+            if a and not wrong(a, f) and not f['crit'] and f['key'] not in punish:
                 seen[f['key']]['calm'] = True
                 continue
             i += 1

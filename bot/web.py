@@ -1644,7 +1644,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         p = profile_or_404(request.match_info['pid'], request)
         uuid = request.match_info['uuid']
         run = decoy_runs.get((p['id'], uuid))
-        info, now = decoy_info(p['id'], uuid), await mask_of_node(p, uuid)
+        now = await mask_of_node(p, uuid)
+        info = decoy_info(p['id'], uuid)   # после ожидания: смена сайта могла закончиться, пока читали панель
         if now:   # что стоит, видно по профилю; работает ли — по последней проверке именно этого сайта
             info = {**now, **({k: info[k] for k in ('up', 'ts') if k in info} if info and info.get('mode') == 'reality' and info.get('donor') == now['donor'] else {})}
         err = ''

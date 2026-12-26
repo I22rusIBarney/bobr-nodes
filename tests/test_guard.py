@@ -664,3 +664,32 @@ def test_night_without_suspects_still_reports(tmp_path):
     assert rep['users'] == [] and gem.asked == [] and 'подозрительных не было' in n.sent[0][1]
     with pytest.raises(ValueError, match='Нейросеть'):
         asyncio.run(gd.Guard(store, n).night(store.profile(pid), NOW))
+
+
+def test_three_phones_around_the_clock_are_fine():
+    """Три телефона при лимите 3: почти круглые сутки — норма; ровный поток без ночи — признак."""
+    def hourly(mb):
+        pts, used = {}, 0
+        for i, h in enumerate(range(25, -1, -1)):
+            used += mb(i) * 2**20
+            pts = gd.remember_hourly(pts, [{'key': 'u1', 'used': used}], NOW - h * 3600)
+        return pts
+    ix = gd.index(data([user('u1', 'a', used=1)], [device(f'phonehwid{i:03d}', 'u1') for i in range(3)]))
+    codes = lambda pts: [r['code'] for r in gd.judge(ix, 'u1', CONF, {}, {}, NOW, {'hourly': pts})['reasons']]  # noqa: E731
+    people = hourly(lambda i: 80 if i % 24 < 8 else 1100)
+    assert gd.active_hours(people['u1'], NOW)['active'] >= 22 and 'flat' not in codes(people)
+    assert 'flat' in codes(hourly(lambda i: 500))
+
+
+def test_traffic_watch_is_calm_and_text_is_whole():
+    f = {'over': False, 'reasons': [{'code': 'spike'}]}
+    a = {'verdict': 'traffic', 'action': 'watch', 'confidence': 62}
+    assert not gd.wrong(a, f) and gd.wrong(a) and gd.wrong({**a, 'action': 'message'}, f)
+    assert gd.wrong(a, {**f, 'over': True}) and gd.wrong(a, {**f, 'reasons': [{'code': 'peer'}]}) and gd.wrong({**a, 'verdict': 'relay'}, f)
+    assert [gd.fold(x) for x in (2.004, 4.3, 5, 12, 22)] == ['2 раза', '4,3 раза', '5 раз', '12 раз', '22 раза']
+    long = 'Первое предложение о том, что происходит. ' * 30
+    assert gd.shorten(long, 400).endswith('происходит.') and gd.shorten('слово ' * 99, 50).endswith('слово…') and gd.shorten('коротко', 50) == 'коротко'
+    dev = {'platform': 'iOS', 'server': False, 'what': 'iPhone', 'ua': 'x' * 60, 'ip': '1.1.1.1', 'net': 'n' * 40, 'hwid': 'h' * 500}
+    card = {'level': 'warn', 'name': 'bobr_1', 'devices': 6, 'reasons': [{'text': 'причина', 'crit': False}], 'dev_list': [dev] * 6}
+    out = gd.text({'name': 'g'}, card, ai={**a, 'summary': long[:880] + ' КОНЕЦ.'})
+    assert len(out) <= 3900 and 'КОНЕЦ.</i>' in out and '… и ещё' in out
