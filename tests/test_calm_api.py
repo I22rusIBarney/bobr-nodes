@@ -43,6 +43,13 @@ def test_endpoints(tmp_path, monkeypatch):
             st, d = await call('GET', 'decisions')
             assert st == 200 and [x['key'] for x in d['items']] == ['mon:aaaaaaaa']
             assert (await call('GET', 'decisions', m))[1]['items'] == []
+            await call('POST', f'profiles/{pid}/background', on=True)          # группа «в фоне» — её вопросов не видно
+            assert (await call('GET', 'decisions'))[1]['items'] == []
+            await call('POST', f'profiles/{pid}/background', on=False)
+            for st_ in ('failed', 'done'):                                     # упало, потом получилось
+                j = store.add_job('b', pid, 0, {'kind': 'upgrade', 'node_uuid': 'n1', 'domain': 'de1.x'})
+                store.update_job(j, status=st_, error='SSH' if st_ == 'failed' else '')
+            assert {x['status']: x.get('over') for x in (await call('GET', 'jobs'))[1]['jobs']} == {'failed': 'done', 'done': None}
             assert (await call('POST', 'decisions', m, key='mon:aaaaaaaa', yes=False))[0] == 400
             st, d = await call('POST', 'decisions', key='mon:aaaaaaaa', yes=False)
             assert st == 200 and d['ok'] and d['items'] == []

@@ -213,6 +213,27 @@ def ssh_from_history(store: Store, pid: int, ip: str) -> dict:
     return d['ssh'] if d.get('ssh') else {'user': 'root', 'port': 22, 'password': d['password'], 'key': ''}
 
 
+def settled(jobs: list[dict]) -> dict[int, str]:
+    """Упавшие задачи, которые больше не проблема: {номер: 'done' — то же самое потом получилось, 'again' — была новая попытка}."""
+    out, seen = {}, {}
+    for j in sorted(jobs, key=lambda j: -j['id']):
+        d = j['data']
+        kind = d.get('kind') or 'install'
+        # обновление Xray и самой ноды — разные дела; «нода и Xray» закрывает оба
+        parts = [kind] if kind != 'upgrade' else ['xray', 'node'] if d.get('with_node') else ['xray'] if d.get('xray') else ['node']
+        # обновление и смена IP — по ноде; установка — по серверу или домену
+        ids = [d['node_uuid']] if d.get('node_uuid') and kind != 'install' else [x for x in (d.get('server_id') and f's{d["server_id"]}', d.get('ip'), d.get('domain')) if x]
+        keys = [(j['profile_id'], p, x) for p in parts for x in ids]
+        if j['status'] == 'failed':
+            later = [{seen[(j['profile_id'], p, x)] for x in ids if (j['profile_id'], p, x) in seen} for p in parts]
+            if all(later):
+                out[j['id']] = 'done' if all('done' in s for s in later) else 'again'
+        for k in keys:
+            if seen.get(k) != 'done':
+                seen[k] = 'done' if j['status'] == 'done' else 'again'
+    return out
+
+
 async def start_upgrade(store: Store, runner: Runner, prof: dict, n: dict, tag: str, chat_id: int, xray: str = '', with_node: bool = False) -> int:
     """Задача «обновить ноду n из панели до tag» (или xray — своя версия Xray, 'image' — как в образе; with_node — и нода, и Xray).
     ValueError — нет доступа по SSH."""

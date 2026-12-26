@@ -250,7 +250,9 @@ async def decisions_cmd(m: Message, store: Store, public_url: str = '', autopilo
     if autopilot is None:
         return await m.answer('Недоступно')
     d = autopilot.decisions
-    rows = await d.items(my_profiles(store, access, role, uid, username))
+    from .notify import background
+    back = background(store, uid or m.from_user.id)
+    rows = await d.items([p for p in my_profiles(store, access, role, uid, username) if p['id'] not in back])
     if not rows:
         return await m.answer('✅ Решать нечего. Всё остальное бот делает сам.')
     from .decisions import tok

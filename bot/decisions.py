@@ -135,8 +135,8 @@ class Decisions:
         if kind == 'guard':
             return await self.p.guard.act(prof, rest.split(':', 1)[1], 'ok')
         if kind == 'scale':
-            self.p.put(f'ap:scaleask:{rest}', {})
-            return 'Не докупаю. Если перегрузка повторится, предложу снова'
+            self.p.scale_refuse(rest)
+            return 'Не докупаю. Неделю не буду предлагать, о перегрузке напишу как обычно'
         m = self.mem()[key]
         self.put(key, None)          # сначала убрать: двойное нажатие не продлит дважды
         if kind == 'rent':
