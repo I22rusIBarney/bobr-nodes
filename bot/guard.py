@@ -45,7 +45,7 @@ import re
 import secrets
 import time
 
-from . import guardx as gx
+from . import guardx as gx, usage
 
 log = logging.getLogger(__name__)
 
@@ -74,9 +74,10 @@ AI_DAY = 60               # разборов нейросетью в уведо�
 NIGHT_MAX = 30            # подписчиков в ночном разборе группы (самые подозрительные за сутки)
 NIGHT_KEEP = 14           # сколько ночных итогов помним для раздела
 AI_TTL = 24 * 3600        # разбор с тем же набором признаков — из кэша
-RULES = 4                 # версия правил: выводы и «нарушения» по прежним правилам не в счёт
+RULES = 5                 # версия правил: выводы и «нарушения» по прежним правилам не в счёт
 PEER_MIN = 10 * 2**30     # меньше в сутки — не аномалия, сколько бы ни было у других
-PEER_X, PEER_XX = 5, 10   # во столько раз больше, чем у подписчиков с тем же числом устройств
+PEER_X = 5                # во столько раз больше, чем у подписчиков с тем же числом устройств
+DEV_DAY = 3 * 2**30       # час-полтора видео в HD: столько на каждое устройство в сутки — обычная жизнь, а не раздача
 PEER_GROUP = 10           # столько похожих подписчиков нужно для сравнения
 OVER = {'nets-limit', 'ips-limit', 'ips-many', 'churn', 'subnets'}   # признаки выхода за лимит устройств
 
@@ -523,6 +524,7 @@ def peers(ix: dict, hist: dict, now: float, tz: int) -> dict:
             by.setdefault(_bucket(n), []).append((avg, n))
     every = [x for xs in by.values() for x in xs]
     return {'by': {b: _mid([a for a, _ in xs]) for b, xs in by.items() if len(xs) >= PEER_GROUP},
+            'top': {b: sorted(a for a, _ in xs)[int(len(xs) * .9) - 1] for b, xs in by.items() if len(xs) >= PEER_GROUP},
             'one': _mid([a / n for a, n in every]) if len(every) >= 2 * PEER_GROUP else None}
 
 
@@ -530,6 +532,13 @@ def norm_for(pr: dict, devices: int) -> float | None:
     """Сколько в сутки обычно расходуют с таким числом устройств; None — сравнивать не с кем."""
     n = max(devices, 1)
     return pr['by'].get(_bucket(n)) or (pr['one'] * n if pr.get('one') else None)
+
+
+def much_for(pr: dict, devices: int) -> float | None:
+    """С какого расхода в сутки это много для стольких устройств. Середина группы — не предел: половина честных клиентов выше неё.
+    Поэтому берём самое большое: пять середин, расход девяти из десяти похожих и запас на каждое устройство."""
+    norm, n = norm_for(pr, devices), max(devices, 1)
+    return max(PEER_X * norm, (pr.get('top') or {}).get(_bucket(n)) or 0, DEV_DAY * n, PEER_MIN) if norm else None
 
 
 def remember_off(mem: dict, ix: dict, now: float) -> dict:
@@ -863,9 +872,10 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     if 'peers' not in ex:
         ex['peers'] = peers(ix, hist, now, conf['tz'])
     avg, norm = daily(hist.get(k) or {}, now, conf['tz']), norm_for(ex['peers'], len(devs))
-    if avg is not None and norm and avg >= PEER_MIN and avg >= PEER_X * norm:
-        add('peer', 75 if avg >= PEER_XX * norm else 50, f'трафик в {fold(avg / norm)} больше, чем у подписчиков с таким же числом '
-                                                       f'устройств: в среднем {gb(avg)} в сутки против обычных {gb(norm)}')
+    much = much_for(ex['peers'], len(devs))
+    if avg is not None and much and avg >= much:
+        add('peer', 75 if avg >= 2 * much else 50, f'в среднем {gb(avg)} в сутки: для такого числа устройств ({len(devs)}) много — уже от {gb(much)}. '
+                                                   f'Половина похожих клиентов тратит меньше {gb(norm)}')
     if y is not None:
         if conf['day_gb'] and y > conf['day_gb'] * 2**30:
             usual_here = bool(norm and y <= 2 * norm)
@@ -890,7 +900,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     level = 'crit' if crit or score >= CRIT else 'warn' if score >= warn else ''
     return {'key': k, 'name': u['name'], 'tg': u['tg'], 'handle': u.get('handle', ''), 'status': u['status'], 'score': score,
             'crit': crit, 'level': level, 'dev_list': [dev_brief(d, ipinfo) for d in devs][:12],
-            'reasons': reasons, 'devices': len(devs), 'ips': len(ips), 'addrs': addrs, 'nets': nets, 'daily': avg, 'norm': norm,
+            'reasons': reasons, 'devices': len(devs), 'ips': len(ips), 'addrs': addrs, 'nets': nets, 'daily': avg, 'norm': norm, 'much': much,
             'over': any(gx.sign_of(r['code']) in OVER for r in reasons), 'sub_nets': subnets,
             'nets_checks': sum(1 for e in past if e[1] > lim), 'limit': u['limit'], 'yesterday': y, 'usual': base,
             'week_devices': len(week), 'sub_ips': len(subips), 'active_hours': hours['active'] if hours else None,
@@ -1015,7 +1025,8 @@ devices не больше device_limit. Общее устройство с др�
    = true — аккаунт, вероятно, отключили после окончания срока, это не бан. Оба аккаунта давно существуют
    параллельно — может быть один владелец: предложи проверить, за что отключили первый.
 3. Аномальный трафик при прочих равных: average_gb_per_day против typical_gb_per_day_for_same_device_count (обычный расход
-   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 5 раз — норма.
+   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. typical — середина
+   группы, а не предел: половина честных клиентов выше неё. Много — только от too_much_gb_per_day_from.
    hours_with_traffic_last_24h 22–24 при двух и более устройствах — норма: телефоны разных людей вместе закрывают сутки.
    Большой трафик сам по себе не раздача: назови аномалию, во сколько раз больше, и что проверить.
 4. Устройство-сервер (3x-ui, xray, curl), постоянное подключение с хостинга, сбор пробных периодов.
@@ -1190,7 +1201,8 @@ devices не больше device_limit. Общее устройство с др�
    = true — аккаунт, вероятно, отключили после окончания срока, это не бан. Оба аккаунта давно существуют
    параллельно — может быть один владелец: предложи проверить, за что отключили первый.
 3. Аномальный трафик при прочих равных: average_gb_per_day против typical_gb_per_day_for_same_device_count (обычный расход
-   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. Разница до 5 раз — норма.
+   у подписчиков с таким же числом устройств) и против его собственных прошлых дней. typical — середина
+   группы, а не предел: половина честных клиентов выше неё. Много — только от too_much_gb_per_day_from.
    hours_with_traffic_last_24h 22–24 при двух и более устройствах — норма: телефоны разных людей вместе закрывают сутки.
    Большой трафик сам по себе не раздача: назови аномалию, во сколько раз больше, и что проверить.
 4. Устройство-сервер (3x-ui, xray, curl), постоянное подключение с хостинга, сбор пробных периодов.
@@ -1247,6 +1259,7 @@ def ai_input(card: dict, now: float) -> str:
         'checks_last_24h_with_more_addresses_than_limit': sum(1 for e in card.get('conc_history') or [] if card['limit'] and e['ips'] > card['limit']),
         'average_gb_per_day': None if card.get('daily') is None else round(card['daily'] / 2**30, 1),
         'typical_gb_per_day_for_same_device_count': None if not card.get('norm') else round(card['norm'] / 2**30, 1),
+        'too_much_gb_per_day_from': None if not card.get('much') else round(card['much'] / 2**30, 1),
         'reasons': [{'text': _scrub(r['text'], hide), 'points': r['w'], 'critical': r['crit']} for r in card['reasons']],
         'device_list': [{'platform': d['platform'], 'os': d['os'], 'model': 'уникальное имя ПК' if pc_name(d) else d['model'],
                          'server_like': d['server'], 'client': _scrub(d['ua'], hide), 'added_days_ago': days(d['created']), 'ip': _mask(d['ip']) if d['ip'] else None,
@@ -1317,7 +1330,7 @@ def snapshot(data: dict, now: float) -> dict:
             lst.append(r)
     return {'at': now, 'users': [{**{k: v for k, v in u.items() if k != 'ids'}, 'ids': sorted(u['ids'])} for u in data['users']],
             'devices': data.get('devices') or [], 'conn': data.get('conn') or [], 'subs': [r for v in subs.values() for r in v],
-            'own': sorted(data.get('own') or ()), 'sellers': sorted(data.get('sellers') or ()), 'conn_err': data.get('conn_err', ''), 'dev_err': data.get('dev_err', ''),
+            'own': sorted(data.get('own') or ()), 'sellers': sorted(data.get('sellers') or ()), 'via': data.get('via') or {}, 'conn_err': data.get('conn_err', ''), 'dev_err': data.get('dev_err', ''),
             'torrents': [t for t in data.get('torrents') or [] if t['at'] >= now - 7 * 86400]}
 
 
@@ -1356,11 +1369,13 @@ def facts(d: dict, places: list[dict] = ()) -> dict:
     banned = [x['name'] for x in d['links'] if x['status'] == 'DISABLED' and any(v == 'устройство' or v.startswith('имя ПК') for v in x['via'])]
     if banned:
         add('bad', 'То же устройство было у отключённого аккаунта: ' + ', '.join(banned[:3]))
-    if d.get('daily') and d.get('norm'):
-        x = d['daily'] / d['norm']
-        big = x >= PEER_X and d['daily'] >= PEER_MIN
-        add('warn' if big else 'ok', f'Трафик {gb(d["daily"])} в сутки' + (f' — в {fold(x)} больше, чем у похожих подписчиков' if x >= 1.5 else ' — как у похожих подписчиков')
-            + ('' if big or x < 1.5 else ', это ещё норма'))
+    if d.get('daily') and d.get('much'):
+        big, n = d['daily'] >= d['much'], d['devices']
+        add('warn' if big else 'ok', f'В среднем {gb(d["daily"])} в сутки' + (f' — для {n} устройств много, уже от {gb(d["much"])}' if big
+                                                                          else f'. Много для {n} устройств — от {gb(d["much"])}' if n > 1 else f'. Много для одного устройства — от {gb(d["much"])}'))
+    st = (d.get('month') or {}).get('story') or {}
+    if st.get('tone') == 'warn':
+        add('warn', f'{st["title"]}. {st["text"]}')
     if d.get('torrents'):
         add('warn' if d['torrents'] >= 3 else '', f'Торренты за неделю: {d["torrents"]}')
     now_in = [p['city'] or p['country'] for p in places if p.get('live')]
@@ -1371,8 +1386,20 @@ def facts(d: dict, places: list[dict] = ()) -> dict:
     tones = {x['tone'] for x in out}
     head = ('bad', 'Есть серьёзные признаки — смотрите красное') if 'bad' in tones or d.get('level') == 'crit' else \
         ('warn', 'Есть на что посмотреть, но явного нарушения нет') if 'warn' in tones else ('ok', 'На нарушителя не похож')
+    if serv:
+        todo = 'Перевыпустите подписку: ссылка на сервере перестанет работать. Клиенту отправьте новую.'
+    elif banned:
+        todo = 'Посмотрите, за что отключили тот аккаунт. Если за раздачу — отключайте и этот.'
+    elif 'bad' in tones:
+        todo = 'Напишите клиенту, что лимит устройств превышен. Не поможет — перевыпустите подписку.'
+    elif d.get('level') == 'crit':
+        todo = 'Прочитайте критичный признак ниже: решение зависит от него.'
+    elif 'warn' in tones:
+        todo = st['todo'] if st.get('tone') == 'warn' and st.get('kind') != 'spike' and st.get('todo') else 'Пока ничего не отключайте. Если повторится, бот напишет сам.'
+    else:
+        todo = 'Ничего делать не нужно.' + ('' if d.get('ok') or not d.get('level') else ' Чтобы бот больше не писал об этом, нажмите «Всё в порядке».')
     order = {'bad': 0, 'warn': 1, 'ok': 2, '': 3}
-    return {'tone': head[0], 'title': head[1], 'items': sorted(out, key=lambda x: order[x['tone']])}
+    return {'tone': head[0], 'title': head[1], 'todo': todo, 'items': sorted(out, key=lambda x: order[x['tone']])}
 
 
 def places(d: dict, find, past: list[dict] = ()) -> tuple[list[dict], dict, int]:
@@ -1809,7 +1836,7 @@ class Guard:
             return {'off_at': when, 'off_expired': late,
                     'newer': bool(when and u.get('created') and u['created'] > when)}
         return {**{k: f[k] for k in ('key', 'name', 'tg', 'handle', 'status', 'score', 'level', 'devices', 'ips', 'nets', 'sub_nets', 'nets_checks',
-                                      'limit', 'yesterday', 'usual', 'addrs', 'daily', 'norm', 'over')},
+                                      'limit', 'yesterday', 'usual', 'addrs', 'daily', 'norm', 'much', 'over')},
                 'conc_history': [{'at': e[0], 'nets': e[1], 'ips': e[2]} for e in (ex['conc'].get(key) or []) if e[0] >= at - 86400],
                 'reasons': [{'text': r['text'], 'w': r['w'], 'crit': r['crit']} for r in f['reasons']],
                 'used': u['used'], 'at': snap.get('at'), 'ok': key in set(self.get(f'guard:ok:{pid}', [])),
@@ -1820,7 +1847,9 @@ class Guard:
                                      for c in (ix['conn'].get(key) or {}).values()), key=lambda c: -(c['last'] or 0)),
                 'subs': [{**r, 'blocked': r['type'] in BLOCKED, **({'net': net(r['ip'])} if r['ip'] else {})}
                          for r in (ix['subs'].get(key) or [])[:SUBS_KEEP]],
-                'traffic': traffic_days[-8:],
+                'traffic': traffic_days[-8:], 'ids': sorted(u['ids']), 'exits': (snap.get('via') or {}).get('nodes') or [],
+                'today': {'day': days[-1], 'bytes': u['used'] - h[days[-1]]} if days and u['used'] >= h[days[-1]] else None,
+                'steps': usage.steps(ex['hourly'].get(key), at), 'even': bool(hours and hours['total'] >= 5 * 2**30 and hours['active'] >= 22 and steady(hours['hours'])),
                 'links': [{'key': o, 'name': ix['users'][o]['name'], 'status': ix['users'][o]['status'], 'via': sorted(v), **off_info(o)}
                           for o, v in sorted(links.items()) if o in ix['users']][:20],
                 'conn_err': snap.get('conn_err', ''), 'dev_err': snap.get('dev_err', ''),

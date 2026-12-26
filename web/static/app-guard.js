@@ -219,13 +219,67 @@ function guardPlaces(g, ck, d) {
     h('div', { class: 'hint', style: 'margin-top:8px' }, 'Город приблизительный: мобильный оператор часто выпускает в интернет из другого города.' + (d.places_lost ? ` Не на карте: ${d.places_lost} — свои ноды, WARP или место неизвестно.` : '')
       + (d.past ? '' : ' Здесь только последние сутки. Включите «Пользователи на карте» в группе — будет видно и прошлые дни.'))];
 }
+/* Трафик клиента: 30 дней, последние сутки между проверками и ноды. Нажали или провели по столбикам — над ними цифры этого дня */
+const DM = s => s.slice(5).split('-').reverse().join('.');
+const times = x => (x >= 10 ? String(Math.round(x)) : x.toFixed(1).replace('.', ',').replace(',0', '')) + '×';
+function barPick(S, k, n, label, bars) {
+  const at = e => { const b = box.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.floor((e.clientX - b.left) / b.width * n))); if (S[k] !== i) { S[k] = i; show(); } };
+  const out = h('div', { class: 'ut-read', 'aria-live': 'polite' });
+  const show = () => { out.replaceChildren(...label(S[k])); [...box.querySelectorAll('.ut-b')].forEach((x, i) => x.classList.toggle('on', i === S[k])); };
+  const box = h('div', { class: 'ut-plot', tabindex: '0', role: 'slider', 'aria-label': k === 'day' ? 'День' : 'Промежуток', 'aria-valuemin': '0', 'aria-valuemax': String(n - 1),
+    onpointerdown: at, onpointermove: e => { if (e.pointerType === 'mouse' || e.buttons) at(e); },
+    onkeydown: e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); S[k] = Math.max(0, Math.min(n - 1, S[k] + d)); show(); } } }, bars);
+  if (S[k] == null || S[k] >= n) S[k] = n - 1;
+  show();
+  return [out, box];
+}
+const GUT = {};
+function guardTraffic(ck, m) {
+  const S = GUT[ck] || (GUT[ck] = {}), st = m.story || {}, D30 = m.days, tone = st.tone || '';
+  if (!D30.length) return h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Расхода пока не видно: бот только начал его записывать.');
+  const top = Math.max(1, ...D30.map(d => d.bytes)), u = st.usual, spike = new Set(st.spikes || []);
+  const canZoom = u && top > 8 * u, max = canZoom && S.zoom ? Math.max(3 * u, 1) : top;
+  const bar = (b, cls, mx) => h('div', { class: 'ut-b' }, h('i', { class: cls + (b > mx * 1.001 ? ' cut' : ''), style: `height:${b ? Math.max(2, Math.min(100, b / mx * 100)) : 0}%` }));
+  const last = D30.length - 1;
+  const days = barPick(S, 'day', D30.length, i => { const d = D30[i];
+    return [h('b', null, gbs(d.bytes)), h('span', null, (i === last ? 'сегодня' : DM(d.day)) + (u && d.bytes ? ` · ${times(d.bytes / u)} от обычного` : '')),
+      h('span', { class: 'ut-n' }, d.nodes.length ? d.nodes.slice(0, 3).map(n => `${n[0]} ${gbs(n[2])}`).join(', ') : '')]; },
+    [D30.map((d, i) => bar(d.bytes, spike.has(d.day) ? 'hot' : i === last ? 'now' : '', max)),
+      u && u <= max ? h('span', { class: 'ut-line', style: `bottom:${u / max * 100}%` }) : null]);
+  const key = (cls, t) => h('span', null, h('i', { class: cls }), t);
+  const steps = m.steps || [], hm = t => new Date(t * 1000).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  const smax = Math.max(1, ...steps.map(s => s.bytes || 0)), nmax = m.nodes.length ? m.nodes[0].bytes : 1;
+  if (S.st == null && steps.length) S.st = steps.findIndex(s => (s.bytes || 0) === (Math.max(...steps.map(x => x.bytes || 0))));   // сразу показываем самый большой промежуток
+  return [
+    h('div', { class: 'sheet ut' },
+      h('div', { class: 'ut-top' }, h('b', { style: 'color:' + (tone === 'warn' ? 'var(--warn)' : tone === 'ok' ? 'var(--ok)' : 'inherit') }, st.title), h('div', null, st.text), st.via ? h('div', { class: 's' }, st.via) : null),
+      h('div', { class: 'ut-k' }, [[gbs(st.today), 'сегодня'], [u ? gbs(u) : '—', 'обычный день'], [gbs(top), 'самый большой'], [gbs(st.total), m.source === 'panel' ? 'за 30 дней' : `за ${pl(D30.length, 'день', 'дня', 'дней')}`]]
+        .map(([v, l]) => h('div', null, h('b', null, v), h('span', null, l)))),
+      h('div', { class: 'ut-h' }, h('b', null, 'По дням'), canZoom ? btn(S.zoom ? 'Весь график' : 'Крупнее обычные дни', () => { S.zoom = !S.zoom; render(); }, 's') : null),
+      days, h('div', { class: 'axis-x' }, h('span', null, DM(D30[0].day)), h('span', null, 'сегодня')),
+      h('div', { class: 'ut-leg' }, spike.size ? key('hot', 'всплеск: в 5 раз больше обычного') : null, key('now', 'сегодня, день ещё идёт'), u ? key('line', 'обычный день') : null, canZoom && S.zoom ? h('span', null, 'Столбик со срезанным верхом выше графика') : null),
+      m.loading ? h('div', { class: 'hint' }, 'Панель ещё считает месяц — пока показаны дни, которые записал бот.') : m.source === 'bot' ? h('div', { class: 'hint' }, 'Панель не отдала расход по дням — показаны дни, которые записал бот.') : null,
+      steps.length ? [h('div', { class: 'ut-h' }, h('b', null, 'Последние сутки')),
+        barPick(S, 'st', steps.length, i => { const s = steps[i], min = Math.round((s.to - s.from) / 60);
+          return s.bytes == null ? [h('b', null, 'нет данных'), h('span', null, `${hm(s.from)}–${hm(s.to)}: бот не проверял`)] : [h('b', null, gbs(s.bytes)), h('span', null, `${hm(s.from)}–${hm(s.to)}, за ${min} мин`), h('span', { class: 'ut-n' }, s.bytes ? `в среднем ${Math.max(1, Math.round(s.bytes * 8 / (s.to - s.from) / 1e6))} Мбит/с` : '')]; },
+          steps.map((s, i) => bar(s.bytes || 0, s.bytes == null ? '' : i === steps.length - 1 ? 'now' : '', smax))),
+        h('div', { class: 'axis-x' }, h('span', null, hm(steps[0].from)), h('span', null, hm(steps[steps.length - 1].to))),
+        h('div', { class: 'hint' }, 'У людей ночью трафик почти пропадает. Ровный круглые сутки — так качает сервер или раздача.')] : null),
+    m.nodes.length ? h('div', { class: 'sheet ut', style: 'margin-top:10px' }, h('div', { class: 'ut-h', style: 'margin-top:0' }, h('b', null, 'Через какие ноды, 30 дней')),
+      m.nodes.slice(0, S.all ? 60 : 5).map(n => h('div', { class: 'ut-node' }, h('span', null, umFlag(n.cc) + n.name), h('span', { class: 'num' }, `${gbs(n.bytes)} · ${Math.round(n.bytes / Math.max(1, st.total) * 100)}%`), h('i', null, h('i', { style: `width:${Math.max(1, n.bytes / nmax * 100)}%` })))),
+      m.nodes.length > 5 && !S.all ? btn(`Все ноды: ${m.nodes.length}`, () => { S.all = true; render(); }, 's') : null) : null,
+    h('details', { class: 'ut-all', open: S.table || null, ontoggle: e => { S.table = e.target.open; } }, h('summary', null, 'Все дни числами'),
+      h('div', { class: 'list' }, [...D30].reverse().map((d, i) => h('div', { class: 'li', style: 'align-items:flex-start' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, i ? DM(d.day) : 'Сегодня'),
+        d.nodes.length ? h('div', { class: 's', style: 'white-space:normal' }, d.nodes.map(n => `${n[0]} ${gbs(n[2])}`).join(', ')) : null), h('span', { class: 'num', style: spike.has(d.day) ? 'font-weight:700;color:var(--warn)' : '' }, gbs(d.bytes))))),
+      m.source === 'panel' ? h('div', { class: 'hint', style: 'margin-top:6px' }, 'Дни считает панель по UTC: новый начинается в 03:00 по Москве.') : null)];
+}
 const factIc = t => h('span', { style: 'flex:none;color:' + ({ ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad, var(--air-red))' }[t] || 'var(--muted)') }, ic({ ok: 'check', warn: 'alert', bad: 'x' }[t] || 'info'));
 function guardCard(pid, key) {
   const back = h('button', { type: 'button', class: 'back', onclick: () => go('guard/' + pid) }, ic('chevL'), (groups().find(p => p.id === pid) || {}).name || 'Группа');
   const ck = pid + '/' + key, st = GU.card[ck];
-  if (!st || (!st.loading && Date.now() - st.at > 60e3)) {
+  if (!st || (!st.loading && Date.now() - st.at > (st.d && st.d.month && st.d.month.loading ? 5e3 : 60e3))) {
     GU.card[ck] = { ...(st || {}), loading: true, at: Date.now() };
-    api(`profiles/${pid}/guard/users/${encodeURIComponent(key)}`).then(r => { GU.card[ck] = { d: r, at: Date.now() }; }).catch(e => { GU.card[ck] = { err: e.message, at: Date.now() }; }).then(() => render(true));
+    api(`profiles/${pid}/guard/users/${encodeURIComponent(key)}`).then(r => { GU.card[ck] = { d: r, at: Date.now() }; if (r.month && r.month.loading) setTimeout(() => render(true), 5500); }).catch(e => { GU.card[ck] = { err: e.message, at: Date.now() }; }).then(() => render(true));
   }
   const S = GU.card[ck];
   if (!S.d) return [back, S.err ? empty('alert', 'Не загрузилось', S.err) : h('div', { class: 'sk', style: 'height:420px' })];
@@ -234,17 +288,18 @@ function guardCard(pid, key) {
   const row = (main, sub, right, extra) => h('div', { class: 'li', style: 'align-items:flex-start' + (extra || '') },
     h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'overflow-wrap:anywhere' }, main), sub), right || null);
   const at = ip => { const w = (d.where || {})[ip]; return w && w.text ? ' · ' + w.text : ''; };
-  const maxT = Math.max(1, ...d.traffic.map(t => t.bytes));
   return [back,
     guName(pageH(d.name, [STATUS_RU[d.status] || d.status, d.handle || '', d.tg ? `TG ${d.tg}` : '', `проверено ${tsAgo(d.at)}`].filter(Boolean).join(' · '), [lvlChip(d.level), btn('История IP', () => umHistory(pid, key, d.name), 's', 'globe')]), d.name),
     d.facts ? h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:12px' },
       h('div', { style: 'font-weight:700;margin-bottom:8px' }, d.facts.title),
       d.facts.items.map(x => h('div', { style: 'display:flex;gap:10px;align-items:flex-start;margin-top:8px' }, factIc(x.tone), h('div', { style: 'min-width:0;overflow-wrap:anywhere' }, x.text))),
+      d.facts.todo ? h('div', { style: 'margin-top:14px;padding-top:12px;border-top:1px solid var(--rule);overflow-wrap:anywhere' }, h('b', null, 'Что делать. '), d.facts.todo) : null,
       h('div', { style: 'margin-top:14px' }, actBtns(pid, d, refresh)),
       d.ok ? h('div', { class: 'hint', style: 'margin-top:8px' }, 'Отмечен «всё в порядке»: бот напишет только о новом критичном признаке.') : null) : null,
     sec('Почему подозрительно', d.reasons.length ? `${d.reasons.length}` : '',
       d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : `+${r.w}`))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Признаков нет: устройства обычные, IP подключений не больше устройств, трафик в норме.')),
+    d.month ? sec('Трафик', '', guardTraffic(ck, d.month)) : null,
     d.places ? sec('Откуда подключался', d.places.length ? pl(d.places.length, 'город', 'города', 'городов') : '', guardPlaces({ id: pid }, ck, d)) : null,
     isAdmin() ? sec('Разбор нейросетью', d.ai ? `${ago(d.ai.at * 1000)}` : '', aiBlock(pid, key, d)) : null,
     sec('Цифры', '', h('div', { class: 'sheet', style: 'padding:14px 16px' },
@@ -252,7 +307,7 @@ function guardCard(pid, key) {
         ...[[d.score, 'баллов риска', d.level === 'crit' ? 'bad' : d.level === 'warn' ? 'warn' : ''], [d.devices + (d.limit ? ` / ${d.limit}` : ''), 'устройств / лимит'],
           [d.nets ?? '—', 'сетей одновременно', d.limit && d.nets > d.limit ? 'warn' : ''], [d.addrs ?? d.ips, 'активных IP сейчас', d.limit && d.addrs > d.limit ? 'warn' : ''],
           ...(d.nets_checks ? [[d.nets_checks, 'проверок за сутки сверх лимита', d.nets_checks >= 3 ? 'bad' : 'warn']] : []), [gbs(d.yesterday), 'трафик за вчера'], [gbs(d.usual), 'обычно в сутки'], [gbs(d.used), 'всего'],
-          ...(d.norm ? [[gbs(d.daily), 'в среднем в сутки', d.daily >= 5 * d.norm && d.daily >= 10 * 2 ** 30 ? 'warn' : ''], [gbs(d.norm), 'норма для такого числа устройств']] : []),
+          ...(d.norm ? [[gbs(d.daily), 'в среднем в сутки', d.much && d.daily >= d.much ? 'warn' : ''], [gbs(d.norm), 'середина у похожих: половина тратит меньше'], ...(d.much ? [['от ' + gbs(d.much), 'много для стольких устройств']] : [])] : []),
           [d.week_devices ?? '—', 'устройств за 7 дней', d.limit && d.week_devices >= d.limit + 3 ? 'warn' : ''],
           [`${d.sub_nets ?? '—'} / ${(d.sub_ips || []).length}`, 'сетей / IP ссылки за сутки'],
           [d.active_hours ?? '—', 'часов с трафиком из 24', d.active_hours >= 22 ? 'warn' : ''],
@@ -276,11 +331,6 @@ function guardCard(pid, key) {
         h('span', { class: 'st ' + (x.current ? 'ok' : '') }, x.current ? 'сейчас' : 'удалено'))))) : null,
     (d.sub_ips || []).length ? sec('С каких IP забирали ссылку подписки', `за сутки · ${d.sub_ips.length}`,
       h('div', { class: 'list' }, d.sub_ips.map(x => row(x.ip + at(x.ip), h('div', null, netTag(x.net), h('div', { class: 's' }, ago(x.at * 1000))))))) : null,
-    d.hourly ? sec('Трафик по часам', `за сутки · с трафиком ${d.active_hours} ч из 24`,
-      h('div', { class: 'sheet', style: 'padding:14px 16px' }, (() => { const mx = Math.max(1, ...d.hourly);
-        return h('div', { style: 'display:flex;align-items:flex-end;gap:2px;height:60px', 'aria-label': 'Трафик по часам' },
-          d.hourly.map((b, i) => h('div', { title: `${24 - i} ч назад: ${gbs(b)}`, style: `flex:1;height:${Math.max(2, b / mx * 100)}%;border-radius:2px;background:${b >= 50 * 2 ** 20 ? 'var(--sg, var(--warn))' : 'var(--sheet-2)'}` }))); })(),
-        h('div', { class: 'hint', style: 'margin-top:6px' }, 'У людей ночью трафик почти пропадает. Ровный круглые сутки — так качает сервер или раздача.'))) : null,
     (d.torrent_list || []).length ? sec('Торренты', `за неделю · ${d.torrent_list.length}`,
       h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Torrent Blocker срабатывал: ' + d.torrent_list.slice(0, 8).map(t => ago(t * 1000)).join(', '))) : null,
     sec('Запросы подписки', d.subs.length ? 'последние' : '',
@@ -288,11 +338,6 @@ function guardCard(pid, key) {
         h('div', null, h('div', { class: 's' }, `${r.at ? ago(r.at * 1000) : ''}` + (r.ip ? ` · IP ${r.ip}` : '') + (r.rule ? ` · правило «${r.rule}»` : '')), r.net ? netTag(r.net) : null),
         h('span', { class: 'st ' + (r.blocked ? 'bad' : 'ok') }, r.blocked ? 'отказано' : (r.type || 'выдано').toLowerCase()))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Панель не отдала историю запросов или их не было.')),
-    d.traffic.length ? sec('Трафик по дням', '',
-      h('div', { class: 'sheet', style: 'padding:14px 16px' }, d.traffic.map(t => h('div', { style: 'display:flex;align-items:center;gap:10px;margin:4px 0' },
-        h('span', { class: 'mono s', style: 'width:84px' }, t.day.slice(5).split('-').reverse().join('.')),
-        h('div', { style: 'flex:1;background:var(--sheet-2);border-radius:4px;height:10px' }, h('div', { style: `width:${t.bytes / maxT * 100}%;height:100%;border-radius:4px;background:var(--sg, var(--warn))` })),
-        h('span', { class: 'num', style: 'width:70px;text-align:right' }, gbs(t.bytes)))))) : null,
     sec('Связанные аккаунты', d.links.length ? `${d.links.length}` : '',
       d.links.length ? h('div', { class: 'list' }, d.links.map(l => h('button', { type: 'button', class: 'li', onclick: () => go(`guard/${pid}/${encodeURIComponent(l.key)}`) },
         h('div', { class: 'grow' }, h('div', { class: 't' }, l.name), h('div', { class: 's' }, 'общее: ' + l.via.join(', ') + (l.newer ? ' · этот аккаунт создан после отключения того' : l.off_expired ? ' · у того вышел срок' : ''))),

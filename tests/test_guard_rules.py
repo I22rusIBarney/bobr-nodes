@@ -71,7 +71,7 @@ def test_traffic_against_people_with_as_many_devices():
     ix = gd.index(data(users, devs))
     h = {**{f'u{i}': hist(3) for i in range(24)}, 'hog': hist(33), 'fam': hist(30)}
     j = gd.judge(ix, 'hog', CONF, h, {}, NOW)
-    assert codes(j) == ['peer'] and 'в 11 раз' in j['reasons'][0]['text'] and j['level'] == 'warn'
+    assert codes(j) == ['peer'] and '33.0 ГБ в сутки' in j['reasons'][0]['text'] and 'от 15.0 ГБ' in j['reasons'][0]['text'] and j['level'] == 'warn'
     assert gd.judge(ix, 'fam', CONF, h, {}, NOW)['reasons'] == []           # 12 устройств — столько и положено
     assert gd.judge(ix, 'u1', CONF, h, {}, NOW)['reasons'] == []
     few = gd.index(data(users[:5] + users[24:25], devs[:5] + devs[24:25]))

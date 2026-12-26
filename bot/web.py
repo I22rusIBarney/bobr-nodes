@@ -5507,6 +5507,25 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J({'users': await asyncio.to_thread(guard_of().search, p['id'], request.query.get('q', ''))})
 
     seen_history: dict = {}
+    months: dict = {}       # (группа, клиент) → [когда, расход за месяц]: панель считает его секунды, карточка обновляется раз в минуту
+
+    async def month_of(p: dict, d: dict) -> dict:
+        """Расход за месяц из панели. Не успела за 4 секунды — карточка откроется без него, а он догрузится."""
+        from . import usage
+        k, now = (p['id'], d['key']), time.time()
+        x = months.get(k)
+        if x is None or (now - x['at'] > 300 and x['task'].done()):
+            if len(months) > 200:
+                for old in [q for q, v in months.items() if now - v['at'] > 300 and v['task'].done()]:
+                    months.pop(old, None)
+            x = months[k] = {'at': now, 'task': asyncio.create_task(asyncio.to_thread(usage.fetch, panel_of(p).call, d['ids'], now))}
+        await asyncio.wait({x['task']}, timeout=4)
+        if not x['task'].done():
+            return {**usage.view(d, None), 'loading': True}
+        if x['task'].exception():
+            logging.getLogger(__name__).info('usage %s: %s', p['id'], x['task'].exception())
+            x['at'] = min(x['at'], now - 240)     # сбой связи — через минуту спросим снова
+        return usage.view(d, None if x['task'].exception() else x['task'].result())
 
     def guard_places(p: dict, d: dict, request) -> dict:
         """Карточка + города подключений и «Коротко». История адресов — если в группе включена карта пользователей."""
@@ -5530,6 +5549,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         d = await asyncio.to_thread(guard_of().detail, p, request.match_info['key'])
         if d is None:
             raise ApiError('Подписчик не найден в последней проверке — нажмите «Проверить сейчас»', 404)
+        d = {**d, 'month': await month_of(p, d)}
+        d.pop('ids', None)
         return J(await asyncio.to_thread(guard_places, p, d, request))
 
     @r.post('/api/profiles/{pid}/guard/users/{key}/{what}')
