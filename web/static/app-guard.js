@@ -11,6 +11,9 @@ const lvlChip = l => h('span', { class: 'st ' + (l === 'crit' ? 'bad' : l === 'w
 const netTag = n => n ? h('span', { class: 's', style: 'color:' + (n.own || n.seller ? 'var(--muted)' : n.hosting ? 'var(--air-red)' : 'inherit') },
   n.own ? 'своя нода или вход' : n.seller ? 'сервер продавца' + (n.holder ? ` · ${n.holder}` : '') + ' — за ним клиент' : (n.holder || 'сеть неизвестна') + (n.hosting ? ' · хостинг' : n.relay ? ' · WARP или iCloud Private Relay' : '')) : null;
 
+/* имя в заголовке карточки: нажали — скопировали, чтобы найти клиента в панели */
+const guName = (head, name) => { head.querySelector('h1').replaceChildren(h('button', { type: 'button', class: 'h-copy', title: 'Скопировать имя', 'aria-label': `${name} — скопировать имя`, onclick: () => copy(name, 'Логин') }, name, ic('copy'))); return head; };
+
 /* «Проверить сейчас»: проверка идёт в фоне (большая панель — минуты), раздел раз в 3 секунды спрашивает, как дела */
 const GW = {};
 function guardWatch(pid, apply) {
@@ -233,7 +236,7 @@ function guardCard(pid, key) {
   const at = ip => { const w = (d.where || {})[ip]; return w && w.text ? ' · ' + w.text : ''; };
   const maxT = Math.max(1, ...d.traffic.map(t => t.bytes));
   return [back,
-    pageH(d.name, [STATUS_RU[d.status] || d.status, d.handle || '', d.tg ? `TG ${d.tg}` : '', `проверено ${tsAgo(d.at)}`].filter(Boolean).join(' · '), [lvlChip(d.level), btn('История IP', () => umHistory(pid, key, d.name), 's', 'globe')]),
+    guName(pageH(d.name, [STATUS_RU[d.status] || d.status, d.handle || '', d.tg ? `TG ${d.tg}` : '', `проверено ${tsAgo(d.at)}`].filter(Boolean).join(' · '), [lvlChip(d.level), btn('История IP', () => umHistory(pid, key, d.name), 's', 'globe')]), d.name),
     d.facts ? h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:12px' },
       h('div', { style: 'font-weight:700;margin-bottom:8px' }, d.facts.title),
       d.facts.items.map(x => h('div', { style: 'display:flex;gap:10px;align-items:flex-start;margin-top:8px' }, factIc(x.tone), h('div', { style: 'min-width:0;overflow-wrap:anywhere' }, x.text))),
