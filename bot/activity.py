@@ -283,6 +283,7 @@ class Activity:
         for u in {n['uuid'] for n in nodes if n.get('uuid')}:
             names |= set(self.store.entry_ips(prof['id'], u) or [])
         out = {public(x) for x in names} - {''}
+        out |= set(json.loads(self.store.get(f'guard:sellers:{prof["id"]}') or '[]'))     # выходы продавцов, которые узнал Страж
         for ips in engine.resolve_many([x for x in names if x and not engine.is_ip(x) and re.fullmatch(r'[\w.-]+\.[A-Za-z][\w-]+', x)]).values():
             out |= set(ips)
         return out
