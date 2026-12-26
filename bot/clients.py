@@ -44,6 +44,12 @@ def _family(platform: str) -> str:
                                 ('mac', 'macos'), ('darwin', 'macos'), ('linux', 'linux')) if k in p), '')
 
 
+def device_name(d: dict) -> str:
+    """«iPhone 15 (iOS 27.2)», «2602EPTC0G (Android 16)»; модели нет — только система."""
+    model, sys = (d.get('model') or '').strip(), ' '.join(x for x in ((d.get('platform') or '').strip(), (d.get('os') or '').strip()) if x)
+    return f'{model} ({sys})' if model and sys else model or sys or 'неизвестное устройство'
+
+
 def versions(devices: list[dict]) -> dict:
     """Какие версии приложений у всех клиентов: {(приложение, система): [версии по возрастанию]}."""
     out: dict = {}
@@ -127,9 +133,12 @@ def reasons(u: dict, devs: list[dict], subs: list[dict], trouble: dict, base: di
     if opened and now - opened > STALE_SUB and not now_on:
         add('stale', 'warn', 'Давно не обновлял подписку', f'Последний раз — {_ago(now - opened)} назад. С тех пор ноды могли поменяться.',
             'Скорее всего, в приложении остались старые серверы. ' + REFRESH)
-    old = next((x for x in (outdated(d, base) for d in devs) if x), '')
+    old = [(d, x) for d in devs if (x := outdated(d, base))]
     if old:
-        add('old', 'warn', 'Старое приложение', old + '.', 'У вас старая версия приложения. Обновите его в App Store, Google Play или на сайте приложения, затем обновите в нём подписку.')
+        rows = [f'{device_name(d)}: {x}' for d, x in old]
+        names = list(dict.fromkeys(device_name(d) for d, _ in old))
+        add('old', 'warn', 'Старое приложение' + (f' на устройствах: {len(old)}' if len(old) > 1 else ''), '\n'.join(rows[:6]) + (f'\nи ещё {len(rows) - 6}' if len(rows) > 6 else ''),
+            f'У вас старая версия приложения: {", ".join(names[:4])}' + (' и другие' if len(names) > 4 else '') + '. Обновите его в App Store, Google Play или на сайте приложения, затем обновите в нём подписку.')
     if hit and now_on:
         add('node', 'warn', f'С его нодой неполадки: {hit["name"]}', f'{hit["what"]}, но он сейчас подключён.',
             'На вашем сервере сейчас неполадки. Выберите в приложении другую страну — должно стать лучше.')

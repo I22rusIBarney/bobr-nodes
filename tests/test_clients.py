@@ -140,3 +140,13 @@ def test_live_card_falls_back_to_last_check(tmp_path):
     d = c.why(prof, 'u1', NOW)
     assert not d['fresh'] and d['devices'] == 1 and d['reasons']
     assert [x['key'] for x in c.find(prof, '@VASYA')] == ['u1'] and c.find(prof, 'nobody') == []
+
+
+def test_old_app_names_every_device():
+    base = cl.versions([dev(f'h{i:011d}') for i in range(20)])
+    devs = [dev(), {**dev('h2', ua='Happ/3.1.0'), 'model': 'SM-S931B', 'os': '16'}, {**dev('h3', ua='Happ/3.2.0'), 'model': '', 'os': ''}]
+    r = next(x for x in cl.reasons(u(online=iso(NOW - 5 * 3600)), devs, [sub()], {}, base, NOW) if x['code'] == 'old')
+    assert r['title'].endswith(': 2') and r['text'].split('\n') == ['SM-S931B (Android 16): Happ 3.1.0, у большинства 4.3.1', 'Android: Happ 3.2.0, у большинства 4.3.1']
+    assert 'SM-S931B (Android 16), Android.' in r['reply']
+    r = next(x for x in cl.reasons(u(), devs[:2], [sub()], {}, base, NOW) if x['code'] == 'old')
+    assert r['title'] == 'Старое приложение'

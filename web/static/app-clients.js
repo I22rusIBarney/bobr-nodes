@@ -70,7 +70,7 @@ function clientCard(pid, key) {
     Q.res ? h('div', null, Q.res.note ? h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'Вам: ' + Q.res.note) : null, h('p', { style: 'margin:0 0 10px;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere' }, Q.res.answer), btn('Скопировать', () => copy(Q.res.answer, 'Ответ'), 'primary s', 'copy')) : null);
   const block = (r, big) => h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:10px' },
     h('div', { class: 'chips', style: 'align-items:center;margin-bottom:6px' }, h('span', { class: 'st ' + clTone[r.tone][1] }, clTone[r.tone][0])),
-    h('b', { style: `display:block;font-size:${big ? 18 : 16}px;line-height:1.3` }, r.title), h('div', { class: 'muted', style: 'margin-top:4px' }, r.text),
+    h('b', { style: `display:block;font-size:${big ? 18 : 16}px;line-height:1.3` }, r.title), h('div', { class: 'muted', style: 'margin-top:4px;white-space:pre-line;overflow-wrap:anywhere' }, r.text),
     r.reply ? h('details', { class: 'more-opts', open: big ? '' : null, style: 'margin-top:10px' }, h('summary', null, 'Готовый ответ'),
       h('p', { style: 'margin:6px 0 10px;user-select:text' }, r.reply), btn('Скопировать', () => copy(r.reply, 'Ответ'), big ? 'primary' : 's', 'copy')) : null);
   const kv = (k, v) => v ? h('div', { class: 'li' }, h('div', { class: 'grow s' }, k), h('div', { style: 'text-align:right;min-width:0;overflow-wrap:anywhere' }, v)) : null;
