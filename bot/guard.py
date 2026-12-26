@@ -372,16 +372,33 @@ def node_connections(panel, node: dict, api: list | None = None, sleep=time.slee
     raise err or ValueError('панель не отдаёт IP подключений')
 
 
-def via_exits(panel, nodes: list[dict], sold: set) -> dict:
+def config_addresses(cfg) -> set[str]:
+    """Адреса всех серверов конфига Xray (у «Авто» их несколько): vnext, servers и новая запись без списков."""
+    from .viaexit import PROXY
+    out = set()
+    for o in (cfg or {}).get('outbounds') or [] if isinstance(cfg, dict) else []:
+        st = o.get('settings') if isinstance(o, dict) and o.get('protocol') in PROXY else None
+        if isinstance(st, dict):
+            out |= {str(x.get('address') or '') for x in [st, *(st.get('vnext') or []), *(st.get('servers') or [])] if isinstance(x, dict)}
+    return out - {''}
+
+
+def via_exits(panel, nodes: list[dict], sold: dict) -> dict:
     """«Трафик считает ваш сервер»: клиент приходит на нашу ноду через сервер продавца, и нода видит IP продавца, а не клиента.
-    {'nodes': [ноды-выходы], 'ips': [адреса серверов продавца]}; sold — хосты продавцов, пущенные через свой выход."""
+    {'nodes': [ноды-выходы], 'ips': [адреса серверов продавца]}; sold — хосты и шаблоны из подписок продавцов (Guard.sold)."""
     from . import engine
     from .viaexit import is_copy
     hosts = [h for h in panel.call('GET', '/api/hosts') if isinstance(h, dict)]
-    exits = [h for h in hosts if is_copy(h) and not h.get('isDisabled')]
-    if not exits:
-        return {'nodes': [], 'ips': []}
-    sellers = {str(h.get('address') or '') for h in hosts if h.get('uuid') in sold}
+    exits = [h for h in hosts if is_copy(h) and not h.get('isDisabled')] if sold['via'] else []
+    sellers = {str(h.get('address') or '') for h in hosts if h.get('uuid') in sold['hosts']}
+
+    def tpl(u):
+        try:
+            return config_addresses((panel.call('GET', f'/api/subscription-templates/{u}') or {}).get('templateJson'))
+        except Exception:  # noqa: BLE001 — шаблон удалили: адрес самого хоста уже есть
+            return set()
+    for got in engine.in_parallel([lambda u=u: tpl(u) for u in sorted(sold['tpls'])[:80]]):
+        sellers |= got
     at = engine.resolve_many({str(x.get('address') or '') for x in [*exits, *nodes]} | sellers)
     out = set()
     for h in exits:
@@ -394,18 +411,21 @@ def via_exits(panel, nodes: list[dict], sold: set) -> dict:
 
 
 def seller_ips(data: dict, ipinfo: dict) -> set[str]:
-    """IP серверов продавца среди подключений: видны только на нодах-выходах и это хостинг либо адрес из подписки продавца."""
+    """IP серверов продавца: адреса из его подписки, а на нодах-выходах — любой хостинг (выходит продавец часто с другого адреса)."""
     via = data.get('via') or {}
     exits, known = set(via.get('nodes') or ()), set(via.get('ips') or ())
-    if not exits:
-        return set()
     seen: dict[str, set] = {}
     for c in data.get('conn') or []:
         seen.setdefault(c['ip'], set()).add(c['node'])
-    return {ip for ip, on in seen.items() if on <= exits and (ip in known or hosting(holder(ipinfo, ip)))}
+    return known | {ip for ip, on in seen.items() if exits and on <= exits and hosting(holder(ipinfo, ip))}
 
 
-def collect(panel, extra_own: set | None = None, conns: bool = True, stage=lambda s: None, sold: set | None = None) -> dict:
+def seller_nets(ips, ipinfo: dict) -> set[str]:
+    """Сети хостеров, где стоят серверы продавцов: подписку, обновлённую через продавца, забирает его хостинг, а не чужой сервер."""
+    return {net_of(ipinfo, ip) for ip in ips if hosting(holder(ipinfo, ip))} - {'?'}
+
+
+def collect(panel, extra_own: set | None = None, conns: bool = True, stage=lambda s: None, sold: dict | None = None) -> dict:
     """Пользователи, устройства, IP подключений, история запросов подписки и адреса своих нод из панели (в потоке)."""
     from concurrent.futures import ThreadPoolExecutor
     stage('Скачиваю подписчиков и устройства из панели')
@@ -436,7 +456,7 @@ def collect(panel, extra_own: set | None = None, conns: bool = True, stage=lambd
     except Exception:  # noqa: BLE001 — без адресов нод просто не отличим «обновил через наш VPN»
         pass
     via = {}
-    if sold and conns:
+    if sold and sold['hosts'] and conns:
         try:
             via = via_exits(panel, nodes, sold)
         except Exception as e:  # noqa: BLE001 — не узнали выходы: IP продавца останутся обычными подключениями
@@ -596,7 +616,7 @@ def index(data: dict, names: str | None = None) -> dict:
     alias = {i: u['key'] for u in users.values() for i in u['ids']}
     alias.update({'name:' + u['name']: u['key'] for u in users.values()})
     own, sellers = data.get('own') or set(), set(data.get('sellers') or ())
-    ix = {'users': users, 'dev': {}, 'conn': {}, 'subs': {}, 'hwid': {}, 'pc': {}, 'ip': {}, 'own': own, 'sellers': sellers, 'torrent': {},
+    ix = {'users': users, 'dev': {}, 'conn': {}, 'subs': {}, 'hwid': {}, 'pc': {}, 'ip': {}, 'own': own, 'sellers': sellers, 'seller_nets': set(data.get('seller_nets') or ()), 'torrent': {},
           'banned': {k for k, u in users.items() if u['status'] == 'DISABLED'}}
     for d in data.get('devices') or []:
         k = alias.get(d['owner'])
@@ -709,6 +729,8 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     for ip in hosted[:3]:
         d = next((d for d in devs if d['ip'] == ip), None)
         app = bool(d and CLIENT_UA.search(d['ua']) and (d['platform'] or d['model']))  # обычное приложение на устройстве
+        if app and (ip in ix['sellers'] or net_of(ipinfo, ip) in ix['seller_nets']):
+            continue        # обновил подписку, пока был подключён к серверу продавца
         add('host:' + ip, 15 if app else 60, f'подписку забирали с IP хостинга {ip} ({holder(ipinfo, ip)[:40]})'
             + (' — обычное приложение; скорее всего, был включён другой VPN' if app else ''), ip=ip, dev=d)
     if conf['burst'] and not u.get('limit'):   # лимит куплен — добавлять устройства можно хоть все сразу
@@ -839,7 +861,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     elif len(week) >= lim + 3:
         add('churn', 25, f'за 7 дней {len(week)} разных устройств при лимите {lim}')
     subips = [ip for ip, t in ((ex.get('subip') or {}).get(k) or {}).items() if t >= now - 86400]
-    subnets = len({net_of(ipinfo, ip) for ip in subips})  # не IP, а сети: у телефона IP меняется сам
+    subnets = len({net_of(ipinfo, ip) for ip in subips if ip not in ix['sellers']} - ix['seller_nets'])  # не IP, а сети: у телефона IP меняется сам
     if subnets > 3 * max(lim, len(devs)) + 2:
         add('subnets', 25, f'за сутки ссылку подписки забирали из {subnets} разных сетей при лимите {lim} устройств — '
                            f'похоже, ссылкой делятся')
@@ -1352,7 +1374,7 @@ def snapshot(data: dict, now: float) -> dict:
             lst.append(r)
     return {'at': now, 'users': [{**{k: v for k, v in u.items() if k != 'ids'}, 'ids': sorted(u['ids'])} for u in data['users']],
             'devices': data.get('devices') or [], 'conn': data.get('conn') or [], 'subs': [r for v in subs.values() for r in v],
-            'own': sorted(data.get('own') or ()), 'sellers': sorted(data.get('sellers') or ()), 'via': data.get('via') or {}, 'conn_err': data.get('conn_err', ''), 'dev_err': data.get('dev_err', ''),
+            'own': sorted(data.get('own') or ()), 'sellers': sorted(data.get('sellers') or ()), 'seller_nets': sorted(data.get('seller_nets') or ()), 'via': data.get('via') or {}, 'conn_err': data.get('conn_err', ''), 'dev_err': data.get('dev_err', ''),
             'torrents': [t for t in data.get('torrents') or [] if t['at'] >= now - 7 * 86400]}
 
 
@@ -1615,10 +1637,12 @@ class Guard:
         except Exception:  # noqa: BLE001
             return set()
 
-    def sold(self, pid: int) -> set[str]:
-        """Хосты продавцов, трафик которых идёт через свою ноду."""
+    def sold(self, pid: int) -> dict:
+        """Что в панели от продавцов: хосты, шаблоны с их серверами и идёт ли хоть одна подписка через свою ноду."""
         from .viaexit import hosts_of
-        return {ln['host'] for s in self.store.upstreams(pid) if hosts_of(s) for ln in s.get('links') or [] if ln.get('host')}
+        ups = self.store.upstreams(pid)
+        links = [ln for s in ups for ln in s.get('links') or []]
+        return {'hosts': {ln['host'] for ln in links if ln.get('host')}, 'tpls': {ln['tpl'] for ln in links if ln.get('tpl')}, 'via': any(hosts_of(s) for s in ups)}
 
     def ban_key(self, prof: dict) -> str:
         return 'guard:ban:' + tenant(prof, getattr(self.notify, 'admins', ()) or ())
@@ -1693,11 +1717,13 @@ class Guard:
         dev_ips = {d['ip'] for d in data['devices'] if d['ip'] and d['ip'] not in data['own']}
         self.stage(pid, 'Узнаю, чьи сети у IP')
         sub_ips = {r['ip'] for rs in ix['subs'].values() for r in rs if r['ip'] and r['ip'] not in data['own'] and r['at'] >= now - 86400}
-        info = self.lookup(sorted(conn_ips | dev_ips) + sorted(sub_ips - conn_ips - dev_ips))  # сначала важные: запас запросов не бесконечен
+        known = set((data.get('via') or {}).get('ips') or ())
+        info = self.lookup(sorted(known) + sorted((conn_ips | dev_ips) - known) + sorted(sub_ips - conn_ips - dev_ips - known))  # сначала важные: запас запросов не бесконечен
         named = {ip for ip, i in info.items() if words and any(w in str(i.get('holder') or '').lower() for w in words)}
         if named:      # сеть названа своей по имени — узнали это только сейчас
             data['own'] = set(data['own']) | named
         data['sellers'] = seller_ips(data, info)
+        data['seller_nets'] = seller_nets(data['sellers'], info)
         if named or data['sellers']:
             ix = index(data, conf['names'])
         self.put(f'guard:sellers:{pid}', sorted(data['sellers']))      # карта подключений их тоже не показывает
@@ -1843,6 +1869,8 @@ class Guard:
         hours = active_hours(ex['hourly'].get(key), at)
         net = lambda ip: {'holder': holder(info, ip), 'hosting': hosting(holder(info, ip)) and ip not in ix['sellers'], 'own': ip in ix['own'], 'seller': ip in ix['sellers'],  # noqa: E731
                           'relay': bool(RELAY_NET.search(holder(info, ip)))}
+        # откуда забирали подписку: тот же хостер, что у продавца, — это выход его сервера
+        net_sub = lambda ip: {**(n := net(ip)), **({'seller': True, 'hosting': False} if n['hosting'] and net_of(info, ip) in ix['seller_nets'] else {})}  # noqa: E731
         links = {}
         for d in ix['dev'].get(key, []):
             for o in (ix['hwid'].get(d['hwid'], set()) - {key}) if d['hwid'] not in ix['common_hw'] else ():
@@ -1872,10 +1900,10 @@ class Guard:
                 'used': u['used'], 'at': snap.get('at'), 'ok': key in set(self.get(f'guard:ok:{pid}', [])),
                 'device_list': [{**{k: d[k] for k in ('hwid', 'platform', 'os', 'model', 'ua', 'ip', 'created')},
                                  'server': bool(SERVER_UA.search(' '.join((d['ua'], d['hwid']))) and not CLIENT_UA.search(d['ua'])),
-                                 **({'net': net(d['ip'])} if d['ip'] else {})} for d in ix['dev'].get(key, [])],
+                                 **({'net': net_sub(d['ip'])} if d['ip'] else {})} for d in ix['dev'].get(key, [])],
                 'conn_list': sorted(({**c, 'live': c['ip'] in now_ips, 'net': net(c['ip'])}
                                      for c in (ix['conn'].get(key) or {}).values()), key=lambda c: -(c['last'] or 0)),
-                'subs': [{**r, 'blocked': r['type'] in BLOCKED, **({'net': net(r['ip'])} if r['ip'] else {})}
+                'subs': [{**r, 'blocked': r['type'] in BLOCKED, **({'net': net_sub(r['ip'])} if r['ip'] else {})}
                          for r in (ix['subs'].get(key) or [])[:SUBS_KEEP]],
                 'traffic': traffic_days[-8:], 'ids': sorted(u['ids']), 'exits': (snap.get('via') or {}).get('nodes') or [] if key in self.get(f'guard:sold:{pid}', {}) else [],
                 'today': {'day': days[-1], 'bytes': u['used'] - h[days[-1]]} if days and u['used'] >= h[days[-1]] else None,
@@ -1887,7 +1915,7 @@ class Guard:
                 'week_devices': f['week_devices'], 'active_hours': f['active_hours'], 'torrents': f['torrents'],
                 'device_history': [{'hwid': h, 'first': v[0], 'last': v[1], 'current': h in cur}
                                    for h, v in sorted((ex['hw'].get(key) or {}).items(), key=lambda x: -x[1][1])][:40],
-                'sub_ips': [{'ip': ip, 'at': t, 'net': net(ip)} for ip, t in subips[:40]],
+                'sub_ips': [{'ip': ip, 'at': t, 'net': net_sub(ip)} for ip, t in subips[:40]],
                 'hourly': hours['hours'] if hours else None,
                 'torrent_list': sorted((t for t in ix['torrent'].get(key, [])), reverse=True)[:20],
                 'ai': self.ai_cached(pid, key)}

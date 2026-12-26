@@ -745,13 +745,18 @@ class ViaPanel:
         node = lambda n, a: {'uuid': n, 'name': n, 'address': a, 'configProfile': {'activeInbounds': [{'uuid': 'ib'}]}}  # noqa: E731
         host = lambda u, a, **k: {'uuid': u, 'address': a, 'inbound': {'configProfileInboundUuid': 'ib'}, 'tags': [], **k}  # noqa: E731
         return {'/api/nodes': [node('Finland', '10.0.0.1'), node('de1', '10.0.0.2')],
+                '/api/subscription-templates/t1': {'templateJson': {'outbounds': [
+                    {'protocol': 'vless', 'settings': {'vnext': [{'address': '77.7.7.7'}]}}, {'protocol': 'vless', 'settings': {'address': '77.7.7.8'}},
+                    {'protocol': 'trojan', 'settings': {'servers': [{'address': '66.6.6.6'}]}}, {'protocol': 'freedom', 'settings': {}}]}},
                 '/api/hosts': [host('f', '10.0.0.1'), host('copy', '10.0.0.1', tags=['BN_VIA_1', 'BNS_F'], isHidden=True),
                                host('sold', '77.7.7.7'), host('other', '88.8.8.8')]}[path]
 
 
 def test_via_exits_finds_only_exit_node_and_seller_address():
     pl = ViaPanel()
-    assert gd.via_exits(pl, pl.call('GET', '/api/nodes'), {'sold'}) == {'nodes': ['Finland'], 'ips': ['77.7.7.7']}
+    nodes, sold = pl.call('GET', '/api/nodes'), {'hosts': {'sold'}, 'tpls': {'t1', 'gone'}, 'via': True}
+    assert gd.via_exits(pl, nodes, sold) == {'nodes': ['Finland'], 'ips': ['66.6.6.6', '77.7.7.7', '77.7.7.8']}
+    assert gd.via_exits(pl, nodes, {**sold, 'via': False})['nodes'] == []      # напрямую: адреса продавца всё равно знаем
 
 
 def test_seller_servers_are_not_relay_or_extra_networks(tmp_path):
@@ -782,3 +787,20 @@ def test_middle_of_group_is_not_a_limit():
     assert gd.much_for(pr, 11) == 33 * GB                               # запас на каждое устройство
     assert gd.much_for({**pr, 'top': {3: 50 * GB}}, 11) == 50 * GB      # девять из десяти похожих тратят до 50
     assert gd.much_for({'by': {0: GB}, 'one': None}, 1) == 10 * GB and gd.much_for({'by': {}, 'one': None}, 1) is None
+
+
+def test_seller_hosters_are_known(tmp_path):
+    """Подписку обновили через сервер продавца: его хостер — не признак. Чужой хостинг и сервер у того же хостера — признак."""
+    store = Store(tmp_path / 'db.sqlite')
+    pid = store.save_profile({'name': 'Main', 'panel_url': 'https://p', 'panel_token': 't', 'guard': {'names': '', 'on': True, 'ai': False}})
+    prof = store.profile(pid)
+    who = {'95.1.1.1': ('AS9009', 'M247'), '95.1.2.2': ('AS9009', 'M247'), '88.1.1.1': ('AS24940', 'HETZNER-AS')}
+    g = gd.Guard(store, FakeNotify(), ipinfo=lambda ip: dict(zip(('asn', 'holder'), who.get(ip, ('AS1', 'MTS')))))
+    d = {**data([user(k, k) for k in ('good', 'other', 'srv')],
+                [device('phone0000001', 'good', ip='95.1.2.2'), device('phone0000002', 'other', ip='88.1.1.1'), device('srv000000003', 'srv', ip='95.1.2.2', ua='x', platform='', model='')]),
+         'conn': [conn('other', '95.1.2.2')], 'via': {'nodes': [], 'ips': ['95.1.1.1']}}
+    asyncio.run(g.check(prof, NOW, d))
+    codes = lambda k: [r['w'] for r in g.detail(prof, k, NOW)['reasons']]  # noqa: E731
+    assert codes('good') == [] and g.detail(prof, 'good', NOW)['device_list'][0]['net']['seller']
+    assert codes('other') == [15, 15]       # чужой хостинг у подписки и подключение к обычной ноде с хостинга
+    assert 60 in codes('srv')
