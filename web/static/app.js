@@ -128,6 +128,7 @@ const rentSoon = n => !!(n.rent && (n.rent.risk || (n.rent.days_left != null && 
 const offline = n => !n.connected && !n.disabled;
 const ill = n => offline(n) || ruState(n) === 'bad' || rentSoon(n);
 const inBg = pid => !!(D.st && (D.st.bg || []).includes(pid));   // группа «в фоне»: на светофор и счётчики не влияет
+const jobBad = j => j.status === 'failed' && !j.over && !inBg(j.profile_id) && Date.now() / 1000 - j.updated_at < 3 * 86400;   // упала недавно, и потом не получилось само
 const urgent = n => !inBg(n.pid) && ill(n);
 function conn(n) {
   if (n.disabled) return { cls: 'off', word: 'Выключена', short: 'ВЫКЛЮЧЕНА' };
@@ -243,7 +244,7 @@ const NAV = [
   { id: 'nodes', l: 'Ноды', i: 'server', cnt: () => allNodes().filter(urgent).length },
   { id: 'groups', l: 'Группы', i: 'layers' },
   { id: 'decisions', l: 'Решения', i: 'inbox', cnt: () => (D.dec || []).length },
-  { id: 'activity', l: 'Задачи', i: 'activity', cnt: () => D.jobs.filter(j => j.status === 'failed' && !inBg(j.profile_id) && Date.now() / 1000 - j.updated_at < 3 * 86400).length },
+  { id: 'activity', l: 'Задачи', i: 'activity', cnt: () => D.jobs.filter(j => jobBad(j)).length },
   { id: 'agent', l: 'Помощник', i: 'zap', admin: 1 },
   { id: 'stats', l: 'Статистика', i: 'chart' },
   { id: 'clients', l: 'Клиенты', i: 'users' },
@@ -436,10 +437,10 @@ function attention() {
     out.push({ key: 'ru:' + n.id, sev: 'warn', icon: 'shieldX', title: `${n.name} не проходит из России`,
       text: `${n.mon.since ? since(n.mon.since * 1000) + ' · ' : ''}${n.mon.dead ? 'сервер не отвечает нигде — проверьте оплату у хостера · ' : n.mon.status === 'gave_up' ? 'автопочинка не помогла · ' : ''}${n.online != null ? `у ${n.online} пользователей может не быть связи` : n.group}. Платное — только после вашего подтверждения`,
       acts: [{ l: 'Починить', p: 1, fn: () => fixNode(n) }, { l: 'Новая нода', fn: () => replaceNode(n, false) }, { l: 'Не чинить', fn: () => ignoreNode(n) }] });
-  for (const a of (D.scale || []).filter(a => !asked.has('scale:' + a.tok)))
+  for (const a of (D.scale || []).filter(a => !inBg(a.pid) && !asked.has('scale:' + a.tok)))
     out.push({ key: 'scale:' + a.name, sev: 'run', icon: 'plus', title: `${a.name} перегружена — докупить ноду рядом?`, text: `${a.group} · ${a.label}${a.price_kop ? ', ' + rubK(a.price_kop) + '/мес' : ''}. Без вашего подтверждения бот ничего не покупает`,
       acts: [{ l: 'Выбрать и докупить', p: 1, fn: () => scaleNode(a) }] });
-  const failed = D.jobs.filter(j => j.status === 'failed' && !inBg(j.profile_id) && Date.now() / 1000 - j.updated_at < 3 * 86400);
+  const failed = D.jobs.filter(j => jobBad(j));
   if (failed.length > 3) out.push({ key: 'failed:' + failed.map(j => j.id).join(','), sev: 'bad', icon: 'alert', title: `${pl(failed.length, 'задача', 'задачи', 'задач')} с ошибкой за 3 дня`, text: failed.slice(0, 3).map(j => j.domain).join(', ') + '…',
     acts: [{ l: 'Показать', p: 1, fn: () => { UI.af = 'failed'; go('activity'); } }] });
   else for (const j of failed) out.push({ key: 'job:' + j.id, sev: 'bad', icon: 'alert', title: `${jobTitle(j)} — ошибка`, text: j.error || `остановилась на шаге «${j.stage}»`,
@@ -566,7 +567,7 @@ function groupRow(p) {
 }
 const JOB_ST = { done: ['ok', 'готово'], failed: ['bad', 'ошибка'] };
 function taskRow(j) {
-  const [cls, word] = JOB_ST[j.status] || ['run', 'идёт'];
+  const [cls, word] = j.over ? ['', j.over === 'done' ? 'потом получилось' : 'пробовали ещё'] : JOB_ST[j.status] || ['run', 'идёт'];
   const ts = (j.status === 'done' || j.status === 'failed' ? j.updated_at : j.created_at) * 1000;
   return h('button', { type: 'button', class: 'li', onclick: () => go('task/' + j.id) },
     h('div', { class: 'attn-ic ' + (cls === 'ok' ? '' : cls), style: cls === 'ok' ? 'background:var(--ok-soft);color:var(--ok)' : '' }, ic(j.spec && j.spec.startsWith('обновление') ? 'up' : j.spec === 'смена IP' ? 'globe' : 'box')),

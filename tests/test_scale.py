@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 
 import pytest
@@ -134,3 +135,40 @@ def test_balance_warning_once_a_day_per_account(env):
     store.set('ap:balwarn:2', '')
     asyncio.run(pilot.balance_warn(2, [(prof, r2)], now))
     assert len([t for _, t, _ in bot.sent if 'хватит' in t]) == 1
+
+
+def test_one_question_per_node_and_refusal(env):
+    """Сколько бы раз нода ни перегружалась — вопрос один; отказ молчит неделю, спавшая нагрузка вопрос снимает."""
+    store, prof, pilot, bot, BC, created = env
+    offer = lambda n=NODE: asyncio.run(pilot.scale_offer(prof, n, BD))  # noqa: E731
+    offer()
+    tok = pilot.scale_pending()[0]['tok']
+    offer()
+    assert [a['tok'] for a in pilot.scale_pending()] == [tok] and json.loads(store.get('ap:scaleasks')) == [tok]
+    old = {**pilot.get(f'ap:scaleask:{tok}'), 'at': time.time() - 3600}          # дубль, накопленный прежней версией
+    pilot.put('ap:scaleask:old', old)
+    store.set('ap:scaleasks', json.dumps(['old', tok]))
+    assert [a['tok'] for a in pilot.scale_pending()] == [tok]
+    items = asyncio.run(pilot.decisions.items([prof]))
+    assert len(items) == 1
+    asyncio.run(pilot.decisions.answer(items[0]['key'], False, [prof]))
+    assert pilot.scale_pending() == [] and offer() == ('', None)
+    store.set(f'ap:scaleno:{prof["id"]}:u1', str(time.time() - ap.SCALE_NO - 1))
+    offer()
+    assert len(pilot.scale_pending()) == 1
+    pilot.scale_drop(prof['id'], 'u1')
+    assert pilot.scale_pending() == []
+
+
+def test_settled_failures():
+    J = lambda i, st, **d: {'id': i, 'profile_id': 1, 'status': st, 'data': d}  # noqa: E731
+    up = {'kind': 'upgrade', 'node_uuid': 'g'}
+    s = ap.svc.settled
+    assert s([J(1, 'failed', **up), J(2, 'failed', **up), J(3, 'done', **up)]) == {1: 'done', 2: 'done'}
+    assert s([J(1, 'failed', **up), J(2, 'failed', **up)]) == {1: 'again'}                       # последняя ошибка остаётся
+    assert s([J(1, 'done', **up), J(2, 'failed', **up)]) == {}
+    assert s([J(1, 'failed', **up, xray='26'), J(2, 'done', **up)]) == {}                         # обновили ноду, а не Xray
+    assert s([J(1, 'failed', **up), J(2, 'done', **up, xray='26', with_node=True)]) == {1: 'done'}
+    assert s([J(1, 'failed', **up), J(2, 'done', kind='upgrade', node_uuid='other')]) == {}
+    assert s([J(1, 'failed', domain='de1.x', ip='1.1.1.1'), J(2, 'done', domain='de1.x', ip='2.2.2.2')]) == {1: 'done'}
+    assert s([J(1, 'failed', domain='de1.x'), {**J(2, 'done', domain='de1.x'), 'profile_id': 2}]) == {}

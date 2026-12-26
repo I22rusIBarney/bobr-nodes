@@ -4910,7 +4910,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             js = [j for j in store.jobs(1000) if j['profile_id'] in ids][:500 if pid else 60]
         if pid:
             js = [j for j in js if str(j['profile_id']) == pid]
-        return J({'jobs': [job_view(j) for j in js]})
+        over = await asyncio.to_thread(store.cached, 'settled', lambda: svc.settled(store.jobs(500, include_hidden=True))) if any(j['status'] == 'failed' for j in js) else {}
+        return J({'jobs': [{**job_view(j), **({'over': over[j['id']]} if j['id'] in over else {})} for j in js]})
 
     @r.get('/api/jobs/{jid}')
     async def job(request):
@@ -5385,9 +5386,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J({'ok': True, 'bg': sorted(notify.background(store, uid_of(request)))})
 
     # ── решения и «Минимум участия» ──
+    def in_sight(request) -> list[dict]:
+        """Группы человека без тех, что он держит «в фоне»."""
+        back = notify.background(store, uid_of(request))
+        return [p for p in my_profiles(request) if p['id'] not in back]
+
     @r.get('/api/decisions')
     async def decisions_get(request):
-        return J({'items': await pilot().decisions.items(my_profiles(request))})
+        return J({'items': await pilot().decisions.items(in_sight(request))})
 
     @r.post('/api/decisions')
     async def decisions_answer(request):
@@ -5396,7 +5402,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             msg = await pilot().decisions.answer(str(b.get('key') or ''), b.get('yes') is True, my_profiles(request))
         except ValueError as e:
             raise ApiError(str(e)) from None
-        return J({'ok': not msg.startswith('❌'), 'message': msg, 'items': await pilot().decisions.items(my_profiles(request))})
+        return J({'ok': not msg.startswith('❌'), 'message': msg, 'items': await pilot().decisions.items(in_sight(request))})
 
     @r.post('/api/profiles/{pid}/calm')
     async def calm_save(request):

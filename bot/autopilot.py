@@ -48,6 +48,7 @@ REALERT = 12 * 3600
 RENT_DAYS = 3
 LUX_FIX_EVERY = 6 * 3600     # сам перезапускает сервер LuxHost не чаще
 SCALE_COOLDOWN = 24 * 3600   # одна докупка на перегруженную ноду в сутки
+SCALE_NO = 7 * 86400         # ответили «не нужно» — столько не предлагаем докупить рядом с этой нодой
 FILL_WARN, FILL_OK = 0.9, 0.75  # онлайн от 90% предела — «заполняется»; ниже 75% — «снова свободно»
 FILL_CYCLES = 5              # подряд замеров из панели (~15 минут), чтобы не дёргаться от пиков
 WEEKDAYS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
@@ -587,6 +588,7 @@ class Autopilot:
                                  'нагрузка разделится.' + extra, markup or self.button(), type_='node.load', ask=bool(markup))
         elif not h and prev.get('alerted') and prev.get('high', 0) >= HIGH_CYCLES:
             s['alerted'] = 0
+            self.scale_drop(prof['id'], n['uuid'])      # нагрузка спала — докупать уже незачем
             await self.say(prof, f'✅ <b>{html.escape(n["name"])}</b> · {html.escape(prof["name"])}\nнагрузка спала: {load_text(s)}.', type_='node.load')
         self.put(key, s)
 
@@ -652,7 +654,7 @@ class Autopilot:
     async def scale_offer(self, prof: dict, n: dict, bd: dict) -> tuple[str, object]:
         """Дополнение к сообщению о перегрузе: докупил сам / кнопка «Докупить» / почему не докупаю."""
         mode = auto_cfg(prof)['scale']
-        if mode == 'off':
+        if mode == 'off' or time.time() - float(self.store.get(f'ap:scaleno:{prof["id"]}:{n["uuid"]}') or 0) < SCALE_NO:
             return '', None
         try:
             plan = await self.plan_scale(prof, n, bd)
@@ -661,10 +663,11 @@ class Autopilot:
         if isinstance(plan, str):
             return f'\n\n⚖️ Автомасштабирование: не докупаю — {html.escape(plan)}.', None
         # покупка — только после подтверждения администратора: домен, тариф и сквады выбирают в панели
-        tok = secrets.token_hex(4)
+        # по этой ноде уже есть вопрос — обновляем его, а не задаём второй такой же
+        tok = next((a['tok'] for a in self.scale_pending() if (a['pid'], a['uuid']) == (prof['id'], n['uuid'])), '') or secrets.token_hex(4)
         self.put(f'ap:scaleask:{tok}', {'pid': prof['id'], 'uuid': n['uuid'], 'addr': n['address'], 'at': time.time(),
                                         'name': n.get('name') or n['address'], 'label': plan['label'], 'price': plan['price']})
-        toks = [t for t in json.loads(self.store.get('ap:scaleasks') or '[]') if self.get(f'ap:scaleask:{t}').get('at', 0) > time.time() - 86400]
+        toks = [t for t in json.loads(self.store.get('ap:scaleasks') or '[]') if t != tok and self.get(f'ap:scaleask:{t}').get('at', 0) > time.time() - 86400]
         self.store.set('ap:scaleasks', json.dumps((toks + [tok])[-50:]))
         b = self.public_url.startswith('https://') and InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
             text=f'➕ Докупить ноду · {plan["price"] // 100} ₽/мес — выбрать', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))]])
@@ -672,13 +675,33 @@ class Autopilot:
                 'Домен, тариф и сквады — выберите в панели, без подтверждения бот ничего не покупает.', b or None)
 
     def scale_pending(self) -> list[dict]:
-        """Предложения докупить ноду, которые ждут решения администратора (не старше суток)."""
-        out = []
+        """Предложения докупить ноду, которые ждут решения администратора (не старше суток): на ноду — одно, самое свежее."""
+        out: dict[tuple, dict] = {}
         for t in json.loads(self.store.get('ap:scaleasks') or '[]'):
             a = self.get(f'ap:scaleask:{t}')
-            if a.get('pid') and time.time() - a.get('at', 0) <= 86400:
-                out.append({'tok': t, **a})
-        return out
+            if not a.get('pid') or time.time() - a.get('at', 0) > 86400:
+                continue
+            k = (a['pid'], a.get('uuid') or a['addr'])
+            if float(self.store.get(f'ap:scaled:{a["pid"]}:{a.get("uuid")}') or 0) > a['at']:
+                continue        # уже докупили по другому такому же вопросу
+            if k not in out or out[k]['at'] <= a['at']:
+                out[k] = {'tok': t, **a}
+        return list(out.values())
+
+    def scale_drop(self, pid: int, uuid: str) -> None:
+        """Снять все вопросы о докупке рядом с этой нодой."""
+        for t in json.loads(self.store.get('ap:scaleasks') or '[]'):
+            a = self.get(f'ap:scaleask:{t}')
+            if a.get('pid') == pid and a.get('uuid') == uuid:
+                self.put(f'ap:scaleask:{t}', {})
+
+    def scale_refuse(self, tok: str) -> None:
+        """«Не нужно»: снять вопрос и неделю не предлагать."""
+        a = self.get(f'ap:scaleask:{tok}')
+        self.put(f'ap:scaleask:{tok}', {})
+        if a.get('pid'):
+            self.scale_drop(a['pid'], a.get('uuid'))
+            self.store.set(f'ap:scaleno:{a["pid"]}:{a.get("uuid")}', str(time.time()))
 
     async def scale_plan_view(self, tok: str) -> dict:
         """Окно подтверждения: локация и тарифы, домены, сквады, цена — как у перегруженной ноды по умолчанию."""
@@ -1707,7 +1730,7 @@ class Autopilot:
             did = duty.digest([r for r in self.store.events_for(uid, hold, limit=300) if r['ts'] >= day_ago and r['pid'] not in back], lambda t: TYPES[t][1])
             if did:
                 blocks.append('🤖 <b>За сутки без вас</b>\n' + '\n'.join(did))
-        asks = await self.decisions.items(profs)
+        asks = await self.decisions.items([p for p in profs if p['id'] not in background(self.store, uid)])
         if asks:
             blocks.insert(0, f'❓ <b>Ждут вашего решения: {len(asks)}</b>\n' + '\n'.join('• ' + html.escape(x['title']) for x in asks[:10]) + '\nОтветить: /decisions')
         return head + '\n\n' + '\n\n'.join(blocks)
