@@ -12,6 +12,18 @@ GROW = 3                   # неделя держится во столько �
 SHORT = 20 * 60            # проверки чаще (нажали «Проверить сейчас») склеиваем в один промежуток
 
 
+# признаки, которые судят по объёму, и за сколько последних дней этот объём
+VOLUME = {'rate': 2, 'day': 3, 'spike': 3, 'peer': 8}
+SOFT = ' (почти всё — через серверы продавца, там цифра бывает завышена в разы, поэтому баллов не даю)'
+
+
+def share(m: dict, exits, days: int) -> float:
+    """Какая доля расхода за последние дни прошла через ноды exits."""
+    last = m['days'][-days:]
+    total = sum(d['bytes'] for d in last)
+    return sum(b for d in last for name, _cc, b in d['nodes'] if name in set(exits)) / total if total else 0
+
+
 def fetch(call, ids, now: float) -> dict | None:
     """{'days': [{'day', 'bytes', 'nodes': [[нода, страна, байт], …]}, …], 'nodes': [{'name', 'cc', 'bytes'}, …]} или None — панель так не умеет.
     Панель 3.x ждёт номер клиента, прежние — uuid: пробуем оба."""
@@ -107,8 +119,11 @@ def story(m: dict, exits=(), even: bool = False) -> dict:
                 by[name] = by.get(name, 0) + b
         name = max(by, key=by.get) if by else ''
         if name and by[name] >= 0.7 * sum(d['bytes'] for d in hot):
-            out['via'] = f'Почти всё — через {name}.' + (' Через неё идут серверы продавца: если вы недавно включили этот подсчёт, раньше панель такой трафик просто не видела.'
-                                                          if name in set(exits) else '')
+            out['via'] = f'Почти всё — через {name}.'
+            if name in set(exits):
+                out['via'] += (' Через неё идут серверы продавца, и цифра может быть завышена в разы: нода качает с запасом на своей скорости, а если клиент '
+                               'с медленным интернетом обрывает загрузку, лишнее уже посчитано.')
+                out.update(tone='', todo='По этой цифре не судите. Спросите клиента, качал ли он что-то большое.')
     if even:
         out.update(tone='warn', title=out['title'] if out['kind'] != 'calm' else 'Качает круглые сутки',
                    text=out['text'] + ' Последние сутки трафик идёт ровно, без ночной паузы: так чаще работает сервер, а не человек.',
