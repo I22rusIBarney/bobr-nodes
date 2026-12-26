@@ -140,3 +140,31 @@ def test_geo_download(tmp_path, monkeypatch):
     monkeypatch.setattr(g, 'fetch', lambda tmp, now: tmp.write_bytes(b'not a database'))
     g.ensure()
     assert g.state == 'error' and not g.file.exists() and not list(g.dir.iterdir())   # мусор не ставим
+
+
+def test_street_map_files(tmp_path):
+    """Подробная карта: файлы MapLibre лежат у бота и отдаются сжатыми, браузеру разрешён только сервер карт."""
+    pytest.importorskip('aiohttp')
+    import json as js
+    from pathlib import Path
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot.access import Access
+    from bot.runner import Runner
+    from bot.web import SEC_HEADERS, build_web
+    store = Store(tmp_path / 'm.sqlite')
+
+    async def go():
+        c = TestClient(TestServer(build_web(store, Runner(store, None, tmp_path / 'logs'), '42:TEST', {1}, access=Access(store, {1}), data_dir=tmp_path)), auto_decompress=False)
+        await c.start_server()
+        try:
+            for n in ('maplibre-gl.mjs', 'maplibre-gl-shared.mjs', 'maplibre-gl-worker.mjs'):
+                r = await c.get('/static/' + n, headers={'Accept-Encoding': 'gzip'})
+                assert r.status == 200 and r.content_type == 'application/javascript' and r.headers['Content-Encoding'] == 'gzip'
+        finally:
+            await c.close()
+    asyncio.run(go())
+    assert "connect-src 'self' https://tiles.openfreemap.org;" in SEC_HEADERS['Content-Security-Policy']
+    labels = js.loads((Path(__file__).parent.parent / 'web/static/world-map.json').read_text(encoding='utf-8'))['labels']
+    assert {'Москва', 'Барнаул', 'Польша'} <= {x[0] for x in labels}

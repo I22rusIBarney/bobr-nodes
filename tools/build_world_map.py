@@ -2,7 +2,7 @@
 python3 tools/build_world_map.py <папка с geojson> web/static/world-map.json bot/cities_ru.json
 
 Исходники — Natural Earth (github.com/nvkelso/natural-earth-vector, geojson/), общественное достояние:
-ne_50m_land, ne_50m_admin_0_boundary_lines_land, ne_10m_populated_places. Границы обобщённые.
+ne_50m_land, ne_50m_admin_0_boundary_lines_land, ne_50m_admin_0_countries, ne_10m_populated_places. Границы обобщённые.
 Проекция — Меркатор: x = долгота + 180, y — в тех же градусах от LAT_TOP вниз (те же формулы — в app-users.js)."""
 import json
 import math
@@ -84,9 +84,23 @@ for f in load('ne_50m_admin_0_boundary_lines_land'):
     g = f['geometry']
     for ln in [g['coordinates']] if g['type'] == 'LineString' else g['coordinates']:
         lines.append(path(simplify([pt(c) for c in ln], TOL), False))
+# подписи запасной карты: [название, x, y, при какой ширине обзора в градусах уже видно, страна ли]; крупные — первыми
+labels = []
+for f in load('ne_50m_admin_0_countries'):
+    q = f['properties']
+    if q.get('NAME_RU') and q.get('LABEL_X') is not None:
+        x, y = pt((q['LABEL_X'], q['LABEL_Y']))
+        labels.append([re.sub(r'\s*\(.*\)$', '', q['NAME_RU']), round(x, 2), round(y, 2), {1: 400, 2: 400, 3: 120, 4: 70, 5: 45}.get(int(q.get('LABELRANK') or 9), 25), 1])
+labels.sort(key=lambda x: -x[3])
+for f in sorted(load('ne_10m_populated_places'), key=lambda f: -(f['properties'].get('POP_MAX') or 0)):
+    q = f['properties']
+    pop = q.get('POP_MAX') or 0
+    if q.get('NAME_RU') and pop >= 250_000 and re.search('[а-яё]', q['NAME_RU'].lower()):
+        x, y = pt(f['geometry']['coordinates'])
+        labels.append([re.sub(r'\s*\(.*\)$', '', q['NAME_RU']), round(x, 2), round(y, 2), 120 if pop >= 5e6 else 60 if pop >= 1e6 else 30 if pop >= 5e5 else 15, 0])
 with open(MAP, 'w', encoding='utf-8') as f:
-    json.dump({'w': 360, 'h': round(TOP - my(LAT_LOW), 2), 'top': round(TOP, 6), 'k': 100, 'land': ''.join(land), 'borders': ''.join(lines)},
-              f, separators=(',', ':'))
+    json.dump({'w': 360, 'h': round(TOP - my(LAT_LOW), 2), 'top': round(TOP, 6), 'k': 100, 'land': ''.join(land), 'borders': ''.join(lines), 'labels': labels},
+              f, ensure_ascii=False, separators=(',', ':'))
 
 
 def norm(s):

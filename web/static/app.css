@@ -636,7 +636,7 @@ body { overflow-wrap: break-word; }
 .log, pre.mono { overflow-wrap: anywhere; word-break: break-word; overflow-x: hidden; }
 
 /* пользователи на карте */
-.um-map { position: relative; height: min(62vw, 440px); min-height: 250px; border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; background: var(--sheet-2, transparent); touch-action: none; }
+.um-map { position: relative; height: min(80vw, 460px); min-height: 280px; border: 1px solid var(--rule); border-radius: 16px; overflow: hidden; background: var(--sheet-2, transparent); touch-action: none; }
 .um-map svg { display: block; width: 100%; height: 100%; cursor: grab; user-select: none; -webkit-user-select: none; }
 .um-l { fill: color-mix(in srgb, currentColor 13%, transparent); }
 .um-b { fill: none; stroke: currentColor; stroke-opacity: .28; stroke-width: 1px; vector-effect: non-scaling-stroke; }
@@ -644,7 +644,11 @@ body { overflow-wrap: break-word; }
 .um-c { fill: var(--btn); fill-opacity: .92; stroke: rgba(0, 0, 0, .45); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .um-p.on .um-c, .um-p:focus-visible .um-c { stroke: currentColor; stroke-width: 3px; }
 .um-p text { fill: var(--sg-on, #fff); text-anchor: middle; font-weight: 700; pointer-events: none; }
-.um-zs { position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
+.um-names text { fill: currentColor; fill-opacity: .72; text-anchor: middle; pointer-events: none; } .um-names .um-land { fill-opacity: 1; font-weight: 600; }
+.um-gl, .um-gl.maplibregl-map { position: absolute; inset: 0; font: inherit; } .um-gl canvas { outline: none; }
+.um-map .um-gl .maplibregl-ctrl-attrib.maplibregl-compact { background: var(--sheet); color: var(--ink-3); font-size: 11px; border-radius: 10px; } .um-map .um-gl .maplibregl-ctrl-attrib.maplibregl-compact a { color: var(--ink-2); }
+[data-theme="dark"] .um-gl .maplibregl-ctrl-attrib-button { filter: invert(1); }
+.um-zs { z-index: 2; position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
 .um-z { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--rule); background: var(--sheet, #222); color: inherit; font-size: 19px; line-height: 1; cursor: pointer; }
 
 /* ── помощник ── */

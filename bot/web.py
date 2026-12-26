@@ -38,6 +38,8 @@ STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 
           'app-login.css': 'text/css', 'app-login.js': 'application/javascript', 'app-beaver.js': 'application/javascript', 'app-jokes.js': 'application/javascript',  # экран входа /web
           'manrope-cyr.woff2': 'font/woff2', 'manrope-lat.woff2': 'font/woff2',  # Manrope (SIL OFL 1.1, manrope-OFL.txt)
           'world-map.json': 'application/json',  # карта мира (Natural Earth, общественное достояние; tools/build_world_map.py)
+          # подробная карта: MapLibre GL 6.11.2 (BSD-3, web/static/maplibre-LICENSE.txt); улицы — OpenFreeMap, данные OpenStreetMap
+          **{f'maplibre-gl{k}.mjs': 'application/javascript' for k in ('', '-shared', '-worker')}, 'maplibre-gl.css': 'text/css',
           'ru-map.json': 'application/json',  # карта округов России (Natural Earth, общественное достояние; tools/build_ru_map.py)
           'flags2.woff2': 'font/woff2',  # круглые флаги стран (circle-flags, MIT, web/static/flags-LICENSE.txt)
           **{f'hero-{k}.webp': 'image/webp' for k in (f'{s}-{t}' for s in ('spring', 'summer', 'autumn', 'winter') for t in ('day', 'night'))}}
@@ -92,7 +94,7 @@ SEC_HEADERS = {
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
     'Strict-Transport-Security': 'max-age=31536000',
     'Content-Security-Policy': ("default-src 'self'; script-src 'self' 'unsafe-inline' https://telegram.org; "
-                                "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; "
+                                "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://tiles.openfreemap.org; "
                                 "object-src 'none'; base-uri 'none'; form-action 'none'; "
                                 "frame-ancestors https://web.telegram.org https://*.telegram.org"),
 }
@@ -423,13 +425,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         cache = ('public, max-age=31536000, immutable' if name.endswith(('.woff2', '.woff'))  # шрифты не меняются
                  else 'public, max-age=604800' if name.endswith(('.webp', '.png')) else 'no-cache')
         path = HERE / 'static' / name
-        if request.query.get('v') and name.startswith('app') and STATIC[name].startswith(('text/', 'application/javascript')):
+        lib = name.startswith('maplibre')      # большая и меняется только вместе с версией в адресе
+        if lib or request.query.get('v') and name.startswith('app') and STATIC[name].startswith(('text/', 'application/javascript')):
             import gzip
             mt = path.stat().st_mtime
             hit = gz_cache.get(name)
             if not hit or hit[0] != mt:
                 hit = gz_cache[name] = (mt, gzip.compress(path.read_bytes(), 9))
-            hdr = {'Content-Type': STATIC[name], 'Cache-Control': 'public, max-age=31536000, immutable', 'Vary': 'Accept-Encoding'}
+            hdr = {'Content-Type': STATIC[name], 'Cache-Control': 'public, max-age=604800' if lib else 'public, max-age=31536000, immutable', 'Vary': 'Accept-Encoding'}
             if 'gzip' in request.headers.get('Accept-Encoding', ''):
                 return web.Response(body=hit[1], headers={**hdr, 'Content-Encoding': 'gzip'})
             return web.Response(body=path.read_bytes(), headers=hdr)
