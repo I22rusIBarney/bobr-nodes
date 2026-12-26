@@ -1741,6 +1741,86 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         t.add_done_callback(decoy_tasks.discard)
         return J({'ok': True, 'run': run})
 
+    def flow_nodes(pid: int) -> dict:
+        try:
+            return json.loads(store.get(f'flow:{pid}') or '{}')
+        except ValueError:
+            return {}
+
+    async def flow_remote(p, n):
+        from . import sshaccess
+        await ssh_auto(p, n)
+        ssh = node_ssh(p['id'], n['uuid'], n['address'])
+        ip = (bot_jobs_by_ip(p['id']).get(n['address']) or {}).get('ip') or n['address']
+        if not ssh:
+            raise ApiError('Нужен доступ по SSH к ноде — укажите его на странице ноды')
+        return engine.Remote({'ip': ip, **sshaccess.to_node(ssh, runner.bot_key()[0]), 'known_hosts': runner.known_hosts()}, None)
+
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/flow')
+    async def node_flow(request):
+        """Учёт характера трафика на ноде: {on}. Отвечает, когда служба на ноде уже работает."""
+        from . import flow
+        p = profile_or_404(request.match_info['pid'], request)
+        n = await asyncio.to_thread(node_of, p, request.match_info['uuid'])
+        on = (await body(request)).get('on') is True
+        rr = await flow_remote(p, n)
+        try:
+            _, out = await asyncio.wait_for(asyncio.to_thread(rr.run, flow.install_cmd() if on else flow.remove_cmd(), 60), 80)
+        except (engine.StepError, asyncio.TimeoutError, OSError) as e:
+            raise ApiError(f'SSH: {e or "нода не ответила"}') from None
+        why = flow.installed(out) if on else '' if 'FLOW_GONE' in out else 'нода не подтвердила, что учёт убран'
+        if why:
+            raise ApiError(why[0].upper() + why[1:])
+        m = flow_nodes(p['id'])
+        m.pop(n['uuid'], None)
+        if on:
+            m[n['uuid']] = {'name': n['name'], 'at': int(time.time())}
+        store.set(f'flow:{p["id"]}', json.dumps(m, ensure_ascii=False))
+        flow_seen.clear()
+        return J({'ok': True, 'nodes': m})
+
+    flow_seen: dict = {}
+
+    @r.get('/api/profiles/{pid}/guard/users/{key}/flow')
+    async def guard_flow(request):
+        """Чем был занят клиент последние сутки: числа со всех нод, где включён учёт. Адресов сайтов в ответе нет — их нет и на нодах."""
+        from . import flow
+        p = profile_or_404(request.match_info['pid'], request)
+        d = await asyncio.to_thread(guard_of().detail, p, request.match_info['key'])
+        if d is None:
+            raise ApiError('Подписчик не найден в последней проверке — нажмите «Проверить сейчас»', 404)
+        on, key = flow_nodes(p['id']), (p['id'], d['key'])
+        (nodes,), _ = await cached(p, 'nodes')
+        live = {n['uuid']: n for n in nodes}
+        pick = [{'uuid': u, 'name': n['name'], 'exit': n['name'][:40] in d['exits']} for u, n in live.items() if u not in on and not n.get('isDisabled')]
+        hit = flow_seen.get(key)
+        if hit and time.time() - hit[0] < 60:
+            return J({**hit[1], 'pick': pick})
+        errs, parts = [], []
+
+        async def one(u):
+            n = live.get(u)
+            if n is None:
+                return
+            try:
+                rr = await flow_remote(p, n)
+                _, out = await asyncio.wait_for(asyncio.to_thread(rr.run, flow.show_cmd([*d['ids'], d['name']]), 25), 40)
+                got = flow.parse(out)
+                if got is None or not got['on']:
+                    errs.append(f'{n["name"]}: учёт на ноде не работает — выключите и включите снова')
+                if got:
+                    parts.append(got)
+            except (ApiError, engine.StepError, asyncio.TimeoutError, OSError) as e:
+                errs.append(f'{n["name"]}: {e or "не ответила"}')
+        await asyncio.gather(*(one(u) for u in list(on)[:20]))
+        rows = flow.merge(parts)
+        out = {'nodes': [{'uuid': u, 'name': live[u]['name']} for u in on if u in live], 'rows': rows, 'since': min((x['since'] for x in parts if x['since']), default=0),
+               'errors': errs, 'story': flow.story(rows, d['steps'])}
+        if len(flow_seen) > 300:
+            flow_seen.clear()
+        flow_seen[key] = (time.time(), out)
+        return J({**out, 'pick': pick})
+
     @r.post('/api/profiles/{pid}/nodes/{uuid}/neighbors')
     async def panel_node_neighbors(request):
         """Соседи ноды по /24: открываются ли из России те, что живы из-за рубежа. Отвечает, режут подсеть или только ноду."""
