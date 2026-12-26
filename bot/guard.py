@@ -1279,6 +1279,91 @@ def unsnap(snap: dict) -> dict:
             'own': set(snap.get('own') or ())}
 
 
+def facts(d: dict, places: list[dict] = ()) -> dict:
+    """«Коротко» в карточке: что говорит за клиента, а что против — по тем же данным, без баллов."""
+    out, lim = [], d.get('limit') or 0
+    add = lambda tone, text_: out.append({'tone': tone, 'text': text_})  # noqa: E731
+    if lim:
+        add('bad' if d['devices'] > lim else 'ok', f'Устройств {d["devices"]} из {lim}' + (' — больше лимита' if d['devices'] > lim else ' — в пределах лимита'))
+    if d.get('conn_err'):
+        add('', 'Ноды не отдали IP подключений: сколько людей подключено сейчас, неизвестно')
+    elif d.get('ips') and lim:
+        over = max(d.get('addrs') or 0, d.get('nets') or 0) > lim
+        add('warn' if over else 'ok', f'Сейчас подключён из {d["nets"]} сет{"и" if d["nets"] % 10 == 1 and d["nets"] % 100 != 11 else "ей"}'
+            + (f' при лимите {lim}. Разово так бывает: телефон переключился с Wi-Fi на мобильную сеть' if over else ' — не больше, чем устройств по лимиту'))
+    if lim and d.get('conc_history'):
+        n = d.get('nets_checks') or 0
+        add('bad' if n >= CONC_CHECKS else 'warn' if n else 'ok', f'Проверок за сутки, где сетей было больше лимита: {n} из {len(d["conc_history"])}'
+            if n else 'За сутки ни разу не выходил за лимит')
+    serv = [x for x in d['device_list'] if x['server']]
+    if serv:
+        add('bad', f'Среди устройств есть похожие на сервер: {len(serv)}')
+    host = sorted({c['net']['holder'] for c in d['conn_list'] if c['net']['hosting'] and not c['net']['own'] and not c['net']['relay']})
+    if host:
+        add('warn', 'Подключался с хостинга: ' + ', '.join(host[:3]) + '. Это сервер-посредник или второй VPN у клиента')
+    elif d['conn_list']:
+        add('ok', 'Подключается из обычных сетей, не с хостинга')
+    banned = [x['name'] for x in d['links'] if x['status'] == 'DISABLED' and any(v == 'устройство' or v.startswith('имя ПК') for v in x['via'])]
+    if banned:
+        add('bad', 'То же устройство было у отключённого аккаунта: ' + ', '.join(banned[:3]))
+    if d.get('daily') and d.get('norm'):
+        x = d['daily'] / d['norm']
+        big = x >= PEER_X and d['daily'] >= PEER_MIN
+        add('warn' if big else 'ok', f'Трафик {gb(d["daily"])} в сутки' + (f' — в {fold(x)} больше, чем у похожих подписчиков' if x >= 1.5 else ' — как у похожих подписчиков')
+            + ('' if big or x < 1.5 else ', это ещё норма'))
+    if d.get('torrents'):
+        add('warn' if d['torrents'] >= 3 else '', f'Торренты за неделю: {d["torrents"]}')
+    now_in = [p['city'] or p['country'] for p in places if p.get('live')]
+    if now_in:
+        add('warn' if lim and len(now_in) > lim else '', 'Сейчас: ' + ', '.join(now_in[:5]) + (f' и ещё {len(now_in) - 5}' if len(now_in) > 5 else ''))
+    if d.get('trust') == 'trusted':
+        add('ok', 'Давний клиент без нарушений')
+    tones = {x['tone'] for x in out}
+    head = ('bad', 'Есть серьёзные признаки — смотрите красное') if 'bad' in tones or d.get('level') == 'crit' else \
+        ('warn', 'Есть на что посмотреть, но явного нарушения нет') if 'warn' in tones else ('ok', 'На нарушителя не похож')
+    order = {'bad': 0, 'warn': 1, 'ok': 2, '': 3}
+    return {'tone': head[0], 'title': head[1], 'items': sorted(out, key=lambda x: order[x['tone']])}
+
+
+def places(d: dict, find, past: list[dict] = ()) -> tuple[list[dict], dict, int]:
+    """Города карточки: точки карты с адресами, {ip: место} и сколько адресов на карту не попало. past — история адресов (если включена).
+    Свои ноды и WARP / iCloud Private Relay не показываем: это место сервера, а не человека."""
+    ips: dict[str, dict] = {}
+
+    def put(ip, kind, net=None, last=None, live=False, nodes=()):
+        if not ip:
+            return
+        x = ips.setdefault(ip, {'ip': ip, 'kinds': [], 'holder': '', 'hide': False, 'last': 0, 'live': False, 'nodes': []})
+        if kind not in x['kinds']:
+            x['kinds'].append(kind)
+        if net:
+            x['holder'], x['hide'] = net['holder'] or x['holder'], x['hide'] or net['own'] or net['relay']
+        x['last'], x['live'] = max(x['last'], last or 0), x['live'] or live
+        x['nodes'] += [n for n in nodes if n not in x['nodes']]
+    for c in d['conn_list']:
+        put(c['ip'], 'подключение', c['net'], c['last'], c['live'], c['nodes'])
+    for v in d['device_list']:
+        put(v['ip'], 'устройство ' + (v['model'] or v['platform'] or v['hwid'][:8]), v.get('net'))
+    for s in d['sub_ips']:
+        put(s['ip'], 'забирали ссылку', s['net'], s['at'])
+    for p in past:
+        put(p['ip'], 'раньше', None, p['last'], False, p['nodes'])
+    pts, where, lost = {}, {}, 0
+    for ip, x in ips.items():
+        g = find(ip)
+        if g:
+            where[ip] = {'cc': g['cc'], 'text': ', '.join(v for v in (g['city'], g['country']) if v)}
+        if not g or x.pop('hide'):
+            lost += 1
+            continue
+        q = pts.setdefault(g['id'], {**g, 'n': 0, 'live': False, 'ips': []})
+        q['n'], q['live'] = q['n'] + 1, q['live'] or x['live']
+        q['ips'].append(x)
+    for q in pts.values():
+        q['ips'].sort(key=lambda x: (not x['live'], -x['last']))
+    return sorted(pts.values(), key=lambda q: (not q['live'], -q['n'], q['city'])), where, lost
+
+
 def _http_text(url: str) -> str:
     import httpx
     r = httpx.get(url, timeout=20, follow_redirects=True)
@@ -1300,6 +1385,7 @@ class Guard:
         self._gov: tuple | None = None       # (когда, госсети) — разобранный список
         self._fetch = fetch or (_http_text if ipinfo is None else lambda url: '')
         self.clients = None                  # раздел «Клиенты»: пропавшие (задаёт автопилот)
+        self.app_link = None                # путь в приложении → ссылка для кнопки (задаёт автопилот)
         self.panel_button = None             # кнопка «Панель управления» (задаёт автопилот)
 
     def get(self, key: str, default):
@@ -1604,7 +1690,7 @@ class Guard:
         if len(rest) > 15:
             lines.append(f'… и ещё {len(rest) - 15}')
         lines += ['', 'Подробности и кнопки — в разделе «Страж» панели управления.']
-        mk = self.panel_button() if callable(self.panel_button) else None
+        mk = self.list_markup(prof['id']) or (self.panel_button() if callable(self.panel_button) else None)
         await self.notify.emit('security.guard', '\n'.join(lines)[:3900], prof, mk)
 
     def count(self, pid: int, now: float, tz: int, **vals) -> None:
@@ -1784,7 +1870,7 @@ class Guard:
             report['users'].sort(key=lambda u: (order.get(u['action'], 5), -u['confidence']))
         hist = [r for r in self.get(f'guard:nights:{pid}', []) if r.get('day') != day]
         self.put(f'guard:nights:{pid}', ([report] + hist)[:NIGHT_KEEP])
-        mk = self.panel_button() if callable(self.panel_button) else None
+        mk = self.list_markup(prof['id']) or (self.panel_button() if callable(self.panel_button) else None)
         await self.notify.emit('security.guard_night', night_text(prof, report), prof, mk)
         return report
 
@@ -1826,8 +1912,26 @@ class Guard:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         b = lambda label, a: InlineKeyboardButton(text=label, callback_data=f'gd:{a}:{pid}:{tok}')  # noqa: E731
         soft = [[b('🐢 Ограничить', 'l')]] if cfg(self.store.profile(pid) or {})['squad'] else []
-        return InlineKeyboardMarkup(inline_keyboard=[*soft, [b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')],
+        return InlineKeyboardMarkup(inline_keyboard=[*self.open_row(pid, tok), *soft, [b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')],
                                                      [b('✅ Всё в порядке', 'o')]])
+
+    def open_row(self, pid: int, tok: str = '') -> list:
+        """Ряд с кнопкой, которая открывает приложение сразу на карточке подписчика (без tok — на разделе группы)."""
+        from urllib.parse import quote
+
+        from aiogram.types import InlineKeyboardButton, WebAppInfo
+        key = (self.find(pid, tok) or {}).get('key') if tok else ''
+        url = self.app_link(f'guard/{pid}' + (f'/{quote(key, safe="")}' if key else '')) if callable(self.app_link) else None
+        return [[InlineKeyboardButton(text='🔎 Карточка клиента' if key else '🛡 Открыть «Страж»', web_app=WebAppInfo(url=url))]] if url else []
+
+    def list_markup(self, pid: int, tok: str = ''):
+        """Под сообщением о многих — кнопка в раздел группы, после действия (tok) — в карточку; адреса панели нет — без кнопки."""
+        try:
+            from aiogram.types import InlineKeyboardMarkup
+            row = self.open_row(pid, tok)
+        except ImportError:
+            return None
+        return InlineKeyboardMarkup(inline_keyboard=row) if row else None
 
     async def alert(self, prof: dict, f: dict, done: str = '', ai: dict | None = None) -> None:
         tok = self.token(prof['id'], f, time.time())

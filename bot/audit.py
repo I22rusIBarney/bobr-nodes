@@ -126,6 +126,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/deploy/own', 'deploy.own', 'Поставил ноду на свой сервер'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/xray', 'node.xray', 'Сменил версию Xray на ноде'),
     ('POST', r'/api/stats/ask', 'stats.ai', 'Спросил нейросеть о блокировках'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/guard/geo', 'guard.geo', 'Скачал базу городов для карты'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/guard', 'guard.cfg', 'Изменил стража подписок'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/econ', 'econ.save', 'Изменил цену ноды или доход с клиента'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/guard/users/(?P<key>[^/]+)/(?P<what>revoke|disable|ok|limit|free)', 'guard.act',

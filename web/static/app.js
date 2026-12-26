@@ -1031,5 +1031,8 @@ function openPalette() {
 
 const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
+// кнопка из сообщения бота открывает приложение сразу на нужном экране: /app?go=guard/1/ключ
+{ const to = new URLSearchParams(location.search).get('go');
+  if (to && /^(guard|node|task|group|clients)(\/[^\s/?#]+){1,2}$/.test(to)) history.replaceState(null, '', location.pathname + '#/' + to); }
 render();
 loadAll();

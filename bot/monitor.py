@@ -48,6 +48,7 @@ DEFAULTS = {'mon_buy': [{'type': 'same'}], 'mon_buy_last': 'cheapest', 'mon_skip
             'mon_sub': '', 'mon_mode': 'ask', 'mon_steps': list(STEPS), 'mon_script': None, 'mon_port': 8443,
             'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop', 'mon_ai': True, 'mon_speed': True}
 FAILS_TO_ALERT = 3
+ALIVE_CHECKS = 4  # сервер снова на связи с панелью: столько проверок ждём, прежде чем винить блокировку (чекеры ещё показывают старый замер)
 OK_GAP = 270  # две удачные проверки с таким перерывом — разные замеры чекеров (они обновляются раз в 5 минут)
 UP_TO_CLEAR = 2  # столько проверок подряд нода проходит — тогда «снова доступна» (одна удачная — ещё не возврат)
 TROUBLE = ('down', 'repairing', 'gave_up', 'ignored', 'confirm')
@@ -642,7 +643,7 @@ class Monitor:
                         self.store.set_mon(key, st)
                         continue
                     await self.recovered(prof, st)
-                for k in ('ok_at', 'dead', 'parent', 'tried'):
+                for k in ('ok_at', 'dead', 'alive', 'parent', 'tried'):
                     st.pop(k, None)
                 st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[])
                 if st.get('kind', 'node') == 'node':
@@ -652,16 +653,23 @@ class Monitor:
                 continue
             st['fails'], st['oks'] = int(st.get('fails') or 0) + 1, 0
             if st['fails'] == 1:
-                st.update(off=0, seen=0, full=0, onl=None)
+                st.update(off=0, seen=0, full=0, con=0, onl=None)
                 if self.clients is not None and v['kind'] == 'node':
                     self.clients.mark(prof, now)   # кто где был, пока люди не разошлись
             if v['kind'] == 'node' and not st.get('job') and st.get('cause') == 'down' and not v['connected'] and not st.get('dead') \
                     and st.get('status') == 'confirm' and st.get('step') == 'replace' and not self.tried(st):
                 st.update(dead=True, status='gave_up', step=None)   # до этой версии бот в таком случае зря предлагал замену
-            if st.get('dead') and v['connected']:   # сервер ожил, а из России не открывается — вот теперь это блокировка
-                for k in ('dead', 'cause', 'settled'):
-                    st.pop(k, None)
-                st.update(status='ok', fails=FAILS_TO_ALERT, steps_done=[])
+            if st.get('dead') and not v['connected']:
+                st.pop('alive', None)
+            elif st.get('dead'):   # сервер ожил: чекеры ещё показывают время, когда он лежал, — чинить по этим данным нельзя
+                st['alive'] = int(st.get('alive') or 0) + 1
+                if st['alive'] == 1 and cfg['mon_mode'] != 'watch':
+                    await self.say(prof, f'🟡 {self.head(prof, st)}\nсервер снова на связи с панелью. Жду свежих проверок из России, пока ничего не чиню.',
+                                   st=st, type_='node.ru_down', quiet=self.flap_quiet(st), line='сервер снова на связи с панелью, жду свежих проверок из России')
+                if st['alive'] >= ALIVE_CHECKS:   # свежие замеры есть, а из России по-прежнему закрыт — вот теперь это блокировка
+                    for k in ('dead', 'cause', 'settled', 'alive'):
+                        st.pop(k, None)
+                    st.update(status='ok', fails=FAILS_TO_ALERT, steps_done=[])
             if st.get('parent') and (self.store.mon(st['parent']) or {}).get('status') not in TROUBLE:
                 st.pop('parent')                    # нода ожила, а хост нет — теперь это его собственная беда
                 st.update(status='ok', fails=1)
@@ -670,9 +678,13 @@ class Monitor:
                 st['seen'], st['off'] = int(st.get('seen') or 0) + 1, int(st.get('off') or 0) + (not v['connected'])
                 if 'full' in st:
                     st['full'] = int(st['full'] or 0) + (v['fail'] == v['data'])
+                st['con'] = int(st.get('con') or 0) + 1 if v['connected'] else 0      # сколько проверок подряд панель ноду видит
                 self.note_online(prof, st, now)
                 if st.get('status') in TROUBLE:
                     self.settle(prof, st)
+            if v['kind'] == 'node' and st.get('status', 'ok') == 'ok' and self.returning(st):
+                self.store.set_mon(key, st)     # ждём свежих замеров
+                continue
             if st.get('status', 'ok') == 'ok' and st['fails'] >= FAILS_TO_ALERT:
                 downs = [t for t in st.get('downs') or [] if now - t < FLAP_WINDOW] + [int(now)]
                 flap = len(downs) >= FLAP_ALERTS
@@ -834,6 +846,11 @@ class Monitor:
         """Какие бесплатные шаги действительно сделаны (не пропущены)."""
         return ', '.join(STEP_LABEL[x] for x in st.get('steps_done') or [] if x in (st.get('tried') or []) and x not in PAID)
 
+    @staticmethod
+    def returning(m: dict) -> bool:
+        """Сервер только что лежал и вернулся на связь с панелью: неудачи у чекеров накоплены, пока он был выключен."""
+        return bool(m.get('fails') and m.get('off') and m.get('connected') and int(m.get('con') or 0) < FAILS_TO_ALERT)
+
     def parent_down(self, prof: dict, v: dict, nodes: list[dict], dns: dict) -> str:
         """Хост стоит на том же сервере, что и упавшая нода: об одной беде — одно сообщение. Возвращает ключ ноды."""
         def ips(a: str) -> set[str]:
@@ -841,7 +858,8 @@ class Monitor:
         mine, a = ips(v.get('address') or ''), v.get('address')
         for n in nodes:
             key = f'{prof["id"]}:{n["address"]}'
-            if (n['address'] == a or mine & ips(n['address'])) and (self.store.mon(key) or {}).get('status') in TROUBLE:
+            m = self.store.mon(key) or {}
+            if (n['address'] == a or mine & ips(n['address'])) and (m.get('status') in TROUBLE or self.returning(m)):
                 return key
         return ''
 
@@ -893,7 +911,7 @@ class Monitor:
             if not st.get('en'):
                 self.store.block_cause(prof['id'], st['addr'], 'disabled')
             self.store.block_close(prof['id'], st['addr'], 'disabled', end=st.get('en') or None)
-        for k in ('ok_at', 'part_open', 'since', 'diag', 'cause', 'dead', 'tried'):
+        for k in ('ok_at', 'part_open', 'since', 'diag', 'cause', 'dead', 'alive', 'tried'):
             st.pop(k, None)
         st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[], part=0, disabled=True)
 

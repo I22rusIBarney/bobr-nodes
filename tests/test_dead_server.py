@@ -84,7 +84,12 @@ def test_alive_but_blocked_after_payment_is_repaired(rig, monkeypatch):
         raise ValueError('в тесте не чиним')
     mon.run_step = run_step
     f.update(tcp=True, ssh=True)
-    st = cycle(1, up=('Other',), isConnected=True)                     # сервер ожил, из России закрыт
+    st = cycle(1, up=('Other',), isConnected=True)                     # сервер ожил, у чекеров ещё старый замер
+    assert not ran and st['dead'] and 'снова на связи' in sent[-1][1]
+    n = len(sent)
+    st = cycle(M.ALIVE_CHECKS - 2, up=('Other',), isConnected=True)
+    assert not ran and len(sent) == n                                   # сказали один раз и ждём
+    st = cycle(1, up=('Other',), isConnected=True)                     # замеры свежие, из России закрыт
     assert ran == ['mask', 'script'] and 'dead' not in st and st['cause'] == 'block'
     assert st['status'] == 'confirm' and 'я их не делал' in sent[-1][1]  # оба шага пропущены — не врём, что не помогли
 
@@ -101,3 +106,34 @@ def test_old_question_about_replacement_is_withdrawn(rig):
 def test_reason_and_done_steps():
     assert M.Monitor.tried({'steps_done': ['mask', 'script'], 'tried': ['script']}) == M.STEP_LABEL['script']
     assert M.Monitor.tried({'steps_done': ['mask']}) == ''
+
+
+def test_revived_server_is_not_repaired_when_it_opens(rig):
+    """Случай с sun: сервер полежал и вернулся, из России снова открыт — ни одного шага починки."""
+    cycle, sent, store, pid, mon, f = rig
+    cycle(5, up=('Other',))
+    f.update(tcp=True, ssh=True)
+
+    async def run_step(*a):
+        raise AssertionError('чинить нечего')
+    mon.run_step = run_step
+    cycle(2, up=('Other',), isConnected=True)
+    st = cycle(3, up=('Hy2', 'Canada', 'Other'))
+    assert st['status'] == 'ok' and 'dead' not in st and 'alive' not in st and sent[-1][0] == 'node.ru_up'
+
+
+def test_short_outage_is_not_a_block(rig):
+    """Сервер перезагружался две проверки: на третьей он уже на связи, а чекеры отстают — это не блокировка."""
+    cycle, sent, store, pid, mon, f = rig
+    f.update(tcp=True, ssh=True)
+    cycle(2, up=('Other',))
+    st = cycle(2, up=('Other',), isConnected=True)
+    assert not sent and st['status'] == 'ok'
+    cycle(1, up=('Hy2', 'Canada', 'Other'))
+    assert not sent
+
+    async def run_step(*a):
+        raise ValueError('в тесте не чиним')
+    mon.run_step = run_step
+    cycle(3, up=('Other',))                                             # а настоящая блокировка видна, как и раньше, за три проверки
+    assert any('Hy2' in x[1] and 'не проходит проверку' in x[1] for x in sent)
