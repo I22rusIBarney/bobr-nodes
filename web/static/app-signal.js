@@ -49,23 +49,35 @@ function sgHero() {
 }
 
 /* список нод на телефоне: квадратик страны закрашен — работает, пустой — выключена */
+/* процессор, память и диск под именем ноды — вместо «На связи»: раз есть свежие замеры, она на связи */
+const SG_MET = { cpu: ['Процессор', '<rect x="4" y="4" width="12" height="12" rx="1.6"/><path d="M7 2v2m3-2v2m3-2v2M7 16v2m3-2v2m3-2v2M2 7h2m-2 3h2m-2 3h2M16 7h2m-2 3h2m-2 3h2"/>'],
+  mem: ['Память', '<rect x="1.5" y="5" width="17" height="8" rx="1"/><path d="M7 8v2m6-2v2M3 13v2m3.5-2v2m3.5-2v2m3.5-2v2m3.5-2v2"/>'],
+  disk: ['Диск', '<path d="M1.8 11 5 5.2a1.8 1.8 0 0 1 1.6-1h6.8a1.8 1.8 0 0 1 1.6 1l3.2 5.8"/><rect x="1.5" y="10.5" width="17" height="5.5" rx="1.6"/><circle cx="14.8" cy="13.25" r=".85" stroke="none" fill="currentColor"/>'] };
+const sgFresh = n => { const l = n.load || {}; return conn(n).cls === 'ok' && n.connected && !n.disabled && !n.busy_job && l.mem != null && (!l.at || Date.now() / 1000 - l.at < 2400); };
+const sgMetrics = l => h('span', { class: 'sg-met' }, Object.keys(SG_MET).map(k => { const v = l[k], t = v == null ? 'none' : v >= LOAD_LIM[k] ? 'hot' : v >= LOAD_LIM[k] - 10 ? 'near' : '';
+  return h('span', { class: t, role: 'img', 'aria-label': `${SG_MET[k][0]} ${v == null ? 'нет данных' : v + '%'}` + (t === 'hot' ? ', на пределе' : t === 'near' ? ', близко к пределу' : '') },
+    h('i', { html: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SG_MET[k][1]}</svg>` }), v == null ? '—' : v + '%'); }));
+const sgCountry = cc => { if (cc === 'US') return 'США'; if (cc === 'GB') return 'Британия'; try { const x = new Intl.DisplayNames(['ru'], { type: 'region' }).of(cc); return x && x !== cc ? x : ''; } catch (e) { return ''; } };
 function sgCards(list) {
   return h('div', { class: 'cards sg-cards' }, list.map(n => { const c = conn(n), exit = bridgeExit(n);
     return h('button', { type: 'button', class: 'node-card' + (UI.sel.has(n.id) ? ' sel' : ''), onclick: () => UI.selMode ? toggleSel(n.id) : go('node/' + n.id) },
       UI.selMode ? h('span', { class: 'cb-m' + (UI.sel.has(n.id) ? ' on' : '') }, UI.sel.has(n.id) ? ic('check') : null) : h('span', { class: 'sg-cc ' + sgCell(n) }, n.country || '—'),
       h('div', { class: 'grow' }, h('div', { class: 't' }, h('span', { class: 'nm' }, n.name)),
-        h('div', { class: 's' + (['bad', 'warn'].includes(c.cls) || (n.connected && !n.disabled && loadHot(n.load).length) ? ' alert' : '') }, [c.word, outdated(n) ? 'старая версия' : '', rentSoon(n) ? 'аренда кончается' : '', n.connected && !n.disabled ? loadHot(n.load).map(k => `${LOAD_W[k]} ${n.load[k]}%`).join(', ') : '', exit ? `вход моста → ${exit.name}` : ''].filter(Boolean).join(' · '))),
+        sgFresh(n) ? sgMetrics(n.load) : null,
+        (t => t ? h('div', { class: 's' + (['bad', 'warn'].includes(c.cls) ? ' alert' : '') }, t) : null)([sgFresh(n) ? '' : c.word, outdated(n) ? 'старая версия' : '', rentSoon(n) ? 'аренда кончается' : '', exit ? `вход моста → ${exit.name}` : ''].filter(Boolean).join(' · '))),
       n.connected && !n.disabled && n.online != null ? h('b', { class: 'sg-on', 'aria-label': `${n.online} онлайн` }, n.online) : null); }));
 }
 
 /* шапка карточки ноды; цвет карточки — состояние этой ноды */
 const sgNodeMood = n => { const c = sgCell(n); return c === 'bad' ? 'sg-bad' : c === 'off' ? 'sg-wait' : 'sg-ok'; };
 function sgNodeHead(n) {
-  const c = conn(n);
+  const c = conn(n), land = sgCountry((n.country || '').toUpperCase());
+  // страна — справа от имени; рядом с длинным именем ей тесно — тогда в строке с адресом
+  const room = Math.min(innerWidth, 600) - (nativeBack ? 40 : 104), side = land && n.name.length * 42 * (/[А-яё]/.test(n.name) ? 0.86 : 0.76) + land.length * 9 + 40 <= room;      // в Telegram крестика нет — «Назад» его
   return h('div', { class: 'drawer-h sg-node-h' },
-    h('div', { style: 'min-width:0;flex:1' }, sgBig(n.name, 42, 104),
+    h('div', { style: 'min-width:0;flex:1' }, side ? h('div', { class: 'sg-name' }, sgBig(n.name, 42, 104), h('span', { class: 'sg-land' }, h('i', { html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.5c4.2-4.6 6.8-8.2 6.8-11.7a6.8 6.8 0 0 0-13.6 0c0 3.5 2.6 7.1 6.8 11.7z"/><circle cx="12" cy="9.8" r="2.2"/></svg>' }), land)) : sgBig(n.name, 42, 104),
       h('p', { class: 'sg-sub' }, n.busy_job ? h('button', { type: 'button', class: 'sg-job', onclick: () => go('task/' + n.busy_job) }, c.word) : c.word, (n.connected && !n.disabled && n.online != null ? `, ${n.online} ${plural(n.online, 'человек', 'человека', 'человек')} онлайн` : '')),
-      h('p', { class: 'sg-note' }, `${n.domain || n.address} · ${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
+      h('p', { class: 'sg-note' }, `${land && !side ? land + ' · ' : ''}${n.domain || n.address} · ${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
     h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x')));
 }
 /* нижнее меню словами */
