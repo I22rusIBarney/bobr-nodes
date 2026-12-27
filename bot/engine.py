@@ -879,6 +879,28 @@ def balancer_broken(tj) -> bool:
     return len(prefixes) != len(set(prefixes))
 
 
+def with_fallback(tj) -> dict | None:
+    """Шаблон с запасным путём (fallbackTag) у балансировщиков или None, если менять нечего. Без него Xray при random и roundRobin
+    не смотрит на проверку доступности, и упавшая нода получает свою долю соединений. Запасной — первый хост группы: block при
+    ложном отказе проверки оставил бы клиента без сети, direct пустил бы трафик мимо VPN."""
+    try:
+        pres = [e['tagPrefix'] for e in tj['remnawave']['injectHosts'] if e.get('tagPrefix')]
+        bals = tj['routing']['balancers']
+        seen = (tj.get('burstObservatory') or tj.get('observatory') or {}).get('subjectSelector') or []
+    except (KeyError, TypeError, AttributeError):
+        return None
+    out = copy.deepcopy(tj)
+    n = 0
+    for b, new in zip(bals, out['routing']['balancers']):
+        mine = [p for p in pres if any(p.startswith(s) for s in b.get('selector') or [])]
+        # без проверки доступности запасной путь для random не работает, а чужую группу не подставляем
+        if b.get('fallbackTag') or not mine or not any(mine[0].startswith(s) for s in seen):
+            continue
+        new['fallbackTag'] = mine[0]
+        n += 1
+    return out if n else None
+
+
 def make_balancer_template(base: dict, tag: str) -> dict:
     """Копия шаблона-балансировщика под другой тег: injectHosts ^TAG$ с префиксом tag, селекторы балансиров и наблюдателя."""
     tag = tag.upper()
@@ -912,7 +934,10 @@ def make_balancer_template(base: dict, tag: str) -> dict:
     for key in ('burstObservatory', 'observatory'):
         if isinstance(t.get(key), dict) and 'subjectSelector' in t[key]:
             t[key]['subjectSelector'] = swap(t[key]['subjectSelector'])
-    return t
+    for b in ((t.get('routing') or {}).get('balancers') or []):
+        if b.get('fallbackTag') in old:          # запасной путь образца — на первую ноду этой страны
+            b['fallbackTag'] = new
+    return with_fallback(t) or t
 
 
 def active_inbounds(pnode: dict) -> list[str]:

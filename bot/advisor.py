@@ -131,6 +131,19 @@ def join_rec(todo: list[dict]) -> dict | None:
             'names': [f'{", ".join(t["nodes"])} → {t["label"]}' for t in todo][:20], 'blocked': ''}
 
 
+def fallback_rec(templates: list[dict]) -> dict | None:
+    """Шаблоны с балансировщиком, которым некуда уйти от упавшей ноды: [{uuid, name}]."""
+    if not templates:
+        return None
+    n = len(templates)
+    return {'id': 'fallback', 'kind': 'fallback', 'nodes': [],
+            'title': f'Запасной путь {n} {_pl(n, "балансировщику", "балансировщикам", "балансировщикам")}',
+            'why': 'Сейчас приложение не смотрит, жива ли нода: упавшая продолжает получать свою долю соединений, и часть сайтов не открывается. С запасным путём она '
+                   'выпадает из выбора через 1–2 минуты и возвращается сама. Меняется только шаблон подписки, ноды не перезапускаются. Дойдёт до клиентов, когда обновится подписка. '
+                   'Попробовать на себе можно в «Хосты» → «Балансировщик».',
+            'names': [t['name'] for t in templates][:20], 'blocked': ''}
+
+
 def provider_rec(todo: dict[str, dict], names: dict[str, str]) -> dict | None:
     """Ноды, у которых в панели не указан провайдер, а бот его знает (provider.plan)."""
     if not todo:
