@@ -151,3 +151,21 @@ def test_decoy_advice_says_what_it_will_do():
     assert 'Для nl1 — сразу свой сайт' in advisor.decoy_rec([a, b])['why'] and 'чужие' not in advisor.decoy_rec([b])['why']
     f = advisor.foreign_rec([{'uuid': 'c', 'name': 'cz1', 'donor': 'x.cc', 'reality': False, 'own': advisor.UNKNOWN}])
     assert 'Хостер запрещает' not in f['why'] and f['names'] == ['cz1 (хостер неизвестен): x.cc']
+
+
+def test_answer_in_wizard(store):
+    rule = donor.own_only_rule(store)
+    holder(store, '8.8.4.2', 'WAICORE-AS')
+    holder(store, '8.8.4.1', 'ASTRA-NET')
+    store.set('ipinfo:8.8.4.7', json.dumps({'asn': '', 'holder': '', 'ts': int(time.time())}))
+    store.set('ownsite:8.8.4.2', '1')
+    assert rule('8.8.4.2') == donor.SAID                       # хостера нет в списке, но человек сказал «нельзя»
+    store.set('ownsite:8.8.4.2', '0')
+    assert rule('8.8.4.2') == ''
+    store.set('ownsite:8.8.4.7', '0')
+    assert rule('8.8.4.7') == ''                                # неизвестный хостер, но человек разрешил
+    store.set('ownsite:8.8.4.1', '0')
+    assert rule('8.8.4.1') == 'Astra'                           # известный запрет ответ не снимает
+    store.set('own_site_only', '')
+    store.set('ownsite:8.8.4.2', '1')
+    assert rule('8.8.4.2') == donor.SAID and donor.in_list(store, 'Astra') == ''

@@ -138,9 +138,9 @@ function wizScriptField(w) {
     list.map(x => h('option', { value: String(x.id) }, x.title + mark(x.id)))),
     cur.hy2 ? 'На сервере — только Docker, сертификат Let\'s Encrypt и нода. Один хост: Hysteria2 на UDP 443 с обфускацией Salamander — для DPI это случайные байты, а не QUIC. '
       + 'Быстрый, но на сетях, где режут UDP, не подключится — держите рядом ноду на TCP. Дополнения не ставятся.'
-      : cur.xenc ? 'На сервере — только Docker и нода. Напрямую: XHTTP через REALITY под сайт соседа по подсети (без ключа видно его настоящий сайт). '
+      : cur.xenc ? 'На сервере — только Docker и нода. ' + (ownSite(w) ? 'Напрямую: XHTTP через REALITY под свой сайт на домене ноды. ' : 'Напрямую: XHTTP через REALITY под сайт соседа по подсети (без ключа видно его настоящий сайт). ')
       + 'Через Cloudflare CDN: второй хост, IP ноды скрыт. Оба — с VLESS Encryption: нужны свежие приложения (Happ, v2rayN, v2rayNG на Xray от 25.9). Дополнения не ставятся.'
-      : cur.id ? 'Свой скрипт: запасной XHTTP, шифрование XHTTP и Hysteria2 недоступны — их ставит только встроенный установщик.'
+      : cur.id ? (ownSite(w) ? '⚠️ Какой сайт покажет нода, решает сам скрипт — проверьте, что он не подставляет чужой. ' : '') + 'Свой скрипт: запасной XHTTP, шифрование XHTTP и Hysteria2 недоступны — их ставит только встроенный установщик.'
       : 'Встроенный: VLESS REALITY, страница-приманка, по желанию — запасной XHTTP с шифрованием и Hysteria2 (в «Дополнительно»).');
 }
 function wizLoad() {
@@ -169,7 +169,8 @@ function closeWizard() {
 }
 const L = code => ((UI.wiz.cat && UI.wiz.cat.locations) || []).find(l => l.code === code) || { code, name: code, flag: '', offers: [] };
 const sshCC = w => (w.ssh.cc === 'other' ? w.ssh.other : w.ssh.cc).trim().toLowerCase();
-const sshReady = w => /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) && /^[a-z]{2}$/.test(sshCC(w)) && (!!w.ssh.lux || w.ssh.auth === 'saved' || !!(w.ssh.auth === 'key' ? w.ssh.key_text.trim() : w.ssh.password));
+const sshOwnOk = w => typeof w.ssh.own === 'boolean' || !!(w.ownq && w.ownq.must);
+const sshReady = w => sshOwnOk(w) && /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) && /^[a-z]{2}$/.test(sshCC(w)) && (!!w.ssh.lux || w.ssh.auth === 'saved' || !!(w.ssh.auth === 'key' ? w.ssh.key_text.trim() : w.ssh.password));
 function wizItems(w) {  // [{loc, n}] — сколько нод в какой локации
   if (w.src === 'ssh') return sshCC(w) ? [{ loc: sshCC(w), n: 1 }] : [];
   if (w.src === 'own') { const by = {}; (w.own || []).filter(s => w.sel.has(s.id)).forEach(s => { by[s.location] = (by[s.location] || 0) + 1; }); return Object.entries(by).map(([loc, n]) => ({ loc, n })); }
@@ -215,7 +216,7 @@ function wizard() {
     names: items.every(({ loc, n }) => (w.domains[loc] || []).filter(Boolean).length === n) && !w.namesBusy && w.squads && w.squads.size > 0 && !wizHostsBad(w, items),
     review: own || bal == null || bal >= cost,
   }[kind];
-  const why = { where: luxCur(w) ? w.ssh.lux ? 'Выберите страну' : 'Купите или выберите сервер' : w.src === 'ssh' ? 'Укажите IP, страну и пароль или ключ' : own ? 'Выберите серверы' : 'Выберите хотя бы одну страну', tariff: 'Выберите тариф для каждой страны', names: wizHostsBad(w, items) || (w.squads && w.squads.size ? 'Нужно имя для каждой ноды' : 'Выберите хотя бы один сквад'), review: 'Не хватает денег на балансе' }[kind];
+  const why = { where: luxCur(w) ? w.ssh.lux ? 'Выберите страну' : 'Купите или выберите сервер' : w.src === 'ssh' ? !sshOwnOk(w) && /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) ? 'Ответьте, можно ли чужой сайт' : 'Укажите IP, страну и пароль или ключ' : own ? 'Выберите серверы' : 'Выберите хотя бы одну страну', tariff: 'Выберите тариф для каждой страны', names: wizHostsBad(w, items) || (w.squads && w.squads.size ? 'Нужно имя для каждой ноды' : 'Выберите хотя бы один сквад'), review: 'Не хватает денег на балансе' }[kind];
   const next = async e => {
     w.err = '';
     if (kind === 'tariff' || (kind === 'where' && own)) {  // дальше — имена: подбираем автоматически
@@ -296,16 +297,36 @@ function wizCountry(w, cat) {
       x.cc === 'other' ? h('input', { class: 'inp', 'data-k': 'ssh-other', value: x.other, placeholder: 'Код страны, например DE', maxlength: 2, style: 'margin-top:8px;max-width:160px;text-transform:uppercase', oninput: e => { x.other = e.target.value; render(); } }) : 'Для флага, имени хоста и статистики по странам.');
 }
 /* свой сервер: IP, страна (как в Bobr Cloud или любой код), хостер и доступ по SSH */
+/* можно ли у хостера прятаться за чужой сайт: часть блокирует серверы за чужой SNI. Хостер из списка — не спрашиваем */
+const ownSite = w => w.src !== 'ssh' ? null : w.ssh.own === true || !!(w.ownq && w.ownq.must);
+function wizOwnSite(w) {
+  const x = w.ssh, ip = x.ip.trim(), name = (x.lux ? x.lux.hoster || 'LuxHost' : x.hoster).trim();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return null;
+  const key = ip + '|' + name.toLowerCase();
+  if (!w.ownq || w.ownq.key !== key) {
+    const Q = w.ownq = { key, must: '' };
+    setTimeout(() => { if (w.ownq !== Q) return;      // ещё печатают
+      api(`profiles/${w.pid}/ownsite?ip=${encodeURIComponent(ip)}&hoster=${encodeURIComponent(name)}`).then(r => { if (w.ownq !== Q) return;
+        Q.must = r.must; if (!x.ownTouched && r.said) x.own = r.said === '1'; render(true); }).catch(() => {}); }, 500);
+  }
+  if (w.ownq.must) return h('div', { class: 'notice', style: 'margin:0;background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
+    h('div', { class: 'grow' }, h('b', null, `${w.ownq.must}: чужие сайты запрещены`), 'За чужое имя сайта здесь блокируют серверы. Бот спрячет ноду за свой сайт на её домене.'));
+  return fld('Можно ли прятать ноду за чужой сайт?', seg([{ v: true, l: 'Нельзя или не знаю' }, { v: false, l: 'Можно' }], x.own, v => { x.own = v; x.ownTouched = true; render(); }, 'Чужой сайт'),
+    x.own === true ? 'Бот поставит свой сайт на домене ноды и не будет сканировать соседей. Для хостера это безопасно.'
+      : x.own === false ? 'Бот подберёт настоящий сайт по соседству. Так ноду труднее заметить, но если хостер против — сервер могут заблокировать.'
+        : 'Часть хостеров блокирует серверы за чужое имя сайта (SNI). Посмотрите правила своего или выберите «не знаю».');
+}
 function wizSsh(w, cat) {
   const x = w.ssh, set = (k, rerender) => e => { x[k] = e.target.value; if (rerender) render(); };
   const inp = (k, ph, extra) => h('input', { class: 'inp' + (extra && extra.mono ? ' mono' : ''), 'data-k': 'ssh-' + k, value: x[k], placeholder: ph, oninput: set(k, true), ...(extra || {}), mono: null });
   const L = luxBlock(w);
-  if (x.lux) return h('div', { class: 'block' }, L, h('div', { class: 'sheet form', style: 'padding:16px' }, wizCountry(w, cat)));
+  if (x.lux) return h('div', { class: 'block' }, L, h('div', { class: 'sheet form', style: 'padding:16px' }, wizCountry(w, cat), wizOwnSite(w)));
   if (luxCur(w)) return h('div', { class: 'block' }, L);
   return h('div', { class: 'block' }, L, h('h4', null, 'Сервер'), h('div', { class: 'sheet form', style: 'padding:16px' },
     fld('IP сервера', inp('ip', '203.0.113.10', { mono: true, inputmode: 'decimal' }), 'Публичный IPv4. Систему лучше свежую: Ubuntu или Debian.'),
     wizCountry(w, cat),
     fld('Хостер', inp('hoster', 'например, Aeza'), 'Необязательно: подпись для статистики блокировок по хостерам.'),
+    wizOwnSite(w),
     h('div', { style: 'display:grid;grid-template-columns:1fr 110px;gap:12px' }, fld('Пользователь', inp('user', 'root')), fld('SSH-порт', inp('port', '22', { mono: true, inputmode: 'numeric' }))),
     fld('Вход', seg([...(w.rebuild && w.rebuild.hasSsh ? [{ v: 'saved', l: 'Как раньше' }] : []), { v: 'password', l: 'Пароль' }, { v: 'key', l: 'Ключ' }], x.auth, v => { x.auth = v; render(); }, 'Вход'),
       x.auth === 'saved' ? 'Бот зайдёт с доступом, который у него уже есть для этой ноды. Не подойдёт — спросит новый.' : null),
@@ -507,6 +528,7 @@ function wizReview(w, items, cost) {
       row('Сквады', (w.meta && w.meta.squads || []).filter(s => w.squads.has(s.uuid)).map(s => s.name).join(', ') || '—'),
       row('Хосты', (H => H.mode === 'normal' ? 'теги ' + tagList(H.tags).join(', ') : H.mode === 'balancer'
         ? 'скрытые, теги ' + [...new Set([...items.map(i => ctagOf(H, i.loc)), ...tagList(H.extra)])].join(', ') : 'обычные')(wizHostsState(w))),
+      w.src === 'ssh' && !wizScript(w).hy2 ? row('Прячется за', wizScript(w).id ? 'как решит скрипт' : ownSite(w) ? 'свой сайт на домене ноды' : 'сайт по соседству') : null,
       row('Дополнения', ex.join(', ') || 'нет'), row('Порт', w.stealth ? 'свой у каждой ноды' : w.port || '443')),
     (w.dnsWarn || []).length ? h('div', { class: 'notice', style: 'background:var(--warn-soft);margin-bottom:16px' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
       h('div', { class: 'grow' }, h('b', null, 'Проверьте имена'), w.dnsWarn.map(x => h('div', null, x)))) : null,
@@ -529,7 +551,7 @@ async function wizSubmit(w, items) {
 }
 async function wizSubmitSsh(w, items) {
   const x = w.ssh, loc = items[0].loc;
-  const payload = { pid: w.pid, ip: x.ip.trim(), country: loc, hoster: x.hoster.trim(), user: x.user.trim() || 'root', port: x.port || 22,
+  const payload = { pid: w.pid, ip: x.ip.trim(), country: loc, hoster: x.hoster.trim(), own_site: w.ownq && w.ownq.must ? undefined : x.own, user: x.user.trim() || 'root', port: x.port || 22,
     ...(x.lux ? { lux_id: x.lux.id } : x.auth === 'saved' ? { use_saved: true } : x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
     ...(w.rebuild && w.rebuild.own ? { rebuild: { uuid: w.rebuild.uuid, mode: w.rebuild.lux ? 'lux' : w.rebuild.fresh ? 'fresh' : 'wipe' } } : {}),
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),

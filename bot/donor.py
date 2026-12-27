@@ -368,6 +368,15 @@ def own_only(ip: str) -> str:
     return POLICY(ip) if POLICY and ip else ''
 
 
+UNKNOWN, SAID = 'хостер неизвестен', 'так указано при установке'
+
+
+def in_list(store, text: str) -> str:
+    """Хостер из списка «только свой сайт», который назван в тексте, иначе ''."""
+    names = [x.strip() for x in store.get('own_site_only', OWN_ONLY).split(',') if x.strip()]
+    return next((n for n in names if re.search(r'(?<![a-zа-я0-9])' + re.escape(n.lower()), str(text or '').lower())), '')
+
+
 def hosters_of(store) -> dict[str, set[str]]:
     """IP своих серверов → хостер, указанный при установке."""
     out: dict[str, set[str]] = {}
@@ -380,8 +389,16 @@ def hosters_of(store) -> dict[str, set[str]]:
 def own_only_rule(store):
     """Правило по настройке own_site_only. Серверы Bobr Cloud стоят на Astra — узнаём их по покупке, остальные — по провайдеру
     в панели и хостеру, которых указал человек, потом по владельцу сети (подсеть бывает арендована, и чужое имя там — обычное дело).
-    Владельца узнать не вышло — тоже только свой сайт: ошибиться в эту сторону безопасно."""
+    Владельца узнать не вышло — тоже только свой сайт: ошибиться в эту сторону безопасно.
+    Ответ человека при установке (ownsite:ip): '1' — только свой, '0' — чужой можно, если хостер не из списка."""
     def rule(ip: str) -> str:
+        said = store.get(f'ownsite:{ip}')
+        who = listed(ip)
+        if said == '1':
+            return who if who and who != UNKNOWN else SAID
+        return '' if said == '0' and who == UNKNOWN else who
+
+    def listed(ip: str) -> str:
         from .banlab import cached_info
         names = [x.strip() for x in store.get('own_site_only', OWN_ONLY).split(',') if x.strip()]
         if not names:
@@ -390,13 +407,14 @@ def own_only_rule(store):
         if astra and (ip in store.cached('bcloud_ips', lambda: {j['data'].get('ip') for j in store.jobs(2000, include_hidden=True) if j['data'].get('server_id') and not j['data'].get('own')})
                       or any(x.get('ip') == ip and x.get('source') in ('server', 'buy') for x in store.relays())):
             return 'Bobr Cloud'     # покупателю Bobr Cloud чужое имя ничего не скажет
+
         def match(text) -> str:
-            return next((n for n in names if re.search(r'(?<![a-zа-я0-9])' + re.escape(n.lower()), str(text or '').lower())), '')
+            return in_list(store, text)
         told = [store.get(f'hosterip:{ip}'), *store.cached('own_hosters', lambda: hosters_of(store)).get(ip, ())]
         if (who := next(filter(None, map(match, told)), '')):       # сказал человек: провайдер в панели, хостер при установке
             return who
         holder = (cached_info(store, ip) or {}).get('holder')
-        return match(holder) if holder else 'хостер неизвестен'
+        return match(holder) if holder else UNKNOWN
     return rule
 
 

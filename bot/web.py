@@ -4408,6 +4408,23 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     ipcheck_cache: dict[str, tuple[float, dict]] = {}
 
+    def hoster_key(pid: int, name) -> str:
+        return f'ownhoster:{pid}:' + re.sub(r'[^a-zа-я0-9]', '', str(name or '').lower())[:40]
+
+    @r.get('/api/profiles/{pid}/ownsite')
+    async def ownsite(request):
+        """Мастер, свой сервер: можно ли у его хостера прятаться за чужой сайт. {must: хостер из списка запрещающих или '',
+        said: прошлый ответ для этого сервера или хостера — '1' нельзя, '0' можно, '' не спрашивали}."""
+        from . import donor as dn
+        p = profile_or_404(request.match_info['pid'], request)
+        ip, hoster = str(request.query.get('ip') or '').strip(), str(request.query.get('hoster') or '').strip()[:60]
+        must, said = dn.in_list(store, hoster), ''
+        if engine.is_ip(ip) and ':' not in ip:
+            who = '' if must else await asyncio.to_thread(dn.own_only_rule(store), ip)
+            must = must or (who if who not in ('', dn.UNKNOWN, dn.SAID) else '')
+            said = store.get(f'ownsite:{ip}') or ''
+        return J({'must': must, 'said': said or (store.get(hoster_key(p['id'], hoster)) or '' if hoster else '')})
+
     @r.post('/api/ipcheck')
     async def ipcheck(request):
         """Открывается ли IP из России — для выбора установщика в мастере (чекеры мониторинга, кэш на 10 минут).
@@ -4559,6 +4576,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if entries:
             host['entries'] = entries
         svc.free_own(store, left_jobs)
+        if b.get('own_site') in (True, False):   # ответ в мастере: можно ли здесь прятаться за чужой сайт
+            store.set(f'ownsite:{ip}', '1' if b['own_site'] else '0')
+            if hoster:
+                store.set(hoster_key(p['id'], hoster), '1' if b['own_site'] else '0')
         if hoster:  # для статистики блокировок — сразу подписан
             store.set(f'hoster:{p["id"]}:{doms[0]}', hoster)
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
