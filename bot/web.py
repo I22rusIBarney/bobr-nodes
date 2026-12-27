@@ -29,7 +29,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -1408,6 +1408,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 v = {}
             out.update(panel=v.get('panel', ''), node_target=v.get('target', ''), recommended=nmap.get(v.get('target', ''), ''))
         return J(out)
+
+    @r.get('/api/profiles/{pid}/nodes/{uuid}/load')
+    async def node_load(request):
+        """Динамика и разбор нагрузки ноды: сутки, неделя, когда упирается и при каком онлайне. ?tz= — минуты от UTC."""
+        p, uuid = profile_or_404(request.match_info['pid'], request), request.match_info['uuid']
+        try:
+            tz = max(-14 * 60, min(14 * 60, int(request.query.get('tz') or 0)))
+        except ValueError:
+            tz = 0
+        return J(pilot().load_report(p['id'], uuid, tz))
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/restart')
     async def node_restart(request):

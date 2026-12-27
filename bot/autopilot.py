@@ -930,6 +930,8 @@ class Autopilot:
                 key = f'ap:pload:{prof["id"]}:{n["uuid"]}'
                 prev = self.get(key)
                 self.put(key, {**smp, 'at': t, 'hist': load_hist(prev.get('hist'), smp, t, keep=600)})
+                if not n.get('isDisabled'):
+                    self.load_hour(prof['id'], n['uuid'], smp, prev.get('hist'), t)
                 if smp.get('online') is not None and not n.get('isDisabled'):
                     try:
                         await self.node_fill(prof, n, smp['online'], t)
@@ -1213,6 +1215,19 @@ class Autopilot:
                                  'Ноды обновляйте под её ветку — «Обновление нод» в группе подскажет версию.', type_='panel.version')
         elif uptime is not None and prev.get('uptime') is not None and uptime + 60 < prev['uptime'] + (cur['at'] - prev.get('at', cur['at'])):
             await self.say(prof, f'🔄 <b>Панель «{g}» перезапустилась</b> — работает {max(1, int(uptime // 60))} мин.', type_='panel.restart')
+
+    def load_hour(self, pid: int, uuid: str, smp: dict, hist: list | None, now: float) -> None:
+        """Замер — в почасовую историю; диск (и всё, чего не дала панель) — из последнего замера по SSH."""
+        from . import loadstat
+        key, ssh = f'ap:hload:{pid}:{uuid}', self.get(f'ap:load:{pid}:{uuid}')
+        fresh = {k: ssh.get(k) for k in ('cpu', 'mem', 'disk')} if now - (ssh.get('at') or 0) < 40 * 60 else {}
+        hours = self.get(key).get('hours')
+        self.put(key, {'hours': loadstat.add(loadstat.seed(hist) if hours is None else hours, {**fresh, **smp}, now)})
+
+    def load_report(self, pid: int, uuid: str, tz: int) -> dict:
+        from . import loadstat
+        now = self.load_of(pid, uuid, hist=True)
+        return loadstat.report(now.pop('hist', None) or [], self.get(f'ap:hload:{pid}:{uuid}').get('hours') or [], now, tz)
 
     def load_of(self, pid: int, uuid: str, hist: bool = False) -> dict:
         """Нагрузка ноды: замер по SSH (точный процессор, диск, предупреждения) и/или из панели (чаще, без SSH).
