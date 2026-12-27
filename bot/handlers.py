@@ -263,7 +263,7 @@ async def home(target, store: Store, public_url: str, access, role: str, uid: in
     except Exception:  # noqa: BLE001 — меню важнее счётчика
         log.exception('asks')
         asks = 0
-    menu.warm(ps)
+    menu.warm(menu.watched(store, uid, ps))
     await show(target, menu.text(store, autopilot, uid, ps, ready_issues(store, ps, role), jobs), menu.keyboard(jobs, asks, admin_button(public_url)),
                note, alert, menu.banner(store, public_url))
 
@@ -290,7 +290,7 @@ async def refresh_cb(c: CallbackQuery, store: Store, public_url: str, access: Ac
                      role: str = 'admin', uid: int = 0, username: str = '', autopilot=None):
     if menu.too_soon(uid or c.from_user.id):
         return await ack(c, 'Только что обновлял')
-    bad = await menu.refresh(my_profiles(store, access, role, uid, username))
+    bad = await menu.refresh(menu.watched(store, uid or c.from_user.id, my_profiles(store, access, role, uid, username)))
     await home(c, store, public_url, access, role, uid, username, autopilot,
                f'Не ответили панели: {bad}. По ним — прежние данные' if bad else 'Обновлено')
 

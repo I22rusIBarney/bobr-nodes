@@ -118,13 +118,15 @@ def test_old_or_missing_data_is_never_called_fine(app, monkeypatch):
     assert '🕓 Нет свежих данных — <b>1</b>' in t and 'В сети — <b>1</b> из <b>2</b>' in t and 'штатно' not in t
 
 
-def test_background_groups_explain_the_difference_with_the_summary(app):
+def test_background_groups_are_left_out_as_in_the_summary(app):
     app.group('main', [node(1, on=712)])
     back = app.group('far', [node(2, on=1086), node(3, up=False, on=0)])
     app.store.set('bg:1', json.dumps([back]))
     t = last(app.say('/start')).text
-    assert '👥 Онлайн — <b>1\u00a0798</b>' in t and 'Из них в фоне — 1 группа: 2 ноды, онлайн 1\u00a0086, недоступно 1' in t
-    assert t.endswith('✅ <b>Основные группы работают штатно</b>')          # светофор — как у кнопки «Панель»: группы в фоне не в счёт
+    assert 'Онлайн — <b>712</b>' in t and 'из <b>1</b>' in t and 'Групп — <b>1</b> · в фоне ещё 1' in t and 'Недоступно' not in t
+    assert t.endswith('✅ <b>Все системы работают штатно</b>')
+    app.store.set('bg:1', json.dumps([p['id'] for p in app.store.profiles()]))
+    assert 'Групп — <b>2</b>\n' in last(app.say('/start')).text          # все в фоне — показываем все
     g = {'name': 'main', 'on': 1, 'conn': 1, 'online': 1712, 'was': None, 'panel': 'https://main'}
     s, _ = ap.brief_text({'date': datetime.date(2026, 12, 28), 'groups': [g], 'back': ['f<ar']})
     assert 'Онлайн <b>1\u00a0712</b>' in s and 'Без групп в фоне: f&lt;ar' in s
