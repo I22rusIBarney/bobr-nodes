@@ -42,7 +42,13 @@ def test_deploy_own_server(tmp_path, monkeypatch):
                     'password': 'pw', 'domain': 'de1.example.com', 'squads': ['s1'], 'port_client': 8443}
             bad = [(await client.post('/api/deploy/own', json={**base, **x}, headers=hd)).status
                    for x in ({'ip': '10.0.0.1'}, {'country': 'Germany'}, {'password': ''}, {'squads': []})]
-            r = await client.post('/api/deploy/own', json=base, headers=hd)
+            store.set('ipinfo:185.215.4.10', '{"asn": "AS1", "holder": "AEZA-AS", "ts": 9999999999}')
+            q = '/api/profiles/%d/ownsite?ip=%s&hoster=%s'
+            assert await (await client.get(q % (pid, '185.215.4.10', 'Aeza'), headers=hd)).json() == {'must': '', 'said': ''}
+            assert (await (await client.get(q % (pid, '', 'Astra VPS'), headers=hd)).json())['must'] == 'Astra'
+            r = await client.post('/api/deploy/own', json={**base, 'own_site': True}, headers=hd)
+            assert await (await client.get(q % (pid, '185.215.4.11', 'AEZA'), headers=hd)).json() == {'must': '', 'said': '1'}    # тот же хостер
+            assert store.get('ownsite:185.215.4.10') == '1'
             j = await r.json()
             for _ in range(100):
                 if store.job(j['ids'][0])['status'] in ('done', 'failed'):

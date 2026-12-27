@@ -87,6 +87,9 @@ def fp_rec(hosts: list[dict], mine: set[str], hy2_inbounds: set[str]) -> dict | 
             'names': [h.get('remark') or h.get('address') or '' for h in bad][:20], 'blocked': ''}
 
 
+UNKNOWN = 'хостер неизвестен'     # так отвечает donor.own_only_rule
+
+
 def decoy_rec(cands: list[dict]) -> dict | None:
     """Ноды установщика Nuvrion с общей страницей «PokéHabitat»."""
     if not cands:
@@ -101,9 +104,6 @@ def decoy_rec(cands: list[dict]) -> dict | None:
             'why': 'Без ключа эти ноды показывают один и тот же сайт установщика — по нему их легко связать между собой. '
                    + how + 'Служебный API установщика закроется снаружи. Клиенты ничего не заметят.',
             'names': [c['name'] + (f' ({c["own"]})' if c.get('own') else '') for c in cands][:20], 'blocked': ''}
-
-
-UNKNOWN = 'хостер неизвестен'     # так отвечает donor.own_only_rule
 
 
 def foreign_rec(cands: list[dict]) -> dict | None:
