@@ -467,6 +467,13 @@ function wizHostsBad(w, items) {  // неверные теги — текст о
   const bad = all.filter(t => !TAG_RE.test(t));
   return bad.length ? 'Теги: латиница, цифры, подчёркивание — ' + bad.join(', ') : H.mode === 'normal' && !all.length ? 'Укажите хотя бы один тег' : '';
 }
+/* ноды этих стран, которые уже стоят в группе: собрать их в тот же балансировщик */
+function joinBlock(w, items) {
+  const cc = items.map(i => i.loc.slice(0, 2).toLowerCase()), ns = allNodes().filter(n => n.pid === w.pid && !n.disabled && cc.includes((n.country || '').toLowerCase()));
+  if (!ns.length) return null;
+  return h('div', { class: 'list', style: 'margin:10px 0' }, switchRow('Собрать вместе с теми, что уже стоят', `${ns.map(n => n.name).slice(0, 6).join(', ')}${ns.length > 6 ? ` и ещё ${ns.length - 6}` : ''}: их хосты станут скрытыми, с теми же тегами и номерами. Клиенты увидят один пункт страны`,
+    w.join !== false, v => { w.join = v; render(); }));
+}
 function wizHosts(w, items) {
   const H = wizHostsState(w), set = p => { Object.assign(H, p); wizHostsSave(H); render(); };
   const bad = wizHostsBad(w, items);
@@ -488,7 +495,7 @@ function wizHosts(w, items) {
           tagIn(H.ctags[loc] || loc.toUpperCase(), loc.toUpperCase(), v => { H.ctags[loc] = v.trim(); }, 'wct-' + loc)))),
         'Обычно — код страны. Если балансировщика с этим тегом в панели ещё нет, бот создаст шаблон и видимый хост страны.'),
       fld('Ещё теги', tagIn(H.extra, 'NORMAL', v => { H.extra = v; }, 'wextra', true), 'Через запятую, можно пусто. Например NORMAL — чтобы нода попала и в общий авто-выбор.'),
-      h('div', { class: 'hint' }, 'Хосты нод — скрытые, клиенты видят хост-балансировщик страны.')]
+      joinBlock(w, items), h('div', { class: 'hint' }, 'Хосты нод — скрытые, клиенты видят хост-балансировщик страны.')]
     : h('div', { class: 'hint' }, 'Видимые хосты без тегов — по одному на ноду.'),
     h('div', { class: 'form', style: 'margin-top:12px' },
       fld(H.mode === 'balancer' ? 'Название хостов нод (скрытые)' : 'Название хоста', h('input', { class: 'inp', 'data-k': 'wremark', value: H.remark, placeholder: '{flag} {country} {n}',
@@ -529,7 +536,7 @@ function wizEntriesBlock(w, H, set) {
 }
 function wizHostsMode(w, items, H) {
   if (H.mode === 'normal') return { host_mode: 'normal', tags: tagList(H.tags).join(',') };
-  if (H.mode === 'balancer') return { host_mode: 'balancer', tags: tagList(H.extra).join(','),
+  if (H.mode === 'balancer') return { host_mode: 'balancer', join_country: w.join !== false, tags: tagList(H.extra).join(','),
     balancer_tags: Object.fromEntries(items.map(i => [i.loc, ctagOf(H, i.loc)])), balancer_tag: items.length === 1 ? ctagOf(H, items[0].loc) : '' };
   return { host_mode: 'simple' };
 }

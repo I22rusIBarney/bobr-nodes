@@ -34,7 +34,7 @@ def test_old_two_part_numbers(tmp_path):
     assert su.vkey('33.6') == su.vkey('3.3.6') and su.vkey('9.4') == su.vkey('0.9.4') < su.vkey('26.12') < su.vkey('3.3.10') < su.vkey('3.4.0')
     store = Store(tmp_path / 'db.sqlite')
     store.set('seen_version', '33.5')                 # обновились со старого номера — видно, что нового, и прежний номер уже по-новому
-    assert '3.3.6' in (note := su.whats_new(store)) and '33.' not in note.split('\n')[0]
+    assert '(была 3.3.5)' in (note := su.whats_new(store)) and '33.' not in note.split('\n')[0]
 
 
 def test_version_reads_build(tmp_path):

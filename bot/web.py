@@ -4603,6 +4603,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except ValueError as e:
             raise ApiError(str(e)) from None
         host.update({'stealth': True} if b.get('stealth') else {'final_mask': mask, 'port': port})
+        if host.get('balancer'):
+            host['balancer']['join'] = b.get('join_country') is not False
         if entries:
             host['entries'] = entries
         svc.free_own(store, left_jobs)
@@ -4734,6 +4736,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             for loc, _, doms, *_ in plan:
                 doms_of.setdefault(loc, []).extend(doms)
             places = svc.host_places(order, doms_of, {x['uuid'] for x in meta['hosts']})
+        for host in hosts:
+            if host.get('balancer'):
+                host['balancer']['join'] = b.get('join_country') is not False
         for host in hosts:  # уникальные настройки: порт, отпечаток и маску каждая нода выберет сама при установке
             host.update({'stealth': True} if b.get('stealth') else {'final_mask': mask, 'port': port})
             if entries:
@@ -7049,6 +7054,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if ip and (store.get(f'hosterip:{ip}') or '') != name:
                 store.set(f'hosterip:{ip}', name)
 
+    def join_todo(p: dict, pl) -> tuple[list[dict], list[dict]]:
+        """Ноды страны, у которой есть балансировщик, а они — ещё отдельными хостами."""
+        from . import joinbal, spare
+        try:
+            todo, hosts = joinbal.look(pl, bot_jobs_by_ip(p['id']), skip=set(spare.load(store, p['id'])['nodes']))
+        except Exception as e:  # noqa: BLE001 — остальные советы важнее
+            logging.getLogger(__name__).info('join %s: %s', p['id'], e)
+            return [], []
+        return [t for t in todo if t['nodes']], hosts
+
     def provider_todo(p: dict, pl, nodes: list[dict]) -> dict:
         from . import provider
         if all('providerUuid' not in n or n['providerUuid'] for n in nodes):
@@ -7142,6 +7157,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         recs.append(advisor.foreign_rec([x for x in await asyncio.gather(*(foreign(n) for n in nodes if n['uuid'] in ssh_ok)) if x]))
         todo = await asyncio.to_thread(provider_todo, p, pl, nodes)
         recs.append(advisor.provider_rec(todo, {n['uuid']: n['name'] for n in nodes}))
+        jt, _ = await asyncio.to_thread(join_todo, p, pl)
+        recs.append(advisor.join_rec(jt))
         old = [n for n in mine if n['uuid'] in ssh_ok and advisor.xray_old(up.xray_version(n))]
         target = ''
         if old:
@@ -7177,6 +7194,21 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     for hu in r['hosts']:
                         await asyncio.to_thread(pl.call, 'PATCH', '/api/hosts', {'uuid': hu, 'fingerprint': engine.FP})
                     say(f'отпечаток {engine.FP} на {len(r["hosts"])} хостах')
+                elif r['kind'] == 'join':
+                    from . import joinbal
+
+                    def join_all():
+                        with engine.PANEL_LOCK:
+                            todo, hosts = join_todo(p, pl)
+                            for t in todo:       # после каждой страны порядок хостов другой — читаем заново
+                                fresh, hosts = joinbal.look(pl, bot_jobs_by_ip(p['id']), only=t['tag'])
+                                joinbal.apply(pl, [x for x in fresh if x['nodes'] and set(x['nodes']) <= set(t['nodes'])], hosts, say)
+                    try:
+                        await asyncio.to_thread(join_all)
+                    except engine.StepError as e:
+                        bad += 1
+                        say(f'панель: {e}')
+                    PC.drop(p['id'])
                 elif r['kind'] == 'provider':
                     from . import provider
                     todo = await asyncio.to_thread(provider_todo, p, pl, list(nodes.values()))

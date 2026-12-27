@@ -13,7 +13,7 @@ from . import xbridge as xb
 
 FLAGGED_FP = ('chrome', 'safari', 'ios')   # uTLS-отпечатки на подозрении у ТСПУ (Chrome 133 — подтверждено)
 XRAY_MIN = 'v26.10.21'                     # с этой версии — XHTTP с ограничением соединений и свежие отпечатки
-ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge', 'provider')
+ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge', 'join', 'provider')
 
 
 def semver(v: str) -> tuple[int, int, int] | None:
@@ -117,6 +117,18 @@ def foreign_rec(cands: list[dict]) -> dict | None:
                    + ('Где хостер неизвестен, бот перестраховывается. ' if any(c.get('own') == UNKNOWN for c in cands) else '') + 'Бот поставит вместо них свой сайт на домене ноды.'
                    + (' Там, где чужое имя стоит в самих подключениях, Xray перезапустится, а клиентам может понадобиться обновить подписку.' if hard else ' Клиенты ничего не заметят.'),
             'names': [c['name'] + (f' ({c["own"]})' if c.get('own') else '') + f': {c["donor"]}' for c in cands][:20], 'blocked': ''}
+
+
+def join_rec(todo: list[dict]) -> dict | None:
+    """У страны есть балансировщик, а часть её нод — отдельными хостами (joinbal.plan)."""
+    if not todo:
+        return None
+    many = sum(len(t['nodes']) for t in todo)
+    return {'id': 'join', 'kind': 'join', 'nodes': [],
+            'title': f'Собрать в балансировщик страны ещё {many} {_pl(many, "ноду", "ноды", "нод")}',
+            'why': 'У страны уже есть общий пункт, а эти ноды стоят в подписке отдельно, и люди сидят на них. Бот скроет их хосты, поставит теги балансировщика и '
+                   'пронумерует. Клиенты увидят один пункт страны, приложение само выберет свободную ноду. Изменится после обновления подписки.',
+            'names': [f'{", ".join(t["nodes"])} → {t["label"]}' for t in todo][:20], 'blocked': ''}
 
 
 def provider_rec(todo: dict[str, dict], names: dict[str, str]) -> dict | None:

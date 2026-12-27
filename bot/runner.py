@@ -513,6 +513,23 @@ class Runner:
             log.warning('place node %s: %s', node.get('domain'), e)
             say('⚠️ поставить ноду в списке панели рядом с нодами её страны не вышло — на работу это не влияет')
 
+    def join_country(self, prof: dict, node: dict, d: dict, say) -> None:
+        """Нода встала в балансировщик страны — собрать туда же те, что стояли раньше. Не вышло — установка всё равно удалась."""
+        from . import joinbal, services, spare
+        host = d.get('host') if isinstance(d.get('host'), dict) else {}
+        bal = host.get('balancer') or {}
+        if host.get('mode') != 'balancer' or not bal.get('tag') or bal.get('join') is False or d.get('ip_blocked'):
+            return
+        try:
+            panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+            bots = {**services.bot_jobs_by_ip(self.store, prof['id']), **{a: {'domain': d.get('domain'), 'ip': d.get('ip')} for a in (d.get('domain'), d.get('ip')) if a}}
+            with engine.PANEL_LOCK:
+                todo, hosts = joinbal.look(panel, bots, only=bal['tag'], new=node['panel_uuid'], skip=set(spare.load(self.store, prof['id'])['nodes']))
+                joinbal.apply(panel, todo, hosts, say)
+        except Exception as e:  # noqa: BLE001
+            log.warning('join country %s: %s', node.get('domain'), e)
+            say('⚠️ собрать ноды страны в балансировщик не вышло — новая нода работает, остальные остались отдельными хостами')
+
     def set_provider(self, prof: dict, node: dict, d: dict, say) -> None:
         """Провайдер в карточке ноды панели. Для удобства: не вышло — установка всё равно удалась."""
         from . import provider, services
@@ -1023,6 +1040,7 @@ class Runner:
                         node['panel_uuid'] = await asyncio.to_thread(self.find_node, pconf, node)
                     if node.get('panel_uuid'):
                         await asyncio.to_thread(self.bind_hosts, pconf, node, on_log)
+                        await asyncio.to_thread(self.join_country, {**pconf, 'id': prof['id']}, node, d, on_log)
                         await asyncio.to_thread(self.set_provider, {**pconf, 'id': prof['id']}, node, d, on_log)
                         await asyncio.to_thread(self.place_node, pconf, node, on_log)
             if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)

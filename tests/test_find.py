@@ -8,7 +8,7 @@ FIND = (ST / 'app-find.js').read_text('utf-8')
 SKIP_FN = {'vScript', 'vReport', 'setProblem', 'intro', 'openDeploy', 'wizard', 'wizWhere', 'wizTariff', 'wizNamesStep', 'wizReview', 'wizEntriesBlock', 'relayAdd', 'relayDetail',
            'clientCard', 'drawerTask', 'setMigrate', 'setTariff', 'setSubscription', 'userAccess', 'setBot', 'guardTraffic', 'upCard', 'upConnFields', 'bulkApply', 'agMsg', 'tbHook', 'nodeXray'}
 SKIP = {'Группы', 'Тема', 'Города', 'Последняя проверка', 'Пользователи', 'Ноды без связи', 'Оплачиваются впустую', 'Защита', 'Расписание', 'Откуда подключаются пользователи', 'Каждый день',
-        'Присылать каждый день', 'Менять по временам года', 'Новогодняя', 'Разрешить пользователям', 'Новые хосты — по-английски', 'Обновляться автоматически', 'Серверы'}
+        'Присылать каждый день', 'Менять по временам года', 'Новогодняя', 'Разрешить пользователям', 'Собрать вместе с теми, что уже стоят', 'Новые хосты — по-английски', 'Обновляться автоматически', 'Серверы'}
 
 
 def titles():
