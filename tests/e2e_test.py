@@ -346,6 +346,17 @@ async def main():
     ok(js['bg'] == 'none' and not js['image'] and (await web.get(bg_url)).status == 404, 'картинка удаляется, фон сбрасывается')
     await wapi('theme', 'POST', {'effect': 'auto'})
 
+    # ── наборы эмодзи
+    st, js = await wapi('emoji')
+    ok(st == 200 and [(x['id'], x['ready'], x['total']) for x in js['packs']] == [('net', 0, 144), ('go', 0, 48)] and 'items' not in js['packs'][0], 'наборы эмодзи видны, каталог сразу не отдаётся')
+    st, js = await wapi('emoji/go')
+    ok(st == 200 and len(js['items']) == 48 and (await wapi('emoji/нет'))[0] == 404, 'каталог набора')
+    f = js['items'][0]['file']
+    rb = await web.get(f'/media/emoji/go/{f}?png&dl')
+    ok(rb.headers['Content-Type'] == 'image/png' and (await rb.read())[:4] == b'\x89PNG' and 'attachment' in rb.headers['Content-Disposition'], 'картинка скачивается')
+    ok((await web.get(f'/media/emoji/net/{f}')).status == 404 and (await web.get('/media/emoji/go/set.json')).status == 404, 'чужой файл из набора не отдаётся')
+    ok((await wapi('emoji/go', 'POST', {'do': 'export'}))[0] == 400, 'без загруженного набора выгружать нечего')
+
     out = await say('/start')
     ok('Чтобы начать' in last(out) and 'web_app' in buttons() and 'nodes.test/app' in buttons(), 'чат: меню с кнопкой панели, что настроить')
     out = await tap('m:deploy')

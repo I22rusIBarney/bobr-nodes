@@ -90,7 +90,7 @@ class PeerWatch:
             self.fails = 0
             if down:
                 self.put(down=0)
-                await self.notify.emit('system.peer', f'🟢 <b>Bobr Cloud снова работает</b>\nНе отвечал {round((now - down) / 60)} мин.')
+                await self.notify.emit('system.peer', f'👍 <b>Bobr Cloud снова работает</b>\nНе отвечал {round((now - down) / 60)} мин.')
             if now - self.said >= 3600:
                 self.said = now
                 await self.register(c)

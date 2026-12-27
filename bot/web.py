@@ -29,7 +29,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-emoji.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -474,34 +474,66 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise web.HTTPNotFound()
         return web.FileResponse(f, headers={'Content-Type': 'video/mp4', 'Cache-Control': 'public, max-age=31536000, immutable'})
 
-    @r.get('/media/emoji/{file}')
+    @r.get('/media/emoji/{pack}/{file}')
     async def media_emoji(request):
+        """Картинка из набора: WebP, ?png — PNG; ?dl — скачать файлом (Telegram просит для этого особые заголовки)."""
         from . import emoji_pack as ep
-        if request.match_info['file'] not in {i['file'] for i in ep.ITEMS}:
+        kit = ep.KITS.get(request.match_info['pack'])
+        f = kit.file(request.match_info['file'], 'png' in request.query) if kit else None
+        if not f or not f.exists():
             raise web.HTTPNotFound()
-        return web.FileResponse(ep.DIR / request.match_info['file'], headers={'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=604800'})
+        dl = {'Content-Disposition': f'attachment; filename="{kit.name}-{f.name}"', 'Access-Control-Allow-Origin': 'https://web.telegram.org'} if 'dl' in request.query else {}
+        return web.FileResponse(f, headers={'Content-Type': 'image/' + f.suffix[1:], 'Cache-Control': 'public, max-age=604800', **dl})
+
+    def emoji_of(request):
+        pk = pilot().emojis.get(request.match_info['pack'])
+        if not pk:
+            raise ApiError('Такого набора нет', 404)
+        return pk
 
     @r.get('/api/emoji')
     async def emoji_view(_):
-        return J(pilot().emoji.view())
+        return J({'packs': [pk.view() for pk in pilot().emojis.values()]})
 
-    @r.post('/api/emoji')
-    async def emoji_save(request):
-        """Фирменные эмодзи: {on} — включить или выключить, {upload: true} — загрузить набор в Telegram, {check: true} — проверить снова."""
-        b, pk = await body(request), pilot().emoji
-        if b.get('upload') or b.get('check'):
-            if pk.run['running']:
-                raise ApiError('Уже загружаю', 409)
-            if b.get('check') and not pk.cfg()['ids']:
-                raise ApiError('Сначала загрузите набор')
-            if b.get('upload'):
-                pk.run = {'running': True, 'done': 0, 'error': ''}
-                pilot()._bg_task(pk.upload(uid_of(request)))
-            else:
-                await pk.check(uid_of(request))
-        elif isinstance(b.get('on'), bool):
+    @r.get('/api/emoji/{pack}')
+    async def emoji_catalog(request):
+        return J(emoji_of(request).view(full=True))
+
+    @r.post('/api/emoji/{pack}')
+    async def emoji_do(request):
+        """Набор эмодзи: {on} — показывать в сообщениях, {do: upload|fresh|check|sync|export} — загрузить недостающее, создать заново,
+        пробное сообщение, сверить ID с Telegram, прислать JSON с ID в чат."""
+        from aiogram.exceptions import TelegramAPIError
+        b, pk, uid, note = await body(request), emoji_of(request), uid_of(request), ''
+        do = b.get('do')
+        if do and pk.run['running']:
+            raise ApiError('Набор сейчас загружается', 409)
+        if do in ('check', 'export') and not pk.ids():
+            raise ApiError('Сначала загрузите набор')
+        if do in ('upload', 'fresh'):
+            pk.run = {'running': True, 'done': len(pk.ids()), 'error': ''}
+            pilot()._bg_task(pk.upload(uid, fresh=do == 'fresh'))
+        elif do:
+            try:
+                if do == 'check':
+                    await pk.check(uid)
+                    note = 'Пробное сообщение отправлено'
+                elif do == 'sync':
+                    note = (await pk.sync())['message']
+                elif do == 'export':
+                    from aiogram.types import BufferedInputFile
+                    data = json.dumps(pk.export(), ensure_ascii=False, indent=2).encode()
+                    await pilot().bot.send_document(uid, BufferedInputFile(data, f'{pk.kit.name}-emoji-ids.json'), caption=f'📤 {pk.kit.name}: ключи и Custom Emoji ID', parse_mode='HTML')
+                    note = 'Файл пришёл в чат с ботом'
+                else:
+                    raise ApiError('Не знаю такого действия')
+            except ValueError as e:
+                raise ApiError(str(e)) from None
+            except TelegramAPIError as e:
+                raise ApiError('Telegram не ответил: ' + re.sub(r'\d{6,}:[\w-]{20,}', '…', str(e))[:200]) from None
+        elif isinstance(b.get('on'), bool) and pk.kit.send:
             pk.put(on=b['on'])
-        return J(pk.view())
+        return J({**pk.view(), 'message': note})
 
     @r.get('/api/avatar-live')
     async def avatar_live(_):

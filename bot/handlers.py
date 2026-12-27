@@ -56,7 +56,7 @@ class AdminOnly(BaseMiddleware):
             who = html.escape(f'@{user.username}' if user.username else (user.full_name or str(uid)))
             for a in sorted(self.admins):
                 try:
-                    await bot.send_message(a, f'👤 По приглашению вошёл {who} (<code>{uid}</code>).', parse_mode='HTML')
+                    await bot.send_message(a, f'🎟️ По приглашению вошёл {who} (<code>{uid}</code>).', parse_mode='HTML')
                 except Exception:  # noqa: BLE001 — сообщение админу не обязательно
                     pass
         if role is None:
@@ -130,14 +130,14 @@ def kb(*rows) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=out)
 
 
-BACK = [('⬅️ Назад', 'm:main')]
+BACK = [('🔙 Назад', 'm:main')]
 HOME = ('🏠 Главное меню', 'm:main')
 CANCEL = ('❌ Отмена', 'm:cancel')
 
 
 def nav(back: str) -> list:
     """Нижний ряд глубокого раздела: на шаг назад и сразу домой."""
-    return [('⬅️ Назад', back), HOME]
+    return [('🔙 Назад', back), HOME]
 
 
 async def ack(c: CallbackQuery, text: str | None = None, alert: bool = False) -> None:
@@ -355,7 +355,7 @@ async def card_flip(c: CallbackQuery, store: Store, access: Access | None = None
 async def groups_cb(c: CallbackQuery, store: Store, access: Access | None = None, autopilot=None, role: str = 'admin', uid: int = 0, username: str = ''):
     ps = my_profiles(store, access, role, uid, username)
     if not ps:
-        return await show(c, '🗂️ <b>Группы</b>\n\nГрупп пока нет.', kb(BACK))
+        return await show(c, '📂 <b>Группы</b>\n\nГрупп пока нет.', kb(BACK))
     await ack(c)      # панели могут отвечать несколько секунд
 
     async def nodes(p):
@@ -364,17 +364,17 @@ async def groups_cb(c: CallbackQuery, store: Store, access: Access | None = None
         except Exception:  # noqa: BLE001 — панель молчит: остальные группы всё равно покажем
             return None
     got = await asyncio.gather(*(nodes(p) for p in ps[:12]))
-    out, btns = ['🗂️ <b>Группы</b>'], []
+    out, btns = ['📂 <b>Группы</b>'], []
     for p, ns in zip(ps, got):
         name = html.escape(p['name'])
         if ns is None:
-            out.append(f'<b>{name}</b>\n🔗 Панель не отвечает')
+            out.append(f'<b>{name}</b>\n🔌 Панель не отвечает')
         else:
             on = [n for n in ns if not n.get('isDisabled')]
             bad = [st.get('name') or st.get('addr') or '' for st in store.mon_all(f'{p["id"]}:').values() if st.get('status') in ('down', 'repairing', 'gave_up')]
             out.append(f'<b>{name}</b> · онлайн {menu.num(sum(int(n.get("usersOnline") or 0) for n in on))}\nНа связи {sum(1 for n in on if n.get("isConnected"))} из {len(on)}'
-                       + (f'\n📵 Из России недоступны: {html.escape(", ".join(bad[:4]))}' + (f' и ещё {len(bad) - 4}' if len(bad) > 4 else '') if bad else ''))
-        btns.append(cards.button(f'🗂️ {p["name"]}'[:40], url=autopilot.app_link(f'group/{p["id"]}') if autopilot else None))
+                       + (f'\n🔴 Из России недоступны: {html.escape(", ".join(bad[:4]))}' + (f' и ещё {len(bad) - 4}' if len(bad) > 4 else '') if bad else ''))
+        btns.append(cards.button(f'📂 {p["name"]}'[:40], url=autopilot.app_link(f'group/{p["id"]}') if autopilot else None))
     if len(ps) > 12:
         out.append(f'И ещё {len(ps) - 12} — в панели.')
     btns = [b for b in btns if b]
@@ -419,7 +419,7 @@ async def show_ask(target, store: Store, public_url: str, autopilot, access: Acc
     i = toks.index(at) if at in toks else 0
     x, t, e = rows[i], toks[i], html.escape
     more = '\n'.join(f'{n}: {e(x[k])}' for k, n in (('price', 'Цена'), ('risk', 'Риск')) if x.get(k))
-    text = (f'❓ <b>Решения</b>' + (f' · {i + 1} из {len(rows)}' if len(rows) > 1 else '') + f'\n\n<b>{e(x["title"])}</b>\n🗂️ {e(x["group"])}\n\n{e(x["what"])}' + (f'\n\n{more}' if more else ''))
+    text = (f'❓ <b>Решения</b>' + (f' · {i + 1} из {len(rows)}' if len(rows) > 1 else '') + f'\n\n<b>{e(x["title"])}</b>\n📂 {e(x["group"])}\n\n{e(x["what"])}' + (f'\n\n{more}' if more else ''))
     yes = (x['yes'], f'dn:y:{t}') if x['can'] else admin_button(public_url, x['yes'] + ' в панели')
     turn = [('⬅️ Предыдущий', f'dq:{toks[i - 1]}'), ('➡️ Следующий', f'dq:{toks[(i + 1) % len(rows)]}')] if len(rows) > 1 else []
     await show(target, text, kb([yes] if yes else [], [(x['no'], f'dn:n:{t}')], turn, end), note, alert)
@@ -495,8 +495,8 @@ async def deploy_start(c: CallbackQuery, state: FSMContext, store: Store, public
         return await show(c, 'Сначала в панели управления: ' + ', '.join(issues) + '.', kb([adm] if adm else None, BACK))
     if len(ps) == 1:
         return await deploy_profile(c, state, store, ps[0]['id'])
-    await show(c, '<b>🚀 Куда ставим ноды?</b>\n\nВыберите группу:',
-               kb(*[[(f'🗂️ {p["name"]}', f'd:p:{p["id"]}')] for p in ps], BACK))
+    await show(c, '<b>🪄 Куда ставим ноды?</b>\n\nВыберите группу:',
+               kb(*[[(f'📂 {p["name"]}', f'd:p:{p["id"]}')] for p in ps], BACK))
 
 
 @router.callback_query(F.data.startswith('d:p:'))
@@ -555,7 +555,7 @@ async def deploy_custom(c: CallbackQuery, state: FSMContext):
     await state.set_state(Deploy.spec)
     await show(c, '<b>🛠 Своя конфигурация</b>\n\nПришлите через пробел: vCPU, память (ГБ) и диск (ГБ), например <code>2 4 40</code>.\n'
                f'Можно: {spec_ranges(w["cat"]["configurator"])}.',
-               kb([('⬅️ Назад', f'd:l:{w["loc"]}'), CANCEL]))
+               kb([('🔙 Назад', f'd:l:{w["loc"]}'), CANCEL]))
 
 
 @router.message(Deploy.spec)
@@ -567,7 +567,7 @@ async def deploy_custom_msg(m: Message, state: FSMContext, store: Store):
             raise ValueError('нужно три числа: vCPU, память и диск, например 2 4 40')
         offer = await svc.custom_offer(store, store.profile(w['pid']), w['cat'], w['loc'], dict(zip(('cpu', 'ram', 'disk'), nums)))
     except (ValueError, BcloudError) as e:
-        return await m.answer(f'❌ {html.escape(str(e))}\nПришлите ещё раз.', parse_mode='HTML', reply_markup=kb([('⬅️ Назад', f'd:l:{w["loc"]}'), CANCEL]))
+        return await m.answer(f'❌ {html.escape(str(e))}\nПришлите ещё раз.', parse_mode='HTML', reply_markup=kb([('🔙 Назад', f'd:l:{w["loc"]}'), CANCEL]))
     await state.set_state(None)
     w.update(idx=None, custom=offer)
     await state.update_data(w=w)
@@ -618,7 +618,7 @@ async def deploy_count_cb(c: CallbackQuery, state: FSMContext, store: Store):
     if c.data == 'd:c:?':
         w = await wizard(state)
         await state.set_state(Deploy.count)
-        return await show(c, 'Сколько нод поставить? Пришлите число от 1 до 50.', kb([('⬅️ Назад', f'd:t:{w["period"]}'), CANCEL]))
+        return await show(c, 'Сколько нод поставить? Пришлите число от 1 до 50.', kb([('🔙 Назад', f'd:t:{w["period"]}'), CANCEL]))
     await state.set_state(None)
     await deploy_count(c, state, store, int(c.data[4:]))
 
@@ -676,7 +676,7 @@ async def deploy_auto(c: CallbackQuery, state: FSMContext, store: Store):
 async def deploy_manual(c: CallbackQuery, state: FSMContext):
     w = await wizard(state)
     await state.set_state(Deploy.domains)
-    await show(c, f'Пришлите {w["count"]} домен(а/ов), по одному в строке. Зоны должны быть в Cloudflare.', kb([('⬅️ Назад', back_step(w)), CANCEL]))
+    await show(c, f'Пришлите {w["count"]} домен(а/ов), по одному в строке. Зоны должны быть в Cloudflare.', kb([('🔙 Назад', back_step(w)), CANCEL]))
 
 
 @router.message(Deploy.domains)
@@ -685,7 +685,7 @@ async def deploy_manual_msg(m: Message, state: FSMContext, store: Store):
     try:
         w['domains'] = await svc.check_domains(store, store.profile(w['pid']), m.text or '', w['count'])
     except ValueError as e:
-        return await m.answer('❌ ' + html.escape(str(e)) + '\nПришлите список ещё раз.', parse_mode='HTML', reply_markup=kb([('⬅️ Назад', back_step(w)), CANCEL]))
+        return await m.answer('❌ ' + html.escape(str(e)) + '\nПришлите список ещё раз.', parse_mode='HTML', reply_markup=kb([('🔙 Назад', back_step(w)), CANCEL]))
     await state.update_data(w=w)
     await state.set_state(None)
     await confirm(m, state, store)
@@ -705,14 +705,14 @@ async def confirm(target, state: FSMContext, store: Store):
         bal, bal_line = None, f'Баланс: ❓ {html.escape(str(e))}'
     loc, offer = q['loc'], q['offer']
     lines = ['<b>Проверьте заказ</b>', '',
-             f'🗂 {html.escape(p["name"])}' + (f' · для {html.escape(p["owner_label"])}' if p.get('owner_label') else ''),
+             f'📂 {html.escape(p["name"])}' + (f' · для {html.escape(p["owner_label"])}' if p.get('owner_label') else ''),
              f'{loc["flag"]} {html.escape(loc["name"])} · {svc.spec_text(offer)}' + (' (своя)' if w.get('custom') else ''),
              f'💿 {html.escape(w["cat"]["os_label"])} · {svc.PERIOD_LABEL.get(w["period"], w["period"])}',
-             f'🛡 Traffic Control: {"да" if p.get("traffic_control", True) else "нет"}', '',
+             f'🛡️ Traffic Control: {"да" if p.get("traffic_control", True) else "нет"}', '',
              *[f'• <code>{html.escape(d)}</code>' for d in w['domains']], '',
              f'Итого: {rub(q["one_kop"])} × {w["count"]} = <b>{rub(q["total_kop"])}</b>', bal_line]
     rows = [[('🚀 Купить и установить', 'd:go')]] if bal is None or bal >= q['total_kop'] else []
-    await show(target, '\n'.join(lines), kb(*rows, [('⬅️ Назад', back_step(w)), CANCEL]))
+    await show(target, '\n'.join(lines), kb(*rows, [('🔙 Назад', back_step(w)), CANCEL]))
 
 
 @router.callback_query(F.data == 'd:go')
@@ -808,12 +808,12 @@ async def own_confirm(target, w: dict, store: Store):
     p = store.profile(w['pid'])
     by_id = {x['id']: x for x in w['own_list']}
     lines = ['<b>Проверьте установку</b>', '',
-             f'🗂 {html.escape(p["name"])}' + (f' · серверы {html.escape(p["owner_label"])}' if p.get('owner_label') else ''),
-             f'🛡 Traffic Control: {"да" if p.get("traffic_control", True) else "нет"}', '',
+             f'📂 {html.escape(p["name"])}' + (f' · серверы {html.escape(p["owner_label"])}' if p.get('owner_label') else ''),
+             f'🛡️ Traffic Control: {"да" if p.get("traffic_control", True) else "нет"}', '',
              *[f'• {html.escape(srv_title(by_id[sid]))} ({by_id[sid]["ip"]}) → <code>{html.escape(d)}</code>'
                for sid, d in zip(w['sel'], w['domains'])],
              '', 'Покупки нет: ставим на уже оплаченные серверы.']
-    await show(target, '\n'.join(lines), kb([('🚀 Установить', 'd:go')], [('⬅️ Назад', back_step(w)), CANCEL]))
+    await show(target, '\n'.join(lines), kb([('🚀 Установить', 'd:go')], [('🔙 Назад', back_step(w)), CANCEL]))
 
 
 async def own_create(c: CallbackQuery, store: Store, runner: Runner, w: dict) -> None:
@@ -942,7 +942,7 @@ async def billing_pay(c: CallbackQuery, billing=None, uid: int = 0):
         await c.message.edit_reply_markup(reply_markup=None)
     except Exception:  # noqa: BLE001
         pass
-    await c.message.answer(f'✅ <b>Подписка продлена</b> до {billing.date(u["access_until"])}. Всё снова работает.', parse_mode='HTML')
+    await c.message.answer(f'🪙 <b>Подписка продлена</b> до {billing.date(u["access_until"])}. Всё снова работает.', parse_mode='HTML')
     from . import audit
     audit.log(billing.store, uid, 'billing.pay', 'Продлил подписку', detail='из Telegram', who=audit.who_of(c.from_user))
     await c.answer()
@@ -1001,7 +1001,7 @@ async def restore_file(m: Message, state: FSMContext, role: str = 'admin', autop
     path = Path(_data_dir(autopilot)) / 'restore-upload.bnb'
     await m.bot.download(m.document, destination=str(path))
     await state.set_state(Restore.key)
-    await m.answer('🗄 Это резервная копия BobrNet. Пришлите <b>пароль восстановления</b> — он в панели старого бота: '
+    await m.answer('💾 Это резервная копия BobrNet. Пришлите <b>пароль восстановления</b> — он в панели старого бота: '
                    'Настройки → «Резервные копии». Сообщение с паролем я сразу удалю.', parse_mode='HTML', reply_markup=kb([CANCEL]))
 
 

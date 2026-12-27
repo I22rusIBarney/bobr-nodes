@@ -201,7 +201,7 @@ class Billing:
             self.store.save_user(u)
             try:
                 await self.renew(uid, 'auto', now)
-                await self.say(uid, f'✅ <b>Подписка продлена</b> на {engine.days_ru(c["period_days"])}: списано {amount // 100} ₽ с баланса Bobr Cloud. '
+                await self.say(uid, f'🪙 <b>Подписка продлена</b> на {engine.days_ru(c["period_days"])}: списано {amount // 100} ₽ с баланса Bobr Cloud. '
                                     f'Следующее продление — {self.date(self.store.user(uid)["access_until"])}.')
                 return
             except NoMoney as e:

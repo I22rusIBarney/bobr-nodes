@@ -3,432 +3,1154 @@
   "key": "beaver",
   "emoji": "🦫",
   "name": "BobrNet",
-  "file": "01_beaver.webp"
+  "file": "01_beaver.webp",
+  "cat": "Меню и кнопки",
+  "use": "Название бота и главное меню"
  },
  {
   "key": "deploy",
   "emoji": "🚀",
   "name": "Развернуть ноды",
-  "file": "02_deploy.webp"
+  "file": "02_deploy.webp",
+  "cat": "Меню и кнопки",
+  "use": "Установка новых нод"
  },
  {
   "key": "jobs",
   "emoji": "📋",
   "name": "Задачи",
-  "file": "03_jobs.webp"
+  "file": "03_jobs.webp",
+  "cat": "Меню и кнопки",
+  "use": "Раздел «Задачи»"
  },
  {
   "key": "panel",
   "emoji": "⚙️",
   "name": "Панель управления",
-  "file": "04_panel.webp"
+  "file": "04_panel.webp",
+  "cat": "Меню и кнопки",
+  "use": "Открыть панель управления"
  },
  {
   "key": "home",
   "emoji": "🏠",
   "name": "Меню",
-  "file": "05_home.webp"
+  "file": "05_home.webp",
+  "cat": "Меню и кнопки",
+  "use": "Вернуться в главное меню"
  },
  {
   "key": "group",
   "emoji": "🗂️",
   "name": "Группы",
-  "file": "06_group.webp"
+  "file": "06_group.webp",
+  "cat": "Меню и кнопки",
+  "use": "Папка группы (запасной вид)"
  },
  {
   "key": "server",
   "emoji": "🗄️",
   "name": "Серверы",
-  "file": "07_server.webp"
+  "file": "07_server.webp",
+  "cat": "Ноды и сервер",
+  "use": "Серверы и нода"
  },
  {
   "key": "owned",
   "emoji": "📦",
   "name": "Уже купленные",
-  "file": "08_owned.webp"
+  "file": "08_owned.webp",
+  "cat": "Ноды и сервер",
+  "use": "Уже купленные серверы"
  },
  {
   "key": "repair",
   "emoji": "🛠️",
   "name": "Настроить или починить",
-  "file": "09_repair.webp"
+  "file": "09_repair.webp",
+  "cat": "Ноды и сервер",
+  "use": "Настройка и починка"
  },
  {
   "key": "auto",
   "emoji": "🤖",
   "name": "Автоматически",
-  "file": "10_auto.webp"
+  "file": "10_auto.webp",
+  "cat": "Ноды и сервер",
+  "use": "Делает бот или нейросеть"
  },
  {
   "key": "edit",
   "emoji": "✏️",
   "name": "Ввести вручную",
-  "file": "11_edit.webp"
+  "file": "11_edit.webp",
+  "cat": "Меню и кнопки",
+  "use": "Ввести вручную"
  },
  {
   "key": "domain",
   "emoji": "🌐",
   "name": "Домены",
-  "file": "12_domain.webp"
+  "file": "12_domain.webp",
+  "cat": "Сеть",
+  "use": "Домены и адреса"
  },
  {
   "key": "location",
   "emoji": "📍",
   "name": "Локации",
-  "file": "13_location.webp"
+  "file": "13_location.webp",
+  "cat": "Сеть",
+  "use": "Локация"
  },
  {
   "key": "shield",
   "emoji": "🛡️",
   "name": "Защита",
-  "file": "14_shield.webp"
+  "file": "14_shield.webp",
+  "cat": "Защита и доступ",
+  "use": "Защита"
  },
  {
   "key": "log",
   "emoji": "📄",
   "name": "Журнал",
-  "file": "15_log.webp"
+  "file": "15_log.webp",
+  "cat": "Данные",
+  "use": "Журнал и документы"
  },
  {
   "key": "retry",
   "emoji": "🔁",
   "name": "Повторить",
-  "file": "16_retry.webp"
+  "file": "16_retry.webp",
+  "cat": "Меню и кнопки",
+  "use": "Повторить"
  },
  {
   "key": "hide",
   "emoji": "🙈",
   "name": "Скрыть",
-  "file": "17_hide.webp"
+  "file": "17_hide.webp",
+  "cat": "Меню и кнопки",
+  "use": "Скрыть или больше не напоминать"
  },
  {
   "key": "refresh",
   "emoji": "🔄",
   "name": "Обновить список",
-  "file": "18_refresh.webp"
+  "file": "18_refresh.webp",
+  "cat": "Меню и кнопки",
+  "use": "Обновить данные или перезапустить"
  },
  {
   "key": "back",
   "emoji": "⬅️",
   "name": "Назад",
-  "file": "19_back.webp"
+  "file": "19_back.webp",
+  "cat": "Меню и кнопки",
+  "use": "Предыдущий в списке"
  },
  {
   "key": "next",
   "emoji": "➡️",
   "name": "Дальше",
-  "file": "20_next.webp"
+  "file": "20_next.webp",
+  "cat": "Меню и кнопки",
+  "use": "Следующий шаг или следующий в списке"
  },
  {
   "key": "ok",
   "emoji": "✅",
   "name": "Готово",
-  "file": "21_ok.webp"
+  "file": "21_ok.webp",
+  "cat": "Состояние",
+  "use": "Действие выполнено, всё в порядке"
  },
  {
   "key": "error",
   "emoji": "❌",
   "name": "Ошибка",
-  "file": "22_error.webp"
+  "file": "22_error.webp",
+  "cat": "Состояние",
+  "use": "Ошибка или отказ"
  },
  {
   "key": "warning",
   "emoji": "⚠️",
   "name": "Внимание",
-  "file": "23_warning.webp"
+  "file": "23_warning.webp",
+  "cat": "Состояние",
+  "use": "Предупреждение"
  },
  {
   "key": "queue",
   "emoji": "🕓",
   "name": "В очереди",
-  "file": "24_queue.webp"
+  "file": "24_queue.webp",
+  "cat": "Состояние",
+  "use": "Ждёт своей очереди"
  },
  {
   "key": "progress",
   "emoji": "⏳",
   "name": "В работе",
-  "file": "25_progress.webp"
+  "file": "25_progress.webp",
+  "cat": "Состояние",
+  "use": "Выполняется прямо сейчас"
  },
  {
   "key": "pause",
   "emoji": "⏸️",
   "name": "Пауза",
-  "file": "26_pause.webp"
+  "file": "26_pause.webp",
+  "cat": "Состояние",
+  "use": "Приостановлено"
  },
  {
   "key": "night",
   "emoji": "🌙",
   "name": "Ночью",
-  "file": "27_night.webp"
+  "file": "27_night.webp",
+  "cat": "Уведомления и время",
+  "use": "Ночь, группы в фоне"
  },
  {
   "key": "upgrade",
   "emoji": "⬆️",
   "name": "Обновить версию",
-  "file": "28_upgrade.webp"
+  "file": "28_upgrade.webp",
+  "cat": "Ноды и сервер",
+  "use": "Обновление версии"
  },
  {
   "key": "pay",
   "emoji": "💳",
   "name": "Оплата",
-  "file": "29_pay.webp"
+  "file": "29_pay.webp",
+  "cat": "Деньги",
+  "use": "Оплата и аренда"
  },
  {
   "key": "wallet",
   "emoji": "👛",
   "name": "Баланс",
-  "file": "30_wallet.webp"
+  "file": "30_wallet.webp",
+  "cat": "Деньги",
+  "use": "Баланс"
  },
  {
   "key": "bill",
   "emoji": "🧾",
   "name": "Счёт",
-  "file": "31_bill.webp"
+  "file": "31_bill.webp",
+  "cat": "Деньги",
+  "use": "Счёт"
  },
  {
   "key": "cart",
   "emoji": "🛒",
   "name": "Купить",
-  "file": "32_cart.webp"
+  "file": "32_cart.webp",
+  "cat": "Деньги",
+  "use": "Покупка"
  },
  {
   "key": "cloud",
   "emoji": "☁️",
   "name": "Bobr Cloud",
-  "file": "33_cloud.webp"
+  "file": "33_cloud.webp",
+  "cat": "Сеть",
+  "use": "Bobr Cloud и Cloudflare"
  },
  {
   "key": "backup",
   "emoji": "💾",
   "name": "Резервная копия",
-  "file": "34_backup.webp"
+  "file": "34_backup.webp",
+  "cat": "Данные",
+  "use": "Резервная копия"
  },
  {
   "key": "bell",
   "emoji": "🔔",
   "name": "События",
-  "file": "35_bell.webp"
+  "file": "35_bell.webp",
+  "cat": "Уведомления и время",
+  "use": "События"
  },
  {
   "key": "monitor",
   "emoji": "🖥️",
   "name": "Мониторинг",
-  "file": "36_monitor.webp"
+  "file": "36_monitor.webp",
+  "cat": "Ноды и сервер",
+  "use": "Нагрузка и мониторинг"
  },
  {
   "key": "inspect",
   "emoji": "🔎",
   "name": "Посмотреть",
-  "file": "37_inspect.webp"
+  "file": "37_inspect.webp",
+  "cat": "Меню и кнопки",
+  "use": "Открыть подробнее"
  },
  {
   "key": "key",
   "emoji": "🔑",
   "name": "Доступ",
-  "file": "38_key.webp"
+  "file": "38_key.webp",
+  "cat": "Защита и доступ",
+  "use": "Ключи и вход"
  },
  {
   "key": "user",
   "emoji": "👤",
   "name": "Клиент",
-  "file": "39_user.webp"
+  "file": "39_user.webp",
+  "cat": "Клиенты",
+  "use": "Клиент"
  },
  {
   "key": "feedback",
   "emoji": "💬",
   "name": "Обратная связь",
-  "file": "40_feedback.webp"
+  "file": "40_feedback.webp",
+  "cat": "Клиенты",
+  "use": "Обратная связь"
  },
  {
   "key": "morning",
   "emoji": "☀️",
   "name": "Сводка",
-  "file": "41_morning.webp"
+  "file": "41_morning.webp",
+  "cat": "Уведомления и время",
+  "use": "Утренняя сводка"
  },
  {
   "key": "decide",
   "emoji": "❓",
   "name": "Требуется решение",
-  "file": "42_decide.webp"
+  "file": "42_decide.webp",
+  "cat": "Меню и кнопки",
+  "use": "Раздел «Решения»"
  },
  {
   "key": "stats",
   "emoji": "📊",
   "name": "Статистика",
-  "file": "43_stats.webp"
+  "file": "43_stats.webp",
+  "cat": "Меню и кнопки",
+  "use": "Раздел «Сводка», показатели"
  },
  {
   "key": "online",
   "emoji": "👥",
   "name": "Онлайн",
-  "file": "44_online.webp"
+  "file": "44_online.webp",
+  "cat": "Сеть",
+  "use": "Сколько людей онлайн"
  },
  {
   "key": "alarm",
   "emoji": "🚨",
   "name": "Авария",
-  "file": "45_alarm.webp"
+  "file": "45_alarm.webp",
+  "cat": "Состояние",
+  "use": "Критическая проблема"
  },
  {
   "key": "hot",
   "emoji": "🔥",
   "name": "Перегрузка",
-  "file": "46_hot.webp"
+  "file": "46_hot.webp",
+  "cat": "Ноды и сервер",
+  "use": "Высокая нагрузка"
  },
  {
   "key": "ram",
   "emoji": "🧠",
   "name": "Память",
-  "file": "47_ram.webp"
+  "file": "47_ram.webp",
+  "cat": "Ноды и сервер",
+  "use": "Оперативная память"
  },
  {
   "key": "cpu",
   "emoji": "🧩",
   "name": "Процессор",
-  "file": "48_cpu.webp"
+  "file": "48_cpu.webp",
+  "cat": "Ноды и сервер",
+  "use": "Процессор"
  },
  {
   "key": "disk",
   "emoji": "💿",
   "name": "Диск",
-  "file": "49_disk.webp"
+  "file": "49_disk.webp",
+  "cat": "Ноды и сервер",
+  "use": "Место на диске"
  },
  {
   "key": "traffic",
   "emoji": "↕️",
   "name": "Трафик",
-  "file": "50_traffic.webp"
+  "file": "50_traffic.webp",
+  "cat": "Сеть",
+  "use": "Расход трафика"
  },
  {
   "key": "offline",
   "emoji": "📵",
   "name": "Нет доступа",
-  "file": "51_offline.webp"
+  "file": "51_offline.webp",
+  "cat": "Состояние",
+  "use": "Нет доступа к сети"
  },
  {
   "key": "signal",
   "emoji": "📶",
   "name": "Доступность",
-  "file": "52_signal.webp"
+  "file": "52_signal.webp",
+  "cat": "Состояние",
+  "use": "Нода доступна из сети"
  },
  {
   "key": "guard",
   "emoji": "🕵️",
   "name": "Страж",
-  "file": "53_guard.webp"
+  "file": "53_guard.webp",
+  "cat": "Защита и доступ",
+  "use": "Страж подписок"
  },
  {
   "key": "phone",
   "emoji": "📱",
   "name": "Устройства",
-  "file": "54_phone.webp"
+  "file": "54_phone.webp",
+  "cat": "Клиенты",
+  "use": "Устройства клиента"
  },
  {
   "key": "link",
   "emoji": "🔗",
   "name": "Связь",
-  "file": "55_link.webp"
+  "file": "55_link.webp",
+  "cat": "Сеть",
+  "use": "Связь"
  },
  {
   "key": "disable",
   "emoji": "⛔",
   "name": "Отключить",
-  "file": "56_disable.webp"
+  "file": "56_disable.webp",
+  "cat": "Защита и доступ",
+  "use": "Отключить или запретить"
  },
  {
   "key": "lock",
   "emoji": "🔒",
   "name": "Защита копии",
-  "file": "57_lock.webp"
+  "file": "57_lock.webp",
+  "cat": "Защита и доступ",
+  "use": "Доступ закрыт"
  },
  {
   "key": "add",
   "emoji": "➕",
   "name": "Добавить",
-  "file": "58_add.webp"
+  "file": "58_add.webp",
+  "cat": "Меню и кнопки",
+  "use": "Добавить или докупить"
  },
  {
   "key": "watch",
   "emoji": "👁️",
   "name": "Наблюдать",
-  "file": "59_watch.webp"
+  "file": "59_watch.webp",
+  "cat": "Защита и доступ",
+  "use": "Наблюдать"
  },
  {
   "key": "help",
   "emoji": "📖",
   "name": "Инструкция",
-  "file": "60_help.webp"
+  "file": "60_help.webp",
+  "cat": "Клиенты",
+  "use": "Кнопка с инструкцией"
  },
  {
   "key": "b_coffee",
   "emoji": "☕",
   "name": "Утренняя сводка",
-  "file": "61_b_coffee.webp"
+  "file": "61_b_coffee.webp",
+  "cat": "Бобры",
+  "use": "Сводка, когда всё спокойно"
  },
  {
   "key": "b_repair",
   "emoji": "👷",
   "name": "Идёт ремонт",
-  "file": "62_b_repair.webp"
+  "file": "62_b_repair.webp",
+  "cat": "Бобры",
+  "use": "Технические работы и обновление серверов"
  },
  {
   "key": "b_alert",
   "emoji": "😱",
   "name": "Авария",
-  "file": "63_b_alert.webp"
+  "file": "63_b_alert.webp",
+  "cat": "Бобры",
+  "use": "Сводка, когда есть авария"
  },
  {
   "key": "b_done",
   "emoji": "🥳",
   "name": "Установка завершена",
-  "file": "64_b_done.webp"
+  "file": "64_b_done.webp",
+  "cat": "Бобры",
+  "use": "Нода установлена"
  },
  {
   "key": "b_ask",
   "emoji": "🤔",
   "name": "Нужен ответ",
-  "file": "65_b_ask.webp"
+  "file": "65_b_ask.webp",
+  "cat": "Бобры",
+  "use": "Бот ждёт вашего ответа"
  },
  {
   "key": "b_sleep",
   "emoji": "😴",
   "name": "Тихие часы",
-  "file": "66_b_sleep.webp"
+  "file": "66_b_sleep.webp",
+  "cat": "Бобры",
+  "use": "Тихие часы"
  },
  {
   "key": "b_guard",
   "emoji": "🧐",
   "name": "Проверка Стража",
-  "file": "67_b_guard.webp"
+  "file": "67_b_guard.webp",
+  "cat": "Бобры",
+  "use": "Карточка Стража"
  },
  {
   "key": "b_support",
   "emoji": "🎧",
   "name": "Поддержка",
-  "file": "68_b_support.webp"
+  "file": "68_b_support.webp",
+  "cat": "Бобры",
+  "use": "Поддержка"
  },
  {
   "key": "b_hot",
   "emoji": "🥵",
   "name": "Высокая нагрузка",
-  "file": "69_b_hot.webp"
+  "file": "69_b_hot.webp",
+  "cat": "Бобры",
+  "use": "Нода перегружена"
  },
  {
   "key": "b_coin",
   "emoji": "🪙",
   "name": "Оплата получена",
-  "file": "70_b_coin.webp"
+  "file": "70_b_coin.webp",
+  "cat": "Бобры",
+  "use": "Оплата прошла"
  },
  {
   "key": "b_lock",
   "emoji": "🔐",
   "name": "Копия зашифрована",
-  "file": "71_b_lock.webp"
+  "file": "71_b_lock.webp",
+  "cat": "Бобры",
+  "use": "Копия зашифрована"
  },
  {
   "key": "b_thumb",
   "emoji": "👍",
   "name": "Всё в порядке",
-  "file": "72_b_thumb.webp"
+  "file": "72_b_thumb.webp",
+  "cat": "Бобры",
+  "use": "Работа восстановлена"
+ },
+ {
+  "key": "node_up",
+  "emoji": "🟢",
+  "name": "В сети",
+  "file": "73_node_up.webp",
+  "cat": "Состояние",
+  "use": "Нода или сервис работает"
+ },
+ {
+  "key": "node_down",
+  "emoji": "🔴",
+  "name": "Недоступно",
+  "file": "74_node_down.webp",
+  "cat": "Состояние",
+  "use": "Подтверждённая проблема"
+ },
+ {
+  "key": "state_yellow",
+  "emoji": "🟡",
+  "name": "Наблюдение",
+  "file": "75_state_yellow.webp",
+  "cat": "Состояние",
+  "use": "Наблюдаем: пока не проблема"
+ },
+ {
+  "key": "state_orange",
+  "emoji": "🟠",
+  "name": "Нужна проверка",
+  "file": "76_state_orange.webp",
+  "cat": "Состояние",
+  "use": "Нужна проверка или ваше участие"
+ },
+ {
+  "key": "state_unknown",
+  "emoji": "⚪",
+  "name": "Нет свежих данных",
+  "file": "77_state_unknown.webp",
+  "cat": "Состояние",
+  "use": "Данных нет или они устарели"
+ },
+ {
+  "key": "active_jobs",
+  "emoji": "⚡",
+  "name": "Активные задачи",
+  "file": "78_active_jobs.webp",
+  "cat": "Состояние",
+  "use": "Сколько задач в работе"
+ },
+ {
+  "key": "open_folder",
+  "emoji": "📂",
+  "name": "Группы",
+  "file": "79_open_folder.webp",
+  "cat": "Меню и кнопки",
+  "use": "Раздел «Группы» и имя группы",
+  "else": "group"
+ },
+ {
+  "key": "return_back",
+  "emoji": "🔙",
+  "name": "Назад",
+  "file": "80_return_back.webp",
+  "cat": "Меню и кнопки",
+  "use": "На шаг назад",
+  "else": "back"
+ },
+ {
+  "key": "trend_up",
+  "emoji": "📈",
+  "name": "Онлайн восстановился",
+  "file": "81_trend_up.webp",
+  "cat": "Сеть",
+  "use": "Онлайн вырос или вернулся"
+ },
+ {
+  "key": "trend_down",
+  "emoji": "📉",
+  "name": "Падение онлайна",
+  "file": "82_trend_down.webp",
+  "cat": "Сеть",
+  "use": "Онлайн упал"
+ },
+ {
+  "key": "plug",
+  "emoji": "🔌",
+  "name": "Нет связи с панелью",
+  "file": "83_plug.webp",
+  "cat": "Сеть",
+  "use": "Нет связи с панелью"
+ },
+ {
+  "key": "limited",
+  "emoji": "🐢",
+  "name": "Ограничение скорости",
+  "file": "84_limited.webp",
+  "cat": "Сеть",
+  "use": "Медленно или ограничено"
+ },
+ {
+  "key": "trash",
+  "emoji": "🗑️",
+  "name": "Удаление",
+  "file": "85_trash.webp",
+  "cat": "Ноды и сервер",
+  "use": "Удаление"
+ },
+ {
+  "key": "cleanup",
+  "emoji": "🧹",
+  "name": "Очистка",
+  "file": "86_cleanup.webp",
+  "cat": "Ноды и сервер",
+  "use": "Можно убрать лишнее"
+ },
+ {
+  "key": "budget",
+  "emoji": "💰",
+  "name": "Запас средств",
+  "file": "87_budget.webp",
+  "cat": "Деньги",
+  "use": "Запас средств"
+ },
+ {
+  "key": "release",
+  "emoji": "🆕",
+  "name": "Новая версия",
+  "file": "88_release.webp",
+  "cat": "Ноды и сервер",
+  "use": "Вышла новая версия"
+ },
+ {
+  "key": "report",
+  "emoji": "📨",
+  "name": "Отчёт отправлен",
+  "file": "89_report.webp",
+  "cat": "Клиенты",
+  "use": "Отчёт отправлен"
+ },
+ {
+  "key": "details",
+  "emoji": "✍️",
+  "name": "Добавить подробности",
+  "file": "90_details.webp",
+  "cat": "Меню и кнопки",
+  "use": "Дописать подробности"
+ },
+ {
+  "key": "restore",
+  "emoji": "♻️",
+  "name": "Восстановление",
+  "file": "91_restore.webp",
+  "cat": "Данные",
+  "use": "Восстановление из копии"
+ },
+ {
+  "key": "attention",
+  "emoji": "❗",
+  "name": "Требуется решение",
+  "file": "92_attention.webp",
+  "cat": "Состояние",
+  "use": "Без вас не обойтись"
+ },
+ {
+  "key": "probe",
+  "emoji": "📡",
+  "name": "Проверка доступности",
+  "file": "93_probe.webp",
+  "cat": "Сеть",
+  "use": "Проверка доступности"
+ },
+ {
+  "key": "latency",
+  "emoji": "⏱️",
+  "name": "Время отклика",
+  "file": "94_latency.webp",
+  "cat": "Сеть",
+  "use": "Время отклика"
+ },
+ {
+  "key": "health",
+  "emoji": "💓",
+  "name": "Состояние сервиса",
+  "file": "95_health.webp",
+  "cat": "Сеть",
+  "use": "Состояние сервиса"
+ },
+ {
+  "key": "temperature",
+  "emoji": "🌡️",
+  "name": "Температура",
+  "file": "96_temperature.webp",
+  "cat": "Ноды и сервер",
+  "use": "Температура сервера"
+ },
+ {
+  "key": "capacity",
+  "emoji": "🔋",
+  "name": "Свободные ресурсы",
+  "file": "97_capacity.webp",
+  "cat": "Ноды и сервер",
+  "use": "Свободные ресурсы"
+ },
+ {
+  "key": "map",
+  "emoji": "🗺️",
+  "name": "Карта нод",
+  "file": "98_map.webp",
+  "cat": "Сеть",
+  "use": "Карта нод"
+ },
+ {
+  "key": "routes",
+  "emoji": "🧭",
+  "name": "Маршруты",
+  "file": "99_routes.webp",
+  "cat": "Сеть",
+  "use": "Маршрут, причина недоступности"
+ },
+ {
+  "key": "switch_route",
+  "emoji": "🔀",
+  "name": "Смена маршрута",
+  "file": "100_switch_route.webp",
+  "cat": "Сеть",
+  "use": "Клиенты идут другим путём"
+ },
+ {
+  "key": "balance",
+  "emoji": "⚖️",
+  "name": "Балансировка",
+  "file": "101_balance.webp",
+  "cat": "Сеть",
+  "use": "Балансировка"
+ },
+ {
+  "key": "peer_link",
+  "emoji": "↔️",
+  "name": "Связь между узлами",
+  "file": "102_peer_link.webp",
+  "cat": "Сеть",
+  "use": "Связь между узлами"
+ },
+ {
+  "key": "terminal",
+  "emoji": "💻",
+  "name": "Консоль",
+  "file": "103_terminal.webp",
+  "cat": "Ноды и сервер",
+  "use": "Консоль сервера"
+ },
+ {
+  "key": "database",
+  "emoji": "🛢️",
+  "name": "База данных",
+  "file": "104_database.webp",
+  "cat": "Ноды и сервер",
+  "use": "База данных"
+ },
+ {
+  "key": "firewall",
+  "emoji": "🧱",
+  "name": "Сетевой экран",
+  "file": "105_firewall.webp",
+  "cat": "Защита и доступ",
+  "use": "Сетевой экран"
+ },
+ {
+  "key": "certificate",
+  "emoji": "📜",
+  "name": "Сертификат",
+  "file": "106_certificate.webp",
+  "cat": "Защита и доступ",
+  "use": "Сертификат"
+ },
+ {
+  "key": "bug",
+  "emoji": "🐞",
+  "name": "Ошибка приложения",
+  "file": "107_bug.webp",
+  "cat": "Сеть",
+  "use": "Ошибка приложения"
+ },
+ {
+  "key": "export_data",
+  "emoji": "📤",
+  "name": "Экспорт",
+  "file": "108_export_data.webp",
+  "cat": "Данные",
+  "use": "Экспорт"
+ },
+ {
+  "key": "import_data",
+  "emoji": "📥",
+  "name": "Импорт",
+  "file": "109_import_data.webp",
+  "cat": "Данные",
+  "use": "Импорт"
+ },
+ {
+  "key": "snapshot",
+  "emoji": "📸",
+  "name": "Снимок состояния",
+  "file": "110_snapshot.webp",
+  "cat": "Ноды и сервер",
+  "use": "Снимок состояния"
+ },
+ {
+  "key": "archive",
+  "emoji": "🗃️",
+  "name": "Архив",
+  "file": "111_archive.webp",
+  "cat": "Ноды и сервер",
+  "use": "Архив"
+ },
+ {
+  "key": "migration",
+  "emoji": "🚚",
+  "name": "Перенос",
+  "file": "112_migration.webp",
+  "cat": "Ноды и сервер",
+  "use": "Переезд на другой сервер"
+ },
+ {
+  "key": "run",
+  "emoji": "▶️",
+  "name": "Запустить",
+  "file": "113_run.webp",
+  "cat": "Меню и кнопки",
+  "use": "Запустить"
+ },
+ {
+  "key": "stop",
+  "emoji": "⏹️",
+  "name": "Остановить",
+  "file": "114_stop.webp",
+  "cat": "Меню и кнопки",
+  "use": "Остановить"
+ },
+ {
+  "key": "skip",
+  "emoji": "⏭️",
+  "name": "Пропустить этап",
+  "file": "115_skip.webp",
+  "cat": "Меню и кнопки",
+  "use": "Пропущенный этап"
+ },
+ {
+  "key": "rollback",
+  "emoji": "↩️",
+  "name": "Откатить",
+  "file": "116_rollback.webp",
+  "cat": "Ноды и сервер",
+  "use": "Возврат к прежнему"
+ },
+ {
+  "key": "tools",
+  "emoji": "🧰",
+  "name": "Инструменты",
+  "file": "117_tools.webp",
+  "cat": "Ноды и сервер",
+  "use": "Инструменты"
+ },
+ {
+  "key": "calendar",
+  "emoji": "📅",
+  "name": "Расписание",
+  "file": "118_calendar.webp",
+  "cat": "Уведомления и время",
+  "use": "Дата и расписание"
+ },
+ {
+  "key": "deadline",
+  "emoji": "⏰",
+  "name": "Напоминание",
+  "file": "119_deadline.webp",
+  "cat": "Уведомления и время",
+  "use": "Срок подходит"
+ },
+ {
+  "key": "mute",
+  "emoji": "🔕",
+  "name": "Приостановить уведомления",
+  "file": "120_mute.webp",
+  "cat": "Уведомления и время",
+  "use": "Уведомления приостановлены"
+ },
+ {
+  "key": "pin",
+  "emoji": "📌",
+  "name": "Закрепить",
+  "file": "121_pin.webp",
+  "cat": "Меню и кнопки",
+  "use": "Закрепить"
+ },
+ {
+  "key": "bookmark",
+  "emoji": "🔖",
+  "name": "Избранное",
+  "file": "122_bookmark.webp",
+  "cat": "Меню и кнопки",
+  "use": "Сохранить в избранное"
+ },
+ {
+  "key": "admin",
+  "emoji": "👑",
+  "name": "Администратор",
+  "file": "123_admin.webp",
+  "cat": "Защита и доступ",
+  "use": "Администратор"
+ },
+ {
+  "key": "invite",
+  "emoji": "🎟️",
+  "name": "Приглашение",
+  "file": "124_invite.webp",
+  "cat": "Защита и доступ",
+  "use": "Вход по приглашению"
+ },
+ {
+  "key": "profile",
+  "emoji": "🪪",
+  "name": "Профиль",
+  "file": "125_profile.webp",
+  "cat": "Защита и доступ",
+  "use": "Профиль"
+ },
+ {
+  "key": "unlock",
+  "emoji": "🔓",
+  "name": "Разрешить доступ",
+  "file": "126_unlock.webp",
+  "cat": "Защита и доступ",
+  "use": "Доступ открыт"
+ },
+ {
+  "key": "logout",
+  "emoji": "🚪",
+  "name": "Выйти",
+  "file": "127_logout.webp",
+  "cat": "Защита и доступ",
+  "use": "Ушёл или вышел"
+ },
+ {
+  "key": "rate",
+  "emoji": "🏷️",
+  "name": "Тариф",
+  "file": "128_rate.webp",
+  "cat": "Деньги",
+  "use": "Тариф"
+ },
+ {
+  "key": "bank",
+  "emoji": "🏦",
+  "name": "Платёжный сервис",
+  "file": "129_bank.webp",
+  "cat": "Деньги",
+  "use": "Платёжный сервис"
+ },
+ {
+  "key": "savings",
+  "emoji": "🐷",
+  "name": "Экономия",
+  "file": "130_savings.webp",
+  "cat": "Деньги",
+  "use": "Экономия"
+ },
+ {
+  "key": "estimate",
+  "emoji": "🧮",
+  "name": "Калькулятор затрат",
+  "file": "131_estimate.webp",
+  "cat": "Деньги",
+  "use": "Калькулятор затрат"
+ },
+ {
+  "key": "premium",
+  "emoji": "💎",
+  "name": "Премиум",
+  "file": "132_premium.webp",
+  "cat": "Деньги",
+  "use": "Премиум"
+ },
+ {
+  "key": "b_lab",
+  "emoji": "🧪",
+  "name": "Тестирование",
+  "file": "133_b_lab.webp",
+  "cat": "Бобры",
+  "use": "Сравнение и тестирование"
+ },
+ {
+  "key": "b_medic",
+  "emoji": "🩺",
+  "name": "Диагностика",
+  "file": "134_b_medic.webp",
+  "cat": "Бобры",
+  "use": "Диагностика ноды"
+ },
+ {
+  "key": "b_fire",
+  "emoji": "🧯",
+  "name": "Устранение аварии",
+  "file": "135_b_fire.webp",
+  "cat": "Бобры",
+  "use": "Бот устраняет аварию"
+ },
+ {
+  "key": "b_library",
+  "emoji": "📚",
+  "name": "Инструкции",
+  "file": "136_b_library.webp",
+  "cat": "Бобры",
+  "use": "Инструкция целиком"
+ },
+ {
+  "key": "b_magic",
+  "emoji": "🪄",
+  "name": "Мастер настройки",
+  "file": "137_b_magic.webp",
+  "cat": "Бобры",
+  "use": "Мастер установки"
+ },
+ {
+  "key": "b_news",
+  "emoji": "📣",
+  "name": "Объявления",
+  "file": "138_b_news.webp",
+  "cat": "Бобры",
+  "use": "Важное объявление"
+ },
+ {
+  "key": "b_pilot",
+  "emoji": "✈️",
+  "name": "Автопилот",
+  "file": "139_b_pilot.webp",
+  "cat": "Бобры",
+  "use": "Бот сделал сам"
+ },
+ {
+  "key": "b_forecast",
+  "emoji": "🔭",
+  "name": "Прогноз нагрузки",
+  "file": "140_b_forecast.webp",
+  "cat": "Бобры",
+  "use": "Прогноз"
+ },
+ {
+  "key": "b_cold",
+  "emoji": "🥶",
+  "name": "Заморозка",
+  "file": "141_b_cold.webp",
+  "cat": "Бобры",
+  "use": "Сеть хостера замораживает соединения"
+ },
+ {
+  "key": "b_love",
+  "emoji": "❤️",
+  "name": "Благодарность",
+  "file": "142_b_love.webp",
+  "cat": "Бобры",
+  "use": "Благодарность"
+ },
+ {
+  "key": "b_king",
+  "emoji": "🏆",
+  "name": "Достижения",
+  "file": "143_b_king.webp",
+  "cat": "Бобры",
+  "use": "Достижение"
+ },
+ {
+  "key": "b_finish",
+  "emoji": "🏁",
+  "name": "Задача завершена",
+  "file": "144_b_finish.webp",
+  "cat": "Бобры",
+  "use": "Все этапы пройдены"
  }
 ]

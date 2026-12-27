@@ -2128,12 +2128,12 @@ class Guard:
         """«Действия»: что можно сделать с подпиской. Каждое — ещё с одним подтверждением."""
         b = lambda label, a: cards.button(label, data=f'gd:{a}:{pid}:{tok}')  # noqa: E731
         soft = [b('🐢 Ограничить', 'l')] if cfg(self.store.profile(pid) or {})['squad'] else []
-        return cards.rows(soft, [b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')], [b('⬅️ Назад', 'b')])
+        return cards.rows(soft, [b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')], [b('🔙 Назад', 'b')])
 
     @staticmethod
     def confirm_markup(pid: int, tok: str, what: str):
         label, _, style = CONFIRM[what]
-        return cards.rows([cards.button(label, data=f'gd:{what.upper()}:{pid}:{tok}', style=style)], [cards.button('⬅️ Отмена', data=f'gd:b:{pid}:{tok}')])
+        return cards.rows([cards.button(label, data=f'gd:{what.upper()}:{pid}:{tok}', style=style)], [cards.button('❌ Отмена', data=f'gd:b:{pid}:{tok}')])
 
     def open_row(self, pid: int, tok: str = '') -> list:
         """Ряд с кнопкой, которая открывает приложение сразу на карточке подписчика (без tok — на разделе группы)."""

@@ -138,7 +138,7 @@ async def watch(pilot, prof: dict, nodes: list, now: float, uniq: int | None) ->
     if told and (abs(dev) < (lo if told == 'low' else hi) / 2):
         st.pop('told')
         st.pop('dir', None)
-        await pilot.say(prof, f'✅ <b>{g}</b>: онлайн снова обычный\nСейчас {cur}, обычно {when(v["how"], now, v["tz"])} около {round(u)}.', type_='group.online')
+        await pilot.say(prof, f'👍 <b>{g}</b>: онлайн снова обычный\nСейчас {cur}, обычно {when(v["how"], now, v["tz"])} около {round(u)}.', type_='group.online')
     elif way and way != told:
         if (st.get('dir') or [''])[0] != way:
             st['dir'] = [way, now]

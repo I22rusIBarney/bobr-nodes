@@ -88,9 +88,9 @@ rows = lambda m: [[(b.text, b.callback_data) for b in r] for r in m.reply_markup
 def test_all_good(app):
     app.group('a', [node(1, on=1000), node(2, on=798), node(3, up=False, off=True)])       # выключенная вручную — не авария
     m = last(app.say('/start'))
-    assert m.text == ('🦫 <b>BobrNet</b>\n<i>Ваша инфраструктура под контролем.</i>\n\n📊 <b>Состояние инфраструктуры</b>\n\n📶 В сети — <b>2</b> из <b>2</b>\n'
-                      '🗂️ Групп — <b>1</b>\n👥 Онлайн — <b>1\u00a0798</b>\n\n✅ <b>Все системы работают штатно</b>')
-    assert rows(m) == [[('🚀 Развернуть ноды', 'm:deploy')], [('📋 Задачи', 'm:jobs'), ('🗂️ Группы', 'm:groups')], [('📊 Сводка', 'm:sum'), ('❓ Решения', 'm:asks')],
+    assert m.text == ('🦫 <b>BobrNet</b>\n<i>Ваша инфраструктура под контролем.</i>\n\n📊 <b>Состояние инфраструктуры</b>\n\n🟢 В сети — <b>2</b> из <b>2</b>\n'
+                      '📂 Групп — <b>1</b>\n👥 Онлайн — <b>1\u00a0798</b>\n\n✅ <b>Все системы работают штатно</b>')
+    assert rows(m) == [[('🚀 Развернуть ноды', 'm:deploy')], [('📋 Задачи', 'm:jobs'), ('📂 Группы', 'm:groups')], [('📊 Сводка', 'm:sum'), ('❓ Решения', 'm:asks')],
                        [('🔄 Обновить', 'm:refresh')], [('⚙️ Панель управления', None)]]
     kb = m.reply_markup.inline_keyboard
     assert kb[0][0].style == 'primary' and not kb[2][1].style and kb[4][0].web_app.url == 'https://x.test/app'
@@ -99,11 +99,11 @@ def test_all_good(app):
 def test_traffic_light(app):
     pid = app.group('a', [node(1), node(2, up=False), node(3), node(4), node(5)])
     t = last(app.say('/start')).text
-    assert '📶 В сети — <b>4</b> из <b>5</b>' in t and '📵 Недоступно — <b>1</b>' in t and 'Требуется внимание' in t
+    assert '🟢 В сети — <b>4</b> из <b>5</b>' in t and '🔴 Недоступно — <b>1</b>' in t and 'Требуется внимание' in t
     for i in (3, 4):
         app.store.set_mon(f'{pid}:10.0.0.{i}', {'status': 'down', 'uuid': f'u{i}', 'name': f'n{i}', 'addr': f'10.0.0.{i}', 'kind': 'node'})
     t = last(app.say('/start')).text
-    assert '📶 В сети — <b>2</b> из <b>5</b>' in t and 'критические проблемы' in t
+    assert '🟢 В сети — <b>2</b> из <b>5</b>' in t and 'критические проблемы' in t
 
 
 def test_old_or_missing_data_is_never_called_fine(app, monkeypatch):
@@ -115,7 +115,7 @@ def test_old_or_missing_data_is_never_called_fine(app, monkeypatch):
     k = CACHE._key(app.store.profile(a), 'nodes')
     CACHE._data[k] = (time.time() - menu.OLD - 5, CACHE._data[k][1])
     t = last(app.say('/start')).text
-    assert '🕓 Нет свежих данных — <b>1</b>' in t and 'В сети — <b>1</b> из <b>2</b>' in t and 'штатно' not in t
+    assert '⚪ Нет свежих данных — <b>1</b>' in t and 'В сети — <b>1</b> из <b>2</b>' in t and 'штатно' not in t
 
 
 def test_background_groups_are_left_out_as_in_the_summary(app):
@@ -156,7 +156,7 @@ def test_counters_on_buttons(app):
     app.store.active_jobs = lambda: [{'profile_id': pid}, {'profile_id': pid}, {'profile_id': 999}]
     app.pilot.decisions.put('rent:1', {'pid': pid, 'exp': time.time() + 99, 'title': 'Продлить?', 'what': 'w', 'yes': 'Да', 'no': 'Нет', 'at': 1})
     m = last(app.say('/start'))
-    assert '⏳ Активных задач — <b>2</b>' in m.text and ('📋 Задачи (2)', 'm:jobs') in rows(m)[1] and ('❓ Решения (1)', 'm:asks') in rows(m)[2]
+    assert '⚡ Активных задач — <b>2</b>' in m.text and ('📋 Задачи (2)', 'm:jobs') in rows(m)[1] and ('❓ Решения (1)', 'm:asks') in rows(m)[2]
     assert m.reply_markup.inline_keyboard[2][1].style == 'primary'
     assert all(len(b.text) <= 24 for r in m.reply_markup.inline_keyboard for b in r)
 
@@ -182,16 +182,16 @@ def test_every_section_stays_in_the_message_and_leads_back(app, monkeypatch):
     pid = app.group('a', [node(1)])
 
     async def brief(uid, inside=False):
-        return 'Сводка тут', cards.rows([cards.button('⬅️ Назад', data='m:main')])
+        return 'Сводка тут', cards.rows([cards.button('🔙 Назад', data='m:main')])
     monkeypatch.setattr(app.pilot, 'brief', brief)
     for data in ('m:jobs', 'm:groups', 'm:sum', 'm:asks', 'm:deploy', 'm:main'):
         out = app.tap(data)
         assert 'SendMessage' not in names(out) and 'AnswerCallbackQuery' in names(out), data
         if data != 'm:main' and data != 'm:deploy':
-            assert rows(last(out))[-1][0] == ('⬅️ Назад', 'm:main'), data
+            assert rows(last(out))[-1][0] == ('🔙 Назад', 'm:main'), data
     jid = app.store.add_job('b', pid, 1, {'domain': 'x.y', 'loc_name': 'NL'})
     m = last(app.tap(f'j:{jid}'))
-    assert rows(m)[-1] == [('⬅️ Назад', 'm:jobs'), ('🏠 Главное меню', 'm:main')] and any(d == f'j:{jid}:live' for r in rows(m) for _, d in r)
+    assert rows(m)[-1] == [('🔙 Назад', 'm:jobs'), ('🏠 Главное меню', 'm:main')] and any(d == f'j:{jid}:live' for r in rows(m) for _, d in r)
     assert app.store.job(jid)['msg_id'] != 500                         # ход задачи не затрёт меню
 
 
@@ -279,7 +279,7 @@ def test_summary_from_the_menu_keeps_navigation_on_both_sides(app, monkeypatch):
     monkeypatch.setattr(app.pilot, 'collect', collect)
     out = app.tap('m:sum')
     m = last(out)
-    assert [x.text[:1] for n, x in out if n == 'EditMessageText'] == ['⏳', '☕'] and rows(m)[0][0][1] == 'm:asks:s' and rows(m)[-1] == [('⬅️ Назад', 'm:main')]
+    assert [x.text[:1] for n, x in out if n == 'EditMessageText'] == ['⏳', '☕'] and rows(m)[0][0][1] == 'm:asks:s' and rows(m)[-1] == [('🔙 Назад', 'm:main')]
     back = last(app.tap(rows(m)[1][1][1]))
     assert back.text == 'подробно' and ('🏠 Главное меню', 'm:main') in [b for r in rows(back) for b in r]
     assert rows(last(app.tap(rows(back)[-1][0][1]))) == rows(m)

@@ -208,6 +208,7 @@ function parentOf(r) {
   if (r.name === 'group') return r.arg.includes('/') && phone ? 'group/' + r.arg.split('/')[0] : 'groups';
   if (r.name === 'script') return 'settings/scripts';
   if (r.name === 'report') return 'settings/reports';
+  if (r.name === 'emoji') return 'settings/look';
   if (r.name === 'guard' && r.arg) return r.arg.includes('/') ? 'guard/' + r.arg.split('/')[0] : 'guard';  // карточка → группа → раздел
   if (r.name === 'settings' && r.arg) return phone ? 'settings' : null;
   if (r.name === 'clients' && r.arg) return 'clients';
@@ -1059,7 +1060,7 @@ function openPalette(only) {   // only — выбор из короткого с
   document.body.append(scrim, pal); layers.push(close); syncBack(); draw(); inp.focus();
 }
 
-const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport,
+const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport, emoji: vEmoji,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
 // кнопка из сообщения бота открывает приложение сразу на нужном экране: /app?go=guard/1/ключ
 { const to = new URLSearchParams(location.search).get('go');

@@ -87,7 +87,7 @@ class Watch:
                 self.logins.append({'user': user, 'ip': ip, 'ts': ts, 'new': new})
                 del self.logins[:-20]
                 await self._say('security.login', '🔐 <b>Вход по SSH на сервер BobrNet</b>' + (' · <b>новый IP</b>' if new else '') +
-                                f'\n\n👤 {html.escape(user)}\n🌐 <code>{html.escape(ip)}</code>\n🕐 {self._when(ts)}' +
+                                f'\n\n👤 {html.escape(user)}\n🌐 <code>{html.escape(ip)}</code>\n🕓 {self._when(ts)}' +
                                 ('\n\nЕсли это были не вы — срочно смените пароль и SSH-ключи сервера: '
                                  'в базе бота root-пароли нод и токены панелей.' if new else ''))
                 if new:

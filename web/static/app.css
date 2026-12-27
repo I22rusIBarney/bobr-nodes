@@ -675,3 +675,27 @@ body { overflow-wrap: break-word; }
   .li > .rm-dot ~ .ru { flex: 1 1 100%; padding-left: 24px; white-space: normal; }
 }
 .drawer-body .sheet + .section-h { margin-top: 24px; }
+
+/* ── фирменные эмодзи: наборы и каталог ── */
+.em-pack { padding: 16px; margin-bottom: 14px; }
+.em-pack > p { margin: 0 0 12px; }
+.em-h { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.em-h b { font-size: 17px; }
+.em-h .st { flex: none; }
+.em-some { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 8px; max-height: 36px; overflow: hidden; margin-bottom: 12px; }
+.em-more { margin-top: 12px; }
+.em-more summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.em-pack > :last-child:not(.chips):not(.em-more) { padding-left: 0; padding-right: 0; margin-top: 6px; }
+.em-top { display: grid; gap: 12px; margin-bottom: 16px; max-width: 760px; }
+.em-cat { margin: 20px 0 10px; }
+.em-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; max-width: 980px; }
+.em-c { display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; padding: 12px 4px 10px; border: 0; border-radius: var(--r-s, 12px); background: var(--sheet); color: var(--ink); font: inherit; font-size: 12.5px; line-height: 1.25; cursor: pointer; text-align: center; }
+.em-c span { max-width: 100%; overflow-wrap: anywhere; }
+.em-c.off img { opacity: .4; }
+@media (hover: hover) { .em-c:hover { background: var(--sheet-2, var(--rule)); } }
+.em-big { display: flex; gap: 14px; align-items: center; margin-bottom: 14px; }
+.em-big > :first-child { flex: none; padding: 10px; border-radius: 18px; background: var(--rule); line-height: 0; }
+.em-card .em-v { white-space: normal; overflow-wrap: anywhere; font-weight: 500; }
+.em-card .li svg { width: 18px; height: 18px; flex: none; }
+.em-card .list { margin-bottom: 14px; }
+@media (max-width: 719px) { .em-cats { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; } .em-cats::-webkit-scrollbar { display: none; } .em-cats .chip { flex: none; } }

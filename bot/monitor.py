@@ -1359,7 +1359,7 @@ class Monitor:
             plan = [x for x in plan if x == 'replace']
             if cut and not st.get('cut_said'):
                 st['cut_said'] = True
-                await self.say(prof, f'🧊 {self.head(prof, st)}\nсервер отвечает, но из России доходят только первые 14–24 КБ: режут сеть хостера. '
+                await self.say(prof, f'🥶 {self.head(prof, st)}\nсервер отвечает, но из России доходят только первые 14–24 КБ: режут сеть хостера. '
                                      f'Пропускаю: {", ".join(STEP_LABEL[x] for x in cut)}. Нужен сервер у другого хостера.', st=st)
         elif self.neigh_of(prof, st) == 'subnet':
             # режут всю /24: маскировка и переустановка на том же IP не помогут, новый IP у того же хостера — скорее
@@ -1395,7 +1395,7 @@ class Monitor:
                 continue
             st.update(step=step, job=jid, job_done=False, fails=0, tried=[*(st.get('tried') or []), step])
             self.store.set_mon(key, st)
-            await self.say(prof, f'🛠 {self.head(prof, st)}\nшаг «{STEP_LABEL[step]}»: {html.escape(note)}', st=st)
+            await self.say(prof, f'🧯 {self.head(prof, st)}\nшаг «{STEP_LABEL[step]}»: {html.escape(note)}', st=st)
             return f'Шаг: {STEP_LABEL[step]}'
         st.update(status='gave_up', step=None, job=None)
         self.store.set_mon(key, st)
