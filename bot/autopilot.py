@@ -23,7 +23,7 @@ import time
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
-from . import cards, engine, memcause, plugins, services as svc, sshaccess, upgrade as up
+from . import cards, engine, memcause, online, plugins, services as svc, sshaccess, upgrade as up
 from .bcloud import BcloudError
 from .notify import Notifier
 from .pcache import CACHE
@@ -86,6 +86,8 @@ def auto_cfg(prof: dict) -> dict:
             'scale_max': int(a.get('scale_max', 2)), 'scale_floor': int(a.get('scale_floor', 500)),
             # заполнение по онлайну: сколько пользователей одновременно нода тянет (0 — не следить)
             'online_max': int(a.get('online_max', 0)),
+            # писать, если онлайн группы отличается от обычного на столько процентов (0 — не следить)
+            'online_dev': online.sens({'auto': a}),
             # LuxHost: перезапустить сам, если сервер не отвечает, и включить, если выключен
             'lux_restart': bool(a.get('lux_restart')),
             # перезапускать Xray, когда он занял всю память: ночью или сразу, если она вот-вот кончится
@@ -135,6 +137,10 @@ def clean_auto(raw: dict, cur: dict) -> dict:
             if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
                 raise ValueError(what)
             a[k] = v
+    if 'online_dev' in raw:
+        if isinstance(raw['online_dev'], bool) or raw['online_dev'] not in online.SENS:
+            raise ValueError('Отклонение онлайна: не следить, 25, 35 или 50%')
+        a['online_dev'] = raw['online_dev']
     if 'scale' in raw:
         if raw['scale'] not in ('off', 'ask', 'auto'):
             raise ValueError('Автомасштабирование: выкл. или предлагать докупить')
@@ -952,6 +958,10 @@ class Autopilot:
                 await self.online_drop(prof, nodes, t)
             except Exception:  # noqa: BLE001
                 log.exception('online drop %s', prof.get('id'))
+            try:
+                await online.watch(self, prof, nodes, t, await self.unique_online(prof))
+            except Exception:  # noqa: BLE001
+                log.exception('group online %s', prof.get('id'))
 
     async def client_checks(self, now: float) -> None:
         """Подписка глазами клиента и итоги сравнений. Панель молчит — об этом уже есть своё сообщение."""
@@ -1028,6 +1038,14 @@ class Autopilot:
                     x.pop('told')
                     await self.say(prof, f'📈 <b>{name}</b> · {g}\nонлайн вернулся: {cur} (обычно около {round(usual)}).', type_='node.online')
         self.put(key, out)
+
+    async def unique_online(self, prof: dict) -> int | None:
+        """Сколько людей онлайн по данным панели, каждый один раз. Токен без этого права или старая панель — None."""
+        try:
+            v = ((await asyncio.to_thread(self.panel(prof).call, 'GET', '/api/system/stats') or {}).get('onlineStats') or {}).get('onlineNow')
+        except Exception:  # noqa: BLE001 — остаётся сумма по нодам
+            return None
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
 
     def known_trouble(self, prof: dict, n: dict) -> bool:
         """О ноде уже сказали проверки из России или по ней идёт задача — ещё одно сообщение ни к чему."""
