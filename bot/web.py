@@ -1417,7 +1417,27 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             tz = max(-14 * 60, min(14 * 60, int(request.query.get('tz') or 0)))
         except ValueError:
             tz = 0
-        return J(pilot().load_report(p['id'], uuid, tz))
+        from . import memcause
+        from .autopilot import auto_cfg
+        ap_ = pilot()
+        res = {**ap_.load_report(p['id'], uuid, tz), 'mem_restart': auto_cfg(p)['mem_restart']}
+        rows = []
+        try:
+            (nodes, profiles), _ = await cached(p, 'nodes', 'profiles')
+        except ApiError:
+            nodes, profiles = [], {'configProfiles': []}
+        cfgs = {x['uuid']: x for x in profiles['configProfiles']}
+        for n in nodes:
+            if n.get('isDisabled') or not n.get('isConnected'):
+                continue
+            pr, on = cfgs.get((n.get('configProfile') or {}).get('activeConfigProfileUuid')) or {}, set(engine.active_inbounds(n))
+            ld = ap_.load_of(p['id'], n['uuid'])
+            x = (ld.get('parts') or {}).get('xray')
+            rows.append({'name': n['name'], 'me': n['uuid'] == uuid, 'online': n.get('usersOnline'), 'up': ld.get('xray_up'), 'xray': bool(x), 'mem': ld.get('mem'), 'total': ld.get('mem_total'),
+                         'proto': memcause.protocols(pr.get('config'), {i.get('tag') for i in pr.get('inbounds') or [] if i.get('uuid') in on}),
+                         'used': x or (ld['mem_total'] * ld['mem'] / 100 if ld.get('mem_total') and ld.get('mem') is not None else None)})
+        res['others'] = memcause.compare(rows)
+        return J(res)
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/restart')
     async def node_restart(request):

@@ -18,7 +18,7 @@ ASK = ['Купить или продлить сервер, сменить IP', '
 def want(prof: dict, admin: bool = True) -> dict:
     """Какие настройки должны стоять: {раздел: {ключ: значение}}."""
     a = auto_cfg(prof)
-    return {'auto': {'update': True, 'os': True, 'load': True, 'lux_restart': True, 'scale': 'ask', 'bal_days': max(7, a['bal_days'])},
+    return {'auto': {'update': True, 'os': True, 'load': True, 'lux_restart': True, 'mem_restart': True, 'scale': 'ask', 'bal_days': max(7, a['bal_days'])},
             'mon': {'mon_mode': 'auto', 'mon_quiet': False, 'mon_speed': True, **({'mon_ai': True} if admin else {})},
             'guard': {'on': True, 'auto': 'off', **({'ai': True} if admin else {})}}     # нейросеть — на ключе администратора
 
@@ -38,7 +38,7 @@ def view(store, prof: dict) -> dict:
     on = bool(store.get(f'calm:{prof["id"]}'))
     cur, off = now(prof), []
     if on:
-        names = {'update': 'автообновление нод', 'os': 'обновление серверов', 'load': 'нагрузка', 'lux_restart': 'перезапуск серверов', 'scale': 'предложения докупить',
+        names = {'update': 'автообновление нод', 'os': 'обновление серверов', 'load': 'нагрузка', 'lux_restart': 'перезапуск серверов', 'mem_restart': 'перезапуск Xray при нехватке памяти', 'scale': 'предложения докупить',
                  'bal_days': 'прогноз баланса', 'mon_mode': 'починка', 'mon_quiet': 'сообщения мониторинга', 'mon_ai': 'советы нейросети при починке', 'mon_speed': 'замер скорости',
                  'on': 'Страж', 'ai': 'нейросеть в Страже', 'auto': 'действия Стража'}
         mine = json.loads(store.get(f'calm:{prof["id"]}') or '{}')

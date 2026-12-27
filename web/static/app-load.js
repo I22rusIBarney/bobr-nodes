@@ -51,12 +51,30 @@ function sgLoadPage(n) {
     k === 'disk' ? null : h('div', { style: 'margin-bottom:12px' }, seg([{ v: 'day', l: 'Сутки' }, { v: 'week', l: 'Неделя' }], per, v => { UI.ldp = v; render(); }, 'Период')),
     ldChart(k, series(k, per), tone, per, l),
     h('div', { class: 'sheet sg-notes' }, (d.notes[k] || []).map(x => h('div', { class: 'sg-nt sg-t-' + ({ bad: 'hot', warn: 'near', ok: 'ok' }[x.tone] || 'none') }, h('i', { 'aria-hidden': 'true' }), h('div', null, h('b', null, x.t), h('span', null, x.s))))),
+    k === 'mem' ? ldCause(n, d) : null,
     (d.levels[k] || []).length > 1 ? [h('h4', { style: 'margin:18px 0 10px' }, 'Сколько занято при разном онлайне'), h('div', { class: 'sheet sg-lv' },
       d.levels[k].map(x => ldRow(x === d.levels[k][d.levels[k].length - 1] ? `от ${x.from}` : `${x.from}–${x.to}`, x.avg, ldTone(k, x.avg))),
       h('div', { class: 'faint', style: 'font-size:13px' }, 'Среднее за часы с таким числом людей, до двух недель. Онлайн — по данным панели.'))] : null,
     h('div', { class: 'chips' }, btn('Перезагрузить', () => nodeRestart(n), 's', 'refresh', { disabled: n.busy || n.rebooting || null })),
     h('p', { class: 'faint', style: 'font-size:13px' }, [l.rx != null ? `Трафик ↓ ${dec(l.rx)} ↑ ${dec(l.tx)} Мбит/с` : '', l.at ? 'замер ' + ago(l.at * 1000) : '',
       l.disk == null ? 'диск бот видит, только когда может войти по SSH и включено «Следить за нагрузкой»' : l.disk_at && l.at - l.disk_at > 1800 ? 'диск — ' + ago(l.disk_at * 1000) : ''].filter(Boolean).join(' · '))];
+}
+/* из-за чего занята память: выводы, кто держит, что сделать, сравнение с другими нодами */
+const ldNote = x => h('div', { class: 'sg-nt sg-t-' + ({ bad: 'hot', warn: 'near' }[x.tone] || x.tone || 'none') }, h('i', { 'aria-hidden': 'true' }), h('div', null, h('b', null, x.t), h('span', null, x.s)));
+const ldUp = s => s == null ? '' : s < 3600 ? `${Math.max(1, Math.round(s / 60))} мин` : s < 172800 ? `${Math.round(s / 3600)} ч` : `${Math.round(s / 86400)} дн`;
+const ldMb = b => b >= 2 ** 30 ? ldGb(b) + ' ГБ' : Math.round(b / 2 ** 20) + ' МБ';
+function ldCause(n, d) {
+  const c = d.cause || {}, fix = c.fix || [], R = ((d.others || {}).rows || []), on = d.mem_restart;
+  const auto = async v => { try { await api(`profiles/${n.pid}/auto`, 'POST', { mem_restart: v, tz: -new Date().getTimezoneOffset() }); d.mem_restart = v; delete GD['a' + n.pid]; toast(v ? 'Включено для всей группы' : 'Выключено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
+  return [(c.notes || []).length ? [h('h4', { style: 'margin:18px 0 10px' }, 'Из-за чего занята память'), h('div', { class: 'sheet sg-notes' }, c.notes.map(ldNote))] : null,
+    (c.parts || []).length ? h('div', { class: 'sheet sg-lv sg-parts' }, h('b', null, 'Кто её держит'), c.parts.slice(0, 7).map(x => ldRow(x.name, x.pct, 'ok', ldMb(x.bytes))), d.now.parts_at ? h('div', { class: 'faint', style: 'font-size:13px' }, 'замер ' + ago(d.now.parts_at * 1000)) : null)
+      : h('div', { class: 'hint', style: 'margin-bottom:12px' }, 'Кто именно держит память, бот покажет после ближайшего замера по SSH: он раз в 15 минут.'),
+    fix.length || on ? [h('h4', { style: 'margin:18px 0 10px' }, 'Что сделать'),
+      fix.includes('auto') || on ? h('div', { class: 'list', style: 'margin-bottom:12px' }, switchRow('Перезапускать Xray, когда кончается память', 'Если она держится выше 90%: с 3 до 6 утра, от 96% — сразу. Связь прервётся на несколько секунд. Действует на всю группу', on, auto)) : null,
+      fix.includes('size') ? h('div', { class: 'sheet sg-notes' }, ldNote({ t: 'Больше памяти или ещё одна нода', s: 'Перезапуск здесь даст мало. Возьмите сервер от 2 ГБ или поставьте вторую ноду в этой стране: люди разделятся.', tone: 'none' })) : null] : null,
+    R.length > 1 ? [h('h4', { style: 'margin:18px 0 10px' }, 'Память на человека у ваших нод'), h('div', { class: 'sheet sg-lv' }, d.others.note ? ldNote(d.others.note) : null,
+      R.map(x => h('div', { class: 'sg-cmp' + (x.me ? ' me' : '') }, h('div', null, h('b', null, x.name), h('span', null, [x.proto.join(' + '), pl(x.online, 'человек', 'человека', 'человек'), x.up != null ? `Xray ${ldUp(x.up)}` : ''].filter(Boolean).join(' · '))), h('b', null, `${dec(x.per)} МБ`))),
+      h('div', { class: 'faint', style: 'font-size:13px' }, (R.every(x => x.xray) ? 'Память Xray, делённая на онлайн.' : 'Память Xray, делённая на онлайн; где разбивки ещё нет — вся занятая память.') + ' Чем дольше работает Xray, тем больше он мог накопить.'))] : null];
 }
 /* крупный график с пределом и онлайн под ним на той же оси времени; ведёшь пальцем — значения в этот момент */
 function ldChart(k, pts, tone, per, l) {
