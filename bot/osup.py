@@ -92,26 +92,39 @@ def update(run, connected, reboot: bool, sleep=time.sleep, clock=time.monotonic)
     st = run(STATE, 40)
     res.update(need='OS_REBOOT' in st, self='OS_SELF' in st)
     if res['need'] and reboot and not res['self'] and not res.get('error'):
-        boot = re.search(r'OS_BOOTID (\S+)', st)
-        try:
-            run(REBOOT, 30)
-        except engine.StepError:
-            pass
-        end, up = clock() + BACK, False
-        while clock() < end and not up:
-            sleep(15)
-            try:
-                now = re.search(r'OS_BOOTID (\S+)', run(STATE, 30))
-                up = bool(now and boot and now[1] != boot[1])
-            except engine.StepError:
-                continue
-        if not up:
-            return {**res, 'lost': True, 'error': 'сервер не вернулся после перезагрузки за 6 минут'}
+        if not reboot_wait(run, st, sleep, clock):
+            return {**res, 'lost': True, 'error': NOT_BACK}
         res.update(rebooted=True, need=False)
+    return res if node_up(run, connected, sleep, clock) else {**res, 'lost': True, 'error': NO_LINK}
+
+
+NOT_BACK, NO_LINK = 'сервер не вернулся после перезагрузки за 6 минут', 'нода не вышла на связь с панелью'
+
+
+def reboot_wait(run, st: str, sleep, clock) -> bool:
+    """Перезагрузить и дождаться: загрузка другая — сервер вернулся. st — вывод STATE до этого."""
+    boot = re.search(r'OS_BOOTID (\S+)', st)
+    try:
+        run(REBOOT, 30)
+    except engine.StepError:
+        pass
+    end = clock() + BACK
+    while clock() < end:
+        sleep(15)
+        try:
+            now = re.search(r'OS_BOOTID (\S+)', run(STATE, 30))
+        except engine.StepError:
+            continue
+        if now and boot and now[1] != boot[1]:
+            return True
+    return False
+
+
+def node_up(run, connected, sleep, clock) -> bool:
     end, tried = clock() + BACK, False
     while not connected():
         if clock() >= end:
-            return {**res, 'lost': True, 'error': 'нода не вышла на связь с панелью'}
+            return False
         if not tried and clock() > end - BACK / 2:   # половина срока прошла — поднимаем контейнер сами
             tried = True
             try:
@@ -119,7 +132,15 @@ def update(run, connected, reboot: bool, sleep=time.sleep, clock=time.monotonic)
             except engine.StepError:
                 pass
         sleep(10)
-    return res
+    return True
+
+
+def reboot(run, connected, st: str, sleep=time.sleep, clock=time.monotonic) -> str:
+    """Перезагрузка по кнопке. '' — сервер и нода снова на связи, иначе — что не так."""
+    if not reboot_wait(run, st, sleep, clock):
+        return NOT_BACK
+    sleep(20)            # панель ещё помнит прежнюю связь
+    return '' if node_up(run, connected, sleep, clock) else NO_LINK
 
 
 def report(prof: dict, st: dict) -> str:
@@ -148,6 +169,7 @@ def report(prof: dict, st: dict) -> str:
 class OsUpdates:
     def __init__(self, pilot):
         self.p, self.lock, self.running = pilot, asyncio.Lock(), set()
+        self.reboots: dict[str, float] = {}      # нода → когда нажали «Перезагрузить сервер»
 
     def state(self, pid: int) -> dict:
         return {**self.p.get(f'ap:os:{pid}'), 'running': pid in self.running}
@@ -178,9 +200,10 @@ class OsUpdates:
         return out, noway
 
     def busy(self, pid: int, uuid: str) -> bool:
-        return any(j['profile_id'] == pid and j['data'].get('node_uuid') == uuid for j in self.p.store.active_jobs())
+        return uuid in self.reboots or any(j['profile_id'] == pid and j['data'].get('node_uuid') == uuid for j in self.p.store.active_jobs())
 
-    def one(self, prof: dict, t: dict, reboot: bool) -> dict:
+    def reach(self, prof: dict, t: dict):
+        """(команда на сервере, на связи ли нода) — для одного сервера."""
         from . import sshaccess
         node = {'ip': t['ip'], **sshaccess.to_node(t['ssh'], self.p.runner.bot_key()[0]), 'known_hosts': self.p.runner.known_hosts()}
         run = lambda cmd, timeout: engine.strip_ansi(engine.Remote(node, None).run(cmd, timeout)[1]).replace('\r', '')  # noqa: E731
@@ -190,10 +213,59 @@ class OsUpdates:
                 return any(n['uuid'] == t['uuid'] and n.get('isConnected') for n in self.p.panel(prof).call('GET', '/api/nodes'))
             except engine.StepError:
                 return False
+        return run, connected
+
+    def one(self, prof: dict, t: dict, reboot: bool) -> dict:
         try:
-            return update(run, connected, reboot)
+            return update(*self.reach(prof, t), reboot)
         except Exception as e:  # noqa: BLE001 — один сервер не мешает остальным
             return {'error': str(e)[:200]}
+
+    async def reboot_now(self, prof: dict, t: dict, power=None) -> None:
+        """Перезагрузить сервер ноды по кнопке: отказ — ValueError сразу, остальное — в фоне, итог сообщением.
+        power — перезапуск у хостера (async), если по SSH не войти: зависшему серверу поможет только он."""
+        pid, u = prof['id'], t['uuid']
+        if pid in self.running and self.p.get(f'ap:os:{pid}').get('now'):
+            raise ValueError('Сейчас бот обновляет серверы этой группы — дождитесь, пока закончит')
+        if self.busy(pid, u):
+            raise ValueError('По ноде уже идёт задача — дождитесь её')
+        self.reboots[u] = time.time()
+        try:
+            run, connected, st, why = None, None, '', 'у бота нет входа на сервер по SSH'
+            if t.get('ssh'):
+                run, connected = self.reach(prof, t)
+                try:
+                    st = await asyncio.to_thread(run, STATE, 40)
+                except Exception as e:  # noqa: BLE001 — сервер завис или пароль не подошёл
+                    why = f'по SSH войти не вышло ({str(e)[:120]})'
+            if 'OS_SELF' in st:
+                raise ValueError('На этом сервере работает сам бот или панель — отсюда его не перезагружаю. Сделайте это по SSH или у хостера')
+            if 'OS_BOOTID' not in st:
+                if not power:
+                    raise ValueError(f'Не получилось: {why}. Укажите доступ в «Настройках» ноды или перезагрузите сервер у хостера')
+                await power()
+                st = ''
+        except BaseException:
+            self.reboots.pop(u, None)
+            raise
+        self.p._bg_task(self.reboot_watch(prof, t, run, connected, st))
+
+    async def reboot_watch(self, prof: dict, t: dict, run, connected, st: str) -> None:
+        t0, name = time.time(), html.escape(t['name'])
+        try:
+            if st:
+                err = await asyncio.to_thread(reboot, run, connected, st)
+            else:                                    # перезапустил хостер — ждём только связь с панелью
+                conn = connected or self.reach(prof, {**t, 'ssh': {}})[1]
+                await asyncio.sleep(60)
+                err = '' if await asyncio.to_thread(node_up, lambda *a: '', conn, time.sleep, time.monotonic) else NO_LINK
+        except Exception as e:  # noqa: BLE001
+            err = str(e)[:200]
+        finally:
+            self.reboots.pop(t['uuid'], None)
+        await self.p.say(prof, f'⚠️ <b>{name}</b> · {html.escape(prof["name"])}\nпосле перезагрузки: {html.escape(err)}. Посмотрите сервер у хостера.' if err else
+                         f'✅ <b>{name}</b> · {html.escape(prof["name"])}\nсервер перезагружен, нода снова на связи. Заняло ~{max(1, round((time.time() - t0) / 60))} мин.',
+                         type_='task.reboot')
 
     async def run(self, prof: dict, date: str = '', only: list[str] | None = None) -> None:
         from .autopilot import auto_cfg

@@ -138,3 +138,55 @@ def test_schedule_and_settings(env, monkeypatch):  # noqa: F811
     assert began == []
     pilot.drive_os(p, tue4)
     assert began == ['2025-12-23']
+
+
+def test_reboot_button(env, monkeypatch):  # noqa: F811
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node('a')]
+    ou, t = pilot.osup, {'uuid': 'a', 'name': 'a', 'ip': '1.1.1.1', 'ssh': {'x': 1}}
+    real = osup.reboot
+    powered = []
+
+    async def power():
+        powered.append(1)
+
+    def press(s, pw=None, connected=lambda: True, ssh=True):
+        monkeypatch.setattr(ou, 'reach', lambda p, x: (s.run, connected))
+        monkeypatch.setattr(osup, 'reboot', lambda run, conn, st: real(run, conn, st, s.sleep, lambda: s.t))
+
+        async def go():
+            await ou.reboot_now(prof, {**t, 'ssh': t['ssh'] if ssh else {}}, pw)
+            assert ou.busy(prof['id'], 'a')
+            try:
+                await ou.reboot_now(prof, t)
+                raise AssertionError('второе нажатие прошло')
+            except ValueError as e:
+                assert 'уже идёт' in str(e)
+            while ou.reboots:
+                await asyncio.sleep(.01)
+            await asyncio.sleep(.05)
+        n = len(bot.sent)
+        err = ''
+        try:
+            asyncio.run(go())
+        except ValueError as e:
+            err = str(e)
+        assert not ou.reboots
+        return err, [x[1] for x in bot.sent[n:]]
+    s = Server()
+    err, said = press(s)
+    assert not err and s.rebooted and 'снова на связи' in said[0]
+    assert 'не вернулся' in press(Server(comes_back=False))[1][0]
+    s = Server(own=True)                                   # сервер самого бота или панели
+    err, said = press(s, power)
+    assert 'сам бот или панель' in err and not s.rebooted and not said and not powered
+    assert 'нет входа' in press(Server(), ssh=False)[0]
+
+    class Hung(Server):
+        def run(self, cmd, timeout):
+            raise engine.StepError('таймаут')
+    assert 'войти не вышло' in press(Hung())[0]
+    slept = asyncio.sleep
+    monkeypatch.setattr(osup.asyncio, 'sleep', lambda x: slept(min(x, .02)))
+    err, said = press(Hung(), power)                       # завис — перезапускает хостер
+    assert not err and powered == [1] and 'снова на связи' in said[0]

@@ -1339,6 +1339,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out.append({'version': up.node_version(n), 'xray': up.xray_version(n),
                         'load': autopilot.load_of(p['id'], n['uuid']) if autopilot else {},
                         'has_ssh': bool(runner.ssh_of(p['id'], n['uuid']) or n['address'] in bot), 'busy': n['uuid'] in busy, 'busy_job': busy.get(n['uuid']),
+                        'rebooting': bool(autopilot and n['uuid'] in autopilot.osup.reboots),
                         'uuid': n['uuid'], 'name': n['name'], 'address': n['address'], 'connected': bool(n.get('isConnected')),
                         'disabled': bool(n.get('isDisabled')), 'country': n.get('countryCode') or '',
                         'online': n.get('usersOnline'),
@@ -1407,6 +1408,44 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 v = {}
             out.update(panel=v.get('panel', ''), node_target=v.get('target', ''), recommended=nmap.get(v.get('target', ''), ''))
         return J(out)
+
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/restart')
+    async def node_restart(request):
+        """{what: xray | server} — перезапустить Xray через панель (секунды) или перезагрузить сервер (1–2 минуты)."""
+        p, what = profile_or_404(request.match_info['pid'], request), (await body(request)).get('what')
+        if what not in ('xray', 'server'):
+            raise ApiError('Что перезапустить: Xray или сервер')
+        n = await asyncio.to_thread(node_of, p, request.match_info['uuid'])
+        ou = pilot().osup
+        if what == 'xray':
+            if n.get('isDisabled'):
+                raise ApiError('Нода выключена в панели — перезапускать нечего')
+            if ou.busy(p['id'], n['uuid']):
+                raise ApiError('По ноде уже идёт задача — дождитесь её')
+            try:
+                await asyncio.to_thread(panel_of(p).call, 'POST', f'/api/nodes/{n["uuid"]}/actions/restart', {})
+            except engine.StepError as e:
+                raise ApiError(f'Панель: {e}') from None
+            PC.drop(p['id'])
+            return J({'ok': True, 'message': 'Xray перезапускается, клиенты вернутся за несколько секунд'})
+        bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+        ip = bd.get('ip') or (n['address'] if engine.is_ip(n['address']) else await asyncio.to_thread(resolve, n['address']))
+        ssh, _ = await ssh_auto(p, n, ip or '')
+        power = None
+        try:
+            row = await lux_row(p, ip) if lux_mine(request, p) else None
+        except Exception:  # noqa: BLE001 — хостер не ответил: остаётся SSH
+            row = None
+        if row:
+            async def power():
+                await lux_do(request, row['id'], lambda c, i: c.power(i, 'restart'))
+                pilot().put(f'ap:luxfix:{hosters.split(row["id"])[1]}', {'at': time.time()})     # автоматика второй раз не дёргает
+        try:
+            await ou.reboot_now(p, {'uuid': n['uuid'], 'name': n.get('name') or n['address'], 'ip': ip or n['address'], 'ssh': ssh}, power)
+        except ValueError as e:
+            raise ApiError(str(e)) from None
+        PC.drop(p['id'])
+        return J({'ok': True, 'message': 'Сервер перезагружается, обычно 1–2 минуты. Напишу в Telegram, когда нода вернётся'})
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/xray')
     async def node_xray(request):

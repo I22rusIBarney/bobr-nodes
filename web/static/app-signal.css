@@ -110,7 +110,14 @@ button.sg-c { cursor: pointer; }
 .signal .drawer { background: var(--paper); color: var(--ink); }
 .signal .drawer-h { background: none; border: 0; padding-bottom: 16px; }
 .signal .drawer-h .icon-btn { width: 44px; height: 44px; border-radius: 22px; border: 2px solid var(--ink); background: none; color: var(--ink); }
-.sg-cpu { padding: 14px 16px; margin-bottom: 16px; } .sg-cpu > div:first-child { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.sg-cpu { padding: 16px; margin-bottom: 16px; display: grid; gap: 16px; }
+.sg-load-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 9px; } .sg-load-h b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.sg-load-h .sub { margin-left: auto; font-size: 13.5px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sg-load.near b { color: var(--warn); } .sg-load.hot b { color: var(--air-red); }
+.sg-load.near .sg-c { --sg-cell: var(--warn); } .signal[data-theme="dark"] .sg-load.near .sg-c { --sg-cell: var(--warn); }
+.sg-load.hot .sg-c { --sg-cell: #FF6A4D; } .signal[data-theme="dark"] .sg-load.hot .sg-c { --sg-cell: #FF6A4D; }
+.sg-load-tip { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; font-size: 14px; line-height: 1.45; } .sg-load-tip svg { width: 20px; height: 20px; color: var(--air-red); }
+.sg-load-f { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink-2); }
 .sg-bar { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; } .sg-bar .sg-c { height: 18px; border-radius: 6px; }
 
 /* ── нижнее меню словами ── */

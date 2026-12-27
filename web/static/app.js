@@ -641,10 +641,14 @@ function ruCell(n) {
   return s === 'bad' ? h('span', { class: 'ru bad' }, ic('shieldX'), 'не проходит') : s === 'run' ? h('span', { class: 'ru', style: 'color:var(--run)' }, ic('refresh'), 'чинится')
     : s === 'back' ? h('span', { class: 'ru', style: 'color:var(--run)' }, ic('refresh'), 'оживает') : s === 'ign' ? h('span', { class: 'faint' }, 'не чиним') : h('span', { class: 'ru ok' }, ic('check'), 'проходит');
 }
+/* пределы — те же, что у предупреждений бота (HIGH в autopilot.py) */
+const LOAD_LIM = { mem: 90, disk: 90, cpu: 85 }, LOAD_W = { mem: 'память', disk: 'диск', cpu: 'процессор' };
+const loadHot = l => l ? Object.keys(LOAD_LIM).filter(k => (l[k] || 0) >= LOAD_LIM[k]) : [];
 function loadBar(l) {
-  const v = l && l.cpu;
-  if (v == null) return h('span', { class: 'faint' }, '—');
-  return h('span', { class: 'load' + (v >= 80 ? ' hot' : ''), title: `Процессор ${v}%` + (l.mem != null ? `, память ${l.mem}%` : '') }, h('span', { class: 'bar' }, h('i', { style: `width:${v}%` })), h('span', { class: 'num' }, v + '%'));
+  if (!l || l.cpu == null) return h('span', { class: 'faint' }, '—');
+  const top = loadHot(l)[0], v = top ? l[top] : l.cpu;       // память или диск на пределе важнее свободного процессора
+  return h('span', { class: 'load' + (top || v >= 80 ? ' hot' : ''), title: `Процессор ${l.cpu}%` + (l.mem != null ? `, память ${l.mem}%` : '') + (l.disk != null ? `, диск ${l.disk}%` : '') },
+    h('span', { class: 'bar' }, h('i', { style: `width:${v}%` })), h('span', { class: 'num' }, v + '%' + (top && top !== 'cpu' ? ' ' + LOAD_W[top] : '')));
 }
 const verCell = n => !n.version ? h('span', { class: 'faint' }, '—') : outdated(n) ? h('span', { class: 'tag warn mono', title: `Есть ${n.target}` }, n.version) : h('span', { class: 'mono faint' }, n.version);
 function toggleSel(id) { UI.sel.has(id) ? UI.sel.delete(id) : UI.sel.add(id); render(); }
@@ -728,6 +732,7 @@ function nodeOverview(n, det) {
         n.mon.step === 'replace' ? freeDone(n) + ' Бот готов купить новую ноду — выберите домен, тариф и сквады.' : freeDone(n) + ' Следующий шаг — платная смена IP.'),
       btn(n.mon.step === 'replace' ? 'Выбрать и купить' : 'Сменить IP', () => n.mon.step === 'replace' ? replaceNode(n, true) : confirmReip(n), 's primary')) : null,
     !n.disabled && ruState(n) === 'back' ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, 'Снова открывается из России'), 'Жду ещё одну удачную проверку, обычно это до 5 минут. Потом отметка снимется сама.')) : null,
+    n.rebooting ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, 'Сервер перезагружается'), 'Обычно 1–2 минуты. Когда нода вернётся, бот напишет в Telegram.')) : null,
     running ? h('div', { class: 'notice info' }, h('span', { class: 'i' }, ic('refresh')), h('div', { class: 'grow' }, h('b', null, jobTitle(running)), 'Идёт сейчас'), btn('Подробнее', () => go('task/' + running.id), 's')) : null,
     h('div', { class: 'chips', style: 'margin-bottom:16px' },
       outdated(n) ? btn(`Обновить до ${n.target}`, () => updateNodes([n]), 's primary', 'up') : null,
@@ -735,8 +740,9 @@ function nodeOverview(n, det) {
       btn('Проверить из России', async e => { const b = e.currentTarget; b.classList.add('busy');
         try { await api('monitor/check', 'POST'); toast('Проверка из России запущена', 'Результат появится через 1–2 минуты'); } catch (x) { toast('Не получилось', x.message, 'bad'); }
         b.classList.remove('busy'); }, 's', 'shield'),
+      btn('Перезагрузить', () => nodeRestart(n), 's', 'refresh', { disabled: n.busy || n.rebooting || null }),
       btn('Скопировать адрес', () => copy(n.domain || n.address, 'Адрес'), 's', 'copy')),
-    signalOn() ? sgCpu(n) : null,
+    signalOn() ? sgLoad(n, d) : null,
     luxAccessNote(n, d),
     nodeDiag(n, det),
     h('div', { class: 'kv', style: 'margin-bottom:16px' },
@@ -798,6 +804,21 @@ function changeIp(n, d) {
     text: h('div', null, 'Bobr Cloud выдаст серверу новый адрес, бот обновит DNS-запись и адрес в панели. Клиенты переподключатся за 1–2 минуты.',
       price != null ? h('div', { style: 'margin-top:10px' }, `Спишется ${rubK(price)}` + (bal != null ? `, на балансе ${rubK(bal)}.` : '.')) : null),
     fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/ip`, 'POST', { mode: 'bcloud' }); jobToast(`${n.name}: смена IP началась`, r.id); refreshSoon(); } });
+}
+/* перезагрузка: Xray — секунды, сервер — минута-две */
+function nodeRestart(n) {
+  let shut; const err = h('div', { class: 'err', role: 'alert' });
+  const go_ = what => async e => { const b = e.currentTarget; b.classList.add('busy'); b.disabled = true; err.textContent = '';
+    try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/restart`, 'POST', { what }); if (what === 'server') n.rebooting = true; shut(); haptic('ok'); toast(n.name, r.message); render(); refreshSoon(); }
+    catch (x) { err.textContent = x.message; b.classList.remove('busy'); b.disabled = false; haptic('bad'); } };
+  const row = (i, t, s, what, off) => h('button', { type: 'button', class: 'li', disabled: off || null, onclick: go_(what) }, h('div', { class: 'ic-tile' }, ic(i)),
+    h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, t), h('div', { class: 's', style: 'white-space:normal' }, s)));
+  modal({ title: `Перезагрузить ${n.name}?`, icon: ['refresh', 'warn'], body: h('div', { class: 'form' },
+    n.online ? h('div', null, `Сейчас онлайн ${pl(n.online, 'человек', 'человека', 'человек')}: связь у них прервётся, приложения переподключатся сами.`) : null,
+    h('div', { class: 'list' },
+      row('refresh', 'Только Xray', n.disabled ? 'Нода выключена в панели' : 'Несколько секунд. Если нода на связи, а сайты не открываются', 'xray', n.disabled),
+      row('server', 'Весь сервер', '1–2 минуты. Если сервер завис или кончилась память', 'server')), err),
+    actions: [{ l: 'Отмена', ref: b => { shut = () => b.click(); } }] });
 }
 function removeNode(n) {
   confirmTyped({ title: `Убрать ${n.name} из панели?`, word: n.name, ok: 'Убрать',

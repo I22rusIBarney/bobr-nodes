@@ -778,6 +778,11 @@ async def main():
     st, dgn = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/diagnose')
     ok(st == 200 and dgn['verdict']['code'] and dgn['facts']['domain'] == mj[0]['data']['domain'] and 'tcp' in dgn['facts'] and dgn['bot_bought'],
        f'диагностика ноды: факты и диагноз: {str(dgn)[:300]}')
+    was = len(W.restarts)
+    st, rs = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/restart', 'POST', {'what': 'xray'})
+    assert st == 200 and W.restarts[was:] == [plain['uuid']], rs          # кнопка «Перезагрузить» → «Только Xray»
+    st, rs = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/restart', 'POST', {'what': 'x'})
+    assert st == 400, rs
     st, fx = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/fix-dns', 'POST', {})
     ok(st == 200 and fx['ok'] and mj[0]['data']['domain'] in fx['message'], f'«Поправить DNS»: A-запись снова на сервер ноды: {fx}')
     others = [n['uuid'] for n in world.nodes if n['configProfile']['activeConfigProfileUuid'] == next(x['uuid'] for x in world.profiles if x['name'] == 'NV Vision') and n['uuid'] != plain['uuid']]
