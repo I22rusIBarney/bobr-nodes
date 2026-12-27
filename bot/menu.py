@@ -23,14 +23,6 @@ _last: dict[int, float] = {}
 num = cards.num
 
 
-def groups_n(n: int) -> str:
-    return f'{n} {cards.plural(n, "группа", "группы", "групп")}'
-
-
-def nodes_n(n: int) -> str:
-    return f'{num(n)} {cards.plural(n, "нода", "ноды", "нод")}'
-
-
 def _addr(prof: dict) -> str:
     return str(prof.get('panel_url') or '').rstrip('/').lower() or f'#{prof["id"]}'
 
@@ -93,17 +85,21 @@ VERDICT = {'ok': '✅ <b>Все системы работают штатно</b>
            'crit': '🚨 <b>Обнаружены критические проблемы</b>', '': '🕓 <b>Нет свежих данных — нажмите «Обновить»</b>'}
 
 
-def text(store, pilot, uid: int, profs: list[dict], issues: list[str], jobs: int, now: float | None = None) -> str:
+def watched(store, uid: int, profs: list[dict]) -> list[dict]:
+    """Группы, за которыми человек следит: без тех, что он держит в фоне. Все в фоне — тогда все, иначе показать нечего."""
     from .notify import background
+    back = background(store, uid)
+    return [p for p in profs if p['id'] not in back] or profs
+
+
+def text(store, pilot, uid: int, profs: list[dict], issues: list[str], jobs: int, now: float | None = None) -> str:
     head = '🦫 <b>BobrNet</b>\n' + ('<i>Ваша инфраструктура под контролем.</i>' if profs and not issues else '<i>Серверы и ноды Remnawave.</i>')
     out = [head]
     if issues:
         out.append('Чтобы начать, в панели управления: ' + ', '.join(html.escape(x) for x in issues) + '.')
-    if profs:
-        ids = background(store, uid)
-        back, front = [p for p in profs if p['id'] in ids], [p for p in profs if p['id'] not in ids]
-        c = count(store, pilot, profs, now)
-        rows = []
+    front = watched(store, uid, profs)
+    if front:
+        c, rows = count(store, pilot, front, now), []
         if c['on']:
             rows.append(f'📶 В сети — <b>{num(c["up"])}</b> из <b>{num(c["on"])}</b>')
         if c['down']:
@@ -112,20 +108,14 @@ def text(store, pilot, uid: int, profs: list[dict], issues: list[str], jobs: int
             rows.append(f'🕓 Нет свежих данных — <b>{num(c["old"])}</b>')
         if c['blind']:
             rows.append(f'🕓 Панель ещё не ответила — <b>{c["blind"]}</b>')
-        rows.append(f'🗂️ Групп — <b>{len(profs)}</b>')
+        aside = len(profs) - len(front)
+        rows.append(f'🗂️ Групп — <b>{len(front)}</b>' + (f' · в фоне ещё {aside}' if aside else ''))     # те же группы, что в «Сводке»
         if c['on'] > c['old']:
             rows.append(f'👥 Онлайн — <b>{num(c["online"])}</b>' + (f' · разных людей <b>{num(c["people"])}</b>' if c['people'] and c['people'] < c['online'] else ''))
         out += ['📊 <b>Состояние инфраструктуры</b>', '\n'.join(rows)]
-        f = count(store, pilot, front, now) if back else c
-        if back and front:      # из-за этого числа здесь больше, чем в «Сводке»: скажем прямо
-            b = count(store, pilot, [p for p in back if _addr(p) not in {_addr(x) for x in front}], now)
-            out.append(f'🌙 Из них в фоне — {groups_n(len(back))}: {nodes_n(b["on"])}, онлайн {num(b["online"])}' + (f', недоступно {len(b["down"])}' if b['down'] else '')
-                       + '. В «Сводку» и статус ниже не входят')
         if jobs:
             out.append(f'⏳ Активных задач — <b>{jobs}</b>')
-        lv = level(store, pilot, front or back, f if front else c)
-        # в фоне что-то лежит — «все системы» было бы неправдой
-        out.append('✅ <b>Основные группы работают штатно</b>' if lv == 'ok' and len(c['down']) > len(f['down']) else VERDICT[lv])
+        out.append(VERDICT[level(store, pilot, front, c)])
     elif jobs:
         out.append(f'⏳ Активных задач — <b>{jobs}</b>')
     return '\n\n'.join(out)
