@@ -1143,6 +1143,41 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             f': скрыто хостов {res["hidden"]} из {res["hosts"]}'
         return J({'ok': True, 'message': msg, 'log': lines, **res})
 
+    @r.get('/api/profiles/{pid}/baltest')
+    async def baltest_get(request):
+        """Проба запасного пути: страны с балансировщиком и проба, которая идёт."""
+        from . import baltest
+        p = profile_or_404(request.match_info['pid'], request)
+        try:
+            return J(await asyncio.to_thread(baltest.view, store, p['id'], panel_of(p)))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+
+    @r.post('/api/profiles/{pid}/baltest')
+    async def baltest_set(request):
+        """{tag, key} — включить пробу для одного клиента; {off: 1} — убрать."""
+        from . import baltest
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        key = str(b.get('key') or '')
+        if not b.get('off') and not re.fullmatch(r'[\w-]{1,64}', key):
+            raise ApiError('Выберите клиента')
+
+        def run():
+            with engine.PANEL_LOCK:
+                pl, say = panel_of(p), logging.getLogger(__name__).info
+                if b.get('off'):
+                    baltest.stop(store, p['id'], pl, say)
+                else:
+                    baltest.start(store, p['id'], pl, str(b.get('tag') or '').upper(), key, say)
+                return baltest.view(store, p['id'], pl)
+        try:
+            return J(await asyncio.to_thread(run))
+        except engine.StepError as e:
+            raise ApiError(f'Не получилось: {e}') from None
+        finally:
+            PC.drop(p['id'])
+
     def parse_extras(b: dict) -> dict:
         """{'psiphon': {region, domains}, 'warp': {domains}} из запроса; StepError — если что-то не так."""
         out = {}

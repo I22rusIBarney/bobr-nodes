@@ -639,7 +639,7 @@ const HOST_TOOLS = [['watch', 'Проверка из России'], ['upstreams
 function groupHosts(g) {
   const t = UI.ghost || 'watch';
   return [h('div', { style: 'margin-bottom:14px;max-width:820px' }, seg(HOST_TOOLS.map(([v, l]) => ({ v, l })), t, v => { UI.ghost = v; render(); }, 'Инструмент')),
-    { watch: hostsWatch, upstreams: setUpstreams, balancer: setBalancer, routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
+    { watch: hostsWatch, upstreams: setUpstreams, balancer: p => [balTest(p), setBalancer(p)], routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
 }
 function vGroup(arg) {
   const [pidS, sec0] = String(arg).split('/'), pid = +pidS, g = groups().find(p => p.id === pid);
