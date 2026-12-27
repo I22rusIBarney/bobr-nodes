@@ -1,7 +1,7 @@
 {
  "id": "/web",
- "name": "Bobr Nodes",
- "short_name": "Bobr Nodes",
+ "name": "BobrNet",
+ "short_name": "BobrNet",
  "description": "Панель управления нодами",
  "lang": "ru",
  "start_url": "/web",

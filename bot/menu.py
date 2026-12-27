@@ -95,7 +95,7 @@ VERDICT = {'ok': '✅ <b>Все системы работают штатно</b>
 
 def text(store, pilot, uid: int, profs: list[dict], issues: list[str], jobs: int, now: float | None = None) -> str:
     from .notify import background
-    head = '🦫 <b>Bobr Nodes</b>\n' + ('<i>Ваша инфраструктура под контролем.</i>' if profs and not issues else '<i>Серверы и ноды Remnawave.</i>')
+    head = '🦫 <b>BobrNet</b>\n' + ('<i>Ваша инфраструктура под контролем.</i>' if profs and not issues else '<i>Серверы и ноды Remnawave.</i>')
     out = [head]
     if issues:
         out.append('Чтобы начать, в панели управления: ' + ', '.join(html.escape(x) for x in issues) + '.')
@@ -123,7 +123,9 @@ def text(store, pilot, uid: int, profs: list[dict], issues: list[str], jobs: int
                        + '. В «Сводку» и статус ниже не входят')
         if jobs:
             out.append(f'⏳ Активных задач — <b>{jobs}</b>')
-        out.append(VERDICT[level(store, pilot, front or back, f if front else c)])
+        lv = level(store, pilot, front or back, f if front else c)
+        # в фоне что-то лежит — «все системы» было бы неправдой
+        out.append('✅ <b>Основные группы работают штатно</b>' if lv == 'ok' and len(c['down']) > len(f['down']) else VERDICT[lv])
     elif jobs:
         out.append(f'⏳ Активных задач — <b>{jobs}</b>')
     return '\n\n'.join(out)

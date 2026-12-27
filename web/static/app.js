@@ -1,5 +1,5 @@
 'use strict';
-/* Новый интерфейс Bobr Nodes — экраны. Данные — те же запросы, что у классического интерфейса.
+/* Новый интерфейс BobrNet — экраны. Данные — те же запросы, что у классического интерфейса.
    Классический интерфейс остаётся рядом: в него можно вернуться в «Интерфейс и тема». */
 
 const D = { st: null, err: null, loading: true, nodes: {}, nerr: {}, mon: null, jobs: [], rent: {}, wallet: null, detail: {}, job: {}, diag: {}, hist: {} };
@@ -262,7 +262,7 @@ function shell(base, changed) {
   const bal = D.wallet && D.wallet.balance_kop != null ? D.wallet.balance_kop : null;
   return h('div', { class: 'app' },
     h('aside', { class: 'rail', 'aria-label': 'Разделы' },
-      h('div', { class: 'brand' }, h('span', null, 'Bobr Nodes')),
+      h('div', { class: 'brand' }, h('span', null, 'BobrNet')),
       NAV.filter(x => !x.admin || isAdmin()).map(navBtn),
       h('div', { class: 'spacer' }),
       h('button', { type: 'button', class: 'me nav-a', style: 'height:auto', onclick: () => go('settings/look'), title: 'Интерфейс и тема' },
@@ -270,7 +270,7 @@ function shell(base, changed) {
         h('span', { class: 'who' }, h('b', null, name), h('span', null, 'интерфейс и тема')))),
     h('main', { class: 'main' },
       h('header', { class: 'topbar' + (window.scrollY > 4 ? ' scrolled' : '') },
-        signalOn() ? h('span', { class: 'sg-word' }, D.st && !D.err ? sgState().word : 'Bobr Nodes') : null,
+        signalOn() ? h('span', { class: 'sg-word' }, D.st && !D.err ? sgState().word : 'BobrNet') : null,
         signalOn() ? h('span', { class: 'sp show-m' }) : null,
         h('button', { type: 'button', class: 'search-btn', onclick: () => openPalette(), 'aria-label': 'Поиск и команды' }, ic('search'), h('span', { class: 'lbl' }, 'Найти ноду или действие'), h('kbd', null, '⌘K')),
         h('span', { class: 'sp' }),
@@ -696,7 +696,7 @@ function bulkBar() {
 /* ── Карточка ноды ── */
 function postmark(n) {
   const c = conn(n), id = 'pm' + n.uuid.replace(/\W/g, '');
-  const ring = `BOBR NODES · ${n.name.toUpperCase()} · ${n.group.toUpperCase()} ·`.slice(0, 40);
+  const ring = `BOBRNET · ${n.name.toUpperCase()} · ${n.group.toUpperCase()} ·`.slice(0, 40);
   return `<svg class="postmark ${c.cls}" viewBox="0 0 100 100" role="img" aria-label="Состояние: ${esc(c.word)}, ${clock()}">
     <defs><path id="${id}" d="M50,50 m-37,0 a37,37 0 1,1 74,0 a37,37 0 1,1 -74,0"/></defs>
     <circle cx="50" cy="50" r="47" fill="none" stroke="currentColor" stroke-width="2.2"/>

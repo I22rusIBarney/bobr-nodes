@@ -400,7 +400,7 @@ function setBot() {
   return h('div', { style: 'max-width:720px' },
     h('div', { class: 'list', style: 'margin-bottom:12px' },
       h('div', { class: 'li', style: 'flex-wrap:wrap' }, h('div', { class: 'ic-tile' }, ic('up')),
-        h('div', { class: 'grow', style: 'flex:1 1 220px' }, h('div', { class: 't' }, `Bobr Nodes ${c.version.number}`),
+        h('div', { class: 'grow', style: 'flex:1 1 220px' }, h('div', { class: 't' }, `BobrNet ${c.version.number}`),
           h('div', { class: 's', style: 'white-space:normal' }, S.remLoading ? 'Проверяю GitHub…' : !rem ? 'GitHub не ответил' : latest ? 'Последняя версия' : rem.state === 'ready' ? (fresh ? `Есть ${fresh}` : 'Есть обновление')
             : testing ? `${fresh ? 'Готовится ' + fresh : 'Новая версия'} — проходит тесты на GitHub, обычно 2–3 минуты` : rem.state === 'failed' ? `${fresh || 'Новая версия'} не прошла тесты — обновление недоступно` : rem.error || 'Не удалось проверить')),
         rem && (rem.state === 'ready' || testing) ? h('span', { class: 'chips', style: 'margin:0;padding:0' }, btn(testing ? 'Обновить, когда пройдут тесты' : 'Обновить сейчас', upNow, 's primary'),

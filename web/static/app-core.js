@@ -1,5 +1,5 @@
 'use strict';
-/* Новый интерфейс Bobr Nodes: разметка, запросы к боту, окна, уведомления. Экраны — в app.js. */
+/* Новый интерфейс BobrNet: разметка, запросы к боту, окна, уведомления. Экраны — в app.js. */
 
 const $ = (s, el = document) => el.querySelector(s);
 function h(tag, props, ...kids) {

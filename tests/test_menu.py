@@ -88,7 +88,7 @@ rows = lambda m: [[(b.text, b.callback_data) for b in r] for r in m.reply_markup
 def test_all_good(app):
     app.group('a', [node(1, on=1000), node(2, on=798), node(3, up=False, off=True)])       # выключенная вручную — не авария
     m = last(app.say('/start'))
-    assert m.text == ('🦫 <b>Bobr Nodes</b>\n<i>Ваша инфраструктура под контролем.</i>\n\n📊 <b>Состояние инфраструктуры</b>\n\n📶 В сети — <b>2</b> из <b>2</b>\n'
+    assert m.text == ('🦫 <b>BobrNet</b>\n<i>Ваша инфраструктура под контролем.</i>\n\n📊 <b>Состояние инфраструктуры</b>\n\n📶 В сети — <b>2</b> из <b>2</b>\n'
                       '🗂️ Групп — <b>1</b>\n👥 Онлайн — <b>1\u00a0798</b>\n\n✅ <b>Все системы работают штатно</b>')
     assert rows(m) == [[('🚀 Развернуть ноды', 'm:deploy')], [('📋 Задачи', 'm:jobs'), ('🗂️ Группы', 'm:groups')], [('📊 Сводка', 'm:sum'), ('❓ Решения', 'm:asks')],
                        [('🔄 Обновить', 'm:refresh')], [('⚙️ Панель управления', None)]]
@@ -124,7 +124,7 @@ def test_background_groups_explain_the_difference_with_the_summary(app):
     app.store.set('bg:1', json.dumps([back]))
     t = last(app.say('/start')).text
     assert '👥 Онлайн — <b>1\u00a0798</b>' in t and 'Из них в фоне — 1 группа: 2 ноды, онлайн 1\u00a0086, недоступно 1' in t
-    assert t.endswith('✅ <b>Все системы работают штатно</b>')          # светофор — как у кнопки «Панель»: группы в фоне не в счёт
+    assert t.endswith('✅ <b>Основные группы работают штатно</b>')          # светофор — как у кнопки «Панель»: группы в фоне не в счёт
     g = {'name': 'main', 'on': 1, 'conn': 1, 'online': 1712, 'was': None, 'panel': 'https://main'}
     s, _ = ap.brief_text({'date': datetime.date(2026, 12, 28), 'groups': [g], 'back': ['f<ar']})
     assert 'Онлайн <b>1\u00a0712</b>' in s and 'Без групп в фоне: f&lt;ar' in s
