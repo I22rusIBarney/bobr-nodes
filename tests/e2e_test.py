@@ -778,9 +778,9 @@ async def main():
     st, dgn = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/diagnose')
     ok(st == 200 and dgn['verdict']['code'] and dgn['facts']['domain'] == mj[0]['data']['domain'] and 'tcp' in dgn['facts'] and dgn['bot_bought'],
        f'диагностика ноды: факты и диагноз: {str(dgn)[:300]}')
-    was = len(W.restarts)
+    was = len(world.restarts)
     st, rs = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/restart', 'POST', {'what': 'xray'})
-    assert st == 200 and W.restarts[was:] == [plain['uuid']], rs          # кнопка «Перезагрузить» → «Только Xray»
+    assert st == 200 and world.restarts[was:] == [plain['uuid']], rs          # кнопка «Перезагрузить» → «Только Xray»
     st, rs = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/restart', 'POST', {'what': 'x'})
     assert st == 400, rs
     st, fx = await wapi(f'profiles/{pid}/nodes/{plain["uuid"]}/fix-dns', 'POST', {})
