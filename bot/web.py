@@ -4602,6 +4602,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Несколько входов: выберите в «Хостах в панели» общий тег или балансировщик страны — '
                            'тогда приложение само выберет рабочий вход')
 
+    async def places_of(p: dict, order, doms_of: dict[str, list[str]]) -> dict:
+        """Выбранное место новых хостов в списке панели; {} — не выбрано, в конец."""
+        if not isinstance(order, list) or not order:
+            return {}
+        try:  # уже существующие хосты — чтобы не ставить «после» несуществующего
+            hosts = await asyncio.to_thread(panel_of(p).call, 'GET', '/api/hosts')
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e} — не получилось проверить порядок хостов') from None
+        return svc.host_places(order, doms_of, {x['uuid'] for x in hosts})
+
     @r.post('/api/deploy/own')
     async def deploy_own(request):
         """Нода на своём сервере (куплен у другого хостера): IP и доступ по SSH, страна, хостер. Покупки нет —
@@ -4720,6 +4730,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             host['balancer']['join'] = b.get('join_country') is not False
         if entries:
             host['entries'] = entries
+        places = await places_of(p, b.get('host_order'), {cc: doms})
         svc.free_own(store, left_jobs)
         if b.get('own_site') in (True, False):   # ответ в мастере: можно ли здесь прятаться за чужой сайт
             store.set(f'ownsite:{ip}', '1' if b['own_site'] else '0')
@@ -4729,7 +4740,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             store.set(f'hoster:{p["id"]}:{doms[0]}', hoster)
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
                                     squads, str(b.get('remark') or '')[:100], host, 'en' if b.get('remark_lang') == 'en' else 'ru',
-                                    extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script,
+                                    places=places, extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script,
                                     note={**xenc_note, **({'rebuild': rebuild} if rebuild else {}), **({'lux': lux_ref(lux_sid), 'lux_by': lux_me(request)} if lux_sid else {})} or None)
         return J({'ids': ids, 'domain': doms[0]})
 
@@ -4838,17 +4849,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                      for loc, *_ in plan]
         except ValueError as e:
             raise ApiError(str(e)) from None
-        places = {}
-        order = b.get('host_order')
-        if isinstance(order, list) and order:
-            try:  # уже существующие хосты — чтобы не ставить «после» несуществующего
-                meta = await asyncio.to_thread(lambda: engine.Panel(p['panel_url'], p['panel_token'], p.get('panel_cookie', '')).meta())
-            except engine.StepError as e:
-                raise ApiError(f'Панель: {e} — не получилось проверить порядок хостов') from None
-            doms_of: dict[str, list[str]] = {}
-            for loc, _, doms, *_ in plan:
-                doms_of.setdefault(loc, []).extend(doms)
-            places = svc.host_places(order, doms_of, {x['uuid'] for x in meta['hosts']})
+        doms_of: dict[str, list[str]] = {}
+        for loc, _, doms, *_ in plan:
+            doms_of.setdefault(loc, []).extend(doms)
+        places = await places_of(p, b.get('host_order'), doms_of)
         for host in hosts:
             if host.get('balancer'):
                 host['balancer']['join'] = b.get('join_country') is not False
@@ -7175,7 +7179,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except Exception as e:  # noqa: BLE001 — остальные советы важнее
             logging.getLogger(__name__).info('join %s: %s', p['id'], e)
             return [], []
-        return [t for t in todo if t['nodes']], hosts
+        return [t for t in todo if t['nodes'] or t['left']], hosts
 
     def fallback_todo(p: dict, pl) -> list[dict]:
         """Шаблоны балансировщиков без запасного пути, которые кто-то получает: ими пользуется включённый видимый хост."""
@@ -7324,7 +7328,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     def join_all():
                         with engine.PANEL_LOCK:
                             todo, hosts = join_todo(p, pl)
-                            for t in todo:       # после каждой страны порядок хостов другой — читаем заново
+                            for t in (x for x in todo if x['nodes']):       # после каждой страны порядок хостов другой — читаем заново
                                 fresh, hosts = joinbal.look(pl, bot_jobs_by_ip(p['id']), only=t['tag'])
                                 joinbal.apply(pl, [x for x in fresh if x['nodes'] and set(x['nodes']) <= set(t['nodes'])], hosts, say)
                     try:

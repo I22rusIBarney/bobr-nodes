@@ -121,14 +121,20 @@ def foreign_rec(cands: list[dict]) -> dict | None:
 
 def join_rec(todo: list[dict]) -> dict | None:
     """У страны есть балансировщик, а часть её нод — отдельными хостами (joinbal.plan)."""
-    if not todo:
+    left = [f'{name} — {why}' for t in todo for name, why in t.get('left') or []]
+    todo = [t for t in todo if t['nodes']]
+    if not todo and not left:
         return None
+    if not todo:
+        return {'id': 'join', 'kind': 'join', 'nodes': [], 'title': f'{len(left)} {_pl(len(left), "нода", "ноды", "нод")} вне балансировщика своей страны',
+                'why': 'Скрыть их бот не может: часть клиентов осталась бы без этой страны. Откройте этим сквадам в панели вход, на котором стоит балансировщик, и рекомендация применится.',
+                'names': left[:20], 'blocked': 'сначала откройте сквадам вход балансировщика'}
     many = sum(len(t['nodes']) for t in todo)
     return {'id': 'join', 'kind': 'join', 'nodes': [],
             'title': f'Собрать в балансировщик страны ещё {many} {_pl(many, "ноду", "ноды", "нод")}',
             'why': 'У страны уже есть общий пункт, а эти ноды стоят в подписке отдельно, и люди сидят на них. Бот скроет их хосты, поставит теги балансировщика и '
                    'пронумерует. Клиенты увидят один пункт страны, приложение само выберет свободную ноду. Изменится после обновления подписки.',
-            'names': [f'{", ".join(t["nodes"])} → {t["label"]}' for t in todo][:20], 'blocked': ''}
+            'names': ([f'{", ".join(t["nodes"])} → {t["label"]}' for t in todo] + left)[:20], 'blocked': ''}
 
 
 def fallback_rec(templates: list[dict]) -> dict | None:

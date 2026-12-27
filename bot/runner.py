@@ -513,6 +513,18 @@ class Runner:
             log.warning('place node %s: %s', node.get('domain'), e)
             say('⚠️ поставить ноду в списке панели рядом с нодами её страны не вышло — на работу это не влияет')
 
+    @staticmethod
+    def place_own(prof: dict, node: dict, place: dict, say) -> None:
+        """Хосты новой ноды — на выбранное место. Не вышло — установка всё равно удалась."""
+        try:
+            panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+            pnode = next(n for n in panel.call('GET', '/api/nodes') if n['uuid'] == node['panel_uuid'])
+            mine = [h['uuid'] for h in panel.node_hosts(pnode, {node.get('domain') or ''} - {''}, {node.get('ip') or ''} - {''})]
+            panel.place_hosts(mine, place, say)
+        except Exception as e:  # noqa: BLE001
+            log.warning('place hosts %s: %s', node.get('domain'), e)
+            say('⚠️ хосты на выбранное место переставить не вышло — они в конце списка')
+
     def join_country(self, prof: dict, node: dict, d: dict, say) -> None:
         """Нода встала в балансировщик страны — собрать туда же те, что стояли раньше. Не вышло — установка всё равно удалась."""
         from . import joinbal, services, spare
@@ -524,7 +536,7 @@ class Runner:
             panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
             bots = {**services.bot_jobs_by_ip(self.store, prof['id']), **{a: {'domain': d.get('domain'), 'ip': d.get('ip')} for a in (d.get('domain'), d.get('ip')) if a}}
             with engine.PANEL_LOCK:
-                todo, hosts = joinbal.look(panel, bots, only=bal['tag'], new=node['panel_uuid'], skip=set(spare.load(self.store, prof['id'])['nodes']))
+                todo, hosts = joinbal.look(panel, bots, only=bal['tag'], new=node['panel_uuid'], near=not d.get('place'), skip=set(spare.load(self.store, prof['id'])['nodes']))
                 joinbal.apply(panel, todo, hosts, say)
         except Exception as e:  # noqa: BLE001
             log.warning('join country %s: %s', node.get('domain'), e)
@@ -1040,6 +1052,8 @@ class Runner:
                         node['panel_uuid'] = await asyncio.to_thread(self.find_node, pconf, node)
                     if node.get('panel_uuid'):
                         await asyncio.to_thread(self.bind_hosts, pconf, node, on_log)
+                        if d.get('installer') and d.get('place') is not None:      # у этих установщиков хосты появляются по-своему
+                            await asyncio.to_thread(self.place_own, pconf, node, d['place'], on_log)
                         await asyncio.to_thread(self.join_country, {**pconf, 'id': prof['id']}, node, d, on_log)
                         await asyncio.to_thread(self.set_provider, {**pconf, 'id': prof['id']}, node, d, on_log)
                         await asyncio.to_thread(self.place_node, pconf, node, on_log)
