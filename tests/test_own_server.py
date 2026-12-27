@@ -1,7 +1,7 @@
 """Нода на своём сервере (другой хостер): задача без Bobr Cloud, вход по присланному SSH, хостер — сразу в статистике."""
 import asyncio
 
-from bot import services as svc
+from bot import engine, services as svc
 from bot.access import Access
 from bot.runner import Runner
 from bot.store import Store
