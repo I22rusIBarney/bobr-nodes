@@ -87,6 +87,8 @@ function groupAuto(g) {
           flag(x.country) ? h('span', { class: 'flag' }, flag(x.country)) : null, h('div', { class: 'grow' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, x.off ? 'выключена' : `сейчас ${x.now ?? '—'} · пик за сутки ${x.peak}`)),
           a.online_max && x.peak >= a.online_max * 0.9 ? h('span', { class: 'st ' + (x.peak >= a.online_max ? 'bad' : 'warn') }, x.peak >= a.online_max ? 'полна' : 'почти полна') : null))) : null,
         (a.online || []).length > 6 ? btn(st.all ? 'Свернуть' : `Показать все ноды (${a.online.length})`, () => { st.all = !st.all; render(); }, 's') : null)),
+    section('Память',
+      h('div', { class: 'list', style: 'margin-bottom:22px' }, switchRow('Перезапускать Xray, когда кончается память', 'Если память держится выше 90% и занимает её Xray, бот перезапустит его с 3 до 6 утра, а от 96% — сразу. Связь прервётся на несколько секунд. Не чаще раза в 12 часов на ноду; не помогло — неделю не трогает', a.mem_restart, v => save({ mem_restart: v })))),
     luxOn() ? section('Серверы ' + luxNames(),
       h('div', { class: 'list', style: 'margin-bottom:22px' }, switchRow('Автоматический перезапуск', 'Нода пропала, а сервер не отвечает или выключен — бот перезапустит его через хостера и напишет вам. Не чаще раза в 6 часов. Серверы, которые вы выключили в боте, не трогает', a.lux_restart, v => save({ lux_restart: v })))) : null,
     section('Деньги',

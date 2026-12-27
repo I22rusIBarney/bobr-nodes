@@ -23,7 +23,7 @@ import time
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
-from . import cards, engine, plugins, services as svc, sshaccess, upgrade as up
+from . import cards, engine, memcause, plugins, services as svc, sshaccess, upgrade as up
 from .bcloud import BcloudError
 from .notify import Notifier
 from .pcache import CACHE
@@ -57,7 +57,7 @@ MARK = 'BNODES_LOAD'
 
 LOAD_CMD = (f': {MARK}; a=$(head -1 /proc/stat); sleep 1; b=$(head -1 /proc/stat); echo "CPU1 $a"; echo "CPU2 $b"; '
             "free -b | awk '/^Mem:/{print \"MEM\",$2,$7}'; df -P / | awk 'NR==2{print \"DISK\",$5,$2,$4}'; "
-            "awk 'NR>2{gsub(\":\",\" \"); print \"NET\",$1,$2,$10}' /proc/net/dev; echo \"NPROC $(nproc)\"")
+            "awk 'NR>2{gsub(\":\",\" \"); print \"NET\",$1,$2,$10}' /proc/net/dev; echo \"NPROC $(nproc)\"; " + memcause.CMD)
 
 
 async def port_open(ip: str, port: int, wait: float = 6) -> bool:
@@ -88,6 +88,8 @@ def auto_cfg(prof: dict) -> dict:
             'online_max': int(a.get('online_max', 0)),
             # LuxHost: перезапустить сам, если сервер не отвечает, и включить, если выключен
             'lux_restart': bool(a.get('lux_restart')),
+            # перезапускать Xray, когда он занял всю память: ночью или сразу, если она вот-вот кончится
+            'mem_restart': bool(a.get('mem_restart')),
             # пакеты самих серверов: раз в неделю, по одному; перезагрузка под новое ядро — отдельным разрешением
             'os': bool(a.get('os')), 'os_day': int(a.get('os_day', 1)), 'os_hour': int(a.get('os_hour', 4)), 'os_reboot': bool(a.get('os_reboot')),
             # SSH на нодах — только для бота; ssh_ips — кого ещё пускать
@@ -118,6 +120,8 @@ def clean_auto(raw: dict, cur: dict) -> dict:
     if 'ssh_ips' in raw:
         from .sshlock import clean_ips
         a['ssh_ips'] = clean_ips(raw['ssh_ips'])
+    if 'mem_restart' in raw:
+        a['mem_restart'] = bool(raw['mem_restart'])
     if 'lux_restart' in raw:
         a['lux_restart'] = bool(raw['lux_restart'])
     if 'renew' in raw:
@@ -198,6 +202,7 @@ def parse_load(out: str, prev: dict | None, now: float) -> dict:
         secs = now - prev['at']
         res['rx'] = round((rx - prev['rx_total']) * 8 / secs / 1e6, 1)
         res['tx'] = round((tx - prev['tx_total']) * 8 / secs / 1e6, 1)
+    res.update(memcause.parse(out, res.get('mem_total'), res.get('mem')))      # кто держит память
     m = re.search(r'NPROC (\d+)', out)
     if m:
         res['cores'] = int(m.group(1))
@@ -268,6 +273,8 @@ def panel_sample(n: dict) -> dict | None:
         out['tx'] = round((iface.get('txBytesPerSec') or 0) * 8 / 1e6, 1)
     if cpus:
         out['cores'] = cpus
+    if isinstance(n.get('xrayUptime'), (int, float)) and n['xrayUptime'] > 0:
+        out['xray_up'] = int(n['xrayUptime'])
     return out or None
 
 
@@ -932,6 +939,10 @@ class Autopilot:
                 self.put(key, {**smp, 'at': t, 'hist': load_hist(prev.get('hist'), smp, t, keep=600)})
                 if not n.get('isDisabled'):
                     self.load_hour(prof['id'], n['uuid'], smp, prev.get('hist'), t)
+                    try:
+                        await self.mem_guard(prof, n, t)
+                    except Exception:  # noqa: BLE001
+                        log.exception('mem guard %s', n.get('uuid'))
                 if smp.get('online') is not None and not n.get('isDisabled'):
                     try:
                         await self.node_fill(prof, n, smp['online'], t)
@@ -1227,7 +1238,43 @@ class Autopilot:
     def load_report(self, pid: int, uuid: str, tz: int) -> dict:
         from . import loadstat
         now = self.load_of(pid, uuid, hist=True)
-        return loadstat.report(now.pop('hist', None) or [], self.get(f'ap:hload:{pid}:{uuid}').get('hours') or [], now, tz)
+        hist = now.pop('hist', None) or []
+        res = {**loadstat.report(hist, self.get(f'ap:hload:{pid}:{uuid}').get('hours') or [], now, tz), 'cause': memcause.verdict(hist, now, now.get('at') or time.time())}
+        if 'auto' in res['cause']['fix']:      # память копилась сама: «предел по людям» из такой истории — неправда
+            res['notes']['mem'], res['levels']['mem'] = res['notes']['mem'][:1], []
+        return res
+
+    async def mem_guard(self, prof: dict, n: dict, now: float) -> None:
+        """Память держится на пределе, и держит её Xray — перезапустить его: с 3 до 6 утра, а от 96% сразу. Не чаще раза в 12 часов.
+        Не помогло — неделю не трогаем: значит, дело не в нём."""
+        pid, u = prof['id'], n['uuid']
+        key = f'ap:memfix:{pid}:{u}'
+        st, s = self.get(key), self.load_of(pid, u, hist=True)
+        mem, up, who = s.get('mem'), s.get('xray_up'), f'<b>{html.escape(n.get("name") or "")}</b> · {html.escape(prof["name"])}'
+        if st.get('wait') and now - st['at'] >= 15 * 60:
+            st.pop('wait')
+            left = mem is not None and st['was'] - mem
+            if mem is not None and left < 10:
+                st['skip'] = now + 7 * 86400
+                await self.say(prof, f'🧠 {who}\nперезапуск Xray память не освободил: было {st["was"]}%, стало {mem}%. Значит, дело не в нём, неделю больше не перезапускаю. '
+                                     'Что её занимает — в карточке ноды, нажмите на нагрузку.', type_='node.load')
+            elif mem is not None:
+                await self.say(prof, f'🧠 {who}\nXray занял память, перезапустил его: было {st["was"]}%, стало {mem}%. Связь прервалась на несколько секунд.', type_='node.load')
+            self.put(key, st)
+            return
+        c = auto_cfg(prof)
+        if not c['mem_restart'] or st.get('wait') or mem is None or up is None or up < 6 * 3600 or not n.get('isConnected'):
+            return
+        last = [x['mem'] for x in (s.get('hist') or [])[-3:] if x.get('mem') is not None]
+        parts, total = s.get('parts') or {}, s.get('mem_total')
+        if len(last) < 3 or min(last) < HIGH['mem'] or now - (st.get('at') or 0) < 12 * 3600 or now < (st.get('skip') or 0):
+            return
+        if parts and total and parts.get('xray', 0) + parts.get('sock', 0) < .3 * total:       # держит не он
+            return
+        if not (min(last) >= 96 or 3 <= local_now(c['tz'], now).hour < 6) or self.osup.busy(pid, u):
+            return
+        await asyncio.to_thread(self.panel(prof).call, 'POST', f'/api/nodes/{u}/actions/restart', {})
+        self.put(key, {'at': now, 'was': round(sum(last) / 3), 'wait': True})
 
     def load_of(self, pid: int, uuid: str, hist: bool = False) -> dict:
         """Нагрузка ноды: замер по SSH (точный процессор, диск, предупреждения) и/или из панели (чаще, без SSH).
@@ -1235,9 +1282,9 @@ class Autopilot:
         s, p = self.get(f'ap:load:{pid}:{uuid}'), self.get(f'ap:pload:{pid}:{uuid}')
         if not s and not p:
             return {}
-        out = {k: s.get(k) for k in ('cpu', 'mem', 'mem_total', 'disk', 'disk_total', 'disk_free', 'rx', 'tx', 'at', 'cores')} | {'disk_at': s.get('at') if s.get('disk') is not None else None, 'hot': hot(s) if s else [], 'error': s.get('error')}
+        out = {k: s.get(k) for k in ('cpu', 'mem', 'mem_total', 'disk', 'disk_total', 'disk_free', 'rx', 'tx', 'at', 'cores', 'parts', 'conns', 'xray_up')} | {'parts_at': s.get('at') if s.get('parts') else None, 'disk_at': s.get('at') if s.get('disk') is not None else None, 'hot': hot(s) if s else [], 'error': s.get('error')}
         if p and (not s or s.get('cpu') is None or (p.get('at') or 0) > (s.get('at') or 0)):
-            out.update({k: p.get(k) for k in ('cpu', 'mem', 'mem_total', 'rx', 'tx', 'at', 'cores') if p.get(k) is not None})
+            out.update({k: p.get(k) for k in ('cpu', 'mem', 'mem_total', 'rx', 'tx', 'at', 'cores', 'xray_up') if p.get(k) is not None})
         ph = p.get('hist') or []
         out['source'] = 'panel' if len(ph) >= 2 or not s else 'ssh'
         if hist:

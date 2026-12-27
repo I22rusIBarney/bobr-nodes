@@ -131,6 +131,8 @@ button.sg-c { cursor: pointer; }
 .sg-notes { display: grid; gap: 14px; padding: 16px; margin-bottom: 12px; } .sg-nt { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 12px; } .sg-nt i { width: 10px; height: 10px; border-radius: 5px; background: var(--lt); margin-top: 6px; }
 .sg-nt b { display: block; font-size: 16px; } .sg-nt span { color: var(--ink-2); font-size: 14px; line-height: 1.45; }
 .sg-lv { padding: 16px; margin-bottom: 12px; display: grid; gap: 12px; } .sg-lv .sg-lr { grid-template-columns: 74px minmax(0, 1fr) 46px; font-size: 14px; } .sg-lv .sg-lr b { font-size: 15px; }
+.sg-lv.sg-parts .sg-lr { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 62px; } .sg-parts .sg-lr b { color: var(--ink); font-size: 14px; }
+.sg-cmp { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .sg-cmp > div { min-width: 0; } .sg-cmp > div span { display: block; font-size: 13px; color: var(--ink-2); } .sg-cmp > b { white-space: nowrap; font-variant-numeric: tabular-nums; } .sg-cmp.me b { color: var(--sg-me, var(--ok)); }
 
 /* ── нижнее меню словами ── */
 @media (max-width: 720px) {
