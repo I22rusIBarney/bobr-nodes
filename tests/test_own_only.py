@@ -122,7 +122,7 @@ def test_advice_replaces_foreign_site_over_http(tmp_path, monkeypatch):
                     await asyncio.sleep(.05)
                 raise AssertionError(d)
             r = (await recs())['foreign']
-            assert r['nodes'] == ['lodge', 'cz1'] and r['names'] == ['lodge: status59.x.ru', 'cz1: shop.nl']
+            assert r['nodes'] == ['lodge', 'cz1'] and r['names'] == ['lodge (Astra): status59.x.ru', 'cz1 (Astra): shop.nl']
             s, d = await call('POST', 'nodes/lodge/decoy', mode='masq')
             assert s == 400 and 'Astra' in str(d)
             assert (await call('GET', 'nodes/lodge/decoy'))[1]['own_only'] == 'Astra' and (await call('GET', 'nodes/free/decoy'))[1]['own_only'] == ''
