@@ -21,6 +21,19 @@
   "store": "emoji_pack:go",
   "send": false,
   "probe": "🤑 <b>Набор BobrGO загружен</b>\n🎁 🎫 🔥 🎄 ⭐ Добавьте его себе по ссылке и выбирайте эмодзи в панели Telegram.",
-  "button": "🎁 Меню"
+  "button": "🎁 Меню",
+  "public": true
+ },
+ {
+  "id": "budni",
+  "kind": "stickers",
+  "dir": "budni",
+  "name": "Бобровые будни",
+  "about": "Стикеры для чата, поддержки и новостей",
+  "title": "Бобровые будни | BobrGO",
+  "prefix": "BobrGO_Budni",
+  "store": "emoji_pack:budni",
+  "send": false,
+  "public": true
  }
 ]

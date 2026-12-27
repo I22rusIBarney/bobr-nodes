@@ -348,7 +348,7 @@ async def main():
 
     # ── наборы эмодзи
     st, js = await wapi('emoji')
-    ok(st == 200 and [(x['id'], x['ready'], x['total']) for x in js['packs']] == [('net', 0, 144), ('go', 0, 48)] and 'items' not in js['packs'][0], 'наборы эмодзи видны, каталог сразу не отдаётся')
+    ok(st == 200 and [(x['id'], x['ready'], x['total']) for x in js['packs']] == [('net', 0, 144), ('go', 0, 48), ('budni', 0, 36)] and 'items' not in js['packs'][0], 'наборы эмодзи видны, каталог сразу не отдаётся')
     st, js = await wapi('emoji/go')
     ok(st == 200 and len(js['items']) == 48 and (await wapi('emoji/нет'))[0] == 404, 'каталог набора')
     f = js['items'][0]['file']

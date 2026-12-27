@@ -94,7 +94,7 @@ function setShop() {
   const sheet = (...k) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, ...k);
   if (!S.token) return h('div', { style: 'max-width:680px' }, sheet(h('b', { style: 'font-size:15px' }, 'Подключите бота'),
     fld('Токен бота продаж', h('input', { class: 'inp mono', type: 'password', autocomplete: 'off', 'data-k': 'shop-token', placeholder: '123456789:AAE…', value: SHOP.token, oninput: e => { SHOP.token = e.target.value; } }),
-      'Из @BotFather. BobrNet с ним только узнаёт имя бота и меняет аватарку: сообщения не читает и не отправляет, самому боту это не мешает.'),
+      'Из @BotFather. BobrNet меняет ему аватарку и по вашей кнопке создаёт от его имени эмодзи и стикеры для клиентов. Сообщения не читает, самому боту это не мешает.'),
     h('div', null, btn('Подключить', e => busyBtn(e, async () => { if (await save({ token: SHOP.token }, 'Бот подключён')) SHOP.token = ''; }), 'primary'))));
   const pick = id => { const f = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,video/mp4,.mp4' }); f.onchange = async () => { let x = f.files[0]; if (!x) return; toast('Загружаю', '', 'info');
     try { if (!/mp4/.test(x.type + x.name)) x = await toSquareJpg(x);

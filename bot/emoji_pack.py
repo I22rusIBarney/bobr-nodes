@@ -4,6 +4,9 @@
 поэтому работает во всех сообщениях и кнопках сразу. Подставляется только набор с "send": остальные бот лишь хранит в Telegram
 для ручного использования. Набора нет или Telegram не разрешает (нужен Premium у владельца бота) — уходят обычные.
 
+Наборы бывают двух видов: эмодзи и обычные стикеры ("kind": "stickers"). Имя бота, создавшего набор, видно в ссылке на него, поэтому
+наборы для клиентов ("public") создаёт бот продаж, если он подключён; дополнять набор потом может только он же.
+
 Добавить эмодзи: картинка 100×100 WebP и PNG + строка в конец set.json (key и emoji внутри набора не повторяются), потом
 «Дозагрузить» в панели. Добавить набор: папка с set.json + строка в packs.json. Номера картинок с ID в Telegram не связаны:
 ID присваивает Telegram, мы их узнаём по обычному эмодзи каждого рисунка.
@@ -15,13 +18,14 @@ import json
 import logging
 import re
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).parent / 'emoji'
 MAX = 90         # Telegram принимает до 100 своих эмодзи в сообщении
 FIRST = 50       # столько картинок можно передать при создании набора, остальные — по одной
-LIMIT = 200      # больше эмодзи в одном наборе Telegram не держит
+LIMIT = {'emoji': 200, 'stickers': 120}      # больше в одном наборе Telegram не держит
 NET_TRIES = 4    # обрывов связи подряд, после которых останавливаемся
 
 norm = lambda s: s.replace('\ufe0f', '').replace('\ufe0e', '')  # noqa: E731
@@ -33,7 +37,8 @@ class Kit:
     """Манифест набора: что в нём есть и как искать его эмодзи в тексте."""
     def __init__(self, meta: dict):
         self.id, self.name, self.about, self.title, self.prefix = (meta[k] for k in ('id', 'name', 'about', 'title', 'prefix'))
-        self.store, self.send, self.probe, self.button = meta['store'], bool(meta.get('send')), meta['probe'], meta['button']
+        self.store, self.send, self.probe, self.button = meta['store'], bool(meta.get('send')), meta.get('probe', ''), meta.get('button', '')
+        self.kind, self.public = meta.get('kind', 'emoji'), bool(meta.get('public'))
         self.dir = ROOT / meta.get('dir', '')
         self.items: list[dict] = json.loads((self.dir / 'set.json').read_text('utf-8'))
         self.by = {norm(i['emoji']): i['key'] for i in self.items}
@@ -41,8 +46,8 @@ class Kit:
         for what, n in (('key', len({i['key'] for i in self.items})), ('emoji', len(self.by)), ('file', len({i['file'] for i in self.items}))):
             if n != len(self.items):
                 raise ValueError(f'набор {self.name}: повторяется {what}')
-        if len(self.items) > LIMIT:
-            raise ValueError(f'набор {self.name}: больше {LIMIT} эмодзи')
+        if len(self.items) > LIMIT[self.kind]:
+            raise ValueError(f'набор {self.name}: больше {LIMIT[self.kind]}')
         # не часть составного эмодзи (с соединителем или цветом кожи)
         one = '(?<!\u200d)(' + '|'.join(sorted(map(re.escape, self.by), key=len, reverse=True)) + ')\ufe0f?(?![\u200d\U0001F3FB-\U0001F3FF])'
         self.emo, self.lead = re.compile(one), re.compile('^' + one + r'\s+(?=\S)')
@@ -51,15 +56,21 @@ class Kit:
         key = self.by[sym]
         return ids.get(key) or ids.get(self.other.get(key, ''))
 
-    def file(self, name: str, png: bool = False) -> Path | None:
-        """Картинка по имени из манифеста: другие файлы наружу не отдаём."""
+    @property
+    def stickers(self) -> bool:
+        return self.kind == 'stickers'
+
+    def file(self, name: str, png: bool = False, small: bool = False) -> Path | None:
+        """Картинка по имени из манифеста: другие файлы наружу не отдаём. small — уменьшенная, для каталога (есть у стикеров)."""
         if name not in {i['file'] for i in self.items}:
             return None
+        if self.stickers:      # у стикеров PNG не храним: весят вдвое больше, а Telegram берёт и WebP
+            return None if png else self.dir / 's' / name if small else self.dir / name
         return self.dir / 'png' / (Path(name).stem + '.png') if png else self.dir / name
 
 
 KITS = {m['id']: Kit(m) for m in json.loads((ROOT / 'packs.json').read_text('utf-8'))}
-if len({k.store for k in KITS.values()}) != len(KITS) or len({k.prefix for k in KITS.values()}) != len(KITS) or sum(k.send for k in KITS.values()) > 1:
+if len({k.store for k in KITS.values()}) != len(KITS) or len({k.prefix for k in KITS.values()}) != len(KITS) or sum(k.send for k in KITS.values()) > 1 or any(k.send and k.stickers for k in KITS.values()):
     raise ValueError('наборы эмодзи: одинаковое хранилище или имя, или два набора на отправку')
 NET = next(k for k in KITS.values() if k.send)
 ITEMS, BY, DIR, KEY, TITLE = NET.items, NET.by, NET.dir, NET.store, NET.title
@@ -106,8 +117,9 @@ class Lost(Exception):
 
 
 class Pack:
-    def __init__(self, store, bot=None, kit: Kit = NET):
-        self.store, self.bot, self.kit = store, bot, kit
+    def __init__(self, store, bot=None, kit: Kit = NET, shop=None):
+        self.store, self.bot, self.kit, self.shop = store, bot, kit, shop      # shop() → (токен, имя) бота продаж
+        self.tg = bot      # от чьего имени работаем с набором
         self.run = {'running': False, 'done': 0, 'error': ''}
         self._c: dict | None = None
         if kit.send and bot is not None and hasattr(bot, 'session'):
@@ -134,17 +146,46 @@ class Pack:
 
     def link(self) -> str:
         c = self.cfg()
-        return f'https://t.me/addemoji/{c["name"]}' if c['name'] and self.ids() else ''
+        return f'https://t.me/add{"stickers" if self.kit.stickers else "emoji"}/{c["name"]}' if c['name'] and self.ids() else ''
+
+    # ───────── от чьего имени ─────────
+    def via(self) -> str:
+        """'shop' — набором занимается бот продаж, 'self' — сам BobrNet. У загруженного набора не меняется."""
+        c = self.cfg()
+        if c['name'] and c['ids']:
+            return c.get('via') or 'self'
+        return 'shop' if self.kit.public and self.shop and self.shop()[0] else 'self'
+
+    def can_move(self) -> bool:
+        """Набор для клиентов создан от имени бота для нод, а бот продаж подключён: можно создать такой же от него."""
+        return bool(self.kit.public and self.ids() and self.via() == 'self' and self.shop and self.shop()[0])
+
+    @asynccontextmanager
+    async def _as(self):
+        if self.via() == 'self':
+            self.tg = self.bot
+            yield
+            return
+        token = self.shop()[0] if self.shop else ''
+        if not token:
+            raise ValueError('Набор создан ботом продаж, а он отключён. Подключите его: «Настройки» → «Бот продаж»')
+        from aiogram import Bot
+        self.tg = bot = Bot(token)
+        try:
+            yield
+        finally:
+            self.tg = self.bot
+            await bot.session.close()
 
     def view(self, full: bool = False) -> dict:
         """Состояние набора; full — вместе с каталогом (иначе только несколько картинок для примера)."""
         c, k, ids = self.cfg(), self.kit, self.ids()
         fresh = [i for i in k.items if i['key'] not in ids] if ids else []
         some = fresh or [*(i for i in k.items if i['key'].startswith('b_')), *k.items]
-        return {'id': k.id, 'name': k.name, 'about': k.about, 'send': k.send, 'on': c['on'], 'ready': len(ids), 'total': len(k.items), 'link': self.link(),
+        return {'id': k.id, 'kind': k.kind, 'by': ('@' + (self.shop()[1] or 'бот продаж')) if self.via() == 'shop' and self.shop else '', 'public': k.public, 'move': self.can_move(), 'name': k.name, 'about': k.about, 'send': k.send, 'on': c['on'], 'ready': len(ids), 'total': len(k.items), 'link': self.link(),
                 'text': c['text'], 'buttons': c['buttons'], 'checked': c['at'], 'synced': c.get('synced') or 0, 'lost': bool(c.get('lost')), **self.run,
                 'some': [{'name': i['name'], 'file': i['file']} for i in some[:12]],
-                **({'items': [{**{f: i.get(f, '') for f in ('key', 'emoji', 'name', 'file', 'cat', 'use')}, 'id': ids.get(i['key'], '')} for i in k.items]} if full else {})}
+                **({'items': [{**{f: i.get(f, '') for f in ('key', 'emoji', 'name', 'file', 'cat', 'use')}, **({'more': i.get('more') or [], 'words': i.get('words') or []} if k.stickers else {}), 'id': ids.get(i['key'], '')} for i in k.items]} if full else {})}
 
     def export(self) -> dict:
         """Карта для других программ: ключ, обычный эмодзи и настоящий ID (строкой)."""
@@ -202,24 +243,25 @@ class Pack:
     # ───────── набор в Telegram ─────────
     async def _name(self) -> str:
         c = self.cfg()
-        return c['name'] if c['name'] and c['ids'] else f'{self.kit.prefix}_by_{(await self.bot.get_me()).username}'
+        return c['name'] if c['name'] and c['ids'] else f'{self.kit.prefix}_by_{(await self.tg.get_me()).username}'
 
     async def _ids(self, name: str) -> dict[str, str] | None:
         """ID рисунков набора из Telegram: {ключ: ID}. None — такого набора нет. Уже сохранённые ID, пока они есть в наборе, не меняются."""
         from aiogram.exceptions import TelegramBadRequest
         try:
-            pack = await self._tries(lambda: self.bot.get_sticker_set(name))
+            pack = await self._tries(lambda: self.tg.get_sticker_set(name))
         except TelegramBadRequest as e:
             if re.search(r'invalid|not found', str(e), re.I):
                 return None
             raise
         c = self.cfg()
-        if pack.sticker_type != 'custom_emoji' or pack.title != self.kit.title and not (c['ids'] and c['name'] == name):
+        if pack.sticker_type != ('regular' if self.kit.stickers else 'custom_emoji') or pack.title != self.kit.title and not (c['ids'] and c['name'] == name):
             raise ValueError(f'Набор с таким именем уже есть, но это не набор {self.kit.name}')
         got: dict[str, list[str]] = {}
         for s in pack.stickers:
-            if (k := norm(s.emoji or '')) in self.kit.by and s.custom_emoji_id:
-                got.setdefault(self.kit.by[k], []).append(str(s.custom_emoji_id))
+            ident = s.file_id if self.kit.stickers else s.custom_emoji_id
+            if (k := norm(s.emoji or '')) in self.kit.by and ident:
+                got.setdefault(self.kit.by[k], []).append(str(ident))
         saved = self.cfg()['ids']
         return {k: saved[k] if saved.get(k) in v else v[0] for k, v in got.items()}
 
@@ -236,20 +278,28 @@ class Pack:
     def _keep(self, name: str, ids: dict[str, str], **kw) -> None:
         c = self.cfg()
         first = not c['ids']
-        self.put(name=name, ids=ids, synced=int(time.time()), lost=False, **({'on': True} if first else {}), **kw)
+        self.put(name=name, ids=ids, via=self.via(), synced=int(time.time()), lost=False, **({'on': True} if first else {}), **kw)
 
     async def upload(self, uid: int, fresh: bool = False) -> None:
+        if fresh and (self.cfg().get('lost') or self.can_move()):      # прежний набор, если он есть, в Telegram остаётся
+            self.put(ids={}, name='', owner=0, lost=False, via='')
+        try:
+            async with self._as():
+                await self._upload(uid)
+        except ValueError as e:
+            self.run = {'running': False, 'done': 0, 'error': str(e)}
+
+    async def _upload(self, uid: int) -> None:
         """Создать набор от имени бота (владелец — uid) или дозагрузить недостающее, потом проверить. Прерваться можно в любой миг:
         что уже в Telegram, узнаём у него самого и второй раз не шлём. fresh — прежний набор удалён, создать новый."""
         from aiogram.exceptions import TelegramNetworkError
         from aiogram.types import FSInputFile, InputSticker
 
         def st(i):
-            return InputSticker(sticker=FSInputFile(self.kit.dir / i['file']), format='static', emoji_list=[i['emoji']])
+            return InputSticker(sticker=FSInputFile(self.kit.dir / i['file']), format='static', emoji_list=[i['emoji'], *(i.get('more') or [])],
+                                **({'keywords': i['words']} if self.kit.stickers and i.get('words') else {}))
         self.run, name, items = {'running': True, 'done': 0, 'error': ''}, '', self.kit.items
         try:
-            if fresh and self.cfg().get('lost'):
-                self.put(ids={}, name='', owner=0, lost=False)
             name, owner, fails, made = await self._name(), int(self.cfg().get('owner') or 0) or uid, 0, False
             while True:
                 ids = await self._ids(name)
@@ -267,13 +317,14 @@ class Pack:
                             raise ValueError('Telegram создал набор, но пока его не показывает. Нажмите ещё раз через минуту')
                         await asyncio.sleep(3)
                     elif ids is None:
-                        await self._tries(lambda: self.bot.create_new_sticker_set(user_id=uid, name=name, title=self.kit.title, stickers=[st(i) for i in items[:FIRST]],
-                                                                                  sticker_type='custom_emoji', needs_repainting=False, request_timeout=180))
+                        await self._tries(lambda: self.tg.create_new_sticker_set(user_id=uid, name=name, title=self.kit.title, stickers=[st(i) for i in items[:FIRST]],
+                                                                                  **({'sticker_type': 'regular'} if self.kit.stickers else {'sticker_type': 'custom_emoji', 'needs_repainting': False}), request_timeout=300))
                         self.put(owner=uid)
                         made = True
+                        await self._cover(uid, name)
                     else:
                         for i in todo:
-                            await self._tries(lambda i=i: self.bot.add_sticker_to_set(user_id=owner, name=name, sticker=st(i), request_timeout=60))
+                            await self._tries(lambda i=i: self.tg.add_sticker_to_set(user_id=owner, name=name, sticker=st(i), request_timeout=60))
                             self.run['done'] += 1
                             fails = 0
                             await asyncio.sleep(0.35)
@@ -289,7 +340,7 @@ class Pack:
                     if ids is not None and (left := left(await self._ids(name))):
                         raise ValueError('Telegram принял не все: ' + ', '.join(left[:5]))
             self._keep(name, ids)
-            await self.check(uid)
+            await self._check(uid)
         except Exception as e:  # noqa: BLE001
             if not isinstance(e, Lost):
                 log.exception('emoji upload')
@@ -302,8 +353,21 @@ class Pack:
         finally:
             self.run['running'] = False
 
+    async def _cover(self, uid: int, name: str) -> None:
+        """Обложка набора. Не вышло — Telegram покажет первый рисунок, это не ошибка."""
+        from aiogram.types import FSInputFile
+        if (f := self.kit.dir / 'icon.png').exists():
+            try:
+                await self.tg.set_sticker_set_thumbnail(name=name, user_id=uid, format='static', thumbnail=FSInputFile(f))
+            except Exception as e:  # noqa: BLE001
+                log.info('sticker cover: %s', why(e))
+
     async def sync(self) -> dict:
         """Сверить с Telegram, ничего не загружая: какие рисунки там есть и какие у них ID."""
+        async with self._as():
+            return await self._sync()
+
+    async def _sync(self) -> dict:
         self.run['error'] = ''
         name = await self._name()
         ids = await self._ids(name)
@@ -318,20 +382,32 @@ class Pack:
         return {'message': f'В Telegram {len(ids)} из {len(self.kit.items)}'}
 
     async def check(self, uid: int) -> None:
+        async with self._as():
+            await self._check(uid)
+
+    async def _check(self, uid: int) -> None:
         """Пробное сообщение администратору: по ответу Telegram видно, разрешены ли свои эмодзи в тексте и на кнопках."""
         from aiogram.exceptions import TelegramBadRequest
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         ids = self.cfg()['ids']
+        if self.kit.stickers:
+            try:
+                await self.tg.send_sticker(uid, next(iter(self.ids().values())))
+                self.put(text=True, at=int(time.time()))
+            except TelegramBadRequest as e:
+                log.info('sticker check: %s', e)
+                self.put(text=False, at=int(time.time()))
+            return
         self.put(text=False, buttons=False)      # пробуем сами, без подстановки
         text, _ = swap_text(self.kit.probe, ids, self.kit)
         mk, _ = swap_buttons(InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=self.kit.button, callback_data='m:main')]]), ids, self.kit)
         ok_t = ok_b = False
         try:
-            ok_t, ok_b = shown(await self.bot.send_message(uid, text, parse_mode='HTML', reply_markup=mk))
+            ok_t, ok_b = shown(await self.tg.send_message(uid, text, parse_mode='HTML', **({'reply_markup': mk} if self.tg is self.bot else {})))      # у бота продаж наша кнопка никуда не ведёт
         except TelegramBadRequest as e:
             log.info('emoji check: %s', e)
             try:
-                ok_t = shown(await self.bot.send_message(uid, text, parse_mode='HTML'))[0]
+                ok_t = shown(await self.tg.send_message(uid, text, parse_mode='HTML'))[0]
             except TelegramBadRequest as e2:
                 log.info('emoji check text: %s', e2)
         self.put(text=ok_t, buttons=ok_b, at=int(time.time()))
@@ -347,13 +423,15 @@ def why(e: Exception) -> str:
     if isinstance(e, TelegramNetworkError):
         return 'Связь с Telegram обрывается. Нажмите ещё раз — продолжу с того же места'
     s = re.sub(r'\d{6,}:[\w-]{20,}', '…', str(e))[:300]
-    if re.search(r'user.*not found|PEER_ID|owner|STICKERSET_NOT_MODIFIED|not enough rights', s, re.I):
+    if re.search(r'user.*not found|PEER_ID|chat not found|blocked by the user|can.t initiate', s, re.I):
+        return 'Telegram не пускает: откройте в Telegram бота, который создаёт набор, нажмите у него «Старт» и попробуйте снова. Ответ: ' + s
+    if re.search(r'owner|not enough rights', s, re.I):
         return 'Дополнить набор может только тот администратор, который его создал. Ответ Telegram: ' + s
     return s
 
 
-def packs(store, bot=None) -> dict[str, Pack]:
-    return {k: Pack(store, bot, kit) for k, kit in KITS.items()}
+def packs(store, bot=None, shop=None) -> dict[str, Pack]:
+    return {k: Pack(store, bot, kit, shop) for k, kit in KITS.items()}
 
 
 def shown(m) -> tuple[bool, bool]:

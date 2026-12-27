@@ -407,7 +407,7 @@ class Autopilot:
         self.shop = ShopBot(self)            # аватарки бота продаж по временам года
         from .status import Status
         from .emoji_pack import NET, packs
-        self.emojis = packs(store, bot)      # фирменные эмодзи: набор бота подставляется при отправке, остальные только хранятся в Telegram
+        self.emojis = packs(store, bot, lambda: (store.get('shop_bot_token') or '', self.shop.get().get('username') or ''))      # фирменные эмодзи: набор бота подставляется при отправке, остальные только хранятся в Telegram
         self.emoji = self.emojis[NET.id]
         if self.runner is not None:
             self.runner.app_link = self.app_link
