@@ -582,7 +582,7 @@ const FILTERS = [
   { v: 'ok', l: 'На связи', f: n => n.connected && !n.disabled }, { v: 'off', l: 'Нет связи', f: offline },
   { v: 'blocked', l: 'Не из России', f: n => ruState(n) === 'bad' }, { v: 'old', l: 'Старая версия', f: outdated },
 ];
-const SORTS = { attn: 'Сначала проблемные', name: 'По имени', load: 'По нагрузке', online: 'По онлайну' };
+const SORTS = { attn: 'По странам', name: 'По имени', load: 'По нагрузке', online: 'По онлайну' };
 const rank = n => (offline(n) ? 0 : ruState(n) === 'bad' ? 1 : rentSoon(n) ? 2 : n.busy ? 3 : outdated(n) ? 4 : n.disabled ? 6 : 5);
 /* вход моста — сразу под своей нодой выхода (если та тоже в списке) */
 function pairBridges(list) {
@@ -599,12 +599,16 @@ const bridgeExit = n => n.bridge_exit ? N(n.pid + '~' + n.bridge_exit) : null;
 function filtered(ns, f) {
   return pairBridges(sortedNodes(ns, f));
 }
+/* сверху — ноды с бедой, внизу — выключенные, остальные по странам: Швеция рядом со Швецией */
+const LAND = {};
+const land = n => { const c = (n.country || '').toUpperCase(); return LAND[c] || (LAND[c] = (/^[A-Z]{2}$/.test(c) && c !== 'XX' && (sgCountry(c) || c)) || 'яяя'); };
+const tier = n => rank(n) < 2 ? rank(n) : n.disabled ? 3 : 2;
 function sortedNodes(ns, f) {
   const q = f.q.trim().toLowerCase(), F = (FILTERS.find(x => x.v === f.status) || FILTERS[0]).f;
   return ns.filter(n => F(n) && (f.group === 'all' || String(n.pid) === f.group) && (!f.cc || (n.country || '—') === f.cc) &&
     (!q || [n.name, n.address, n.domain, n.country, n.group].some(s => (s || '').toLowerCase().includes(q))))
     .sort((a, b) => f.sort === 'name' ? a.name.localeCompare(b.name) : f.sort === 'load' ? ((b.load || {}).cpu ?? -1) - ((a.load || {}).cpu ?? -1)
-      : f.sort === 'online' ? (b.online || 0) - (a.online || 0) : rank(a) - rank(b) || a.name.localeCompare(b.name));
+      : f.sort === 'online' ? (b.online || 0) - (a.online || 0) : tier(a) - tier(b) || land(a).localeCompare(land(b), 'ru') || a.name.localeCompare(b.name, 'ru', { numeric: true }));
 }
 function vNodes() {
   const all = allNodes(), f = UI.nf, gs = groups();
