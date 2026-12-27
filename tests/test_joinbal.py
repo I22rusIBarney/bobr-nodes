@@ -41,6 +41,7 @@ def test_recommendation_keeps_numbers_inside():
     three = [*NODES, N('new', 'SE', 25)]
     full = [H('b', 'barn', '🇸🇪 Sweden', 1, tpl='tplSE'), H('h1', 'swe', '🇸🇪 Sweden 2', 2, ['SE'], True), H('h2', 'barn', '🇸🇪 Sweden 1', 3, ['SE'], True),
             H('h3', 'new', '🇸🇪 Sweden 1', 4, ['SE'], True)]
+    assert run(three, [*full[:3], {**full[3], 'remark': '🇸🇪 Sweden 7'}], new='new') == []             # номер свободен — имя как в мастере
     assert run(three, full, new='new')[0]['patch'] == [{'uuid': 'h3', 'remark': '🇸🇪 Sweden 3'}]    # третья: прежние номера на месте
     r = advisor.join_rec([t])
     assert r['names'] == ['swe → 🇸🇪 Sweden'] and 'ещё 1 ноду' in r['title'] and advisor.join_rec([]) is None

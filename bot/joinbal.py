@@ -67,9 +67,12 @@ def plan(nodes: list[dict], hosts: list[dict], tags: dict[str, str], squads: lis
         num = re.compile(re.escape(label) + r'\s+(\d+)\b')
         joined = {h['uuid'] for _, m in come for h in m}
         # номера: добавляем стоявшие раньше — нумеруем всех заново по возрасту (хосты скрытые, клиенты номеров не видят);
-        # просто новая нода — следующий свободный. Имена, которые дали руками («PL fast»), не трогаем
+        # просто новая нода — следующий свободный, если её номер занят. Имена, которые дали руками («PL fast»), не трогаем
         groups = [(n, [h for h in inside if owner[h['uuid']] is n]) for n in nodes if n['uuid'] in have]
-        again = [(n, m) for n, m in groups if (come or n['uuid'] == new) and (come and n['uuid'] == new or all(num.match(h.get('remark') or '') for h in m))]
+        nums = lambda hs: {int(m[1]) for h in hs if (m := num.match(h.get('remark') or ''))}  # noqa: E731
+        taken = nums(h for h in inside if owner[h['uuid']]['uuid'] != new)
+        clash = {n['uuid'] for n, m in groups if n['uuid'] == new and nums(m) & taken}       # номер уже у другой ноды страны
+        again = [(n, m) for n, m in groups if (come or n['uuid'] in clash) and (n['uuid'] == new or all(num.match(h.get('remark') or '') for h in m))]
         redo = {n['uuid'] for n, _ in again}
         busy = {int(m[1]) for h in inside if owner[h['uuid']]['uuid'] not in redo and (m := num.match(h.get('remark') or ''))}
         patch, k = [], 0
