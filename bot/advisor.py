@@ -13,7 +13,7 @@ from . import xbridge as xb
 
 FLAGGED_FP = ('chrome', 'safari', 'ios')   # uTLS-отпечатки на подозрении у ТСПУ (Chrome 133 — подтверждено)
 XRAY_MIN = 'v26.10.21'                     # с этой версии — XHTTP с ограничением соединений и свежие отпечатки
-ORDER = ('fp', 'decoy', 'xray', 'bridge')
+ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge')
 
 
 def semver(v: str) -> tuple[int, int, int] | None:
@@ -97,6 +97,18 @@ def decoy_rec(cands: list[dict]) -> dict | None:
                    'Бот найдёт по соседству с каждой нодой настоящие сайты, проверит их, а нейросеть (если подключена) отсеет подозрительные и выберет '
                    'лучший; нода будет прозрачно показывать его (прокси). Не найдётся — поставит свой небольшой сайт. Служебный API установщика закроется снаружи. Клиенты ничего не заметят.',
             'names': [c['name'] for c in cands][:20], 'blocked': ''}
+
+
+def foreign_rec(cands: list[dict]) -> dict | None:
+    """Ноды у хостеров, которые запрещают чужие сайты, а нода показывает чужой: [{uuid, name, donor, reality}]."""
+    if not cands:
+        return None
+    hard = [c for c in cands if c['reality']]
+    return {'id': 'foreign', 'kind': 'foreign', 'nodes': [c['uuid'] for c in cands], 'reality': [c['uuid'] for c in hard],
+            'title': f'Убрать чужой сайт на {len(cands)} {_pl(len(cands), "ноде", "нодах", "нодах")}',
+            'why': 'Хостер запрещает прятаться за чужие сайты и может заблокировать сервер. Бот поставит вместо них свой сайт на домене ноды.'
+                   + (' Там, где чужое имя стоит в самих подключениях, Xray перезапустится, а клиентам может понадобиться обновить подписку.' if hard else ' Клиенты ничего не заметят.'),
+            'names': [f'{c["name"]}: {c["donor"]}' for c in cands][:20], 'blocked': ''}
 
 
 def xray_rec(nodes: list[dict], target: str) -> dict | None:

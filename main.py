@@ -98,6 +98,7 @@ async def main():
     monitor.clients = autopilot.clients
     from bot import decoy, disguise, donor  # маскировка: донора оценивает, а свой сайт пишет нейросеть, если она подключена
     donor.ADVISER, decoy.WRITER = disguise.picker(store), disguise.writer(store)
+    donor.POLICY = donor.own_only_rule(store)   # у кого из хостеров чужой сайт запрещён
     from bot.feedback import Feedback
     feedback = Feedback(store, bot, access, f'{data_dir}/logs', autopilot.button)
     runner.feedback = autopilot.feedback = dp['feedback'] = feedback

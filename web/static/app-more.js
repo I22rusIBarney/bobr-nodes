@@ -788,9 +788,9 @@ function setNames() {
 function setConnections() {
   const st = GD.set || (GD.set = { val: {}, res: {} }), S = D.st.settings || {};
   const groupsOf = [['Bobr Cloud', 'bcloud', ['bcloud_url', 'bcloud_token', 'bcloud_tg_id']], ['LuxHost — серверы и аренда', 'luxhost', ['luxhost_key']], ['TurtleGuard — серверы и аренда', 'turtle', ['turtle_key']], ['Cloudflare', 'cloudflare', ['cf_token']],
-    ['GitHub — обновления бота, версии Xray и панели', 'github', ['github_token']], ['Установка', null, ['parallel', 'ssh_pubkey']]];
+    ['GitHub — обновления бота, версии Xray и панели', 'github', ['github_token']], ['Установка', null, ['parallel', 'ssh_pubkey', 'own_site_only']]];
   const input = k => { const f = S[k]; if (!f) return null;
-    return fld(f.label, h('input', { class: 'inp' + (k === 'parallel' ? '' : ' mono'), 'data-k': 'st-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
+    return fld(f.label, h('input', { class: 'inp' + (k === 'parallel' || k === 'own_site_only' ? '' : ' mono'), 'data-k': 'st-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
       value: st.val[k] ?? (f.secret ? '' : f.value || ''), placeholder: f.secret && f.set ? `сохранён ${f.hint} · можно заменить` : '', oninput: e => { st.val[k] = e.target.value; } }), rich(f.help)); };
   const save = e => busyBtn(e, async () => {
     try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; D.aiModels = {}; if ('luxhost_key' in st.val || 'turtle_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }

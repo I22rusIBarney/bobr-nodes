@@ -262,6 +262,12 @@ def pick_sni(r: engine.Remote, node: dict, prof: dict, panel, log, mine: set[str
     """(SNI, dest) для REALITY: живой сайт из той же сети, иначе свой сайт на домене ноды, иначе сосед попроще.
     Известные чужие сайты не ставим: их имя на IP хостера — готовый признак подмены. mine — имена самой этой ноды: их можно оставить."""
     from . import donor
+    if (who := donor.own_only(node['ip'])):
+        log(f'только свой сайт: чужие имена здесь запрещены ({who})')
+        if node.get('domain') and self_site(r, node['domain'], prof.get('email') or '', log):
+            return node['domain'], f'127.0.0.1:{SELF_PORT}'
+        raise engine.StepError('свой сайт на домене ноды не заработал, а чужой у этого хостера ставить нельзя: сервер могут заблокировать. '
+                               'Проверьте домен и повторите или поставьте ноду встроенным установщиком')
     used, own = donor.own_domains(panel)
     used = used - set(mine)
     d = donor.find(r, node['ip'], log, skip=used, own=own | {node['domain']})
@@ -350,6 +356,8 @@ def change_mask(panel: engine.Panel, uuid: str, r: engine.Remote, node: dict, pr
             raise engine.StepError('свой сайт не заработал — нода осталась с прежним')
         sni, dest = node['domain'], f'127.0.0.1:{SELF_PORT}'
     elif name:
+        if (who := donor.own_only(node['ip'])):
+            raise engine.StepError(f'чужой сайт у этого хостера ставить нельзя ({who}) — выберите «Свой сайт на домене ноды»')
         check_manual(r, name, donor.own_domains(panel)[1], log)
         sni, dest = name, ''
     else:
@@ -439,9 +447,11 @@ def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, c
     prev_rs = (prev_in.get('streamSettings') or {}).get('realitySettings') or {}
     prev_sni, prev_dest = (prev_rs.get('serverNames') or [''])[0], str(prev_rs.get('dest') or prev_rs.get('target') or '')
     keep = prev_sni and not donor.BRANDS.search(prev_sni)  # раньше бот мог поставить www.microsoft.com — его меняем
+    if keep and not prev_dest.startswith('127.0.0.1:') and donor.own_only(node['ip']):
+        keep = False    # прежде бот поставил чужой сайт, а хостер это запрещает
     if keep and prev_dest.startswith('127.0.0.1:'):  # свой сайт: на переустановленном сервере его нужно вернуть
         keep = self_site(r, node['domain'], prof.get('email') or '', log)
-    if node.get('sni'):
+    if node.get('sni') and not donor.own_only(node['ip']):
         sni, dest = node['sni'], ''
     elif keep:  # повтор: SNI — прежний, соседей заново не ищем
         sni, dest = prev_sni, prev_dest if prev_dest.startswith('127.0.0.1:') else ''

@@ -465,6 +465,10 @@ def install(r: engine.Remote, domain: str, log, masq: bool = True, donor: str = 
     """Приманка на ноде: masq — прокси на сайт-донор (donor или найденный среди соседей по ip), не нашёлся или не
     открылся — свой статический сайт. Итог — {'mode', 'donor', 'name', 'kind', 'up'}; None — не установщик Nuvrion
     или не вышло (тогда всё как было). detail — сюда при неудаче кладём сведения с сервера для разбора ('diag')."""
+    from . import donor as dn
+    if masq and (who := dn.own_only(ip or str(getattr(r, 'n', {}).get('ip') or ''))):
+        log(f'ставлю свой сайт: чужие здесь показывать нельзя ({who})')
+        masq = False
     tries: list[dict] = [{'name': donor}] if masq and donor else []
     if masq and not donor and ip:
         try:

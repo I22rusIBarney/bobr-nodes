@@ -698,7 +698,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     def settings_view() -> dict:
         out = {}
         for k, (label, help_, secret, _) in forms.SETTINGS.items():
-            v = store.get(k)
+            v = store.get(k, 'Astra' if k == 'own_site_only' else '')      # donor.OWN_ONLY
             out[k] = {'label': label, 'help': help_, 'secret': secret, 'set': bool(v),
                       'value': '' if secret else v, 'hint': hint(v) if secret else ''}
         return out
@@ -1640,6 +1640,19 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                                  else lambda rr, _m, _u: exitip.turn_off(rr, lines.append))
         return J({'ok': True, 'info': info, 'log': lines})
 
+    async def own_only_of(p, uuid) -> str:
+        """Хостер ноды запрещает чужие сайты — его имя, иначе ''."""
+        from . import donor as dn
+
+        def look():
+            try:
+                n = node_of(p, uuid)
+            except (ApiError, engine.StepError):
+                return ''
+            ip = (bot_jobs_by_ip(p['id']).get(n['address']) or {}).get('ip') or (n['address'] if engine.is_ip(n['address']) else resolve(n['address']))
+            return dn.own_only(ip or '')
+        return await asyncio.to_thread(look)
+
     @r.get('/api/profiles/{pid}/nodes/{uuid}/decoy')
     async def panel_node_decoy_get(request):
         """Что сейчас стоит на ноде как страница-приманка и ход идущей установки ({?check=1} — спросить ноду)."""
@@ -1669,7 +1682,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 err = str(e)
             except (engine.StepError, asyncio.TimeoutError, OSError) as e:
                 err = f'SSH: {e or "нода не ответила"}'
-        return J({'info': info, 'reality': bool(now), 'run': run and {k: v for k, v in run.items() if k != 'diag'}, 'error': err})
+        return J({'info': info, 'reality': bool(now), 'own_only': await own_only_of(p, uuid), 'run': run and {k: v for k, v in run.items() if k != 'diag'}, 'error': err})
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/decoy')
     async def panel_node_decoy(request):
@@ -1695,6 +1708,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         undo = bool(b.get('undo'))
         masq = b.get('mode', 'masq') != 'static'
         now = await mask_of_node(p, uuid)
+        from . import donor as dn
+        if not undo and masq and (who := await asyncio.to_thread(dn.own_only, ip)):
+            raise ApiError(f'Чужой сайт здесь ставить нельзя ({who}): сервер могут заблокировать. Выберите свой сайт')
         if now and undo:
             raise ApiError('У этой ноды нет сайта установщика — подберите другой сайт или поставьте свой')
         run = {'running': True, 'log': [], 'ok': None, 'message': '', 'undo': undo, 'mode': ('reality' if masq else 'reality_own') if now else 'masq' if masq else 'static',
@@ -2465,12 +2481,19 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                else f'Проброс стоит, но с сервера входа не открывается {", ".join(res["bad"])} — проверьте ноду')
         return {'id': x['id'], 'ok': not res['bad'], 'message': msg, 'log': lines}
 
+    def no_foreign_sni(ip: str) -> None:
+        from . import donor as dn
+        if (who := dn.own_only(ip)):
+            raise engine.StepError(f'мост такого вида прячется под чужой сайт, а здесь это запрещено ({who}): сервер могут заблокировать. '
+                                   'Выберите вид моста со своим доменом')
+
     async def xray_run(x: dict, p: dict, say) -> dict:
         """Серверный роутинг: нода Remnawave на входе (Docker), профиль с REALITY и выходом в панели, проверка связи."""
         def ctx():
             pl, n, hosts, _nip, _dom = node_ctx(p, x['node_uuid'])
             return pl, n, hosts
         pl, n, hosts = await asyncio.to_thread(ctx)
+        await asyncio.to_thread(no_foreign_sni, x['ip'])
         relay_say(x['id'], stage='node')
         secret = await asyncio.to_thread(pl.secret_key)
         image = await asyncio.to_thread(up.node_image, pl)
@@ -2881,7 +2904,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             try:
                 sni = xb.clean_sni(b['sni']) if b.get('sni') else ''
                 x['sni_auto'] = not b.get('sni')
-            except ValueError as e:
+                await asyncio.to_thread(no_foreign_sni, x['ip'])
+            except (ValueError, engine.StepError) as e:
                 raise ApiError(str(e)) from None
         elif target == 'egames' and not p.get('email'):
             raise ApiError("Сертификату Let's Encrypt нужен e-mail — укажите его в настройках группы")
@@ -7014,6 +7038,24 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         cand = [n for n in mine if n['uuid'] in ssh_ok and not bots[n['address']].get('script_id')]
         found = [n for n in await asyncio.gather(*(limited(n) for n in cand)) if n]
         recs.append(advisor.decoy_rec([{'uuid': n['uuid'], 'name': n['name']} for n in found]))
+        async def foreign(n):  # хостер запрещает чужие сайты, а нода показывает чужой
+            from . import decoy, xenc
+            async with sem:
+                if not await own_only_of(p, n['uuid']):
+                    return None
+                now = xenc.mask_now(profiles.get((n.get('configProfile') or {}).get('activeConfigProfileUuid')))
+                if now:
+                    return None if now['own'] or not now['donor'] else {'uuid': n['uuid'], 'name': n['name'], 'donor': now['donor'], 'reality': True}
+                info = decoy_info(p['id'], n['uuid'])
+                if info is None:      # установка не записала, что поставила, — спрашиваем ноду один раз
+                    rr = await asyncio.to_thread(node_remote, p, n)
+                    try:
+                        info = decoy.parse_status((await asyncio.wait_for(asyncio.to_thread(rr.run, decoy.status_cmd(), 25), 40))[1])
+                        await asyncio.to_thread(decoy_save, p['id'], n['uuid'], info)
+                    except (engine.StepError, asyncio.TimeoutError, OSError, AttributeError):
+                        return None
+                return {'uuid': n['uuid'], 'name': n['name'], 'donor': info['donor'], 'reality': False} if info.get('mode') == 'masq' else None
+        recs.append(advisor.foreign_rec([x for x in await asyncio.gather(*(foreign(n) for n in nodes if n['uuid'] in ssh_ok)) if x]))
         old = [n for n in mine if n['uuid'] in ssh_ok and advisor.xray_old(up.xray_version(n))]
         target = ''
         if old:
@@ -7049,6 +7091,34 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     for hu in r['hosts']:
                         await asyncio.to_thread(pl.call, 'PATCH', '/api/hosts', {'uuid': hu, 'fingerprint': engine.FP})
                     say(f'отпечаток {engine.FP} на {len(r["hosts"])} хостах')
+                elif r['kind'] == 'foreign':
+                    from . import xenc
+                    bots = bot_jobs_by_ip(p['id'])
+                    for nu in r['nodes']:
+                        n = nodes.get(nu)
+                        rr = n and await asyncio.to_thread(node_remote, p, n)
+                        bd = bots.get((n or {}).get('address')) or {}
+                        dom = bd.get('domain') or ('' if not n or engine.is_ip(n['address']) else n['address'])
+                        if not rr or not dom:
+                            bad += 1
+                            say(f'{(n or {}).get("name", nu)}: ' + ('нет доступа по SSH' if not rr else 'у ноды нет домена, свой сайт поставить не на что') + ' — пропускаю')
+                            continue
+
+                        def tell(t, nm=n['name']):
+                            say(f'{nm}: {t}')
+                        try:
+                            if nu in r['reality']:
+                                ok = await asyncio.to_thread(xenc.change_mask, pl, nu, rr, {'ip': rr.n['ip'], 'domain': dom}, p, tell, 'own')
+                                PC.drop(p['id'])
+                            else:
+                                ok = await asyncio.to_thread(decoy.install, rr, dom, tell, False, '', rr.n['ip'])
+                        except engine.StepError as e:
+                            ok = None
+                            tell(str(e))
+                        if ok:
+                            await asyncio.to_thread(decoy_save, p['id'], nu, ok)
+                        else:
+                            bad += 1
                 elif r['kind'] == 'decoy':
                     bots = bot_jobs_by_ip(p['id'])
                     for nu in r['nodes']:
