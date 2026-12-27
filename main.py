@@ -116,10 +116,8 @@ async def main():
     dp['autopilot'] = autopilot
     dp['guard'] = autopilot.guard
 
-    await bot.set_my_commands([BotCommand(command='start', description='Меню'),
-                               BotCommand(command='summary', description='Сводка по нодам'),
-                               BotCommand(command='decisions', description='Что ждёт вашего решения'),
-                               BotCommand(command='cancel', description='Отменить ввод')])
+    # остальное — кнопками; /summary, /decisions и /cancel по-прежнему работают, если их набрать
+    await bot.set_my_commands([BotCommand(command='start', description='Главное меню')])
     if public_url.startswith('https://'):
         try:
             await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text='Панель', web_app=WebAppInfo(url=public_url + '/app')))

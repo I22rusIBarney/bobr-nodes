@@ -357,15 +357,19 @@ def brief_text(d: dict) -> tuple[str, str]:
     if rent:
         name, days = rent[0]
         out.append(f'💳 Аренда <b>{e(name)}</b> — ' + (f'осталось {engine.days_ru(days)}' if days else 'кончается сегодня') + (f', и ещё {len(rent) - 1}' if len(rent) > 1 else ''))
-    ok = [g for g in gs if not g.get('err')]
+    # две группы на одной панели — те же ноды и те же люди: в итог один раз
+    ok = list({g.get('panel') or i: g for i, g in reversed([*enumerate(gs)]) if not g.get('err')}.values())
     if ok:
-        part = '' if len(ok) == len(gs) else ' · не считая панелей без ответа'
+        part = '' if not any(g.get('err') for g in gs) else ' · не считая панелей без ответа'
         online = sum(g['online'] for g in ok)
         diff = online - sum(g['was'] for g in ok) if all(g['was'] is not None for g in ok) else None
-        out.append(f'👥 Онлайн <b>{online}</b>' + ('' if diff is None else ' · как вчера' if not diff else f' · {"+" if diff > 0 else "−"}{abs(diff)} за сутки') + part
+        out.append(f'👥 Онлайн <b>{cards.num(online)}</b>' + ('' if diff is None else ' · как вчера' if not diff else f' · {"+" if diff > 0 else "−"}{abs(diff)} за сутки') + part
                    + f'\n🗄️ Связь с панелью · <b>{sum(g["conn"] for g in ok)} из {sum(g["on"] for g in ok)}</b>')
         if not bad and not rent:
             out.append('✅ Всё в порядке')
+    if d.get('back'):
+        names = d['back']
+        out.append('🌙 Без групп в фоне: ' + ', '.join(e(x) for x in names[:3]) + (f' и ещё {len(names) - 3}' if len(names) > 3 else ''))
     return '\n\n'.join(out), next((r for _, _, r in bad if r), '')
 
 
@@ -1879,19 +1883,23 @@ class Autopilot:
         """Подробная сводка одним текстом."""
         return (await self.collect(uid, now))['full']
 
-    async def brief(self, uid: int, now: float | None = None):
-        """Короткая сводка: (текст, клавиатура). Подробная — на обороте, кнопкой «За сутки»."""
+    async def brief(self, uid: int, now: float | None = None, inside: bool = False):
+        """Короткая сводка: (текст, клавиатура). Подробная — на обороте, кнопкой «За сутки». inside — открыта из меню: с кнопкой «Назад»."""
         from .notify import chunks
         d = await self.collect(uid, now)
+        home = [cards.button('⬅️ Назад', data='m:main')] if inside else []
         if not d['groups']:
-            return d['full'], self.button()
+            if d.get('back'):
+                d['full'] = '☕ <b>Сводка</b>\n\n🌙 Все ваши группы в фоне — в сводку они не входят. Вернуть можно в панели.'
+            return d['full'], cards.rows(home) if inside else self.button()
         text, node = brief_text(d)
         back = chunks(d['full'], 3900)
         tok, asks = cards.token(), d['asks']
-        mk = cards.rows([cards.button(f'❓ Разобрать {asks} {cards.plural(asks, "вопрос", "вопроса", "вопросов")}', data='m:dec', style='primary') if asks else None],
+        mk = cards.rows([cards.button(f'❓ Разобрать {asks} {cards.plural(asks, "вопрос", "вопроса", "вопросов")}', data='m:asks:s' if inside else 'm:dec', style='primary') if asks else None],
                         [cards.button('🔎 К ноде' if node else '⚙️ Панель', url=self.app_link('node/' + node) if node else (self.app_link('overview') or None)),
-                         cards.flip(tok, '📊 За сутки')])
-        cards.save(self.store, tok, text, back[0] + ('\n\n… остальное — в панели' if len(back) > 1 else ''), mk, uid=uid)
+                         cards.flip(tok, '📊 За сутки')], [cards.button('🔄 Обновить', data='m:sum')] if inside else [], home)
+        extra = [[cards.button('🏠 Главное меню', data='m:main')]] if inside else []
+        cards.save(self.store, tok, text, back[0] + ('\n\n… остальное — в панели' if len(back) > 1 else ''), mk, uid=uid, extra=extra)
         return text, mk
 
     async def collect(self, uid: int, now: float | None = None) -> dict:
@@ -1928,7 +1936,7 @@ class Autopilot:
             if bad:
                 lines.append('🔴 недоступны из России: ' + ', '.join(
                     html.escape(st.get('name') or st.get('addr', '')) + (' (чиню)' if st['status'] == 'repairing' else '') for st in bad)[:300])
-            g = {'name': prof['name'], 'on': len(on), 'conn': len(conn), 'online': online, 'was': self.online_was(prof['id'], online, now), 'rent': [],
+            g = {'name': prof['name'], 'panel': str(prof.get('panel_url') or '').rstrip('/').lower(), 'on': len(on), 'conn': len(conn), 'online': online, 'was': self.online_was(prof['id'], online, now), 'rent': [],
                  'down': [{'name': n['name'], 'ref': f'{prof["id"]}~{n["uuid"]}'} for n in on if not n.get('isConnected')],
                  'ru': [{'name': st.get('name') or st.get('addr', ''), 'fix': st['status'] == 'repairing',
                          'ref': f'{prof["id"]}~{st["uuid"]}' if st.get('uuid') else ''} for st in bad]}
@@ -1982,8 +1990,9 @@ class Autopilot:
                 blocks.append('🤖 <b>За сутки без вас</b>\n' + '\n'.join(did))
         asks = await self.decisions.items([p for p in profs if p['id'] not in background(self.store, uid)])
         if asks:
-            blocks.insert(0, f'❓ <b>Ждут вашего решения: {len(asks)}</b>\n' + '\n'.join('• ' + html.escape(x['title']) for x in asks[:10]) + '\nОтветить: /decisions')
-        return {'full': head + '\n\n' + '\n\n'.join(blocks), 'groups': gs, 'asks': len(asks), 'date': local_now(cfg['tz'], now)}
+            blocks.insert(0, f'❓ <b>Ждут вашего решения: {len(asks)}</b>\n' + '\n'.join('• ' + html.escape(x['title']) for x in asks[:10]) + '\nОтветить: «Решения» в меню')
+        return {'full': head + '\n\n' + '\n\n'.join(blocks), 'groups': gs, 'asks': len(asks), 'date': local_now(cfg['tz'], now),
+                'back': [p['name'] for p in profs if p['id'] in back]}
 
     def online_was(self, pid: int, online: int, now: float) -> int | None:
         """Онлайн группы сутки назад (замер от 20 до 28 часов) и запись нынешнего. None — сравнить не с чем."""
