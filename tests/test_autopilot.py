@@ -20,6 +20,15 @@ def test_parse_load_and_rates():
     assert s['rx'] == 0.8 and s['tx'] == 0.8  # 1 МБ за 10 с = 0.8 Мбит/с; lo и docker не считаем
     assert ap.hot(s) == ['cpu', 'mem'] and 'процессор 95%' in ap.load_text(s)
     assert 'rx' not in ap.parse_load(OUT, None, 110.0)
+    assert s['mem_total'] == 1000 and 'disk_total' not in s
+    s = ap.parse_load(OUT.replace('DISK 40%', 'DISK 40% 10000000 6000000'), prev, 110.0)
+    assert (s['disk'], s['disk_total'], s['disk_free']) == (40, 10240000000, 6144000000)
+
+
+def test_load_command_really_works():
+    import subprocess
+    s = ap.parse_load(subprocess.run(['bash', '-c', ap.LOAD_CMD], capture_output=True, text=True).stdout, None, 1.0)
+    assert s['mem_total'] > 2 ** 28 and s['disk_total'] > s['disk_free'] > 0 and 0 <= s['disk'] <= 100
 
 
 def test_due_local_hour_and_weekday():
@@ -65,7 +74,7 @@ def test_load_hist_keeps_a_day():
 def test_panel_sample_from_remnawave_system():
     n = {'system': {'info': {'cpus': 2, 'memoryTotal': 4_000}, 'stats': {'memoryUsed': 1_000, 'memoryFree': 3_000, 'loadAvg': [1.5, 1, 1],
                                                                         'interface': {'rxBytesPerSec': 5_000_000, 'txBytesPerSec': 2_500_000}}}}
-    assert ap.panel_sample(n) == {'cpu': 75, 'mem': 25, 'rx': 40.0, 'tx': 20.0, 'cores': 2}
+    assert ap.panel_sample(n) == {'cpu': 75, 'mem': 25, 'mem_total': 4000, 'rx': 40.0, 'tx': 20.0, 'cores': 2}
     assert ap.panel_sample({'system': None}) is None and ap.panel_sample({}) is None
     over = {'system': {'info': {'cpus': 1}, 'stats': {'loadAvg': [3.0], 'memoryUsed': 1, 'memoryFree': 1, 'interface': None}}}
-    assert ap.panel_sample(over) == {'cpu': 100, 'mem': 50, 'cores': 1}
+    assert ap.panel_sample(over) == {'cpu': 100, 'mem': 50, 'mem_total': 2, 'cores': 1}

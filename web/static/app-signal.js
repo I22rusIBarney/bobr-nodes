@@ -54,7 +54,7 @@ function sgCards(list) {
     return h('button', { type: 'button', class: 'node-card' + (UI.sel.has(n.id) ? ' sel' : ''), onclick: () => UI.selMode ? toggleSel(n.id) : go('node/' + n.id) },
       UI.selMode ? h('span', { class: 'cb-m' + (UI.sel.has(n.id) ? ' on' : '') }, UI.sel.has(n.id) ? ic('check') : null) : h('span', { class: 'sg-cc ' + sgCell(n) }, n.country || '—'),
       h('div', { class: 'grow' }, h('div', { class: 't' }, h('span', { class: 'nm' }, n.name)),
-        h('div', { class: 's' + (['bad', 'warn'].includes(c.cls) ? ' alert' : '') }, [c.word, outdated(n) ? 'старая версия' : '', rentSoon(n) ? 'аренда кончается' : '', exit ? `вход моста → ${exit.name}` : ''].filter(Boolean).join(' · '))),
+        h('div', { class: 's' + (['bad', 'warn'].includes(c.cls) || (n.connected && !n.disabled && loadHot(n.load).length) ? ' alert' : '') }, [c.word, outdated(n) ? 'старая версия' : '', rentSoon(n) ? 'аренда кончается' : '', n.connected && !n.disabled ? loadHot(n.load).map(k => `${LOAD_W[k]} ${n.load[k]}%`).join(', ') : '', exit ? `вход моста → ${exit.name}` : ''].filter(Boolean).join(' · '))),
       n.connected && !n.disabled && n.online != null ? h('b', { class: 'sg-on', 'aria-label': `${n.online} онлайн` }, n.online) : null); }));
 }
 
@@ -68,10 +68,26 @@ function sgNodeHead(n) {
       h('p', { class: 'sg-note' }, `${n.domain || n.address} · ${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
     h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x')));
 }
-function sgCpu(n) {
-  const v = n.load && n.load.cpu;
-  return v == null ? null : h('div', { class: 'sheet sg-cpu' }, h('div', null, h('span', { class: 'muted' }, 'Процессор'), h('b', null, v + '%')),
-    h('div', { class: 'sg-bar', 'aria-hidden': 'true' }, Array.from({ length: 10 }, (_, i) => h('i', { class: 'sg-c ' + (i < Math.round(v / 10) ? 'on' : 'off') }))));
+/* нагрузка: процессор, память, диск — сколько занято из скольких; что на пределе, выделено и объяснено */
+const sgSize = b => { const g = b / 2 ** 30; return g.toFixed(g >= 9.95 ? 0 : 1).replace('.', ','); };
+const SG_HELP = { mem: 'Память почти кончилась: нода может зависать и рвать связь. Перезагрузка освободит её на время, надёжнее — сервер побольше или ещё одна нода в этой стране.',
+  disk: 'Место на диске кончается: обновления могут не пройти, а журналы — остановить ноду.', cpu: 'Процессор на пределе: у клиентов падает скорость. Поможет ещё одна нода в этой стране.' };
+function sgLoad(n, d) {
+  const l = { ...(n.load || {}), ...((d && d.load) || {}) };
+  if (l.cpu == null && l.mem == null) return null;
+  const hot = loadHot(l), of = (free, total) => total ? `${sgSize(total - free)} из ${sgSize(total)} ГБ` : '';
+  const row = (k, name, sub) => { const v = l[k], tone = hot.includes(k) ? ' hot' : v >= LOAD_LIM[k] - 10 ? ' near' : '';
+    return h('div', { class: 'sg-load' + tone }, h('div', { class: 'sg-load-h' }, h('span', null, name), h('span', { class: 'sub' }, v == null ? '' : sub), h('b', null, v == null ? '—' : v + '%')),
+      h('div', { class: 'sg-bar', 'aria-hidden': 'true' }, Array.from({ length: 10 }, (_, i) => h('i', { class: 'sg-c ' + (v != null && i < Math.max(v > 0 ? 1 : 0, Math.round(v / 10)) ? 'on' : 'off') })))); };
+  const late = l.disk != null && l.disk_at && l.at - l.disk_at > 1800;
+  return h('div', { class: 'sheet sg-cpu' },
+    row('cpu', 'Процессор', l.cores ? pl(l.cores, 'ядро', 'ядра', 'ядер') : ''),
+    row('mem', 'Память', of(l.mem_total * (1 - l.mem / 100), l.mem_total)),
+    row('disk', 'Диск', of(l.disk_free, l.disk_total)),
+    hot.map(k => h('div', { class: 'sg-load-tip' }, ic('alert'), h('span', null, SG_HELP[k]))),
+    h('div', { class: 'sg-load-f' }, l.rx != null ? h('span', null, `Трафик ↓ ${dec(l.rx)} ↑ ${dec(l.tx)} Мбит/с`) : null,
+      l.at ? h('span', null, 'замер ' + ago(l.at * 1000) + (late ? `, диск ${ago(l.disk_at * 1000)}` : '')) : null,
+      l.disk == null ? h('span', null, 'диск бот видит, только когда может войти по SSH и включено «Следить за нагрузкой»') : null));
 }
 
 /* нижнее меню словами */

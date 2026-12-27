@@ -56,7 +56,7 @@ WEEKDAYS = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
 MARK = 'BNODES_LOAD'
 
 LOAD_CMD = (f': {MARK}; a=$(head -1 /proc/stat); sleep 1; b=$(head -1 /proc/stat); echo "CPU1 $a"; echo "CPU2 $b"; '
-            "free -b | awk '/^Mem:/{print \"MEM\",$2,$7}'; df -P / | awk 'NR==2{print \"DISK\",$5}'; "
+            "free -b | awk '/^Mem:/{print \"MEM\",$2,$7}'; df -P / | awk 'NR==2{print \"DISK\",$5,$2,$4}'; "
             "awk 'NR>2{gsub(\":\",\" \"); print \"NET\",$1,$2,$10}' /proc/net/dev; echo \"NPROC $(nproc)\"")
 
 
@@ -183,9 +183,12 @@ def parse_load(out: str, prev: dict | None, now: float) -> dict:
     m = re.search(r'MEM (\d+) (\d+)', out)
     if m and int(m.group(1)):
         res['mem'] = round(100 * (1 - int(m.group(2)) / int(m.group(1))))
-    m = re.search(r'DISK (\d+)%', out)
+        res['mem_total'] = int(m.group(1))
+    m = re.search(r'DISK (\d+)%(?: (\d+) (\d+))?', out)
     if m:
         res['disk'] = int(m.group(1))
+        if m.group(2):
+            res['disk_total'], res['disk_free'] = int(m.group(2)) * 1024, int(m.group(3)) * 1024
     rx = tx = 0
     for name, r, t in re.findall(r'NET (\S+) (\d+) (\d+)', out):
         if name != 'lo' and not name.startswith(('docker', 'veth', 'br-')):
@@ -258,7 +261,7 @@ def panel_sample(n: dict) -> dict | None:
     used, free = st.get('memoryUsed'), st.get('memoryFree')
     total = info.get('memoryTotal') or ((used or 0) + (free or 0))
     if isinstance(used, (int, float)) and total:
-        out['mem'] = min(100, round(100 * used / total))
+        out['mem'], out['mem_total'] = min(100, round(100 * used / total)), int(total)
     iface = st.get('interface') or {}
     if isinstance(iface.get('rxBytesPerSec'), (int, float)):
         out['rx'] = round(iface['rxBytesPerSec'] * 8 / 1e6, 1)
@@ -1217,9 +1220,9 @@ class Autopilot:
         s, p = self.get(f'ap:load:{pid}:{uuid}'), self.get(f'ap:pload:{pid}:{uuid}')
         if not s and not p:
             return {}
-        out = {k: s.get(k) for k in ('cpu', 'mem', 'disk', 'rx', 'tx', 'at', 'cores')} | {'hot': hot(s) if s else [], 'error': s.get('error')}
+        out = {k: s.get(k) for k in ('cpu', 'mem', 'mem_total', 'disk', 'disk_total', 'disk_free', 'rx', 'tx', 'at', 'cores')} | {'disk_at': s.get('at') if s.get('disk') is not None else None, 'hot': hot(s) if s else [], 'error': s.get('error')}
         if p and (not s or s.get('cpu') is None or (p.get('at') or 0) > (s.get('at') or 0)):
-            out.update({k: p.get(k) for k in ('cpu', 'mem', 'rx', 'tx', 'at', 'cores') if p.get(k) is not None})
+            out.update({k: p.get(k) for k in ('cpu', 'mem', 'mem_total', 'rx', 'tx', 'at', 'cores') if p.get(k) is not None})
         ph = p.get('hist') or []
         out['source'] = 'panel' if len(ph) >= 2 or not s else 'ssh'
         if hist:
