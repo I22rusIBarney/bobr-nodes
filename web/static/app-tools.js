@@ -657,6 +657,40 @@ function manualIp(n, d, preset) {
     } }] });
 }
 
+/* проба запасного пути: копия балансировщика страны, которую видит один клиент */
+const BT = {};
+function balTest(pid) {
+  const S = BT[pid] || (BT[pid] = { q: '', tag: '', who: null, found: null, n: 0 });
+  const load = () => { S.loading = true; S.err = ''; api(`profiles/${pid}/baltest`).then(d => { S.d = d; }, e => { S.err = e.message; }).then(() => { S.loading = false; render(true); }); };
+  if (!S.d && !S.loading && !S.err) load();
+  if (!S.d || (!S.d.test && !S.d.countries.length)) return null;
+  const T = S.d.test, C = S.d.countries, cur = C.find(c => c.tag === S.tag) || C[0];
+  const post = b => e => busyBtn(e, async () => {
+    try { S.d = await api(`profiles/${pid}/baltest`, 'POST', b); S.who = null; S.q = ''; S.found = null; haptic('ok'); toast(b.off ? 'Проба убрана' : 'Проба включена', b.off ? 'Обновите подписку в приложении' : 'Обновите подписку: три новых пункта в конце списка'); }
+    catch (x) { toast('Не получилось', x.message, 'bad'); load(); }
+    render();
+  });
+  const find = v => { S.q = v; S.who = null; clearTimeout(S.t); const n = ++S.n; if (v.trim().length < 2) { S.found = null; return render(); }
+    S.t = setTimeout(async () => { let r = []; try { r = (await api('clients/find?q=' + encodeURIComponent(v.trim()))).users.filter(u => u.pid === pid); } catch (x) { r = []; } if (n === S.n) { S.found = r; render(); } }, 350); };
+  const step = (t, s) => h('div', { class: 'li', style: 'cursor:default' }, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal' }, t), h('div', { class: 's', style: 'white-space:normal' }, s)));
+  const wrap = (...x) => h('section', { class: 'section', style: 'max-width:820px' }, h('div', { class: 'section-h' }, h('h2', null, 'Проба запасного пути')), x);
+  if (T) return wrap(h('p', { class: 'muted', style: 'margin:0 0 12px' }, `Идёт для ${T.name}, больше её никто не видит. Обновите подписку в приложении и по очереди включите три новых пункта. Каждому дайте 2–3 минуты и походите по сайтам.`),
+    h('div', { class: 'list', style: 'margin-bottom:12px' },
+      step(`${T.label} · проба`, 'Обычная работа: сайты открываются как всегда, скорость та же'),
+      step(`${T.label} · проба: одна нода упала`, 'В списке есть нода, которой не существует. Первые 1–2 минуты часть сайтов может не открываться, потом всё ровно'),
+      step(`${T.label} · проба: проверка недоступна`, 'Приложению кажется, что упали все. Интернет должен работать всё время')),
+    btn('Убрать пробу', post({ off: 1 }), '', 'x'));
+  if (!S.d.can) return wrap(h('p', { class: 'muted', style: 'margin:0' }, 'Нужна Remnawave поновее: эта версия не умеет показывать хост только одному клиенту.'));
+  return wrap(h('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Сейчас приложение продолжает посылать часть соединений на упавшую ноду. Запасной путь это исправляет. Проверьте на себе: рабочие хосты и чужие подписки не меняются.'),
+    h('div', { class: 'sheet form', style: 'padding:16px' },
+      fld('Страна', h('select', { class: 'sel', onchange: e => { S.tag = e.target.value; render(); } }, C.map(c => h('option', { value: c.tag, selected: c === cur }, `${c.label} · ${pl(c.nodes, 'нода', 'ноды', 'нод')}${c.has ? ' · запасной путь уже есть' : ''}`))),
+        cur.nodes < 2 ? 'Внутри пока одна нода — сначала «Рекомендации» → «Собрать в балансировщик страны»' : null),
+      fld('Кому показать', h('input', { class: 'inp', 'data-k': 'btq', value: S.who ? S.who.name : S.q, placeholder: 'Имя, @ник или Telegram ID', autocapitalize: 'off', spellcheck: 'false', oninput: e => find(e.target.value) }), 'Ваша собственная подписка'),
+      !S.who && S.found ? S.found.length ? h('div', { class: 'list' }, S.found.slice(0, 6).map(u => h('button', { type: 'button', class: 'li', onclick: () => { S.who = u; S.found = null; render(); } },
+        h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, u.name), u.handle ? h('div', { class: 's' }, u.handle) : null)))) : h('div', { class: 'hint' }, 'Никого не нашлось') : null,
+      h('div', null, btn('Включить пробу', post({ tag: cur.tag, key: S.who && S.who.key }), 'primary', '', { disabled: !S.who || cur.nodes < 2 || null }))));
+}
+
 /* ═════════ Балансировщик из хостов ═════════ */
 // выбранные хосты → скрытые с тегом; бот делает шаблон Balancer_<тег> и видимый хост-балансировщик (или дополняет готовый)
 function setBalancer(pid) {
