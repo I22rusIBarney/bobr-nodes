@@ -162,6 +162,25 @@ def job_text(job: dict, profile_name: str = '', last: str = '', panel: bool = Fa
     return '\n'.join(lines)
 
 
+def near_country(nodes: list[dict], uuid: str) -> tuple[list[dict], str]:
+    """Перестановка: нода uuid — после последней ноды своей страны. ([{uuid, viewPosition}] изменившихся, имя соседа).
+    Двигаем, только если она в самом конце списка: стоит не там — значит, её уже поставили руками."""
+    if not all(isinstance(n.get('viewPosition'), int) for n in nodes):
+        return [], ''
+    order = sorted(nodes, key=lambda n: n['viewPosition'])
+    if len(order) < 3 or order[-1]['uuid'] != uuid:
+        return [], ''
+    me, rest = order[-1], order[:-1]
+    cc = (me.get('countryCode') or '').upper()
+    at = max((i for i, n in enumerate(rest) if (n.get('countryCode') or '').upper() == cc), default=-1) if cc and cc != 'XX' else -1
+    if at < 0 or at == len(rest) - 1:       # страна новая или нода уже рядом
+        return [], ''
+    new, pos = rest[:at + 1] + [me] + rest[at + 1:], [n['viewPosition'] for n in order]
+    if len(set(pos)) < len(pos):            # одинаковые места — нумеруем заново
+        pos = list(range(pos[0], pos[0] + len(pos)))
+    return [{'uuid': n['uuid'], 'viewPosition': p} for n, p in zip(new, pos) if n['viewPosition'] != p], rest[at].get('name') or ''
+
+
 class Runner:
     def __init__(self, store: Store, bot, logdir: str | Path = 'data/logs', *, deploy=engine.deploy,
                  deploy_recipe=engine.deploy_recipe, update_node=engine.update_node, reip=engine.reip,
@@ -451,6 +470,20 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             log.warning('bind hosts %s: %s', node.get('domain'), e)
             say('⚠️ хосты к ноде в панели привязать не вышло — на работу это не влияет')
+
+    @staticmethod
+    def place_node(prof: dict, node: dict, say) -> None:
+        """Новая нода в списке панели — сразу после нод своей страны. Для удобства: не вышло — установка всё равно удалась."""
+        try:
+            panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+            nodes = panel.call('GET', '/api/nodes')
+            moves, after = near_country(nodes, node['panel_uuid'])
+            if moves:
+                panel.call('POST', '/api/nodes/actions/reorder', {'nodes': moves})
+                say(f'панель: нода поставлена в списке рядом с «{after}»')
+        except Exception as e:  # noqa: BLE001
+            log.warning('place node %s: %s', node.get('domain'), e)
+            say('⚠️ поставить ноду в списке панели рядом с нодами её страны не вышло — на работу это не влияет')
 
     def set_provider(self, prof: dict, node: dict, d: dict, say) -> None:
         """Провайдер в карточке ноды панели. Для удобства: не вышло — установка всё равно удалась."""
@@ -961,6 +994,7 @@ class Runner:
                     if node.get('panel_uuid'):
                         await asyncio.to_thread(self.bind_hosts, pconf, node, on_log)
                         await asyncio.to_thread(self.set_provider, {**pconf, 'id': prof['id']}, node, d, on_log)
+                        await asyncio.to_thread(self.place_node, pconf, node, on_log)
             if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)
                 self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
                 if node.get('entry_ips'):  # дополнительные входы ноды: по ним бот найдёт и уберёт их хосты
