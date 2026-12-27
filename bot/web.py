@@ -4741,16 +4741,21 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         # между проверкой имён и этой строкой был запрос в Bobr Cloud: тот же запрос, отправленный дважды, купил бы второй сервер
         if set(checked) & (store.used_domains() - set(free or ())):
             raise ApiError('Установка этих нод уже запущена — ход в «Задачах»', 409)
+        near, stok = None, str(b.get('scale_tok') or '')
+        if stok and autopilot is not None and autopilot.scale_owner(stok) == p['id']:      # докупка из «Решений»
+            near = {'autoscale': True, 'scale_for': autopilot.get(f'ap:scaleask:{stok}').get('uuid')}
         ids = []
         for (loc, idx, doms, custom, servers), host in zip(plan, hosts):
             note = {'rebuild': {'uuid': rebuild['uuid'], 'ip': rebuild['ip'] if engine.is_ip(rebuild['address']) else '',
                                 'reinstall': rebuild['reinstall'], 'from': rebuild['node']}} \
                 if rebuild and servers and int(servers[0]['id']) == rebuild['server_id'] else None
-            note = {**(note or {}), **xenc_note} or None
+            note = {**(note or {}), **xenc_note, **(near or {})} or None
             ids += await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], cat, loc, idx, period, doms,
                                          squads, str(b.get('remark') or '')[:100], host,
                                          'en' if b.get('remark_lang') == 'en' else 'ru', places, extras, custom, servers, note=note,
                                          script_id=script)
+        if near and ids:
+            autopilot.scale_done(stok, uid_of(request), audit.who_of(request['user']), ', '.join(checked))
         return J({'ids': ids})
 
     # ── мои скрипты ──
@@ -5429,7 +5434,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if found and not can(request, found[0]):
             raise ApiError('Нода не найдена', 404)
         # новая нода: домен, тариф и сквады выбирает администратор — без них покупки нет
-        choice = {'zone': str(b.get('zone') or '')[:100], 'idx': b.get('idx'), 'squads': b.get('squads'), 'loc': str(b.get('loc') or '')[:40]} if what in ('replace', 'confirm') else None
+        choice = {'zone': str(b.get('zone') or '')[:100], 'idx': b.get('idx'), 'squads': b.get('squads'), 'spec': b.get('spec'), 'loc': str(b.get('loc') or '')[:40]} if what in ('replace', 'confirm') else None
         try:
             return J({'ok': True, 'message': await mon().action(tok, what, choice, pid, uuid)})
         except ValueError as e:
@@ -7410,7 +7415,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         scale_ask_or_404(request, tok)
         try:
             msg = await pilot().scale_confirm(tok, uid_of(request), audit.who_of(request['user']),
-                                              {'zone': b.get('zone'), 'idx': b.get('idx'), 'squads': b.get('squads')})
+                                              {'zone': b.get('zone'), 'idx': b.get('idx'), 'squads': b.get('squads'), 'spec': b.get('spec')})
         except ValueError as e:
             raise ApiError(str(e)) from None
         return J({'ok': not msg.startswith(('Не ', 'Предложение', 'Выбранного', 'Группы')), 'message': msg})

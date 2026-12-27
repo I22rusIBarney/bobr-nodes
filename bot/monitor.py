@@ -1540,7 +1540,10 @@ class Monitor:
             raise ValueError(f'локации «{loc or "?"}» сейчас нет в Bobr Cloud')
         if loc != (bd.get('location') or ''):
             bd = {**bd, 'idx': None, 'custom': None}  # «как у старой» — только в её локации
-        if isinstance(choice.get('idx'), int):  # тариф выбрали в панели
+        if choice.get('spec'):                  # своя конфигурация из окна покупки
+            custom = await svc.custom_offer(self.store, prof, cat, loc, choice['spec'])
+            idx, why = None, svc.spec_text(custom)
+        elif isinstance(choice.get('idx'), int):  # тариф выбрали в панели
             o = next((x for x in L['offers'] if x['idx'] == choice['idx']), None)
             if not o:
                 raise ValueError('выбранного тарифа больше нет в этой локации — откройте выбор заново')
@@ -1552,10 +1555,10 @@ class Monitor:
         if not zone or not squads:  # домен и сквады выбирает администратор в окне подтверждения
             raise ValueError('покупка не подтверждена: не выбраны домен и сквады новой ноды')
         doms = await svc.auto_domains(self.store, prof, loc, 1, base=zone)
-        extras = {k: bd.get(k) for k in ('psiphon', 'warp', 'xhttp') if bd.get(k)}
+        extras = {k: bd.get(k) for k in ('psiphon', 'warp', 'xhttp', 'hy2') if bd.get(k)}
         ids = await svc.create_jobs(self.store, self.runner, self.chat(prof), prof['id'], cat, loc, idx, '1m', doms,
                                     squads=squads, host=bd.get('host'), extras=extras, custom=custom,
-                                    note={'monitor': True, 'replaces': st['addr']})
+                                    note={'monitor': True, 'replaces': st['addr'], **({'installer': bd['installer']} if bd.get('installer') else {})})
         self.store.set(f'mon_buys:{prof["id"]}', json.dumps(buys + [time.time()]))
         return ids[0], f'покупаю новую ноду {doms[0]} в {L["flag"]} {L["name"]}, {why}'
 
@@ -1631,7 +1634,7 @@ class Monitor:
         return {'alts': alts, 'suggest': suggest, 'suggest_why': why,
                 'name': st.get('name') or st['addr'], 'loc': loc, 'loc_name': L['name'] if L else '', 'flag': L['flag'] if L else '',
                 'available': bool(L), 'zones': zones, 'zone': zone, 'offers': sorted(offers, key=lambda o: o['price_kop']),
-                'same': same, 'custom': bool(bd.get('custom')),
+                'same': same, 'pid': prof['id'], **svc.conf_view(cat, bd), 'like': svc.like_view(self.store, prof, {**bd, 'script_id': 'group'} if not bd.get('installer') else bd),
                 'squads': squads, 'squads_default': [x for x in mine if any(s['uuid'] == x for s in squads)],
                 'step': st.get('step') if st.get('status') == 'confirm' else 'replace',
                 'buys_left': max(0, cfg['mon_max_buys'] - len(self.buys_today(prof['id']))), 'old': cfg['mon_old']}
@@ -1797,4 +1800,9 @@ def clean_choice(choice: dict | None) -> dict:
     loc = str(c.get('loc') or '').strip().lower()
     if loc and not re.fullmatch(r'[a-z0-9_-]{1,40}', loc):
         raise ValueError('Неверная локация')
-    return {'zone': zone, 'idx': idx, 'squads': squads[:20], **({'loc': loc} if loc else {})}
+    spec = c.get('spec')
+    if spec is not None:       # своя конфигурация: диапазоны и цену проверит svc.custom_offer
+        if not isinstance(spec, dict) or not all(isinstance(spec.get(k), int) and not isinstance(spec.get(k), bool) for k in ('cpu', 'ram', 'disk')):
+            raise ValueError('Своя конфигурация: нужны vCPU, память и диск числами')
+        idx, spec = None, {k: spec[k] for k in ('cpu', 'ram', 'disk')}
+    return {'zone': zone, 'idx': idx, 'squads': squads[:20], **({'spec': spec} if spec else {}), **({'loc': loc} if loc else {})}

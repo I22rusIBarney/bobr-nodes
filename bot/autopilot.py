@@ -838,7 +838,8 @@ class Autopilot:
         offers = sorted(({'idx': o['idx'], 'label': svc.spec_text(o), 'price_kop': o['price_kop']} for o in (L['offers'] if L else [])), key=lambda o: o['price_kop'])
         return {'pid': prof['id'], 'name': ask.get('name') or ask['addr'], 'loc': bd.get('location') or '', 'loc_name': L['name'] if L else '', 'flag': L['flag'] if L else '',
                 'available': bool(L), 'zones': zones, 'zone': base or (zones[0] if zones else ''), 'offers': offers,
-                'same': bd.get('idx') if any(o['idx'] == bd.get('idx') for o in offers) else None,
+                'same': bd.get('idx') if any(o['idx'] == bd.get('idx') for o in offers) else None, **svc.conf_view(cat, bd),
+                'like': svc.like_view(self.store, prof, bd), 'hot': hot(self.get(f'ap:load:{prof["id"]}:{ask["uuid"]}')), 'was': next((svc.spec_text(o) for o in (L['offers'] if L else []) if o['idx'] == bd.get('idx')), ''),
                 'squads': squads, 'squads_default': [x for x in mine if any(s['uuid'] == x for s in squads)]}
 
     async def scale_confirm(self, tok: str, by: int = 0, who: str = '', choice: dict | None = None) -> str:
@@ -858,16 +859,39 @@ class Autopilot:
             plan = await self.plan_scale(prof, n, bd)
             if isinstance(plan, str):
                 return 'Не докупаю: ' + plan
-            if choice['idx'] is not None and choice['idx'] != plan['idx']:  # администратор выбрал другой тариф
+            if choice.get('spec'):          # своя конфигурация из конструктора
+                try:
+                    o = await svc.custom_offer(self.store, prof, plan['cat'], plan['loc'], choice['spec'])
+                except (BcloudError, ValueError):
+                    self.put(f'ap:scaleask:{tok}', ask)
+                    raise
+                plan = {**plan, 'idx': None, 'custom': o, 'price': int(o['price_kop']), 'label': f'{plan["L"]["flag"]} {plan["L"]["name"]}, {svc.spec_text(o)}'}
+            elif choice['idx'] is not None and choice['idx'] != plan['idx']:  # администратор выбрал другой тариф
                 o = next((x for x in plan['L']['offers'] if x['idx'] == choice['idx']), None)
                 if not o:
                     self.put(f'ap:scaleask:{tok}', ask)  # ничего не купили — предложение остаётся, можно выбрать снова
                     return 'Выбранного тарифа больше нет в этой локации — откройте выбор заново'
                 plan = {**plan, 'idx': o['idx'], 'custom': None, 'price': int(svc.quote(plan['cat'], plan['loc'], o['idx'], '1m', 1)['one_kop']),
                         'label': f'{plan["L"]["flag"]} {plan["L"]["name"]}, {svc.spec_text(o)}'}
+            if choice.get('spec') or choice['idx'] is not None:       # порог остатка — для выбранной цены, а не для предложенной
+                left, floor = await bcloud_from(self.store, buyer_of(self.store, prof)).balance() - plan['price'], auto_cfg(prof)['scale_floor']
+                if left < floor * 100:
+                    self.put(f'ap:scaleask:{tok}', ask)
+                    return f'Не докупаю: после покупки за {plan["price"] // 100} ₽ на балансе останется меньше порога {floor} ₽'
             return f'Покупаю {await self.do_scale(prof, n, bd, plan, by, who, choice["zone"], choice["squads"])} — прогресс в «Задачах»'
         except (BcloudError, ValueError, engine.StepError) as e:
             return f'Не получилось: {e}'
+
+    def scale_done(self, tok: str, by: int = 0, who: str = '', what: str = '') -> str:
+        """Ноду рядом с перегруженной купили в мастере: снять вопрос и не спрашивать снова. Возвращает uuid перегруженной."""
+        a = self.get(f'ap:scaleask:{tok}')
+        if not a.get('pid'):
+            return ''
+        self.scale_drop(a['pid'], a.get('uuid'))
+        self.store.set(f'ap:scaled:{a["pid"]}:{a.get("uuid")}', str(time.time()))
+        from . import audit
+        audit.log(self.store, by, 'scale', 'Докупил ноду (подтвердил в панели)', a['pid'], f'{what}, рядом с {a.get("name") or a["addr"]}', who=who)
+        return a.get('uuid') or ''
 
     def scale_owner(self, tok: str) -> int | None:
         ask = self.get(f'ap:scaleask:{tok}')

@@ -210,3 +210,46 @@ def test_no_purchase_when_people_have_where_to_go(env, monkeypatch):
     assert not pilot.scale_pending()
     store.add_job('b', prof['id'], 1, {'location': 'pl', 'domain': 'pl2.ex.com'})
     assert 'уже ставится нода <b>pl2.ex.com' in pilot.relief(prof, pl1, [pl1], now)
+
+
+def test_scale_with_own_configuration(env, monkeypatch):
+    from bot import monitor as M
+    store, prof, pilot, bot, BC, created = env
+    asked = []
+
+    async def custom_offer(store_, p, cat, loc, spec):
+        asked.append((loc, spec))
+        if spec['ram'] > 64:
+            raise ValueError('память, ГБ: от 1 до 64')
+        return {'idx': None, **spec, 'price_kop': spec['ram'] * 10000, 'speed': ''}
+    monkeypatch.setattr(ap.svc, 'custom_offer', custom_offer)
+    asyncio.run(pilot.scale_offer(prof, NODE, BD))
+    tok = pilot.scale_pending()[0]['tok']
+    j = store.add_job('b0', prof['id'], 1, {'domain': 'hot.ex.com', 'ip': '1.2.3.4', **BD})
+    store.update_job(j, status='done')
+
+    def buy(ram):
+        return asyncio.run(pilot.scale_confirm(tok, choice={'zone': 'ex.com', 'squads': ['s'], 'spec': {'cpu': 1, 'ram': ram, 'disk': 15}}))
+    assert 'от 1 до 64' in buy(99) and pilot.scale_pending() and not created          # неверно — вопрос остаётся
+    assert 'меньше порога' in buy(9) and pilot.scale_pending() and not created        # 1000 ₽ − 900 ₽ < 500 ₽
+    assert buy(3).startswith('Покупаю')
+    loc, idx, _, kw = created[0]
+    assert loc == 'de' and idx is None and kw['custom']['ram'] == 3 and asked[-1] == ('de', {'cpu': 1, 'ram': 3, 'disk': 15})
+    with pytest.raises(ValueError):
+        M.clean_choice({'zone': 'x.com', 'squads': ['s'], 'spec': {'cpu': 1, 'ram': '2', 'disk': 10}})
+    v = ap.svc.conf_view({'configurator': {'cpu': {}}}, {'custom': {'cpu': 1, 'ram': 2, 'disk': 20, 'price_kop': 5}})
+    assert v == {'configurator': {'cpu': {}}, 'custom': {'cpu': 1, 'ram': 2, 'disk': 20}}
+
+
+def test_wizard_copies_node_and_closes_question(env):
+    store, prof, pilot, bot, BC, created = env
+    bd = {**BD, 'script_id': None, 'hy2': {'hop': True}, 'host': {'mode': 'balancer', 'tags': ['DE', 'NORMAL'], 'balancer': {'tag': 'DE'}, 'port': 8433}}
+    v = ap.svc.like_view(store, prof, bd)
+    assert (v['script'], v['mode'], v['ctag'], v['extra'], v['port'], v['hyHop']) == (None, 'balancer', 'DE', ['NORMAL'], 8433, True)
+    assert 'балансировщике DE' in v['hosts'] and 'Hysteria2' in v['extras'] and 'порт 8433' in v['extras'] and v['known'] and 'встроенный' in v['script_title']
+    assert ap.svc.like_view(store, prof, {'installer': 'xenc'})['script'] == 'xenc' and not ap.svc.like_view(store, prof, {})['known']
+    assert ap.svc.like_view(store, prof, {'script_id': 77})['script'] == 'group'                  # скрипт удалили
+    asyncio.run(pilot.scale_offer(prof, NODE, BD))
+    tok = pilot.scale_pending()[0]['tok']
+    assert pilot.scale_done(tok, 1, 'я', 'de-2.ex.com') == 'u1' and not pilot.scale_pending() and pilot.scale_done(tok) == ''
+    assert 'уже докупал' in asyncio.run(pilot.plan_scale(prof, NODE, BD))
