@@ -949,7 +949,7 @@ function openBell() {
 }
 
 /* ── Поиск и команды ⌘K ── */
-function openPalette() {
+function openPalette(only) {   // only — выбор из короткого списка: { ph, cmds }
   if ($('.palette')) return;
   // синонимы: по ним раздел находится, даже если в названии этих слов нет
   const KW = { bot: 'обновить бота версия апдейт update автообновление', backup: 'бэкап копия восстановление пароль', connections: 'cloudflare токен gemini deepseek kimi qwen claude нейросеть ии ключ bobr cloud подключить',
@@ -957,18 +957,21 @@ function openPalette() {
     scripts: 'установщик github скрипт', transfer: 'перенести хосты панель', routing: 'xray json шаблон архив zip', upstreams: 'подписка продавец happ hwid хосты автообновление', migrate: 'перенос сервер переезд',
     users: 'приглашение доступ инвайт', tariff: 'цена подписка оплата', look: 'тема тёмная светлая классический' };
   const GTABS = [['nodes', 'Ноды', 'список нод'], ['upstreams', 'Хосты: подписки продавцов', 'подписка продавец happ hwid'], ['routing', 'Хосты: роутинг', 'xray json шаблон архив zip'],
+    ['mihomo', 'Хосты: для mihomo', 'clash роутер openwrt подписка'], ['map', 'Пользователи на карте', 'карта города ip откуда подключаются'],
     ['watch', 'Хосты: проверка из России', 'что проверять чекеры белые списки балансировщик теги'], ['balancer', 'Хосты: балансировщик', 'балансир балансировщик тег скрытые хосты'], ['transfer', 'Хосты: перенос', 'перенести хосты панель'], ['protect', 'Защита', 'torrent blocker торренты вебхук сканеры ingress egress фильтр страж'],
     ['mon', 'Проверка и починка', 'мониторинг подписка чекеры починка замена'], ['auto', 'Автоматизация и аренда', 'автообновление нагрузка докупка продление сервер оплата'],
     ['settings', 'Настройки группы', 'панель токен домен сквады скрипт удалить лишнее уборка cloudflare дубли dns a-записи']];
   const tabGo = (pid, t) => () => { if (HOST_SET[t]) { UI.ghost = t; t = 'hosts'; } go(`group/${pid}/${t}`); };
-  groups().forEach(p => loadHosts(p.id));  // хосты — для поиска; пока печатают, успеют загрузиться
-  const hostCmds = () => groups().flatMap(p => (((D.hw || {})[p.id] || {}).hosts || []).map(x => [p, x])).slice(0, 500).map(([p, x]) => ({ g: 'Хосты', l: x.remark || x.address,
+  if (!only) groups().forEach(p => loadHosts(p.id));  // хосты — для поиска; пока печатают, успеют загрузиться
+  const hostCmds = () => only ? [] : groups().flatMap(p => (((D.hw || {})[p.id] || {}).hosts || []).map(x => [p, x])).slice(0, 500).map(([p, x]) => ({ g: 'Хосты', l: x.remark || x.address,
     s: x.address + (x.port ? ':' + x.port : '') + ' · ' + p.name, i: 'radar', fn: () => { UI.ghost = 'watch'; UI.hg = p.id; UI.hq = x.remark || x.address; go(`group/${p.id}/hosts`); }, q: [x.remark, x.address, p.name, ...(x.tags || [])].join(' ') }));
-  const cmds = [
+  const cmds = only ? only.cmds : [
+    ...placeCmds(),
     ...NAV.filter(x => !x.admin || isAdmin()).map(x => ({ g: 'Разделы', q: x.id === 'agent' ? 'ии ai чат агент нейросеть спросить deepseek kimi claude' : '', l: x.l, i: x.i, fn: () => go(x.id) })),
     { g: 'Действия', l: 'Добавить ноды', i: 'plus', fn: () => openDeploy(), q: 'купить установить новая нода' },
     { g: 'Действия', l: 'Поставить ноду на свой сервер', i: 'server', fn: () => { openDeploy(); if (UI.wiz) { UI.wiz.src = 'ssh'; render(); } }, q: 'свой сервер ssh другой хостер' },
     { g: 'Действия', l: 'Новая группа', i: 'layers', fn: () => newGroup(), q: 'панель remnawave подключить' },
+    ...(D.wallet && D.wallet.balance_kop != null ? [{ g: 'Действия', l: 'Пополнить баланс', i: 'wallet', fn: () => topUp(), q: 'деньги оплата bobr cloud кошелёк' }] : []),
     { g: 'Действия', l: 'Обновить устаревшие ноды', i: 'up', fn: () => updateNodes(allNodes().filter(outdated)) },
     { g: 'Действия', l: 'Проверить ноды из России', i: 'shield', fn: () => api('monitor/check', 'POST').then(() => toast('Проверка запущена', 'Результат — через 1–2 минуты')).catch(e => toast('Не получилось', e.message, 'bad')) },
     { g: 'Действия', l: 'У клиента не работает', i: 'users', k: 'clients', fn: () => go('clients'), q: 'клиенты у клиента не работает поддержка ответ пропали ушли подписчик' },
@@ -984,27 +987,27 @@ function openPalette() {
   const often = (list, min, n) => list.filter(c => used(c) >= min).sort((a, b) => used(b) - used(a)).slice(0, n);
   // поиск по словам в любом порядке; выше — где запрос в начале названия
   const score = (c, words, s) => {
-    const hay = (c.q || c.l + ' ' + (c.s || '')).toLowerCase() + ' ' + c.l.toLowerCase();
+    const l = findNorm(c.l), hay = findNorm(c.q || c.l + ' ' + (c.s || '')) + ' ' + l;
     if (!words.every(w => hay.includes(w))) return -1;
-    const l = c.l.toLowerCase();
-    return (l.startsWith(s) ? 3 : 0) + (l.includes(s) ? 2 : 0) + (words.every(w => l.includes(w)) ? 1 : 0);
+    return (l.startsWith(s) || l.startsWith(findStem(s)) ? 3 : 0) + (l.includes(s) ? 2 : 0) + (words.every(w => l.includes(w)) ? 1 : 0);
   };
   let q = '', idx = 0, shown = [];
   const list = h('div', { class: 'pal-list', role: 'listbox', id: 'pal-list' });
   const draw = () => {
-    const s = q.trim().toLowerCase(), words = s.split(/\s+/).filter(Boolean);
+    const s = findNorm(q).trim(), words = s.split(/\s+/).filter(Boolean).map(findStem);
     let top = [];
-    if (!s) {
+    if (only && !s) shown = cmds;
+    else if (!s) {
       top = often([...cmds, ...hostCmds()], 0.5, 5);
       shown = [...top, ...cmds.filter(c => (c.g === 'Разделы' || c.g === 'Действия') && !top.includes(c))];
     } else {
       const hits = [...cmds, ...hostCmds()].map(c => [c, score(c, words, s)]).filter(([, v]) => v >= 0);
-      const order = ['Действия', 'Настройки', 'Разделы', 'Ноды', 'Хосты', 'Группы', 'Задачи'];
+      const order = ['Действия', 'Настройки', 'Разделы', 'Внутри разделов', 'Ноды', 'Хосты', 'Группы', 'Задачи'];
       const best = Object.fromEntries(order.map(g => [g, Math.max(-1, ...hits.filter(([c]) => c.g === g).map(([, v]) => v))]));
       const groupsSorted = [...order].sort((a, b) => best[b] - best[a] || order.indexOf(a) - order.indexOf(b));
       // набрали название целиком — оно важнее привычек; один случайный выбор первым ещё не ставит
-      top = hits.some(([c]) => c.l.toLowerCase() === s && used(c) < 1.5) ? [] : often(hits.map(([c]) => c), 1.5, 3);
-      shown = top.concat(groupsSorted.flatMap(g => hits.filter(([c]) => c.g === g && !top.includes(c)).sort((a, b) => b[1] - a[1] || used(b[0]) - used(a[0])).map(([c]) => c).slice(0, g === 'Ноды' || g === 'Хосты' ? 8 : 6)));
+      top = hits.some(([c]) => findNorm(c.l) === s && used(c) < 1.5) ? [] : often(hits.map(([c]) => c), 1.5, 3);
+      shown = top.concat(groupsSorted.flatMap(g => hits.filter(([c]) => c.g === g && !top.includes(c)).sort((a, b) => b[1] - a[1] || used(b[0]) - used(a[0])).map(([c]) => c).slice(0, ['Ноды', 'Хосты', 'Внутри разделов'].includes(g) ? 8 : 6)));
     }
     idx = Math.min(idx, Math.max(0, shown.length - 1));
     let g = '';
@@ -1017,7 +1020,7 @@ function openPalette() {
   };
   const run = c => { close(); c.fn();
     if (!c.once) api('search/pick', 'POST', { k: keyOfCmd(c) }).then(r => { D.st.search = r.search; }).catch(() => {}); };
-  const inp = h('input', { placeholder: 'Нода, хост, настройка или действие…', 'aria-label': 'Поиск', role: 'combobox', 'aria-controls': 'pal-list', 'aria-expanded': 'true',
+  const inp = h('input', { placeholder: only ? only.ph : 'Нода, хост, настройка или действие…', 'aria-label': 'Поиск', role: 'combobox', 'aria-controls': 'pal-list', 'aria-expanded': 'true',
     oninput: e => { q = e.target.value; idx = 0; draw(); },
     onkeydown: e => {
       if (e.key === 'ArrowDown') { idx = (idx + 1) % shown.length; draw(); e.preventDefault(); }
