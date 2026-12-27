@@ -604,8 +604,9 @@ async def main():
     bal_hosts = [h for h in new_hosts if h.get('xrayJsonTemplateUuid')]
     ok(len(node_hosts) == 2 and all(h['isHidden'] and h['tags'] == ['DE', 'NORMAL'] for h in node_hosts),
        f'хосты нод скрытые, с тегами DE и NORMAL: {[(h["isHidden"], h["tags"]) for h in node_hosts]}')
-    ok(sorted(h['remark'] for h in node_hosts) == sorted(f'🇩🇪 Германия {d.split(".")[0][2:]}' for d in dj['domains']),
-       f'названия хостов по шаблону: {[h["remark"] for h in node_hosts]}')
+    was = [h for h in world.hosts[:hosts_before] if h['address'].startswith('de') and 'DE' in (h.get('tags') or [])]
+    ok(len(was) == 2 and all(h['isHidden'] for h in was) and sorted(h['remark'] for h in was + node_hosts) == [f'🇩🇪 Германия {i}' for i in (1, 2, 3, 4)],
+       f'стоявшие раньше ноды страны — в том же балансировщике, номера подряд: {[(h["remark"], h.get("isHidden")) for h in was + node_hosts]}')
     detpl = next((t for t in world.templates if t['name'] == 'Balancer_de'), None)
     ok(detpl and detpl['templateJson']['remnawave']['injectHosts'][0]['selector']['pattern'] == '^DE$'
        and detpl['templateJson']['routing']['balancers'][0]['selector'] == ['de']
