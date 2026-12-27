@@ -497,7 +497,7 @@ async def main():
     await dp.feed_update(bot, upd_msg('/start ' + token, VASYA))
     ok(any('Доступ открыт' in t for t in sent_to(n, 77)) and any('По приглашению' in t for t in sent_to(n, 1)),
        f'Вася вошёл по ссылке, администратору сообщили: {[m.text[:40] for _, m in sess.sent[n:] if hasattr(m, "text")]}')
-    ok(any('<b>1</b> группа' in t for t in sent_to(n, 77)), 'в меню Васи сразу его группа (завёл администратор)')
+    ok(any('Групп — <b>1</b>' in t for t in sent_to(n, 77)), 'в меню Васи сразу его группа (завёл администратор)')
 
     # ── оформление для всех: задаёт администратор, личный выбор пользователя после этого снова возможен
     ok((await vwapi('theme', 'POST', {'mode': 'dark'}))[1]['mode'] == 'dark', 'тема — своя у каждого')
