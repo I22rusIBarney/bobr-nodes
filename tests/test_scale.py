@@ -173,3 +173,40 @@ def test_settled_failures():
     assert s([J(1, 'failed', **up), J(2, 'done', kind='upgrade', node_uuid='other')]) == {}
     assert s([J(1, 'failed', domain='de1.x', ip='1.1.1.1'), J(2, 'done', domain='de1.x', ip='2.2.2.2')]) == {1: 'done'}
     assert s([J(1, 'failed', domain='de1.x'), {**J(2, 'done', domain='de1.x'), 'profile_id': 2}]) == {}
+
+
+def test_no_purchase_when_people_have_where_to_go(env, monkeypatch):
+    """Рядом новая нода, идущая установка или свободный сосед — покупать третью не зовём, старый вопрос снимаем."""
+    from datetime import datetime, timezone
+    store, prof, pilot, bot, BC, created = env
+    now = time.time()
+
+    def N(u, users, age_h, cc='PL', **k):
+        return {'uuid': u, 'name': u, 'address': u + '.x', 'countryCode': cc, 'usersOnline': users, 'isConnected': True,
+                'createdAt': datetime.fromtimestamp(now - age_h * 3600, timezone.utc).isoformat().replace('+00:00', 'Z'), **k}
+    pl1, lodge, lux = N('u1', 67, 900), N('lodge', 9, 2), N('lux', 48, 900)
+    pilot.put(f'ap:load:{prof["id"]}:lux', {'mem': 31, 'cpu': 5})
+    t = pilot.relief(prof, pl1, [pl1, lodge, lux], now)
+    assert t.startswith('Покупать не нужно') and 'lodge' in t and '9 против 67' in t and 'обновят подписку' in t and 'lux' in t and 'память 31%' in t
+    assert pilot.relief(prof, pl1, [pl1, N('se', 1, 2, 'SE')], now) == ''                                     # другая страна
+    assert pilot.relief(prof, pl1, [pl1, {**lodge, 'isConnected': False}], now) == ''
+    assert pilot.relief(prof, pl1, [pl1, N('new', 60, 2)], now) == ''                                         # новая уже набрала людей
+    assert pilot.relief(prof, pl1, [pl1, N('old', 9, 900)], now) == ''                                        # давняя, нагрузку не знаем
+    pilot.put(f'ap:load:{prof["id"]}:lodge', {'mem': 95})
+    assert pilot.relief(prof, pl1, [pl1, lodge], now) == ''                                                   # соседу самому тесно
+    pilot.put(f'ap:load:{prof["id"]}:lodge', {})
+    text, mk = pilot.load_card(prof, pl1, {'mem': 90, 'high': 3}, ['mem'], None, t)
+    assert 'Покупать не нужно' in text and 'ещё одна нода' not in text and 'Выбрать ноду' not in str(mk)
+    asyncio.run(pilot.scale_offer(prof, pl1, BD))
+    assert pilot.scale_pending()
+
+    class P:
+        def call(self, *a):
+            return [pl1, lodge]
+    monkeypatch.setattr(pilot, 'panel', lambda p: P())
+    monkeypatch.setattr(ap.svc, 'node_ssh', lambda *a: None)
+    store.save_profile({**prof, 'auto': {**prof['auto'], 'load': True}})
+    asyncio.run(pilot.check_load())
+    assert not pilot.scale_pending()
+    store.add_job('b', prof['id'], 1, {'location': 'pl', 'domain': 'pl2.ex.com'})
+    assert 'уже ставится нода <b>pl2.ex.com' in pilot.relief(prof, pl1, [pl1], now)
