@@ -28,3 +28,16 @@ def test_two_groups_collapse_and_broken_detect():
 def test_base_prefers_normal():
     xray = [{'uuid': 'a', 'name': 'cdn', 'templateJson': CDN2}, {'uuid': 'b', 'name': 'Balancer Normal', 'templateJson': NORMAL}]
     assert engine.balancer_base(xray)['uuid'] == 'b'
+
+
+def test_fallback():
+    t = engine.make_balancer_template(NORMAL, 'NL')                       # новые страны — сразу с запасным путём
+    assert t['routing']['balancers'][0]['fallbackTag'] == 'nl' and 'fallbackTag' not in NORMAL['routing']['balancers'][0]
+    assert engine.with_fallback(t) is None                                 # второй раз делать нечего
+    assert engine.make_balancer_template(t, 'SE')['routing']['balancers'][0]['fallbackTag'] == 'se'
+    two = engine.with_fallback(CDN2)
+    assert [b['fallbackTag'] for b in two['routing']['balancers']] == ['main', 'cdn'] and 'fallbackTag' not in str(CDN2)
+    own = {**NORMAL, 'routing': {'balancers': [{'tag': 'b', 'selector': ['normal'], 'fallbackTag': 'block'}]}}
+    assert engine.with_fallback(own) is None                               # поставленное руками не меняем
+    for bad in ({**NORMAL, 'burstObservatory': None}, {**NORMAL, 'remnawave': {}}, {**NORMAL, 'routing': {'balancers': [{'selector': ['x']}]}}, None, {}):
+        assert engine.with_fallback(bad) is None

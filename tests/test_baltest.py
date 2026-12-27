@@ -10,6 +10,13 @@ from bot import baltest as bt, engine
 BASE = json.loads((Path(__file__).parent / 'balancer_base.json').read_text('utf-8'))
 
 
+def old_se():
+    """Шаблон страны, собранный до запасного пути."""
+    t = engine.make_balancer_template(BASE, 'SE')
+    t['routing']['balancers'][0].pop('fallbackTag')
+    return t
+
+
 class Store(dict):
     def set(self, k, v):
         self[k] = v
@@ -22,7 +29,7 @@ class Panel(engine.Panel):
         H = lambda u, a, tags=(), tpl=None: {'uuid': u, 'remark': '🇸🇪 Sweden' if tpl else u, 'address': a, 'port': 443, 'sni': a, 'alpn': 'h2,http/1.1', 'path': None, 'securityLayer': 'TLS', 'tags': list(tags),  # noqa: E731
                                              'isHidden': not tpl, 'isDisabled': False, 'xrayJsonTemplateUuid': tpl, 'inbound': {'configProfileUuid': 'p', 'configProfileInboundUuid': 'i'}, **vis}
         self.hosts = [H('bal', 'swe.x', tpl='tSE'), H('h1', 'swe.x', ['SE', 'NORMAL']), H('h2', 'barn.x', ['SE', 'NORMAL'])]
-        self.tpls = [{'uuid': 'tSE', 'name': 'Balancer_se', 'templateType': 'XRAY_JSON', 'templateJson': engine.make_balancer_template(BASE, 'SE')}]
+        self.tpls = [{'uuid': 'tSE', 'name': 'Balancer_se', 'templateType': 'XRAY_JSON', 'templateJson': old_se()}]
         self.sq = [{'uuid': 'base', 'name': 'Base', 'inbounds': [{'uuid': 'i'}]}]
         self.user = {'id': 7, 'username': 'me', 'status': 'ACTIVE', 'activeInternalSquads': [{'uuid': 'base'}]}
 
@@ -58,7 +65,7 @@ def state(p):
 
 
 def test_templates():
-    src = engine.make_balancer_template(BASE, 'SE')
+    src = old_se()
     was = copy.deepcopy(src)
     a, d, c = (bt.variant(src, k) for k in ('main', 'dead', 'probe'))
     assert src == was and 'fallbackTag' not in json.dumps(src)

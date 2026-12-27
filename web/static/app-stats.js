@@ -344,7 +344,7 @@ function adviceSection(gs) {
         gs.length > 1 ? h('b', null, p.name, h('span', { class: 'faint', style: 'font-weight:400;margin-left:8px;font-size:13px' }, pl(recs.length, 'совет', 'совета', 'советов'))) : null,
         recs.map(r => h('details', { class: 'adv' },
           h('summary', { style: 'display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none' },
-            h('span', { style: 'flex:none;color:var(--ink-3);display:flex' }, ic(r.kind === 'bridge' ? 'route' : r.kind === 'xray' ? 'up' : r.kind === 'provider' ? 'server' : r.kind === 'join' ? 'layers' : r.kind === 'decoy' || r.kind === 'foreign' ? 'globe' : 'key')),
+            h('span', { style: 'flex:none;color:var(--ink-3);display:flex' }, ic(r.kind === 'bridge' ? 'route' : r.kind === 'xray' ? 'up' : r.kind === 'provider' ? 'server' : r.kind === 'join' || r.kind === 'fallback' ? 'layers' : r.kind === 'decoy' || r.kind === 'foreign' ? 'globe' : 'key')),
             h('span', { style: 'flex:1;min-width:0' }, r.title),
             (run.done || []).includes(r.id) ? h('span', { class: 'st ok', style: 'flex:none' }, 'сделано') : r.blocked ? h('span', { class: 'st warn', style: 'flex:none' }, 'нельзя') : null),
           h('div', { style: 'display:grid;gap:6px;margin:8px 0 4px 30px;font-size:13px' },

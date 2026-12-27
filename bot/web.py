@@ -7099,6 +7099,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return [], []
         return [t for t in todo if t['nodes']], hosts
 
+    def fallback_todo(p: dict, pl) -> list[dict]:
+        """Шаблоны балансировщиков без запасного пути, которые кто-то получает: ими пользуется включённый видимый хост."""
+        try:
+            used = {h.get('xrayJsonTemplateUuid') for h in pl.call('GET', '/api/hosts') if not h.get('isHidden') and not h.get('isDisabled')}
+            return [{'uuid': t['uuid'], 'name': t.get('name') or '', 'json': new} for t in pl.templates()
+                    if t.get('templateType') == 'XRAY_JSON' and t['uuid'] in used and (new := engine.with_fallback(t.get('templateJson')))]
+        except Exception as e:  # noqa: BLE001 — остальные советы важнее
+            logging.getLogger(__name__).info('fallback %s: %s', p['id'], e)
+            return []
+
     def provider_todo(p: dict, pl, nodes: list[dict]) -> dict:
         from . import provider
         if all('providerUuid' not in n or n['providerUuid'] for n in nodes):
@@ -7194,6 +7204,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         recs.append(advisor.provider_rec(todo, {n['uuid']: n['name'] for n in nodes}))
         jt, _ = await asyncio.to_thread(join_todo, p, pl)
         recs.append(advisor.join_rec(jt))
+        recs.append(advisor.fallback_rec(await asyncio.to_thread(fallback_todo, p, pl)))
         old = [n for n in mine if n['uuid'] in ssh_ok and advisor.xray_old(up.xray_version(n))]
         target = ''
         if old:
@@ -7240,6 +7251,18 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                                 joinbal.apply(pl, [x for x in fresh if x['nodes'] and set(x['nodes']) <= set(t['nodes'])], hosts, say)
                     try:
                         await asyncio.to_thread(join_all)
+                    except engine.StepError as e:
+                        bad += 1
+                        say(f'панель: {e}')
+                    PC.drop(p['id'])
+                elif r['kind'] == 'fallback':
+                    def fallback_all():
+                        with engine.PANEL_LOCK:
+                            for t in fallback_todo(p, pl):     # читаем заново: шаблон могли поправить руками
+                                pl.call('PATCH', '/api/subscription-templates', {'uuid': t['uuid'], 'templateJson': t['json']})
+                                say(f'панель: у «{t["name"]}» теперь есть запасной путь')
+                    try:
+                        await asyncio.to_thread(fallback_all)
                     except engine.StepError as e:
                         bad += 1
                         say(f'панель: {e}')
