@@ -106,11 +106,11 @@ function sgGroupTap(e, p, ill) {
 function sgGroupRow(p) {
   const ns = allNodes().filter(n => n.pid === p.id), bad = ns.filter(ill).length, online = ns.reduce((a, n) => a + (n.online || 0), 0);
   const who = p.kind === 'user' ? p.created_by_label : p.kind === 'shared' ? 'от администратора' : '';
-  const word = D.nerr[p.id] ? 'панель не отвечает' : bad ? `${bad} требуют внимания` : '';
+  const word = D.nerr[p.id] ? 'панель не отвечает' : bad ? `${bad} требуют внимания` : '', U = (D.nodes[p.id] || {}).usual || {};
   return h('button', { type: 'button', class: 'sheet sg-group', onclick: e => sgGroupTap(e, p, ns.filter(ill)) },
-    h('span', { class: 'hd' }, h('b', null, p.name), word ? h('span', { class: 'st bad' }, bad === 1 && !D.nerr[p.id] ? '1 требует внимания' : word) : null),
+    h('span', { class: 'hd' }, h('b', null, p.name), word ? h('span', { class: 'st bad' }, bad === 1 && !D.nerr[p.id] ? '1 требует внимания' : word) : U.state ? h('span', { class: 'st warn' }, U.state === 'low' ? 'людей меньше обычного' : 'людей больше обычного') : null),
     ns.length ? sgMini(ns) : null,
-    h('span', { class: 'ft' }, [D.nodes[p.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : D.nerr[p.id] ? '' : 'загружаю…', online ? `${online.toLocaleString('ru-RU')} онлайн` : '', who, inBg(p.id) ? 'в фоне' : ''].filter(Boolean).join(' · ')));
+    h('span', { class: 'ft' }, [D.nodes[p.id] ? pl(ns.length, 'нода', 'ноды', 'нод') : D.nerr[p.id] ? '' : 'загружаю…', online ? `${online.toLocaleString('ru-RU')} онлайн` + (U.usual ? `, обычно ~${U.usual.toLocaleString('ru-RU')}` : '') : '', who, inBg(p.id) ? 'в фоне' : ''].filter(Boolean).join(' · ')));
 }
 const sgGroups = gs => h('div', { class: 'sg-groups' }, gs.map(sgGroupRow));
 

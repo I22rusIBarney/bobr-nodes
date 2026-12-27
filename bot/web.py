@@ -29,7 +29,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -1346,7 +1346,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         'profile': pr.get('name', ''), 'features': sorted(engine.features_of(pr.get('config'))),
                         'bot': n['address'] in bot, 'domain': (bot.get(n['address']) or {}).get('domain', ''),
                         'bridge_exit': entry_of.get(n['uuid']), 'bridge_entries': entries.get(n['uuid'], [])})
-        return {'nodes': out, 'bot_key': runner.bot_key()[1], 'versions': versions, 'stale': stale}
+        from . import online
+        return {'nodes': out, 'bot_key': runner.bot_key()[1], 'versions': versions, 'stale': stale,
+                'usual': online.brief(autopilot.get(f'ap:gonl:{p["id"]}'), p) if autopilot else None}
 
     async def node_versions(p: dict) -> dict:
         """Версия панели и последняя подходящая к ней версия ноды (Docker Hub) — цель обновления по умолчанию."""
@@ -1408,6 +1410,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 v = {}
             out.update(panel=v.get('panel', ''), node_target=v.get('target', ''), recommended=nmap.get(v.get('target', ''), ''))
         return J(out)
+
+    @r.get('/api/profiles/{pid}/online')
+    async def group_online(request):
+        """Онлайн группы: сейчас, обычно в этот день и час, графики, средний по дням недели."""
+        from . import online
+        p = profile_or_404(request.match_info['pid'], request)
+        return J(online.view(pilot().get(f'ap:gonl:{p["id"]}'), p))
 
     @r.get('/api/profiles/{pid}/nodes/{uuid}/load')
     async def node_load(request):
