@@ -91,12 +91,19 @@ def decoy_rec(cands: list[dict]) -> dict | None:
     """Ноды установщика Nuvrion с общей страницей «PokéHabitat»."""
     if not cands:
         return None
+    own = [c for c in cands if c.get('own')]
+    mine = 'Бот поставит свой небольшой сайт на домене ноды: чужие здесь показывать нельзя, соседей он не сканирует. '
+    near = ('Бот найдёт по соседству с каждой нодой настоящие сайты, проверит их, а нейросеть (если подключена) отсеет подозрительные и выберет '
+            'лучший; нода будет прозрачно показывать его (прокси). Не найдётся — поставит свой небольшой сайт. ')
+    how = mine if len(own) == len(cands) else near + (f'Для {", ".join(c["name"] for c in own)} — сразу свой сайт: чужие там показывать нельзя. ' if own else '')
     return {'id': 'decoy', 'kind': 'decoy', 'nodes': [c['uuid'] for c in cands],
             'title': f'Своя страница-приманка на {len(cands)} {_pl(len(cands), "ноде", "нодах", "нодах")}',
             'why': 'Без ключа эти ноды показывают один и тот же сайт установщика — по нему их легко связать между собой. '
-                   'Бот найдёт по соседству с каждой нодой настоящие сайты, проверит их, а нейросеть (если подключена) отсеет подозрительные и выберет '
-                   'лучший; нода будет прозрачно показывать его (прокси). Не найдётся — поставит свой небольшой сайт. Служебный API установщика закроется снаружи. Клиенты ничего не заметят.',
-            'names': [c['name'] for c in cands][:20], 'blocked': ''}
+                   + how + 'Служебный API установщика закроется снаружи. Клиенты ничего не заметят.',
+            'names': [c['name'] + (f' ({c["own"]})' if c.get('own') else '') for c in cands][:20], 'blocked': ''}
+
+
+UNKNOWN = 'хостер неизвестен'     # так отвечает donor.own_only_rule
 
 
 def foreign_rec(cands: list[dict]) -> dict | None:
@@ -106,9 +113,10 @@ def foreign_rec(cands: list[dict]) -> dict | None:
     hard = [c for c in cands if c['reality']]
     return {'id': 'foreign', 'kind': 'foreign', 'nodes': [c['uuid'] for c in cands], 'reality': [c['uuid'] for c in hard],
             'title': f'Убрать чужой сайт на {len(cands)} {_pl(len(cands), "ноде", "нодах", "нодах")}',
-            'why': 'Хостер запрещает прятаться за чужие сайты и может заблокировать сервер. Бот поставит вместо них свой сайт на домене ноды.'
+            'why': ('Хостер запрещает прятаться за чужие сайты и может заблокировать сервер. ' if any(c.get('own') != UNKNOWN for c in cands) else '')
+                   + ('Где хостер неизвестен, бот перестраховывается. ' if any(c.get('own') == UNKNOWN for c in cands) else '') + 'Бот поставит вместо них свой сайт на домене ноды.'
                    + (' Там, где чужое имя стоит в самих подключениях, Xray перезапустится, а клиентам может понадобиться обновить подписку.' if hard else ' Клиенты ничего не заметят.'),
-            'names': [f'{c["name"]}: {c["donor"]}' for c in cands][:20], 'blocked': ''}
+            'names': [c['name'] + (f' ({c["own"]})' if c.get('own') else '') + f': {c["donor"]}' for c in cands][:20], 'blocked': ''}
 
 
 def provider_rec(todo: dict[str, dict], names: dict[str, str]) -> dict | None:
