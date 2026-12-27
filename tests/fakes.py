@@ -240,6 +240,8 @@ def make_server(world: World) -> ThreadingHTTPServer:
                     W.hosts.append(h)
                     return self.send(201, {'response': h})
                 if p.startswith('/api/nodes/') and p.endswith('/actions/restart'):
+                    if not isinstance((b or {}).get('forceRestart'), bool):      # как настоящая панель
+                        return self.send(400, {'message': 'Validation failed'})
                     W.restarts.append(p.split('/')[3])
                     return self.send(200, {'response': {'eventSent': True}})
                 if p == '/api/hosts/actions/reorder':

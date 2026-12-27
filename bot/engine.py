@@ -1446,7 +1446,7 @@ class Panel:
     def restart_node(self, pnode: dict, log) -> None:
         """Перезапуск ноды из панели: Xray получает актуальный профиль и список пользователей."""
         try:
-            self.call('POST', f'/api/nodes/{pnode["uuid"]}/actions/restart', {})
+            self.call('POST', f'/api/nodes/{pnode["uuid"]}/actions/restart', {'forceRestart': True})
             log(f'панель: нода «{pnode["name"]}» перезапущена — пользователи профиля подтянуты')
         except StepError as e:
             log(f'⚠️ панель: не удалось перезапустить ноду ({e}) — если к ней не подключиться, перезапустите её в панели')

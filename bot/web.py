@@ -1462,9 +1462,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if ou.busy(p['id'], n['uuid']):
                 raise ApiError('По ноде уже идёт задача — дождитесь её')
             try:
-                await asyncio.to_thread(panel_of(p).call, 'POST', f'/api/nodes/{n["uuid"]}/actions/restart', {})
+                await asyncio.to_thread(panel_of(p).call, 'POST', f'/api/nodes/{n["uuid"]}/actions/restart', {'forceRestart': True})
             except engine.StepError as e:
-                raise ApiError(f'Панель: {e}') from None
+                raise ApiError(f'Не получилось: {e}') from None
             PC.drop(p['id'])
             return J({'ok': True, 'message': 'Xray перезапускается, клиенты вернутся за несколько секунд'})
         bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}

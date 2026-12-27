@@ -68,7 +68,7 @@ def test_protocols_and_compare():
 def test_auto_restart(env, monkeypatch):  # noqa: F811
     store, prof, pilot, pl, bot = env
     pid, n, calls = prof['id'], node('a'), []
-    pl.call = lambda m, path, body=None: calls.append(path)
+    pl.call = lambda m, path, body=None: calls.append(path) if body == {'forceRestart': True} else 1 / 0      # без force панель отвечает 400
     night, noon = NOW + 4 * 3600, NOW + 12 * 3600
 
     def go(t, mem, up=90000, on=True, parts=None):
