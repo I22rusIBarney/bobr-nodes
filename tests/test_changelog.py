@@ -10,7 +10,7 @@ def test_changelog_is_ordered_and_well_formed():
     vs = [su.vkey(r['version']) for r in log]
     assert vs == sorted(vs, reverse=True) and len(set(vs)) == len(vs), 'версии — по убыванию, без повторов'
     for r in log:
-        assert re.fullmatch(r'\d+\.\d+', r['version'])
+        assert re.fullmatch(r'\d+\.\d\.\d+', r['version'])
         assert re.fullmatch(r'\d{4}-\d{2}-\d{2}', r['date'])
         assert r['title'] and r['items']
         assert all(i['kind'] in ('new', 'better', 'fix') and i['text'] for i in r['items'])
@@ -28,6 +28,13 @@ def test_whats_new_once_and_only_newer(tmp_path):
         store.set('seen_version', log[2]['version'])
         note = su.whats_new(store)
         assert log[0]['version'] in note and log[1]['version'] in note and f'<b>{log[2]["version"]} —' not in note
+
+
+def test_old_two_part_numbers(tmp_path):
+    assert su.vkey('33.6') == su.vkey('3.3.6') and su.vkey('9.4') == su.vkey('0.9.4') < su.vkey('26.12') < su.vkey('3.3.10') < su.vkey('3.4.0')
+    store = Store(tmp_path / 'db.sqlite')
+    store.set('seen_version', '33.5')                 # обновились со старого номера — видно, что нового, и прежний номер уже по-новому
+    assert '3.3.6' in (note := su.whats_new(store)) and '33.' not in note.split('\n')[0]
 
 
 def test_version_reads_build(tmp_path):

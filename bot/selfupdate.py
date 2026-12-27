@@ -73,10 +73,12 @@ def changelog() -> list[dict]:
 
 
 def vkey(v: str) -> tuple[int, ...]:
+    """Номер для сравнения. До 3.3.6 номера были из двух частей: 33.6 — это 3.3.6."""
     try:
-        return tuple(int(x) for x in str(v).split('.'))
+        k = tuple(int(x) for x in str(v).split('.'))
     except ValueError:
         return (0,)
+    return (k[0] // 10, k[0] % 10, k[1]) if len(k) == 2 else k
 
 
 def current() -> str:
@@ -105,6 +107,7 @@ def whats_new(store) -> str | None:
     if not log or seen == log[0]['version']:
         return None
     store.set('seen_version', log[0]['version'])
+    seen = seen and '.'.join(map(str, vkey(seen)))
     fresh = [x for x in log if not seen or vkey(x['version']) > vkey(seen)][:5] if seen else log[:1]
     if not fresh:
         return None
