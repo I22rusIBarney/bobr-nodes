@@ -72,3 +72,34 @@ def test_apply_creates_once_and_after_install(tmp_path, monkeypatch):
 def test_advice():
     r = advisor.provider_rec({'a': {'uuid': '', 'name': 'LuxHost'}, 'b': {'uuid': 'av', 'name': 'Astravps'}}, {'a': 'fi1', 'b': 'pl1'})
     assert r['names'] == ['fi1: LuxHost', 'pl1: Astravps'] and 'новых провайдеров: LuxHost' in r['why'] and advisor.provider_rec({}, {}) is None
+
+
+def test_node_found_when_installer_is_silent(tmp_path, monkeypatch):
+    """XHTTP и Hysteria2 не сообщают UUID ноды: бот находит её сам, а у давно стоящих доделывает пропущенное."""
+    from bot import engine
+    from bot.runner import Runner
+    st = Store(tmp_path / 'db.sqlite')
+    pid = st.save_profile({'name': 'g', 'panel_url': 'u', 'panel_token': 't'})
+    nodes = [N('barn'), N('swe', 'wc'), N('x'), N('old', 'av')]
+
+    class P(Panel):
+        def call(self, m, path, body=None):
+            if path == '/api/hosts' and m == 'GET':
+                return []
+            return {'total': 1, 'providers': [AV, WC]} if path == pr.URL and m == 'GET' else super().call(m, path, body)
+
+        def bind_hosts(self, uuid, doms, ips):
+            self.sent.append(('bind', uuid, None))
+            return 1
+    p = P(nodes)
+    monkeypatch.setattr(engine, 'Panel', lambda *a: p)
+    r = Runner(st, None, tmp_path / 'logs')
+    prof = st.profile(pid)
+    assert r.find_node(prof, {'domain': 'barn.x.com', 'ip': '1.1.1.1'}) == 'barn' and r.find_node(prof, {'domain': 'no', 'ip': ''}) == ''
+    jid = st.add_job('b', pid, 1, {'domain': 'barn.x.com', 'ip': '8.8.4.4', 'server_id': 7, 'installer': 'xenc'})
+    st.update_job(jid, status='done')
+    gone = st.add_job('b', pid, 1, {'domain': 'gone.x.com', 'server_id': 8})
+    st.update_job(gone, status='done')
+    assert r.finish_old(prof, nodes) == 1 and st.job(jid)['data']['node_uuid'] == 'barn' and not st.job(gone)['data'].get('node_uuid')
+    assert ('bind', 'barn', None) in p.sent and ('PATCH', '/api/nodes', {'uuid': 'barn', 'providerUuid': 'av'}) in p.sent and len(p.sent) == 2
+    assert r.finish_old(prof, nodes) == 0                                            # второй раз не трогаем
