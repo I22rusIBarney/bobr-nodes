@@ -910,6 +910,11 @@ class Autopilot:
             CACHE.put(prof, 'nodes', nodes)  # веб-апп откроет список нод без похода в панель
             await self.panel_up(prof, t)
             self.track_offline(prof, nodes, t)
+            if self.runner is not None:
+                try:
+                    await asyncio.to_thread(self.runner.finish_old, prof, nodes)
+                except Exception:  # noqa: BLE001 — удобства не должны мешать замерам
+                    log.exception('finish old %s', prof.get('id'))
             await self.node_links(prof, nodes, t)
             await self.node_versions(prof, nodes)
             await self.panel_changes(prof)

@@ -460,6 +460,34 @@ class Runner:
             self.start(then['id'])
 
     @staticmethod
+    def find_node(prof: dict, node: dict) -> str:
+        """UUID ноды в панели по её домену или IP; '' — не нашли."""
+        try:
+            nodes = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers')).call('GET', '/api/nodes')
+        except Exception as e:  # noqa: BLE001 — нода уже работает, без UUID не будет только удобств
+            log.warning('find node %s: %s', node.get('domain'), e)
+            return ''
+        return next((n['uuid'] for a in (node.get('domain'), node.get('ip')) if a for n in nodes if n.get('address') == a), '')
+
+    def finish_old(self, prof: dict, nodes: list[dict]) -> int:
+        """Ноды, у которых установка не записала свою ноду панели: дописать, привязать хосты, указать провайдера. Сколько доделали."""
+        at, done = {n['address']: n for n in nodes if n.get('address')}, 0
+        for j in self.store.done_jobs(prof['id']):
+            d = j['data']
+            if d.get('node_uuid') or d.get('removed') or d.get('kind') in SERVICE_KINDS:
+                continue
+            n = at.get(d.get('domain')) or at.get(d.get('ip'))
+            if not n:
+                continue
+            self.store.note_job(j['id'], node_uuid=n['uuid'])
+            node = {'panel_uuid': n['uuid'], 'domain': d.get('domain') or '', 'ip': d.get('ip') or ''}
+            self.bind_hosts(prof, node, lambda t: None)
+            if 'providerUuid' in n and not n['providerUuid']:
+                self.set_provider(prof, node, d, lambda t: None)
+            done += 1
+        return done
+
+    @staticmethod
     def bind_hosts(prof: dict, node: dict, say) -> None:
         """Отметить в панели, какой ноде принадлежат её хосты. Для удобства: не вышло — установка всё равно удалась."""
         try:
@@ -991,6 +1019,8 @@ class Runner:
                 with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
                     lf.write(f'\n\n===== {time.strftime("%Y-%m-%d %H:%M:%S")} запуск задачи #{jid}: {d["domain"]} {d["ip"]}\n')
                     await asyncio.to_thread(fn, node, pconf, lf, on_log, on_stage)
+                    if not node.get('panel_uuid') and not pconf.get('skip_panel'):     # не все установщики говорят, какую ноду создали
+                        node['panel_uuid'] = await asyncio.to_thread(self.find_node, pconf, node)
                     if node.get('panel_uuid'):
                         await asyncio.to_thread(self.bind_hosts, pconf, node, on_log)
                         await asyncio.to_thread(self.set_provider, {**pconf, 'id': prof['id']}, node, d, on_log)
