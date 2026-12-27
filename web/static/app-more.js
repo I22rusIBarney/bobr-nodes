@@ -145,12 +145,38 @@ function wizScriptField(w) {
 }
 function wizLoad() {
   const w = UI.wiz, pid = w.pid;
+  if (w.like && w.like.pid !== pid) w.like = null;      // выбрали другую группу — образец уже не подходит
   Object.assign(w, { script: undefined, cat: null, catErr: '', zones: null, zone: '', own: null, ownErr: '', locs: [], offer: {}, spec: {}, cq: {}, count: {}, sel: new Set(), domains: {} });
-  api('catalog?pid=' + pid).then(r => { if (w.pid === pid) { w.cat = r; w.period = (r.periods[0] || {}).code || '1m'; } }).catch(e => { w.catErr = e.message; }).then(() => render(true));
+  api('catalog?pid=' + pid).then(r => { if (w.pid === pid) { w.cat = r; w.period = (r.periods[0] || {}).code || '1m'; wizLikeApply(w); } }).catch(e => { w.catErr = e.message; }).then(() => render(true));
   api(`profiles/${pid}/zones`).then(r => { if (w.pid === pid) { w.zones = r; w.zone = r.default || ''; } }).catch(e => { w.zones = { zones: [], error: e.message }; }).then(() => render(true));
   // сквады панели: обязательны — без них пользователи не увидят новые ноды; по умолчанию — сквады группы
   w.meta = null; w.squads = new Set();
-  apiHot(`profiles/${pid}/panel`, (r, again) => { if (w.pid === pid) { w.meta = r; if (!again) w.squads = new Set(r.default_squads || []); render(true); } }).catch(e => { if (w.pid === pid) w.meta = { error: e.message, squads: [] }; }).then(() => render(true));
+  apiHot(`profiles/${pid}/panel`, (r, again) => { if (w.pid === pid) { w.meta = r; if (!again) w.squads = new Set(w.like && w.like.squads_default.length ? w.like.squads_default : r.default_squads || []); render(true); } }).catch(e => { if (w.pid === pid) w.meta = { error: e.message, squads: [] }; }).then(() => render(true));
+}
+/* мастер «как у этой ноды»: докупка рядом с перегруженной — всё как у неё, но видно и можно поменять до покупки */
+function openLike(P, tok) {
+  openDeploy(P.pid);
+  const w = UI.wiz; if (!w) return;
+  w.like = { ...P, tok }; if (w.cat) wizLikeApply(w); render();
+}
+function wizLikeApply(w) {
+  const P = w.like, X = P && P.like; if (!P || w.src !== 'buy') return;
+  if (w.cat.locations.some(l => l.code === P.loc && l.offers.length)) {
+    w.locs = [P.loc]; w.count = { [P.loc]: 1 };
+    if (P.custom && w.cat.configurator) { w.offer = { [P.loc]: 'custom' }; w.spec = { [P.loc]: { ...P.custom } }; } else if (P.same != null) w.offer = { [P.loc]: P.same };
+  }
+  if (!X.known) return;       // ставили не ботом — как она настроена, не знаем
+  w.script = X.script === 'group' ? undefined : X.script;
+  Object.assign(w.extras, { psi: X.psi, warp: X.warp, xh: X.xh, xhMode: X.xhMode, xhEnc: X.xhEnc, hy: X.hy, hyHop: X.hyHop }); w.stealth = X.stealth; w.port = X.port;
+  if (X.mode) { const H = wizHostsState(w); H.mode = X.mode; if (X.mode === 'normal') H.tags = X.tags.join(', '); if (X.mode === 'balancer') { H.extra = X.extra.join(', '); H.ctags = { ...H.ctags, [P.loc]: X.ctag }; } }
+}
+const HOT_WORD = { mem: 'память', cpu: 'процессор', disk: 'диск' };
+function wizLikeNote(w) {
+  const P = w.like, X = P.like, hot = (P.hot || []).map(k => HOT_WORD[k]).filter(Boolean).join(' и ');
+  return h('div', { class: 'notice info', style: 'margin:0 0 14px' }, h('span', { class: 'i' }, ic('info')), h('div', null, h('b', null, `Ещё одна нода рядом с ${P.name}`),
+    w.step ? null : X.known ? `Заполнено как у неё — любой пункт можно поменять. Установщик: ${X.script_title}. Хосты: ${X.hosts}.` + (X.extras ? ` Дополнения: ${X.extras}.` : '')
+      : 'Её ставили не через бота, поэтому установщик и хосты выберите сами.',
+    hot ? h('div', { style: w.step ? '' : 'margin-top:6px' }, `Перегружена: ${hot}` + (P.was ? ` (тариф ${P.was})` : '') + '. Возьмите тариф, где этого больше.') : null));
 }
 function wizLoadOwn() {
   const w = UI.wiz;
@@ -251,6 +277,7 @@ function wizard() {
           (w.rebuild.own ? (w.rebuild.lux ? (w.rebuild.luxName || 'LuxHost') + ' сотрёт всё на сервере и поставит чистую систему, потом бот поставит ноду' : w.rebuild.fresh ? 'Систему вы переустановили у хостера — бот поставит ноду на чистый сервер' : 'Бот уберёт прежнюю ноду с сервера по SSH (не выйдет — подскажет переустановить систему у хостера)')
             : w.rebuild.reinstall ? 'Bobr Cloud переустановит систему' : 'Бот уберёт прежнюю ноду с сервера (не выйдет — переустановит систему)')
           + ', прежняя нода уйдёт из панели, новая встанет с доменом.')) : null,
+      w.like && !w.ids && w.step < 2 && (!w.step || (w.like.hot || []).length) ? wizLikeNote(w) : null,
       body,
       w.err ? h('div', { class: 'notice', role: 'alert', style: 'margin-top:16px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не получилось'), w.err)) : null)),
     w.ids || (!w.cat && w.src !== 'ssh') ? null : h('div', { class: 'wiz-foot' },
@@ -544,8 +571,8 @@ async function wizSubmit(w, items) {
       ...(own ? { servers: (w.own || []).filter(s => w.sel.has(s.id) && s.location === loc).map(s => s.id) } : w.offer[loc] === 'custom' ? { idx: null, spec: { ...w.spec[loc] } } : { idx: w.offer[loc] }) })),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct', enc: !!w.extras.xhEnc } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, stealth: !!w.stealth,
-    ...wizHostsPayload(w, items), ...wizScriptOut(w), ...(w.rebuild ? { rebuild: { uuid: w.rebuild.uuid, reinstall: !!w.rebuild.reinstall } } : {}) };
-  try { const r = await api('deploy', 'POST', payload); w.ids = r.ids; w.err = ''; toast(`Запущено: ${pl(r.ids.length, 'установка', 'установки', 'установок')}`); refreshSoon(); }
+    ...wizHostsPayload(w, items), ...wizScriptOut(w), ...(w.like ? { scale_tok: w.like.tok } : {}), ...(w.rebuild ? { rebuild: { uuid: w.rebuild.uuid, reinstall: !!w.rebuild.reinstall } } : {}) };
+  try { const r = await api('deploy', 'POST', payload); w.ids = r.ids; w.err = ''; if (w.like) D.scale = null; toast(`Запущено: ${pl(r.ids.length, 'установка', 'установки', 'установок')}`); refreshSoon(); }
   catch (e) { w.err = e.message; }
   render();
 }

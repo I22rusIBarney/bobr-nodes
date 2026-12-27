@@ -307,6 +307,33 @@ def check_spec(cat: dict, raw) -> dict:
     return spec
 
 
+def like_view(store: Store, prof: dict, bd: dict) -> dict:
+    """Как поставлена нода bd: установщик, хосты, дополнения — чтобы новую рядом настроить так же и показать это до покупки."""
+    host = bd.get('host') if isinstance(bd.get('host'), dict) else {}
+    bal, tags, mode = host.get('balancer') or {}, list(host.get('tags') or []), host.get('mode') or ('simple' if host else '')
+    xh, hy = bd.get('xhttp') or {}, bd.get('hy2') or {}
+    sid = bd.get('installer') or (bd['script_id'] if 'script_id' in bd else 'group')
+    if isinstance(sid, int) and not store.script(sid):
+        sid = 'group'
+    eff = prof.get('script_id') if sid == 'group' else sid
+    title = {'xenc': 'XHTTP + VLESS Encryption', 'hy2': 'Hysteria2 + Salamander'}.get(eff) or \
+        (((store.script(int(eff)) or {}).get('recipe') or {}).get('title') or f'скрипт #{eff}' if eff else 'встроенный (Nuvrion)')
+    hosts = {'balancer': f'скрытые, в балансировщике {bal.get("tag", "")}', 'normal': 'с тегом ' + ', '.join(tags)}.get(mode, 'обычные, без балансировщика')
+    port = host.get('port')
+    ex = [n for n, on in (('Psiphon', bd.get('psiphon')), ('WARP', bd.get('warp')), ('запасной XHTTP', xh), ('Hysteria2', hy),
+                          ('уникальные настройки', host.get('stealth')), (f'порт {port}', port and port != 443)) if on]
+    return {'known': bool(bd), 'script': sid, 'script_title': title, 'mode': mode, 'ctag': bal.get('tag') or '', 'tags': tags, 'hosts': hosts,
+            'extra': [t for t in tags if t != bal.get('tag')], 'psi': bool(bd.get('psiphon')), 'warp': bool(bd.get('warp')), 'xh': bool(xh),
+            'xhMode': xh.get('mode') or 'direct', 'xhEnc': bool(xh.get('enc')), 'hy': bool(hy), 'hyHop': bool(hy.get('hop')),
+            'stealth': bool(host.get('stealth')), 'port': port if port and port != 443 else '', 'extras': ', '.join(ex)}
+
+
+def conf_view(cat: dict, bd: dict) -> dict:
+    """Для окна покупки: пределы конструктора и конфигурация прежней ноды, если она была своей."""
+    old = bd.get('custom') if isinstance(bd.get('custom'), dict) else {}
+    return {'configurator': cat.get('configurator'), 'custom': {k: old[k] for k in ('cpu', 'ram', 'disk')} if all(old.get(k) for k in ('cpu', 'ram', 'disk')) else None}
+
+
 async def custom_offer(store: Store, prof: dict, cat: dict, location: str, raw) -> dict:
     """Своя конфигурация с ценой для покупателя группы (свежий расчёт Bobr Cloud)."""
     spec = check_spec(cat, raw)
