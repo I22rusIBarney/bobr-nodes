@@ -48,6 +48,7 @@ REALERT = 12 * 3600
 RENT_DAYS = 3
 LUX_FIX_EVERY = 6 * 3600     # сам перезапускает сервер LuxHost не чаще
 SCALE_COOLDOWN = 24 * 3600   # одна докупка на перегруженную ноду в сутки
+SCALE_SETTLE = 3 * 86400     # новой ноде в той же стране столько даём забрать людей: подписки в приложениях обновляются не сразу
 SCALE_NO = 7 * 86400         # ответили «не нужно» — столько не предлагаем докупить рядом с этой нодой
 FILL_WARN, FILL_OK = 0.9, 0.75  # онлайн от 90% предела — «заполняется»; ниже 75% — «снова свободно»
 FILL_CYCLES = 5              # подряд замеров из панели (~15 минут), чтобы не дёргаться от пиков
@@ -270,6 +271,13 @@ def panel_sample(n: dict) -> dict | None:
 def hot(sample: dict) -> list[str]:
     """Что упирается: ['cpu', 'mem', 'disk']."""
     return [k for k, lim in HIGH.items() if (sample.get(k) or 0) >= lim]
+
+
+def iso_ts(v) -> float:
+    try:
+        return dt.datetime.fromisoformat(str(v).replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return 0.0
 
 
 def load_text(s: dict) -> str:
@@ -591,15 +599,19 @@ class Autopilot:
                 nodes = await asyncio.to_thread(lambda p=prof: self.panel(p).call('GET', '/api/nodes'))
             except engine.StepError:
                 continue
+            for a in self.scale_pending():       # уже спросили, а рядом появилась новая нода или место — вопрос снимаем
+                hit = next((n for n in nodes if a['pid'] == prof['id'] and n['uuid'] == a['uuid']), None)
+                if hit and self.relief(prof, hit, nodes):
+                    self.scale_drop(prof['id'], hit['uuid'])
             for n in nodes:
                 if n.get('isDisabled'):
                     continue
                 ssh = svc.node_ssh(self.store, self.runner, prof['id'], n['uuid'], n['address'])
                 if ssh:
-                    tasks.append(self.sample(prof, n, ssh, sem))
+                    tasks.append(self.sample(prof, n, ssh, sem, nodes))
         await asyncio.gather(*tasks)
 
-    async def sample(self, prof: dict, n: dict, ssh: dict, sem: asyncio.Semaphore) -> None:
+    async def sample(self, prof: dict, n: dict, ssh: dict, sem: asyncio.Semaphore, nodes: list[dict] = ()) -> None:
         key = f'ap:load:{prof["id"]}:{n["uuid"]}'
         prev = self.get(key)
         bd = svc.bot_jobs_by_ip(self.store, prof['id']).get(n['address']) or {}
@@ -620,14 +632,53 @@ class Autopilot:
         s['hist'] = load_hist(prev.get('hist'), s, now)
         if h and s['high'] >= HIGH_CYCLES and now - s['alerted'] >= REALERT:
             s['alerted'] = now
-            offer, note = await self.scale_offer(prof, n, bd)
-            text, markup = self.load_card(prof, n, s, h, offer, note, (bd.get('flag') or '') + ' ' + (bd.get('loc_name') or ''))
+            rel = self.relief(prof, n, nodes)       # рядом уже есть куда уйти людям — покупку не предлагаем
+            offer, note = (None, '') if rel else await self.scale_offer(prof, n, bd)
+            text, markup = self.load_card(prof, n, s, h, offer, rel or note, (bd.get('flag') or '') + ' ' + (bd.get('loc_name') or ''))
             await self.say(prof, text, markup, type_='node.load', ask=bool(offer and self.public_url.startswith('https://')))
         elif not h and prev.get('alerted') and prev.get('high', 0) >= HIGH_CYCLES:
             s['alerted'] = 0
             self.scale_drop(prof['id'], n['uuid'])      # нагрузка спала — докупать уже незачем
             await self.say(prof, f'✅ <b>{html.escape(n["name"])}</b> · {html.escape(prof["name"])}\nнагрузка спала: {load_text(s)}.', type_='node.load')
         self.put(key, s)
+
+    def relief(self, prof: dict, n: dict, nodes, now: float | None = None) -> str:
+        """Есть ли в этой стране куда уйти людям с перегруженной ноды: новая нода, которая ещё набирает клиентов, идущая установка
+        или свободный сосед. Готовый текст «Покупать не нужно…» (HTML) или '' — некуда."""
+        from . import spare
+        now, e, pid = now or time.time(), html.escape, prof['id']
+        cc, mine = (n.get('countryCode') or '').lower(), int(n.get('usersOnline') or 0)
+        if not re.fullmatch('[a-z]{2}', cc) or cc == 'xx':
+            return ''
+        busy = [j for j in self.store.active_jobs() if j['profile_id'] == pid and j['data'].get('kind') not in ('node', 'reip', 'upgrade')
+                and str(j['data'].get('location') or '')[:2].lower() == cc]
+        if busy:
+            return f'Покупать не нужно: в этой стране уже ставится нода <b>{e(busy[0]["data"].get("domain") or "")}</b>.'
+        off = set(spare.load(self.store, pid)['nodes'])       # запасные скрыты от клиентов: люди туда не пойдут
+        born = {j['data'].get('node_uuid'): j['created_at'] for j in self.store.done_jobs(pid) if j['data'].get('kind') not in ('node', 'reip', 'upgrade')}
+        fresh, room = [], []
+        for x in nodes:
+            if x['uuid'] == n['uuid'] or x['uuid'] in off or x.get('isDisabled') or not x.get('isConnected') or (x.get('countryCode') or '').lower() != cc:
+                continue
+            if self.store.mon(f'{pid}:{x.get("address")}').get('status') in ('down', 'repairing', 'gave_up', 'confirm'):
+                continue
+            has, age = int(x.get('usersOnline') or 0), now - (born.get(x['uuid']) or iso_ts(x.get('createdAt')) or 0)
+            ld = self.get(f'ap:load:{pid}:{x["uuid"]}')
+            if hot(ld):
+                continue
+            if age < SCALE_SETTLE and has < mine * 0.7:
+                fresh.append((has, f'<b>{e(x["name"])}</b> ({"поставлена " + engine.days_ru(int(age // 86400)) + " назад" if age >= 86400 else "поставлена меньше суток назад"}, людей {has} против {mine})'))
+            elif mine >= 10 and has <= mine * 0.8 and ld.get('mem') is not None and max(ld.get('mem') or 0, ld.get('cpu') or 0) <= 65:
+                room.append((has, f'<b>{e(x["name"])}</b> (людей {has} против {mine}, память {ld["mem"]}%)'))
+        fresh, room = ([t for _, t in sorted(z)[:2]] for z in (fresh, room))
+        if not fresh and not room:
+            return ''
+        out = ['Покупать не нужно.']
+        if fresh:
+            out.append(f'Рядом новая нода: {", ".join(fresh)}. Люди перейдут, когда приложения обновят подписку, — подождите.')
+        if room:
+            out.append(f'{"Есть место и" if fresh else "В этой стране есть место"} на {", ".join(room)}. Чтобы люди шли туда, поднимите её хосты в подписке выше этой ноды.')
+        return '\n'.join(out)
 
     def load_card(self, prof: dict, n: dict, s: dict, h: list[str], offer: dict | None, note: str = '', place: str = ''):
         """Сообщение о перегрузе: что занято и цена второй ноды, все замеры — на обороте."""
@@ -639,7 +690,7 @@ class Autopilot:
         if offer:
             lines += [f'Ещё одна нода — <b>{offer["price"] // 100} ₽/мес.</b>', 'Покупка после подтверждения.']
         else:
-            lines += [f'Ноде {" и ".join(ADVICE[k] for k in h)}: поможет тариф помощнее или ещё одна нода в этой стране.'] + ([note] if note else [])
+            lines += [f'Ноде {" и ".join(ADVICE[k] for k in h)}: поможет тариф помощнее или ещё одна нода в этой стране.'] + ([note] if note else []) if not note.startswith('Покупать') else [note]
         back = [f'🖥️ <b>Нагрузка на {e(n["name"])}</b>', e(prof['name']), '']
         back += [f'{ic} {t} <b>{s[k]}%</b>' + (' — много' if k in h else '') for k, ic, t in (('mem', '🧠', 'Память'), ('cpu', '🧩', 'Процессор'), ('disk', '💿', 'Диск')) if s.get(k) is not None]
         if s.get('rx') is not None:
@@ -960,7 +1011,8 @@ class Autopilot:
             st['alerted'], st['told'] = now, True
             self.put(key, st)
             bd = svc.bot_jobs_by_ip(self.store, prof['id']).get(n.get('address')) or {}
-            offer, note = await self.scale_offer(prof, n, bd)
+            rel = self.relief(prof, n, CACHE.peek(prof, 'nodes') or ())
+            offer, note = (None, rel) if rel else await self.scale_offer(prof, n, bd)
             extra = f'\n\nЕщё одна нода — <b>{offer["price"] // 100} ₽/мес.</b> Покупка после подтверждения.' if offer else f'\n\n{note}' if note else ''
             markup = cards.rows([cards.button('➕ Выбрать ноду', url=self.app_link('decisions'), style='primary')]) if offer else None
             full = ratio >= 1
@@ -968,8 +1020,8 @@ class Autopilot:
                                  f'Онлайн {online} из {cap} ({round(ratio * 100)}%) — '
                                  + ('нода заполнена: новым пользователям может не хватать скорости.' if full else
                                     'нода заполняется, ещё немного — и пользователям станет тесно.')
-                                 + ' Поставьте ещё одну ноду в этой стране или поднимите предел в «Автоматизации», '
-                                   'если нода тянет больше.' + extra, markup or self.button(), type_='node.load', ask=bool(markup))
+                                 + (' Если нода тянет больше, поднимите предел в «Автоматизации».' if rel else
+                                    ' Поставьте ещё одну ноду в этой стране или поднимите предел в «Автоматизации», если нода тянет больше.') + extra, markup or self.button(), type_='node.load', ask=bool(markup))
         elif st.get('told') and ratio < FILL_OK:
             st['told'], st['alerted'] = False, 0
             await self.say(prof, f'✅ <b>{name}</b> · {g}\nна ноде снова свободно: онлайн {online} из {cap}.', type_='node.load')
