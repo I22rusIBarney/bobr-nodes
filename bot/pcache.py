@@ -100,6 +100,13 @@ class PanelCache:
             t.add_done_callback(lambda f: f.cancelled() or f.exception())  # ошибка фонового обновления — не в лог asyncio
         return t
 
+    def touch(self, prof: dict, what: str) -> None:
+        """Попросить свежее в фоне — но не чаще WARM_EVERY: панель может и молчать."""
+        key, now = self._key(prof, what), time.time()
+        if now - self._warmed.get(key, 0) > WARM_EVERY:
+            self._warmed[key] = now
+            self._fetch(prof, what)
+
     def warm(self, prof: dict, force: bool = False) -> None:
         """Скачать в фоне то, чего нет или что устарело, — пока человек дойдёт до экрана, всё готово."""
         now = time.time()

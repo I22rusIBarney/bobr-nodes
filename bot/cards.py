@@ -56,3 +56,8 @@ def side(store, tok: str, back: bool):
 def plural(n: int, one: str, few: str, many: str) -> str:
     n = abs(int(n))
     return one if n % 10 == 1 and n % 100 != 11 else few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
+def num(n: int) -> str:
+    """1798 → «1 798» (неразрывный пробел: число не рвётся на две строки)."""
+    return f'{int(n):,}'.replace(',', '\u00a0')
