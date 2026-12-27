@@ -104,6 +104,11 @@ button.sg-c { cursor: pointer; }
 .signal[data-theme="dark"] :is(.sg-cc.on, .sg-cc.run) { background: #B8F04A; border-color: #B8F04A; color: #0D0F0A; }
 .signal .node-card .t { font-size: 17px; } .signal .node-card .nm { min-width: 0; overflow-wrap: anywhere; }
 .signal .node-card .s { font: 14px/1.35 var(--font); color: var(--ink-2); } .signal .node-card .s.alert { color: var(--air-red); font-weight: 600; }
+.sg-met { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: min(100%, 222px); margin-top: 4px; font: 500 14px/20px var(--font); font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+.sg-met span { display: flex; align-items: center; gap: 5px; } .sg-met i { display: flex; flex: none; } .sg-met svg { width: 18px; height: 18px; } .sg-met span:nth-child(2) svg { width: 20px; height: 20px; }
+.sg-met .near { color: var(--warn); } .sg-met .hot { color: var(--air-red); font-weight: 600; }
+.sg-name { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .sg-land { display: flex; align-items: center; gap: 7px; font-size: 16px; color: var(--ink-2); white-space: nowrap; } .sg-land i { display: flex; } .sg-land svg { width: 20px; height: 20px; color: var(--ink); } .signal[data-theme="dark"] .sg-land svg { color: var(--sg); }
+@media (max-width: 374px) { .sg-met { font-size: 12.5px; } .sg-met span { gap: 3px; } .sg-met svg, .sg-met span:nth-child(2) svg { width: 16px; height: 16px; } }
 .sg-on { font-size: 20px; font-variant-numeric: tabular-nums; }
 
 /* ── карточка ноды ── */
