@@ -131,3 +131,23 @@ def test_advice_replaces_foreign_site_over_http(tmp_path, monkeypatch):
             assert 'foreign' not in await recs()
             assert did == [('lodge.example.com', False), ('cz1.example.com', 'own')]
     asyncio.run(go())
+
+
+def test_provider_in_panel_beats_network_owner(store):
+    rule = donor.own_only_rule(store)
+    holder(store, '8.8.4.2', 'SOME-LEASED-NET')
+    assert rule('8.8.4.2') == ''
+    store.set('hosterip:8.8.4.2', 'Astravps')                                  # провайдер ноды в панели
+    assert rule('8.8.4.2') == 'Astra'
+    holder(store, '8.8.4.5', 'SOME-LEASED-NET')
+    store.add_job('b', 1, 0, {'ip': '8.8.4.5', 'own': True, 'hoster': 'Astra VPS'})
+    assert rule('8.8.4.5') == 'Astra'
+
+
+def test_decoy_advice_says_what_it_will_do():
+    a, b = {'uuid': 'a', 'name': 'nl1', 'own': 'Astra'}, {'uuid': 'b', 'name': 'de1', 'own': ''}
+    r = advisor.decoy_rec([a])
+    assert 'по соседству' not in r['why'] and 'свой небольшой сайт на домене' in r['why'] and r['names'] == ['nl1 (Astra)']
+    assert 'Для nl1 — сразу свой сайт' in advisor.decoy_rec([a, b])['why'] and 'чужие' not in advisor.decoy_rec([b])['why']
+    f = advisor.foreign_rec([{'uuid': 'c', 'name': 'cz1', 'donor': 'x.cc', 'reality': False, 'own': advisor.UNKNOWN}])
+    assert 'Хостер запрещает' not in f['why'] and f['names'] == ['cz1 (хостер неизвестен): x.cc']

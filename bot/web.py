@@ -6976,6 +6976,23 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         PC.drop(p['id'])
         return made
 
+    def provider_names(p: dict, pl, nodes: list[dict]) -> None:
+        """Провайдер, указанный у ноды в панели, → чей это сервер (правило «только свой сайт»)."""
+        from . import provider
+        if not any(n.get('providerUuid') for n in nodes):
+            return
+        try:
+            names = {x['uuid']: x['name'] for x in provider.providers(pl)}
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger(__name__).info('provider names %s: %s', p['id'], e)
+            return
+        bots = bot_jobs_by_ip(p['id'])
+        for n in nodes:
+            ip = (bots.get(n['address']) or {}).get('ip') or (n['address'] if engine.is_ip(n['address']) else resolve(n['address']))
+            name = names.get(n.get('providerUuid')) or ''
+            if ip and (store.get(f'hosterip:{ip}') or '') != name:
+                store.set(f'hosterip:{ip}', name)
+
     def provider_todo(p: dict, pl, nodes: list[dict]) -> dict:
         from . import provider
         if all('providerUuid' not in n or n['providerUuid'] for n in nodes):
@@ -7047,15 +7064,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 return await probe(n)
         cand = [n for n in mine if n['uuid'] in ssh_ok and not bots[n['address']].get('script_id')]
         found = [n for n in await asyncio.gather(*(limited(n) for n in cand)) if n]
-        recs.append(advisor.decoy_rec([{'uuid': n['uuid'], 'name': n['name']} for n in found]))
+        await asyncio.to_thread(provider_names, p, pl, nodes)      # до советов о чужих сайтах: чей сервер, решает и провайдер в панели
+        recs.append(advisor.decoy_rec([{'uuid': n['uuid'], 'name': n['name'], 'own': await own_only_of(p, n['uuid'])} for n in found]))
         async def foreign(n):  # хостер запрещает чужие сайты, а нода показывает чужой
             from . import decoy, xenc
             async with sem:
-                if not await own_only_of(p, n['uuid']):
+                if not (who := await own_only_of(p, n['uuid'])):
                     return None
                 now = xenc.mask_now(profiles.get((n.get('configProfile') or {}).get('activeConfigProfileUuid')))
                 if now:
-                    return None if now['own'] or not now['donor'] else {'uuid': n['uuid'], 'name': n['name'], 'donor': now['donor'], 'reality': True}
+                    return None if now['own'] or not now['donor'] else {'uuid': n['uuid'], 'name': n['name'], 'donor': now['donor'], 'reality': True, 'own': who}
                 info = decoy_info(p['id'], n['uuid'])
                 if info is None:      # установка не записала, что поставила, — спрашиваем ноду один раз
                     rr = await asyncio.to_thread(node_remote, p, n)
@@ -7064,7 +7082,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         await asyncio.to_thread(decoy_save, p['id'], n['uuid'], info)
                     except (engine.StepError, asyncio.TimeoutError, OSError, AttributeError):
                         return None
-                return {'uuid': n['uuid'], 'name': n['name'], 'donor': info['donor'], 'reality': False} if info.get('mode') == 'masq' else None
+                return {'uuid': n['uuid'], 'name': n['name'], 'donor': info['donor'], 'reality': False, 'own': who} if info.get('mode') == 'masq' else None
         recs.append(advisor.foreign_rec([x for x in await asyncio.gather(*(foreign(n) for n in nodes if n['uuid'] in ssh_ok)) if x]))
         todo = await asyncio.to_thread(provider_todo, p, pl, nodes)
         recs.append(advisor.provider_rec(todo, {n['uuid']: n['name'] for n in nodes}))
