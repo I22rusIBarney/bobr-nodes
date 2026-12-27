@@ -897,7 +897,7 @@ function vLook() {
     sheet(fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
       'Только для вас — на всех ваших устройствах. Цвет экрана показывает состояние: зелёный — всё работает, красный — есть проблема.')),
     isAdmin() && D.st.theme_global ? lookForAll() : null,
-    isAdmin() ? h('div', { style: 'max-width:640px' }, avatarLive()) : null];
+    isAdmin() ? h('div', { style: 'max-width:640px' }, emojiPack(), avatarLive()) : null];
 }
 function lookForAll() {  // администратор: оформление по умолчанию для всех пользователей бота
   const t = { ...(D.st.theme || {}), mode: themePref };
@@ -1037,6 +1037,6 @@ const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
 // кнопка из сообщения бота открывает приложение сразу на нужном экране: /app?go=guard/1/ключ
 { const to = new URLSearchParams(location.search).get('go');
-  if (to && /^(guard|node|task|group|clients)(\/[^\s/?#]+){1,2}$/.test(to)) history.replaceState(null, '', location.pathname + '#/' + to); }
+  if (to && /^((guard|node|task|group|clients|settings)(\/[^\s/?#]+){1,2}|decisions|overview)$/.test(to)) history.replaceState(null, '', location.pathname + '#/' + to); }
 render();
 loadAll();

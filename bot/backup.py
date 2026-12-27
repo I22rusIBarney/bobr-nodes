@@ -307,6 +307,10 @@ def describe(man: dict) -> str:
 
 
 # ───────── ежедневная отправка ─────────
+RESTORE = ('📖 <b>Как восстановить бота</b>\n\n<b>1.</b> Установите бота на новом сервере.\n<b>2.</b> Отправьте ему этот файл в чат.\n'
+           '<b>3.</b> Введите пароль восстановления, когда спросит.\n\nНужен пароль, который действовал, когда копию сделали.')
+
+
 class Backup:
     def __init__(self, store, notify, data_dir: str | Path, env: dict | None = None, version=lambda: ''):
         self.store, self.notify, self.data_dir = store, notify, Path(data_dir)
@@ -354,18 +358,24 @@ class Backup:
                 await self.notify.emit('system.backup', f'⚠️ <b>Резервная копия не сделана</b>\n<code>{html.escape(str(e)[:300])}</code>', to=to)
                 raise BackupError(f'Не получилось сделать копию: {e}') from None
             c = cfg(self.store)
-            text = (f'🗄 <b>Резервная копия BobrNet</b>\n'
-                    f'Групп {man["groups"]}, пользователей {man["users"]}, задач {man["jobs"]} · {size_text(man["size"])}\n\n'
-                    'Зашифрована паролем восстановления. Если сервер бота пропадёт: установите бота на новом сервере '
-                    'и отправьте ему этот файл.')
+            from . import cards
+            from .cards import plural
+            text = (f'🔐 <b>Копия зашифрована</b>\n{man["groups"]} {plural(man["groups"], "группа", "группы", "групп")} · '
+                    f'{man["users"]} {plural(man["users"], "пользователь", "пользователя", "пользователей")}\n'
+                    f'{man["jobs"]} {plural(man["jobs"], "задача", "задачи", "задач")} · {size_text(man["size"])}')
             if not c['key_saved']:
-                text += '\n\n❗️ Пароль восстановления ещё не сохранён — без него копию не открыть. Панель → Настройки → «Резервные копии».'
+                text = '⚠️ <b>Пароль восстановления не сохранён</b>\nБез него эту копию не открыть: он в «Настройках копий».\n\n' + text
+            link = getattr(self, 'app_link', None)
+            conf = [cards.button('⚙️ Настройки копий', url=link('settings/backup') if callable(link) else None)]
+            tok = cards.token()
+            mk = cards.rows([cards.flip(tok, '📖 Как восстановить')], conf)
+            cards.save(self.store, tok, text, RESTORE, mk, extra=[conf])
             if man['size'] > TG_LIMIT:
                 err = f'копия {size_text(man["size"])} — больше, чем Telegram принимает от бота; она сохранена только на сервере'
                 save_cfg(self.store, {'last_error': err, 'last_at': int(now), 'last_size': man['size'], 'last_file': path.name})
                 await self.notify.emit('system.backup', f'⚠️ <b>Резервная копия не отправлена</b>: {err}.', to=to)
                 return {'ok': False, 'error': err, 'file': path.name, 'size': man['size']}
-            sent = await self.notify.emit('system.backup', text, to=to, document=path, silent=True)
+            sent = await self.notify.emit('system.backup', text, to=to, document=path, silent=True, markup=mk)
             err = '' if sent else 'никому не отправилась — проверьте, что уведомление «Резервная копия» не выключено'
             save_cfg(self.store, {'last_error': err, 'last_at': int(now), 'last_size': man['size'], 'last_file': path.name})
             return {'ok': bool(sent), 'error': err, 'file': path.name, 'size': man['size'], 'sent': len(sent)}

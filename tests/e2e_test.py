@@ -436,7 +436,7 @@ async def main():
        f'в Bobr Cloud — имена нод, у провайдера — флаг и кто купил: {bnames}, {[m["name"] for m in astra.made.values()]}')
     ok(all(m['os'] == 'debian12' for m in astra.made.values()), 'выбрана Debian 12 (Ubuntu 24.04 в каталоге нет)')
     card = sess.messages[jobs[0]['msg_id']]
-    ok(card.count('✅') >= 7 and 'Root-пароль' in card, 'карточка задачи в чате: все этапы ✅ и пароль')
+    ok('Все этапы пройдены' in card and 'Root-пароль' in card, 'карточка задачи в чате: итог и пароль')
     st, jv = await wapi(f'jobs/{jobs[0]["id"]}')
     ok(st == 200 and jv['status'] == 'done' and jv['password'] and 'ответ: Домен ноды' in jv['log'] and secret[:30] not in jv['log']
        and jv['password'] not in jv['log'], 'задача в админке: журнал без SECRET_KEY и пароля')
@@ -497,7 +497,7 @@ async def main():
     await dp.feed_update(bot, upd_msg('/start ' + token, VASYA))
     ok(any('Доступ открыт' in t for t in sent_to(n, 77)) and any('По приглашению' in t for t in sent_to(n, 1)),
        f'Вася вошёл по ссылке, администратору сообщили: {[m.text[:40] for _, m in sess.sent[n:] if hasattr(m, "text")]}')
-    ok(any('Групп: 1' in t for t in sent_to(n, 77)), 'в меню Васи сразу его группа (завёл администратор)')
+    ok(any('<b>1</b> группа' in t for t in sent_to(n, 77)), 'в меню Васи сразу его группа (завёл администратор)')
 
     # ── оформление для всех: задаёт администратор, личный выбор пользователя после этого снова возможен
     ok((await vwapi('theme', 'POST', {'mode': 'dark'}))[1]['mode'] == 'dark', 'тема — своя у каждого')
@@ -1332,7 +1332,8 @@ async def main():
     ok(oj['status'] == 'done' and oj['data']['server_id'] == own[0] and oj['data']['ip'] == osrv.ip
        and oj['data']['password'] == 'Own1Passw0rdXnl' and set(astra.made) == made0 and bal1 == bal0,
        f'нода на своём сервере: без покупки, IP и пароль из bcloud: {oj["error"]}')
-    ok('Покупка' not in job_text_of(oj) and 'Сервер из Bobr Cloud' in job_text_of(oj), 'в карточке задачи нет этапа покупки')
+    going = job_text_of({**oj, 'status': 'deploying'})
+    ok('Покупка' not in going and 'Сервер из Bobr Cloud' in going, 'в карточке задачи нет этапа покупки')
     st, js = await wapi('deploy', 'POST', {'pid': pid, 'items': [{'location': 'nl', 'servers': [own[0]], 'domains': ['nl51.example.com']}]})
     ok(st == 400 and 'уже нода' in js['detail'], 'сервер с нодой повторно не берётся')
     # из чата: «Уже купленные серверы» → выбрать → домены → установить
@@ -1561,8 +1562,8 @@ async def main():
     n0 = len(sess.sent)
     for _ in range(3):
         await pilot.check_load()
-    hotmsg = [m.text for name, m in sess.sent[n0:] if name == 'SendMessage' and '🔥' in m.text]
-    ok(fakes_remote.load_calls and hotmsg and 'процессор 95%' in hotmsg[0] and 'ещё одну ноду' in hotmsg[0], f'высокая нагрузка ~45 минут — совет: {hotmsg[:1]}')
+    hotmsg = [m.text for name, m in sess.sent[n0:] if name == 'SendMessage' and '🥵' in m.text]
+    ok(fakes_remote.load_calls and hotmsg and '95%' in hotmsg[0] and ('ещё одна нода' in hotmsg[0] or 'Ещё одна нода' in hotmsg[0]), f'высокая нагрузка ~45 минут — совет: {hotmsg[:1]}')
     st, L = await wapi(f'profiles/{pid}/nodes')
     ok(any(x['load'].get('hot') == ['cpu'] for x in L['nodes']), 'нагрузка видна в списке нод')
     behaviour['load'] = 'low'
@@ -1628,12 +1629,12 @@ async def main():
     st, js = await wapi('summary', 'POST', {'on': True, 'hour': hour, 'tz': 0})
     n0 = len(sess.sent)
     await pilot.tick()
-    sm = [m for name, m in sess.sent[n0:] if name == 'SendMessage' and 'Сводка Bobr Nodes' in m.text]
-    ok(st == 200 and js['on'] and sm and sm[0].chat_id == 1 and 'Основная' in sm[0].text and 'на связи' in sm[0].text,
+    sm = [m for name, m in sess.sent[n0:] if name == 'SendMessage' and '<b>Сводка ·' in m.text]
+    ok(st == 200 and js['on'] and sm and sm[0].chat_id == 1 and 'Онлайн' in sm[0].text and 'Связь с панелью' in sm[0].text and 'Основная' in await pilot.summary(1),
        f'утренняя сводка в назначенный час: {sm[0].text[:300] if sm else ""}')
     n0 = len(sess.sent)
     await pilot.tick()
-    ok(not any('Сводка Bobr Nodes' in m.text for name, m in sess.sent[n0:] if name == 'SendMessage'), 'сводка — раз в день')
+    ok(not any('<b>Сводка ·' in m.text for name, m in sess.sent[n0:] if name == 'SendMessage'), 'сводка — раз в день')
     st, js = await wapi('summary/now', 'POST', {}, headers=HV)
     ok(st == 200 and any(m.chat_id == 77 and 'Сводка' in m.text and 'Основная' not in m.text
                          for name, m in sess.sent[-3:] if name == 'SendMessage'), 'сводка пользователю — только по его группам')

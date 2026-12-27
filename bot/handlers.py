@@ -2,6 +2,7 @@
 Настройки и группы — в веб-админке (bot/web.py)."""
 from __future__ import annotations
 
+import asyncio
 import html
 
 from aiogram import BaseMiddleware, F, Router
@@ -10,9 +11,11 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
-from . import services as svc
+from . import cards, services as svc
 from .access import INVITE_PREFIX, Access, uname
 from .bcloud import BcloudError
+from .guard import CONFIRM
+from .pcache import CACHE
 from .runner import SERVICE_KINDS, STATUS_ICON, Runner, job_text
 from .store import ACTIVE, Store
 
@@ -125,7 +128,7 @@ def kb(*rows) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=out)
 
 
-BACK = [('« Меню', 'm:main')]
+BACK = [('🏠 Меню', 'm:main')]
 
 
 def admin_button(public_url: str, text: str = '⚙️ Панель управления', path: str = '/app'):
@@ -134,13 +137,16 @@ def admin_button(public_url: str, text: str = '⚙️ Панель управл�
     return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=public_url.rstrip('/') + path))
 
 
-def job_kb(job: dict) -> InlineKeyboardMarkup:
+def job_kb(job: dict, link=None) -> InlineKeyboardMarkup:
+    """link(путь) — ссылка на экран приложения или None."""
+    ref = job['data'].get('node_uuid') if job['status'] == 'done' else ''
+    top = [cards.button('🗄️ Открыть ноду', url=link(f'node/{job["profile_id"]}~{ref}') if ref and link else None, style='primary')]
     row = [('📄 Журнал', f'j:{job["id"]}:log')]
     if job['status'] == 'failed':
         row.append(('🔁 Повторить', f'j:{job["id"]}:retry'))
     if job['status'] in ('done', 'failed'):
         row.append(('🙈 Скрыть', f'j:{job["id"]}:hide'))
-    rows = [row]
+    rows = [[b for b in top if b], row]
     if job['status'] == 'failed' and job['data'].get('report') and job['data'].get('report_to_admin'):
         rows.append([('✍️ Добавить подробности', f'fb:c:{job["data"]["report"]}')])
     return kb(*rows)
@@ -192,21 +198,27 @@ def ready_issues(store: Store, profiles: list[dict] | None = None, role: str = '
 def main_text(store: Store, profiles: list[dict] | None = None, role: str = 'admin') -> str:
     ps = store.profiles() if profiles is None else profiles
     issues = ready_issues(store, ps, role)
-    lines = ['<b>🦫 Bobr Nodes</b>', 'Покупка серверов в Bobr Cloud и установка нод Remnawave.', '']
+    lines = ['🦫 <b>Bobr Nodes</b>']
     if issues:
-        lines.append('Чтобы начать, в панели управления: ' + ', '.join(issues) + '.')
-    else:
-        lines.append(f'Групп: {len(ps)}')
+        lines += ['Покупка серверов в Bobr Cloud и установка нод Remnawave.', '', 'Чтобы начать, в панели управления: ' + ', '.join(issues) + '.']
+    if ps:      # из кэша панелей: меню открывается сразу и не ждёт их ответа
+        known = [x for p in ps if (x := CACHE.peek(p, 'nodes')) is not None]
+        on = [n for x in known for n in x if not n.get('isDisabled')]
+        full = len(known) == len(ps)
+        lines.append(f'<b>{len(ps)}</b> {cards.plural(len(ps), "группа", "группы", "групп")}'
+                     + (f' · {len(on)} {cards.plural(len(on), "нода", "ноды", "нод")}' if full else ''))
+        if full and on:
+            lines += ['', f'👥 Онлайн <b>{sum(int(n.get("usersOnline") or 0) for n in on)}</b>']
     ids = {p['id'] for p in ps}
     active = sum(1 for j in store.active_jobs() if j['profile_id'] in ids)
     if active:
-        lines.append(f'В работе задач: {active}')
+        lines.append(f'⏳ В работе {active} {cards.plural(active, "задача", "задачи", "задач")}')
     return '\n'.join(lines)
 
 
 def main_kb(store: Store, public_url: str) -> InlineKeyboardMarkup:
     adm = admin_button(public_url)
-    return kb([('🚀 Развернуть ноды', 'm:deploy')], [('📋 Задачи', 'm:jobs')], [adm] if adm else None)
+    return kb([cards.button('🚀 Развернуть ноды', data='m:deploy', style='primary')], [('📋 Задачи', 'm:jobs'), ('🗂️ Группы', 'm:groups')], [adm] if adm else None)
 
 
 def menu_text(store: Store, access, role: str, uid: int, username: str) -> str:
@@ -234,8 +246,62 @@ async def main_cb(c: CallbackQuery, state: FSMContext, store: Store, public_url:
 async def summary_cmd(m: Message, autopilot=None, uid: int = 0):
     if autopilot is None:
         return await m.answer('Сводка недоступна')
-    await m.answer('Собираю сводку…')
-    await m.answer(await autopilot.summary(uid or m.from_user.id), parse_mode='HTML', disable_web_page_preview=True)
+    wait = await m.answer('Собираю сводку…')
+    text, mk = await autopilot.brief(uid or m.from_user.id)
+    await delete_quietly(wait)
+    await m.answer(text, parse_mode='HTML', reply_markup=mk, disable_web_page_preview=True)
+
+
+@router.callback_query(F.data.regexp(r'^cd:[bf]:[0-9a-f]{10}$'))
+async def card_flip(c: CallbackQuery, store: Store, access: Access | None = None, role: str = 'admin', uid: int = 0, username: str = ''):
+    """Оборот карточки и обратно — в том же сообщении. Права проверяем при каждом нажатии: группу могли забрать."""
+    _, what, tok = c.data.split(':')
+    got = cards.side(store, tok, what == 'b')
+    if not got:
+        return await c.answer('Сообщение старое, подробностей уже нет. Всё есть в панели', show_alert=True)
+    text, mk, card = got
+    if card['uid'] is not None and card['uid'] != (uid or c.from_user.id) or card['pid'] is not None and not my_profile(store, access, role, uid, username, card['pid']):
+        return await c.answer('Нет доступа', show_alert=True)
+    if card['uid'] is None and card['pid'] is None and role != 'admin':
+        return await c.answer('Нет доступа', show_alert=True)
+    try:
+        if c.message.text is None:       # файл с подписью: меняем подпись, файл остаётся
+            await c.message.edit_caption(caption=text, reply_markup=mk, parse_mode='HTML')
+        else:
+            await c.message.edit_text(text, reply_markup=mk, parse_mode='HTML', disable_web_page_preview=True)
+    except Exception as e:  # noqa: BLE001 — нажали дважды или сообщение слишком старое
+        if 'not modified' not in str(e):
+            return await c.answer('Не получилось изменить сообщение — откройте панель', show_alert=True)
+    await c.answer()
+
+
+@router.callback_query(F.data == 'm:groups')
+async def groups_cb(c: CallbackQuery, store: Store, access: Access | None = None, autopilot=None, role: str = 'admin', uid: int = 0, username: str = ''):
+    ps = my_profiles(store, access, role, uid, username)
+    if not ps:
+        return await show(c, '🗂️ <b>Группы</b>\n\nГрупп пока нет.', kb(BACK))
+
+    async def nodes(p):
+        try:
+            return (await asyncio.wait_for(CACHE.get(p, 'nodes'), 12))[0]
+        except Exception:  # noqa: BLE001 — панель молчит: остальные группы всё равно покажем
+            return None
+    got = await asyncio.gather(*(nodes(p) for p in ps[:12]))
+    out, btns = ['🗂️ <b>Группы</b>'], []
+    for p, ns in zip(ps, got):
+        name = html.escape(p['name'])
+        if ns is None:
+            out.append(f'<b>{name}</b>\n🔗 Панель не отвечает')
+        else:
+            on = [n for n in ns if not n.get('isDisabled')]
+            bad = [st.get('name') or st.get('addr') or '' for st in store.mon_all(f'{p["id"]}:').values() if st.get('status') in ('down', 'repairing', 'gave_up')]
+            out.append(f'<b>{name}</b> · онлайн {sum(int(n.get("usersOnline") or 0) for n in on)}\nНа связи {sum(1 for n in on if n.get("isConnected"))} из {len(on)}'
+                       + (f'\n📵 Из России недоступны: {html.escape(", ".join(bad[:4]))}' + (f' и ещё {len(bad) - 4}' if len(bad) > 4 else '') if bad else ''))
+        btns.append(cards.button(f'🗂️ {p["name"]}'[:40], url=autopilot.app_link(f'group/{p["id"]}') if autopilot else None))
+    if len(ps) > 12:
+        out.append(f'И ещё {len(ps) - 12} — в панели.')
+    btns = [b for b in btns if b]
+    await show(c, '\n\n'.join(out), kb(*[btns[i:i + 2] for i in range(0, len(btns), 2)], [('🔄 Обновить', 'm:groups')], BACK))
 
 
 @router.message(F.pinned_message)
@@ -247,11 +313,21 @@ async def pinned(m: Message):
 
 @router.message(Command('decisions'))
 async def decisions_cmd(m: Message, store: Store, public_url: str = '', autopilot=None, access: Access | None = None, role: str = 'admin', uid: int = 0, username: str = ''):
+    await send_decisions(m, store, public_url, autopilot, access, role, uid or m.from_user.id, username)
+
+
+@router.callback_query(F.data == 'm:dec')
+async def decisions_cb(c: CallbackQuery, store: Store, public_url: str = '', autopilot=None, access: Access | None = None, role: str = 'admin', uid: int = 0, username: str = ''):
+    await c.answer()
+    await send_decisions(c.message, store, public_url, autopilot, access, role, uid or c.from_user.id, username)
+
+
+async def send_decisions(m: Message, store: Store, public_url: str, autopilot, access: Access | None, role: str, uid: int, username: str) -> None:
     if autopilot is None:
         return await m.answer('Недоступно')
     d = autopilot.decisions
     from .notify import background
-    back = background(store, uid or m.from_user.id)
+    back = background(store, uid)
     rows = await d.items([p for p in my_profiles(store, access, role, uid, username) if p['id'] not in back])
     if not rows:
         return await m.answer('✅ Решать нечего. Всё остальное бот делает сам.')
@@ -894,7 +970,7 @@ async def scale_button(c: CallbackQuery, store: Store, autopilot=None, access: A
 
 # ───────────────────────── страж подписок ─────────────────────────
 
-@router.callback_query(F.data.regexp(r'^gd:[rdol]:\d+:[0-9a-f]{8}$'))
+@router.callback_query(F.data.regexp(r'^gd:[rdolabRDOL]:\d+:[0-9a-f]{8}$'))
 async def guard_button(c: CallbackQuery, store: Store, guard=None, access: Access | None = None,
                        role: str = 'admin', uid: int = 0, username: str = ''):
     if guard is None:
@@ -902,8 +978,17 @@ async def guard_button(c: CallbackQuery, store: Store, guard=None, access: Acces
     _, what, pid, tok = c.data.split(':')
     if not my_profile(store, access, role, uid, username, int(pid)):
         return await c.answer('Нет доступа', show_alert=True)
+    if what in 'abrdol':       # сначала — выбор и подтверждение, в том же сообщении
+        if not guard.find(int(pid), tok):
+            return await c.answer('Кнопка устарела — откройте группу в панели управления', show_alert=True)
+        mk = guard.markup(int(pid), tok) if what == 'b' else guard.actions_markup(int(pid), tok) if what == 'a' else guard.confirm_markup(int(pid), tok, what)
+        try:
+            await c.message.edit_reply_markup(reply_markup=mk)
+        except Exception:  # noqa: BLE001 — нажали дважды
+            pass
+        return await c.answer(CONFIRM[what][1] if what in CONFIRM else None, show_alert=what in CONFIRM)
     try:
-        msg = await guard.button(int(pid), tok, what)
+        msg = await guard.button(int(pid), tok, what.lower())
     except ValueError as e:
         msg = str(e)
     try:
@@ -939,8 +1024,8 @@ async def job_view(c: CallbackQuery, store: Store, runner: Runner, access: Acces
     if not j:
         return await c.answer('Задача не найдена', show_alert=True)
     p = store.profile(j['profile_id']) or {}
-    m = await c.message.answer(job_text(j, p.get('name', ''), runner.last.get(j['id'], '')),
-                               reply_markup=job_kb(j), parse_mode='HTML')
+    m = await c.message.answer(job_text(j, p.get('name', ''), runner.last.get(j['id'], ''), bool(runner.link('overview'))),
+                               reply_markup=job_kb(j, runner.link), parse_mode='HTML')
     store.update_job(j['id'], msg_id=m.message_id, chat_id=m.chat.id)  # дальше обновляется это сообщение
     await c.answer()
 

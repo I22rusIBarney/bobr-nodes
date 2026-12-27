@@ -106,8 +106,25 @@ def cf_token_of(store: Store, prof: dict) -> str:
     return '' if prof.get('created_by') else store.get('cf_token')
 
 
-def job_text(job: dict, profile_name: str = '', last: str = '') -> str:
+def done_text(job: dict, profile_name: str, panel: bool) -> str:
+    """Нода установлена: итог вместо списка этапов — они остаются в журнале. panel — пароль root смотрят в панели."""
+    d, e = job['data'], html.escape
+    place = f'{d.get("flag", "")} {e(d.get("loc_name", ""))}'.strip()
+    port = (d.get('host') or {}).get('port') if isinstance(d.get('host'), dict) else None
+    lines = [f'🥳 <b>Нода установлена · №{job["id"]}</b>', ' · '.join(x for x in (f'<b>{e(d["domain"])}</b>', place) if x),
+             ' · '.join(x for x in (e(profile_name), f'порт {port}' if port else '', f'<code>{e(d["ip"])}</code>' if d.get('ip') else '') if x), e(d.get('spec', '')), '',
+             f'✅ Все этапы пройдены: <b>{len(stages_for(d))}</b>']
+    if ru := RU_CHECK.get(d.get('ru_check') or ''):
+        lines.append(f'{ru[0]} Из России: {e(d.get("ru_note") or ru[1])}')
+    if d.get('password'):
+        lines += ['', 'Root-пароль — в карточке задачи в панели.' if panel else f'Root-пароль: <tg-spoiler><code>{e(d["password"])}</code></tg-spoiler>']
+    return '\n'.join(x for i, x in enumerate(lines) if x or i == 4 or i > 5)
+
+
+def job_text(job: dict, profile_name: str = '', last: str = '', panel: bool = False) -> str:
     d = job['data']
+    if job['status'] == 'done' and d.get('kind') not in SERVICE_KINDS:
+        return done_text(job, profile_name, panel)
     icon = STATUS_ICON.get(job['status'], '•')
     head = f'{icon} <b>{html.escape(d["domain"])}</b>  #{job["id"]}\n{d.get("flag", "")} {html.escape(d.get("loc_name", ""))} · {html.escape(d.get("spec", ""))}'
     if profile_name:
@@ -142,8 +159,6 @@ def job_text(job: dict, profile_name: str = '', last: str = '') -> str:
         lines += ['', f'<i>{html.escape(last[:160])}</i>']
     elif job['status'] == 'done' and d.get('kind') == 'upgrade' and d.get('result'):
         lines += ['', html.escape(d['result'])]
-    elif job['status'] == 'done' and d.get('kind') not in SERVICE_KINDS:
-        lines += ['', f'Root-пароль: <tg-spoiler><code>{html.escape(d.get("password", ""))}</code></tg-spoiler>']
     return '\n'.join(lines)
 
 
@@ -281,6 +296,10 @@ class Runner:
             await asyncio.gather(*[t for t in self.tasks.values() if not t.done()], return_exceptions=True)
 
     # ── сообщение задачи ──
+    def link(self, path: str) -> str | None:
+        """Экран приложения для кнопки (app_link задаёт автопилот); адреса у панели нет — None."""
+        return self.app_link(path) if callable(getattr(self, 'app_link', None)) else None
+
     async def render(self, jid: int, force: bool = False) -> None:
         now = time.monotonic()
         if not force and now - self._edited.get(jid, 0) < self.edit_every:
@@ -293,14 +312,14 @@ class Runner:
         if not job or not job['chat_id']:  # без чата — тихая задача (автообновление ночью): итог придёт сводкой
             return
         prof = self.store.profile(job['profile_id']) or {}
-        text = job_text(job, prof.get('name', ''), self.last.get(jid, ''))
+        text = job_text(job, prof.get('name', ''), self.last.get(jid, ''), bool(self.link('overview')))
         from .handlers import job_kb  # отложенный импорт: handlers импортирует runner
         try:
             if job['msg_id']:
                 await self.bot.edit_message_text(text, chat_id=job['chat_id'], message_id=job['msg_id'],
-                                                 reply_markup=job_kb(job), parse_mode='HTML')
+                                                 reply_markup=job_kb(job, self.link), parse_mode='HTML')
             else:
-                m = await self.bot.send_message(job['chat_id'], text, reply_markup=job_kb(job), parse_mode='HTML')
+                m = await self.bot.send_message(job['chat_id'], text, reply_markup=job_kb(job, self.link), parse_mode='HTML')
                 self.store.update_job(jid, msg_id=m.message_id)
         except Exception as e:  # сообщение не изменилось / удалено — не мешает работе
             if 'not modified' not in str(e):

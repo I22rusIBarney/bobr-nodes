@@ -67,7 +67,7 @@ def test_backup_sends_file_and_restores(env, tmp_path):
     assert res['ok'] and res['sent'] == 2
     assert {d[0] for d in bot.docs} == {1, 2}
     uid, path, caption, kw = bot.docs[0]
-    assert kw['disable_notification'] is True and 'Групп 1' in caption and 'не сохранён' in caption
+    assert kw['disable_notification'] is True and '1 группа' in caption and 'не сохранён' in caption
     blob = open(path, 'rb').read()
     plain = bk.decrypt(blob, bk.key_of(store))
     names = tarfile.open(fileobj=io.BytesIO(plain), mode='r:gz').getnames()
