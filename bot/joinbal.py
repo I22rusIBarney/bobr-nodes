@@ -27,15 +27,17 @@ def tail(remark: str) -> str:
     return ' ' + ('☁️' if m[1].startswith('☁') else m[1]) if m else ''
 
 
-def plan(nodes: list[dict], hosts: list[dict], tags: dict[str, str], squads: list[dict], hosts_of, *, only: str = '', new: str = '', skip=()) -> list[dict]:
+def plan(nodes: list[dict], hosts: list[dict], tags: dict[str, str], squads: list[dict], hosts_of, *, only: str = '', new: str = '', near: bool = False, skip=()) -> list[dict]:
     """Что сделать: [{tag, cc, label, bal, nodes: [имена], patch: [{uuid, …}], order: [uuid] | None, left: [(нода, почему)]}].
-    tags — шаблон → тег балансировщика; hosts_of(нода) — её хосты; only — только этот тег; new — нода, которую только что поставили."""
+    tags — шаблон → тег балансировщика; hosts_of(нода) — её хосты; only — только этот тег; new — нода, которую только что поставили;
+    near — место для неё не выбирали: её хосты — к остальным хостам страны, а не в конец списка."""
     hosts = sorted(hosts, key=lambda h: h.get('viewPosition') or 0)
     owner: dict[str, dict] = {}
     for n in nodes:
         for h in hosts_of(n):
             owner.setdefault(h['uuid'], n)
     sees = lambda h: {s['uuid'] for s in squads if ib(h) in {i['uuid'] if isinstance(i, dict) else i for i in s.get('inbounds') or []}}  # noqa: E731
+    used = {t.upper() for t in tags.values()}
     out = []
     for bal in hosts:
         tag = (tags.get(bal.get('xrayJsonTemplateUuid')) or '').upper()
@@ -52,7 +54,9 @@ def plan(nodes: list[dict], hosts: list[dict], tags: dict[str, str], squads: lis
             if cc_of(n) != cc or n['uuid'] in have or n['uuid'] in skip or n.get('isDisabled'):
                 continue
             ibt = {x.get('uuid'): str(x.get('tag') or '') for x in (n.get('configProfile') or {}).get('activeInbounds') or [] if isinstance(x, dict)}
-            mine = [h for h in hosts if owner.get(h['uuid']) is n and not (h.get('isHidden') or h.get('isDisabled') or h.get('xrayJsonTemplateUuid') or is_copy(h))
+            mine = [h for h in hosts if owner.get(h['uuid']) is n and not (h.get('isDisabled') or h.get('xrayJsonTemplateUuid') or is_copy(h))
+                    # скрыт, но с тегом балансировщика — работает внутри общего («Авто»), а не выключен руками
+                    and (not h.get('isHidden') or used & {str(t).upper() for t in h.get('tags') or []})
                     and not (ibt.get(ib(h), '').startswith(engine.HY2_PREFIX) or ibt.get(ib(h), '').startswith(engine.XHTTP_PREFIX) and '-XENC-' not in ibt.get(ib(h), ''))]
             if not mine:
                 continue
@@ -88,12 +92,18 @@ def plan(nodes: list[dict], hosts: list[dict], tags: dict[str, str], squads: lis
                       **({'isHidden': True, 'tags': list(dict.fromkeys([*(h.get('tags') or []), *put]))[:10]} if h['uuid'] in joined else {})}
                 if ch:
                     patch.append({'uuid': h['uuid'], **ch})
-        order = None
+        was = ids = [h['uuid'] for h in hosts]
         if joined:       # балансировщик — на место первого из хостов, которые он заменил
-            at = next(i for i, h in enumerate(hosts) if h['uuid'] in joined)
-            if hosts.index(bal) > at:
-                ids = [h['uuid'] for h in hosts if h is not bal]
-                order = ids[:at] + [bal['uuid']] + ids[at:]
+            at = next(i for i, u in enumerate(ids) if u in joined)
+            if ids.index(bal['uuid']) > at:
+                ids = [u for u in ids if u != bal['uuid']]
+                ids = ids[:at] + [bal['uuid']] + ids[at:]
+        fresh = {h['uuid'] for h in inside if owner[h['uuid']]['uuid'] == new}
+        if near and fresh:
+            rest = [u for u in ids if u not in fresh]
+            at = max(i for i, u in enumerate(rest) if u == bal['uuid'] or u in joined or u in {h['uuid'] for h in inside})
+            ids = rest[:at + 1] + [u for u in ids if u in fresh] + rest[at + 1:]
+        order = ids if ids != was else None
         if patch or order:
             out.append({'tag': tag, 'cc': cc, 'label': label, 'bal': bal['uuid'], 'nodes': [n['name'] for n, _ in come], 'patch': patch, 'order': order, 'left': left})
         elif left:
@@ -101,17 +111,25 @@ def plan(nodes: list[dict], hosts: list[dict], tags: dict[str, str], squads: lis
     return out
 
 
-def look(panel, bots: dict | None = None, *, only: str = '', new: str = '', skip=()) -> tuple[list[dict], list[dict]]:
+def look(panel, bots: dict | None = None, *, only: str = '', new: str = '', near: bool = False, skip=()) -> tuple[list[dict], list[dict]]:
     """План по живой панели и её хосты. bots — {адрес: данные установки}: домен и IP ноды, если в панели записан другой."""
     nodes, hosts = panel.call('GET', '/api/nodes'), panel.call('GET', '/api/hosts')
     tags = {t['uuid']: tag for t in panel.templates() if t.get('templateType') == 'XRAY_JSON' and (tag := engine.balancer_tag_of(t.get('templateJson')))}
     raw = panel.call('GET', '/api/internal-squads')
     squads = (raw.get('internalSquads') if isinstance(raw, dict) else raw) or []
 
+    # ноды, поставленные без бота: адрес хоста — часто другой домен, чем у ноды в панели. Узнаём по IP этого домена и по
+    # входу, который включён только на одной ноде: чужим такой хост быть не может
+    at = engine.resolve_many({n['address'] for n in nodes if n.get('address')})
+    on = Counter(u for n in nodes for u in set(engine.active_inbounds(n)))
+    alone = {n['uuid']: {u for u in engine.active_inbounds(n) if on[u] == 1} for n in nodes}
+
     def hosts_of(n):
         d = (bots or {}).get(n.get('address')) or {}
-        return panel.node_hosts(n, {d['domain']} if d.get('domain') else set(), {d['ip']} if d.get('ip') else set(), hosts=hosts)
-    return plan(nodes, hosts, tags, squads, hosts_of, only=only, new=new, skip=skip), hosts
+        mine = panel.node_hosts(n, {d['domain']} if d.get('domain') else set(), ({d['ip']} if d.get('ip') else set()) | at.get(n.get('address'), set()), hosts=hosts)
+        got = {h['uuid'] for h in mine}
+        return mine + [h for h in hosts if ib(h) in alone[n['uuid']] and h['uuid'] not in got and not h.get('nodes')]
+    return plan(nodes, hosts, tags, squads, hosts_of, only=only, new=new, near=near, skip=skip), hosts
 
 
 def apply(panel, todo: list[dict], hosts: list[dict], log) -> int:

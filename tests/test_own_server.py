@@ -32,6 +32,8 @@ def test_deploy_own_server(tmp_path, monkeypatch):
         return doms
     monkeypatch.setattr(svc, 'load_catalog', no_catalog)
     monkeypatch.setattr(svc, 'check_domains', check)
+    real = engine.Panel.call
+    monkeypatch.setattr(engine.Panel, 'call', lambda self, m, path, *x, **k: [{'uuid': 'h1'}, {'uuid': 'h2'}] if (m, path) == ('GET', '/api/hosts') else real(self, m, path, *x, **k))
 
     async def go():
         client = TestClient(TestServer(build_web(store, runner, '42:TEST', {ADMIN}, access=Access(store, {ADMIN}), data_dir=tmp_path)))
@@ -46,7 +48,7 @@ def test_deploy_own_server(tmp_path, monkeypatch):
             q = '/api/profiles/%d/ownsite?ip=%s&hoster=%s'
             assert await (await client.get(q % (pid, '185.215.4.10', 'Aeza'), headers=hd)).json() == {'must': '', 'said': ''}
             assert (await (await client.get(q % (pid, '', 'Astra VPS'), headers=hd)).json())['must'] == 'Astra'
-            r = await client.post('/api/deploy/own', json={**base, 'own_site': True}, headers=hd)
+            r = await client.post('/api/deploy/own', json={**base, 'own_site': True, 'host_order': ['h1', '#de', 'h2']}, headers=hd)
             assert await (await client.get(q % (pid, '185.215.4.11', 'AEZA'), headers=hd)).json() == {'must': '', 'said': '1'}    # тот же хостер
             assert store.get('ownsite:185.215.4.10') == '1'
             j = await r.json()
@@ -60,6 +62,7 @@ def test_deploy_own_server(tmp_path, monkeypatch):
     bad, status, j = asyncio.run(go())
     assert bad == [400, 400, 400, 400] and status == 200
     job = store.job(j['ids'][0])
+    assert job['data']['place'] == {'after': 'h1', 'before': []}      # выбранное место в списке хостов не теряется
     d = job['data']
     assert job['status'] == 'done', job['error']
     assert d['own'] and d['ip'] == '185.215.4.10' and d['location'] == 'de' and d['flag'] == '🇩🇪' and 'Aeza' in d['spec']
