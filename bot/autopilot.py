@@ -1291,7 +1291,7 @@ class Autopilot:
             return
         if not (min(last) >= 96 or 3 <= local_now(c['tz'], now).hour < 6) or self.osup.busy(pid, u):
             return
-        await asyncio.to_thread(self.panel(prof).call, 'POST', f'/api/nodes/{u}/actions/restart', {})
+        await asyncio.to_thread(self.panel(prof).call, 'POST', f'/api/nodes/{u}/actions/restart', {'forceRestart': True})
         self.put(key, {'at': now, 'was': round(sum(last) / 3), 'wait': True})
 
     def load_of(self, pid: int, uuid: str, hist: bool = False) -> dict:
