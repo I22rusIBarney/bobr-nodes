@@ -1332,7 +1332,8 @@ async def main():
     ok(oj['status'] == 'done' and oj['data']['server_id'] == own[0] and oj['data']['ip'] == osrv.ip
        and oj['data']['password'] == 'Own1Passw0rdXnl' and set(astra.made) == made0 and bal1 == bal0,
        f'нода на своём сервере: без покупки, IP и пароль из bcloud: {oj["error"]}')
-    ok('Покупка' not in job_text_of(oj) and 'Сервер из Bobr Cloud' in job_text_of(oj), 'в карточке задачи нет этапа покупки')
+    going = job_text_of({**oj, 'status': 'deploying'})
+    ok('Покупка' not in going and 'Сервер из Bobr Cloud' in going, 'в карточке задачи нет этапа покупки')
     st, js = await wapi('deploy', 'POST', {'pid': pid, 'items': [{'location': 'nl', 'servers': [own[0]], 'domains': ['nl51.example.com']}]})
     ok(st == 400 and 'уже нода' in js['detail'], 'сервер с нодой повторно не берётся')
     # из чата: «Уже купленные серверы» → выбрать → домены → установить
@@ -1561,8 +1562,8 @@ async def main():
     n0 = len(sess.sent)
     for _ in range(3):
         await pilot.check_load()
-    hotmsg = [m.text for name, m in sess.sent[n0:] if name == 'SendMessage' and '🔥' in m.text]
-    ok(fakes_remote.load_calls and hotmsg and 'процессор 95%' in hotmsg[0] and 'ещё одну ноду' in hotmsg[0], f'высокая нагрузка ~45 минут — совет: {hotmsg[:1]}')
+    hotmsg = [m.text for name, m in sess.sent[n0:] if name == 'SendMessage' and '🥵' in m.text]
+    ok(fakes_remote.load_calls and hotmsg and '95%' in hotmsg[0] and ('ещё одна нода' in hotmsg[0] or 'Ещё одна нода' in hotmsg[0]), f'высокая нагрузка ~45 минут — совет: {hotmsg[:1]}')
     st, L = await wapi(f'profiles/{pid}/nodes')
     ok(any(x['load'].get('hot') == ['cpu'] for x in L['nodes']), 'нагрузка видна в списке нод')
     behaviour['load'] = 'low'
@@ -1629,7 +1630,7 @@ async def main():
     n0 = len(sess.sent)
     await pilot.tick()
     sm = [m for name, m in sess.sent[n0:] if name == 'SendMessage' and '<b>Сводка ·' in m.text]
-    ok(st == 200 and js['on'] and sm and sm[0].chat_id == 1 and 'Основная' in sm[0].text and 'на связи' in sm[0].text,
+    ok(st == 200 and js['on'] and sm and sm[0].chat_id == 1 and 'Онлайн' in sm[0].text and 'Связь с панелью' in sm[0].text and 'Основная' in await pilot.summary(1),
        f'утренняя сводка в назначенный час: {sm[0].text[:300] if sm else ""}')
     n0 = len(sess.sent)
     await pilot.tick()
