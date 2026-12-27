@@ -82,7 +82,7 @@ def level(store, pilot, front: list[dict], c: dict) -> str:
 
 
 VERDICT = {'ok': '✅ <b>Все системы работают штатно</b>', 'warn': '⚠️ <b>Требуется внимание</b>',
-           'crit': '🚨 <b>Обнаружены критические проблемы</b>', '': '🕓 <b>Нет свежих данных — нажмите «Обновить»</b>'}
+           'crit': '🚨 <b>Обнаружены критические проблемы</b>', '': '⚪ <b>Нет свежих данных — нажмите «Обновить»</b>'}
 
 
 def watched(store, uid: int, profs: list[dict]) -> list[dict]:
@@ -101,23 +101,23 @@ def text(store, pilot, uid: int, profs: list[dict], issues: list[str], jobs: int
     if front:
         c, rows = count(store, pilot, front, now), []
         if c['on']:
-            rows.append(f'📶 В сети — <b>{num(c["up"])}</b> из <b>{num(c["on"])}</b>')
+            rows.append(f'🟢 В сети — <b>{num(c["up"])}</b> из <b>{num(c["on"])}</b>')
         if c['down']:
-            rows.append(f'📵 Недоступно — <b>{num(len(c["down"]))}</b>')
+            rows.append(f'🔴 Недоступно — <b>{num(len(c["down"]))}</b>')
         if c['old']:
-            rows.append(f'🕓 Нет свежих данных — <b>{num(c["old"])}</b>')
+            rows.append(f'⚪ Нет свежих данных — <b>{num(c["old"])}</b>')
         if c['blind']:
-            rows.append(f'🕓 Панель ещё не ответила — <b>{c["blind"]}</b>')
+            rows.append(f'⚪ Панель ещё не ответила — <b>{c["blind"]}</b>')
         aside = len(profs) - len(front)
-        rows.append(f'🗂️ Групп — <b>{len(front)}</b>' + (f' · в фоне ещё {aside}' if aside else ''))     # те же группы, что в «Сводке»
+        rows.append(f'📂 Групп — <b>{len(front)}</b>' + (f' · в фоне ещё {aside}' if aside else ''))     # те же группы, что в «Сводке»
         if c['on'] > c['old']:
             rows.append(f'👥 Онлайн — <b>{num(c["online"])}</b>' + (f' · разных людей <b>{num(c["people"])}</b>' if c['people'] and c['people'] < c['online'] else ''))
         out += ['📊 <b>Состояние инфраструктуры</b>', '\n'.join(rows)]
         if jobs:
-            out.append(f'⏳ Активных задач — <b>{jobs}</b>')
+            out.append(f'⚡ Активных задач — <b>{jobs}</b>')
         out.append(VERDICT[level(store, pilot, front, c)])
     elif jobs:
-        out.append(f'⏳ Активных задач — <b>{jobs}</b>')
+        out.append(f'⚡ Активных задач — <b>{jobs}</b>')
     return '\n\n'.join(out)
 
 
@@ -125,7 +125,7 @@ def keyboard(jobs: int, asks: int, admin_button=None):
     n = lambda t, k: f'{t} ({k})' if k else t  # noqa: E731
     b = cards.button
     return cards.rows([b('🚀 Развернуть ноды', data='m:deploy', style='primary')],
-                      [b(n('📋 Задачи', jobs), data='m:jobs'), b('🗂️ Группы', data='m:groups')],
+                      [b(n('📋 Задачи', jobs), data='m:jobs'), b('📂 Группы', data='m:groups')],
                       [b('📊 Сводка', data='m:sum'), b(n('❓ Решения', asks), data='m:asks', style='primary' if asks else None)],
                       [b('🔄 Обновить', data='m:refresh')], [admin_button])
 

@@ -159,11 +159,11 @@ class Feedback:
             names = ', '.join(f'<code>{html.escape(x["data"].get("domain", ""))}</code>' for x in js[:8])
             what = {'install': 'установлены' if len(js) > 1 else 'установлена', 'upgrade': 'обновлены' if len(js) > 1 else 'обновлена',
                     'reip': 'с новым IP'}[kind]
-            text = (f'🧪 <b>Всё работает?</b>\n{"Ноды" if len(js) > 1 else "Нода"} {names} {what} 15 минут назад. '
+            text = (f'🤔 <b>Всё работает?</b>\n{"Ноды" if len(js) > 1 else "Нода"} {names} {what} 15 минут назад. '
                     'Подключитесь через VPN и проверьте — ответ поможет быстрее находить ошибки.')
             kb = InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text='👍 Всё работает', callback_data=f'fb:y:{first["id"]}'),
-                InlineKeyboardButton(text='👎 Есть проблема', callback_data=f'fb:n:{first["id"]}')]])
+                InlineKeyboardButton(text='❗ Есть проблема', callback_data=f'fb:n:{first["id"]}')]])
             await self.notify.emit('survey.ask', text, self.store.profile(first['profile_id']), kb, to=[int(uid)])
             sent += 1
         return sent
@@ -190,8 +190,8 @@ class Feedback:
                                     data={'jobs': [j['id'] for j in js], 'domains': doms, 'kind': job_kind(first['data']),
                                           'group': prof.get('name', '')})
         if ok:
-            return 'Спасибо! Рады, что всё работает 🙌', None
-        await self.tell_admins(uid, f'👎 <b>{html.escape(self.who(uid))}: не работает</b> · {html.escape(prof.get("name", ""))}\n'
+            return 'Спасибо! Рады, что всё работает ❤️', None
+        await self.tell_admins(uid, f'❗ <b>{html.escape(self.who(uid))}: не работает</b> · {html.escape(prof.get("name", ""))}\n'
                                     + ', '.join(f'<code>{html.escape(d)}</code>' for d in doms[:8]) + f'\n\nОтчёт #{rid}.', prof)
         return 'Отчёт отправлен администратору — писать ему отдельно не нужно.', rid
 
@@ -215,7 +215,7 @@ class Feedback:
         prof = self.store.profile(pid) if pid else None
         rid = self.store.add_report(uid, 'user', pid, None, text=f'[{time.strftime("%d.%m %H:%M")}] {text}',
                                     data={'group': (prof or {}).get('name', '')})
-        await self.tell_admins(uid, f'📝 <b>{html.escape(self.who(uid))} сообщает о проблеме</b>'
+        await self.tell_admins(uid, f'🎧 <b>{html.escape(self.who(uid))} сообщает о проблеме</b>'
                                     + (f' · {html.escape(prof["name"])}' if prof else '') + f'\n\n{html.escape(text[:800])}\n\nОтчёт #{rid}.', prof)
         return rid
 

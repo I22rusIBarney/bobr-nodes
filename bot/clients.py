@@ -222,7 +222,7 @@ def common_text(c: dict) -> str:
 
 def lost_text(prof: dict, new: list[dict], total: int, c: dict | None) -> str:
     e = html.escape
-    out = [f'👋 <b>Перестали пользоваться</b> · {e(prof["name"])}',
+    out = [f'🚪 <b>Перестали пользоваться</b> · {e(prof["name"])}',
            'Подписка оплачена, раньше включали каждый день, а теперь тишина. Возможно, у них что-то сломалось, и они молчат.', '']
     for x in new[:12]:
         way = ' · '.join(e(v) for v in (x['node'], x['net'][:30], x['app']) if v)

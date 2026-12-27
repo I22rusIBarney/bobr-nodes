@@ -34,7 +34,7 @@ def token() -> str:
 def save(store, tok: str, front: str, back: str, markup, *, pid: int | None = None, uid: int | None = None, extra=()) -> None:
     """pid — чья группа, uid — чьё личное (сводка): при нажатии права проверяются заново. extra — ряды кнопок на обороте."""
     dump = lambda m: m.model_dump(exclude_none=True, mode='json') if m else None  # noqa: E731
-    store.set(f'card:{tok}', json.dumps({'f': front, 'b': back, 'mf': dump(markup), 'mb': dump(rows(*extra, [button('⬅️ Назад', data=f'cd:f:{tok}')])),
+    store.set(f'card:{tok}', json.dumps({'f': front, 'b': back, 'mf': dump(markup), 'mb': dump(rows(*extra, [button('🔙 Назад', data=f'cd:f:{tok}')])),
                                          'pid': pid, 'uid': uid}, ensure_ascii=False))
     toks = json.loads(store.get('cards') or '[]') + [tok]
     for old in toks[:-KEEP]:

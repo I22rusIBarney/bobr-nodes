@@ -78,6 +78,6 @@ def test_repair_goes_to_new_node(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(m, 'how_of', lambda p, s: 'freeze')
     st = {'addr': 'a.x', 'name': 'a', 'uuid': 'a', 'tok': 'aaaaaaaa', 'status': 'repairing'}
     asyncio.run(m.next_step(prof, st))
-    assert st['status'] == 'confirm' and st['step'] == 'replace' and '🧊' in said[0] and 'другого хостера' in said[0]
+    assert st['status'] == 'confirm' and st['step'] == 'replace' and '🥶' in said[0] and 'другого хостера' in said[0]
     mem = {'u': {'h': [[1, .1, 1]], 'cut': True, 'ice': True}}
     assert 'Режут сеть хостера' in speed.text(prof, {'u': 'de1'}, mem, ['u'], [], 1)

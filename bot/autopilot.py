@@ -344,11 +344,11 @@ def brief_text(d: dict) -> tuple[str, str]:
     bad: list[tuple[str, str, str]] = []      # (строка, что с ней, нода)
     for g in gs:
         if g.get('err'):
-            bad.append((f'🔗 Панель <b>{e(g["name"])}</b>', 'Не отвечает — что с её нодами, не знаю.', ''))
+            bad.append((f'🔌 Панель <b>{e(g["name"])}</b>', 'Не отвечает — что с её нодами, не знаю.', ''))
     for g in gs:
         down = {x['ref'] for x in g.get('down') or []}
-        bad += [(f'📵 <b>{e(x["name"])}</b> · {e(g["name"])}', 'Нет связи с панелью.', x['ref']) for x in g.get('down') or []]
-        bad += [(f'📵 <b>{e(x["name"])}</b> · {e(g["name"])}', 'Недоступна из России' + (', чиню.' if x['fix'] else '.'), x['ref']) for x in g.get('ru') or [] if x['ref'] not in down]
+        bad += [(f'🔴 <b>{e(x["name"])}</b> · {e(g["name"])}', 'Нет связи с панелью.', x['ref']) for x in g.get('down') or []]
+        bad += [(f'🔴 <b>{e(x["name"])}</b> · {e(g["name"])}', 'Недоступна из России' + (', чиню.' if x['fix'] else '.'), x['ref']) for x in g.get('ru') or [] if x['ref'] not in down]
     out = [f'{"😱" if bad else "☕"} <b>Сводка · {d["date"].day} {MONTHS[d["date"].month - 1]}</b>']
     out += [f'{a}\n{b}' for a, b, _ in bad[:2]]
     if len(bad) > 2:
@@ -406,8 +406,9 @@ class Autopilot:
         from .shopbot import ShopBot
         self.shop = ShopBot(self)            # аватарки бота продаж по временам года
         from .status import Status
-        from .emoji_pack import Pack
-        self.emoji = Pack(store, bot)        # фирменные эмодзи: подставляются при отправке
+        from .emoji_pack import NET, packs
+        self.emojis = packs(store, bot)      # фирменные эмодзи: набор бота подставляется при отправке, остальные только хранятся в Telegram
+        self.emoji = self.emojis[NET.id]
         if self.runner is not None:
             self.runner.app_link = self.app_link
         self.status = Status(self)           # кнопка меню и закреплённое сообщение — каждому своё
@@ -598,7 +599,7 @@ class Autopilot:
 
     async def report_update(self, prof: dict, st: dict) -> None:
         done, failed = st.get('done') or [], st.get('failed') or []
-        lines = [f'⬆️ <b>Автообновление</b> · {html.escape(prof["name"])} → {html.escape(st.get("tag", ""))}']
+        lines = [f'✈️ <b>Автообновление</b> · {html.escape(prof["name"])} → {html.escape(st.get("tag", ""))}']
         if done:
             lines.append(f'Обновлено: {len(done)} — ' + ', '.join(html.escape(x['name']) for x in done[:15]))
         for x in failed:
@@ -776,7 +777,7 @@ class Autopilot:
         from . import audit
         audit.log(self.store, by, 'scale', 'Докупил ноду (подтвердил в панели)',
                   prof['id'], f'{doms[0]} — {plan["label"]}, {plan["price"] // 100} ₽/мес, рядом с {n["name"]}', who=who)
-        text = (f'➕ <b>Докупаю ноду</b> · {html.escape(prof["name"])}\n<code>{html.escape(doms[0])}</code> — '
+        text = (f'✈️ <b>Докупаю ноду</b> · {html.escape(prof["name"])}\n<code>{html.escape(doms[0])}</code> — '
                 f'{html.escape(plan["label"])}, {plan["price"] // 100} ₽/мес, рядом с перегруженной '
                 f'<b>{html.escape(n["name"])}</b>. Задача #{ids[0]}.')
         await self.notify.emit('money.scale', text, prof, self.button())
@@ -1134,7 +1135,7 @@ class Autopilot:
         self.put(key, {})
         if st.get('told'):
             mins = max(1, int((now - st['since']) // 60))
-            await self.say(prof, f'🟢 <b>Панель «{html.escape(prof.get("name", ""))}» снова отвечает</b> — не было связи ~{mins} мин.', type_='panel.up')
+            await self.say(prof, f'👍 <b>Панель «{html.escape(prof.get("name", ""))}» снова отвечает</b> — не было связи ~{mins} мин.', type_='panel.up')
 
     # ───────── ноды без плагина ─────────
     async def plugin_guard(self, prof: dict, nodes: list) -> None:
@@ -1547,7 +1548,7 @@ class Autopilot:
             if got:
                 self.put(key, {'tag': latest, 'at': int(time.time())})
                 await self.notify.emit('panel.release_group', pw.text(got[0], got[1], [v]).replace(
-                    '🆕 <b>Вышла панель Remnawave', f'🆕 <b>{html.escape(prof.get("name", ""))}: вышла панель Remnawave', 1), prof)
+                    '📣 <b>Вышла панель Remnawave', f'📣 <b>{html.escape(prof.get("name", ""))}: вышла панель Remnawave', 1), prof)
         return out
 
     async def check_new_version(self) -> None:
@@ -1807,7 +1808,7 @@ class Autopilot:
                     if st.get('no') != x['expires_at']:
                         await self.decisions.ask_rent(prof, x)
                     continue
-                await self.say(prof, f'💳 <b>Скоро конец аренды</b> · {html.escape(prof["name"])}\n'
+                await self.say(prof, f'⏰ <b>Скоро конец аренды</b> · {html.escape(prof["name"])}\n'
                                      f'{x["flag"]} {html.escape(x["domain"] or x["name"])} · <code>{x["ip"]}</code> — '
                                      f'осталось {engine.days_ru(max(0, int(x["days_left"])))}: {html.escape(x["why"])}.\n\n'
                                      'Продлите в «Аренде» группы или пополните баланс Bobr Cloud.', self.button(), type_='money.rent')
@@ -1832,7 +1833,7 @@ class Autopilot:
         to = list(dict.fromkeys(u for p, _ in items for u in self.notify.recipients(p, 'money.balance')))
         groups = ', '.join(html.escape(p.get('name', '')) for p, _ in items)
         await self.notify.emit('money.balance',
-                               f'💰 <b>Денег на Bobr Cloud хватит на ~{engine.days_ru(f["days"])}</b> · {groups}\n'
+                               f'🔭 <b>Денег на Bobr Cloud хватит на ~{engine.days_ru(f["days"])}</b> · {groups}\n'
                                f'На балансе {f["balance_kop"] // 100} ₽, продления — {f["monthly_kop"] // 100} ₽ в месяц. '
                                f'Первым не продлится {html.escape(f["server"])}: не хватит {f["need_kop"] // 100} ₽.\n\n'
                                'Пополните баланс — кошелёк в панели управления.', items[0][0], self.button(), to=to)
@@ -1858,7 +1859,7 @@ class Autopilot:
         if level != 'bad' or now - last < REALERT:
             return
         self.store.set('host_alerted', str(now))
-        await self.notify.emit('system.host', f'🔥 <b>Серверу бота не хватает ресурсов</b>\n{html.escape("; ".join(why))}.\n\n'
+        await self.notify.emit('system.host', f'🥵 <b>Серверу бота не хватает ресурсов</b>\n{html.escape("; ".join(why))}.\n\n'
                                               'Возьмите VPS помощнее или перенесите соседей (например, Bobr Cloud) на другой сервер. '
                                               'Подробно — «Нагрузка» в панели управления.', markup=self.button())
 
@@ -1887,7 +1888,7 @@ class Autopilot:
         """Короткая сводка: (текст, клавиатура). Подробная — на обороте, кнопкой «За сутки». inside — открыта из меню: с кнопкой «Назад»."""
         from .notify import chunks
         d = await self.collect(uid, now)
-        home = [cards.button('⬅️ Назад', data='m:main')] if inside else []
+        home = [cards.button('🔙 Назад', data='m:main')] if inside else []
         if not d['groups']:
             if d.get('back'):
                 d['full'] = '☕ <b>Сводка</b>\n\n🌙 Все ваши группы в фоне — в сводку они не входят. Вернуть можно в панели.'
@@ -1924,12 +1925,12 @@ class Autopilot:
                                                  asyncio.to_thread(up.panel_version, pl))
             except engine.StepError as e:
                 gs.append({'name': prof['name'], 'err': True})
-                blocks.append(f'🗂 <b>{html.escape(prof["name"])}</b> — панель не отвечает: {html.escape(str(e)[:120])}')
+                blocks.append(f'📂 <b>{html.escape(prof["name"])}</b> — панель не отвечает: {html.escape(str(e)[:120])}')
                 continue
             on = [n for n in nodes if not n.get('isDisabled')]
             conn = [n for n in on if n.get('isConnected')]
             online = sum(int(n.get('usersOnline') or 0) for n in on)
-            head_g = f'🗂 <b>{html.escape(prof["name"])}</b> — нод {len(on)}, на связи {len(conn)}, онлайн {online}'
+            head_g = f'📂 <b>{html.escape(prof["name"])}</b> — нод {len(on)}, на связи {len(conn)}, онлайн {online}'
             if len(conn) < len(on):
                 lines.append('🔌 нет связи: ' + ', '.join(html.escape(n['name']) for n in on if not n.get('isConnected'))[:300])
             bad = [st for st in self.store.mon_all(f'{prof["id"]}:').values() if st.get('status') in ('down', 'repairing', 'gave_up')]
@@ -1948,7 +1949,7 @@ class Autopilot:
                 lines.append(f'⬆️ обновлено за сутки: {ok_n}' + (f', откатов {len(ups) - ok_n}' if len(ups) > ok_n else ''))
             fixes = [j for j in mine if j['batch'].startswith('mon-') or j['data'].get('kind') == 'reip']
             if fixes:
-                lines.append(f'🛠 починок за сутки: {len(fixes)}')
+                lines.append(f'🛠️ починок за сутки: {len(fixes)}')
             fails = [j for j in mine if j['status'] == 'failed' and j['data'].get('kind') != 'upgrade']
             if fails:
                 lines.append(f'❌ задач с ошибкой: {len(fails)}')
@@ -1987,7 +1988,7 @@ class Autopilot:
             hold = [t for t, d in TYPES.items() if self.notify.prefs(uid)['types'][t] == TG and t != 'system.decision' and not t.startswith(('security.login', 'system.backup'))]
             did = duty.digest([r for r in self.store.events_for(uid, hold, limit=300) if r['ts'] >= day_ago and r['pid'] not in back], lambda t: TYPES[t][1])
             if did:
-                blocks.append('🤖 <b>За сутки без вас</b>\n' + '\n'.join(did))
+                blocks.append('✈️ <b>За сутки без вас</b>\n' + '\n'.join(did))
         asks = await self.decisions.items([p for p in profs if p['id'] not in background(self.store, uid)])
         if asks:
             blocks.insert(0, f'❓ <b>Ждут вашего решения: {len(asks)}</b>\n' + '\n'.join('• ' + html.escape(x['title']) for x in asks[:10]) + '\nОтветить: «Решения» в меню')

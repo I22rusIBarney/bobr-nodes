@@ -27,7 +27,7 @@ def kb(*rows):
 
 
 def test_set_is_whole():
-    assert len(ep.ITEMS) == len(ep.BY) == 72 and all((ep.DIR / i['file']).read_bytes()[8:12] == b'WEBP' for i in ep.ITEMS)
+    assert len(ep.ITEMS) == len(ep.BY) == 144 and all((ep.DIR / i['file']).read_bytes()[8:12] == b'WEBP' for i in ep.ITEMS)
 
 
 def test_swap_text():
@@ -104,7 +104,7 @@ def test_upload_resumes(store):
     finally:
         asyncio.sleep = real
     v = p.view()
-    assert b.made == 1 and b.added == 22 and v['ready'] == 72 and v['on'] and v['text'] and not v['buttons'] and not v['error'] and v['link'].endswith('_by_x_bot')
+    assert b.made == 1 and b.added == 94 and v['ready'] == 144 and v['on'] and v['text'] and not v['buttons'] and not v['error'] and v['link'].endswith('_by_x_bot')
 
 
 class Call:
@@ -166,7 +166,7 @@ def test_brief_summary():
     assert 'Gis&lt;em' in t and 'не считая панелей без ответа' in t and 'Всё в порядке' not in t
     many = [{'name': f'n{i}', 'fix': True, 'ref': f'1~{i}'} for i in range(5)]
     t, _ = ap.brief_text({'date': day, 'groups': [G(ru=many, down=[{'name': 'n0', 'ref': '1~0'}], rent=[('a.ru', 0), ('b.ru', 3)])]})
-    assert t.count('📵') == 2 and 'И ещё 3' in t and 'кончается сегодня, и ещё 1' in t
+    assert t.count('🔴') == 2 and 'И ещё 3' in t and 'кончается сегодня, и ещё 1' in t
 
 
 def test_online_yesterday(store):

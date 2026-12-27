@@ -282,7 +282,7 @@ class Spares:
                     break
                 free.remove(cand)
                 far = by[cand].get('countryCode') != cc
-                await self.say(prof, f'🛟 <b>{nm(cand)}</b> · {g}\nзапасная встала рядом с заблокированной «{html.escape(m.get("name") or by[u]["address"])}».'
+                await self.say(prof, f'🔀 <b>{nm(cand)}</b> · {g}\nзапасная встала рядом с заблокированной «{html.escape(m.get("name") or by[u]["address"])}».'
                                + (' Страна другая: своей запасной не было.' if far else '') + ' Клиенты увидят её, когда приложение обновит подписку. '
                                'Когда нода оживёт, уберу запасную сам.' + ''.join(f'\n⚠️ {html.escape(x)}' for x in notes))
                 break

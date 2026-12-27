@@ -146,7 +146,7 @@ def reboot(run, connected, st: str, sleep=time.sleep, clock=time.monotonic) -> s
 def report(prof: dict, st: dict) -> str:
     e, rows = html.escape, st.get('done') or []
     good = [x for x in rows if not x.get('error') and not x.get('skip')]
-    out = [f'🛠 <b>Обновление серверов</b> · {e(prof["name"])}']
+    out = [f'👷 <b>Обновление серверов</b> · {e(prof["name"])}']
     if good:
         n, sec = sum(x.get('n', 0) for x in good), sum(x.get('sec', 0) for x in good)
         out.append(f'Серверов: {len(good)}, обновлено пакетов: {n}' + (f', из них безопасность: {sec}' if sec else '') if n else f'Серверов: {len(good)}, всё уже свежее')
@@ -158,7 +158,7 @@ def report(prof: dict, st: dict) -> str:
     if own := [x for x in good if x.get('need') and x.get('self')]:
         out.append('⏳ Перезагрузите сами — там стоит бот или панель: ' + names(own))
     out += [f'❌ {e(x["name"])}: {e(x["error"])}' for x in rows if x.get('error')]
-    out += [f'➖ {e(x["name"])}: {e(x["skip"])}' for x in rows if x.get('skip')]
+    out += [f'⏭️ {e(x["name"])}: {e(x["skip"])}' for x in rows if x.get('skip')]
     if st.get('stopped'):
         out.append(f'⛔ Остальные ({len(st["stopped"])}) не трогал: сначала разберитесь с этой нодой.')
     if st.get('noway'):

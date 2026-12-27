@@ -1,0 +1,26 @@
+[
+ {
+  "id": "net",
+  "dir": "",
+  "name": "BobrNet",
+  "about": "Инфраструктура и уведомления",
+  "title": "BobrNet • Ноды и уведомления",
+  "prefix": "BobrNetNodes",
+  "store": "emoji_pack",
+  "send": true,
+  "probe": "👍 <b>Фирменные эмодзи загружены</b>\n🦫 🚀 📊 🔎 🛡️ Так теперь выглядят сообщения бота.",
+  "button": "🏠 Меню"
+ },
+ {
+  "id": "go",
+  "dir": "go",
+  "name": "BobrGO",
+  "about": "Новости и рассылки",
+  "title": "BobrGO • Новости и скидки",
+  "prefix": "BobrGONews",
+  "store": "emoji_pack:go",
+  "send": false,
+  "probe": "🤑 <b>Набор BobrGO загружен</b>\n🎁 🎫 🔥 🎄 ⭐ Добавьте его себе по ссылке и выбирайте эмодзи в панели Telegram.",
+  "button": "🎁 Меню"
+ }
+]

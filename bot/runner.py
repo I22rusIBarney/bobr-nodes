@@ -113,7 +113,7 @@ def done_text(job: dict, profile_name: str, panel: bool) -> str:
     port = (d.get('host') or {}).get('port') if isinstance(d.get('host'), dict) else None
     lines = [f'🥳 <b>Нода установлена · №{job["id"]}</b>', ' · '.join(x for x in (f'<b>{e(d["domain"])}</b>', place) if x),
              ' · '.join(x for x in (e(profile_name), f'порт {port}' if port else '', f'<code>{e(d["ip"])}</code>' if d.get('ip') else '') if x), e(d.get('spec', '')), '',
-             f'✅ Все этапы пройдены: <b>{len(stages_for(d))}</b>']
+             f'🏁 Все этапы пройдены: <b>{len(stages_for(d))}</b>']
     if ru := RU_CHECK.get(d.get('ru_check') or ''):
         lines.append(f'{ru[0]} Из России: {e(d.get("ru_note") or ru[1])}')
     if d.get('password'):
@@ -128,7 +128,7 @@ def job_text(job: dict, profile_name: str = '', last: str = '', panel: bool = Fa
     icon = STATUS_ICON.get(job['status'], '•')
     head = f'{icon} <b>{html.escape(d["domain"])}</b>  #{job["id"]}\n{d.get("flag", "")} {html.escape(d.get("loc_name", ""))} · {html.escape(d.get("spec", ""))}'
     if profile_name:
-        head += f'\n🗂 {html.escape(profile_name)}'
+        head += f'\n📂 {html.escape(profile_name)}'
     lines = [head, '']
     cur = job['stage']
     cur_i = STAGE_ORDER.index(cur) if cur in STAGE_ORDER else -1

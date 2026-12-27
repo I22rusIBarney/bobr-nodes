@@ -97,7 +97,7 @@ def version(data_dir: str) -> dict:
     return out
 
 
-KIND_MARK = {'new': '✨', 'better': '⚡️', 'fix': '🛠'}
+KIND_MARK = {'new': '🆕', 'better': '📈', 'fix': '🛠'}
 
 
 def whats_new(store) -> str | None:
@@ -111,7 +111,7 @@ def whats_new(store) -> str | None:
     fresh = [x for x in log if not seen or vkey(x['version']) > vkey(seen)][:5] if seen else log[:1]
     if not fresh:
         return None
-    lines = [f'🔄 <b>Бот обновился до версии {html.escape(log[0]["version"])}</b>' + (f' (была {html.escape(seen)})' if seen else '')]
+    lines = [f'📣 <b>Бот обновился до версии {html.escape(log[0]["version"])}</b>' + (f' (была {html.escape(seen)})' if seen else '')]
     for r in fresh:
         lines.append(f'\n<b>{html.escape(r["version"])} — {html.escape(r["title"])}</b>')
         lines += [f'{KIND_MARK.get(i.get("kind"), "•")} {html.escape(i["text"])}' for i in r.get('items', [])[:8]]
@@ -130,7 +130,7 @@ def take_note(data_dir: str) -> str | None:
         return None
     import html
     head = lines[0].split()
-    text = '🔄 <b>Бот обновился</b>' + (f' {html.escape(head[0])} → {html.escape(head[1])}' if len(head) == 2 else '')
+    text = '📣 <b>Бот обновился</b>' + (f' {html.escape(head[0])} → {html.escape(head[1])}' if len(head) == 2 else '')
     changes = [x for x in lines[1:] if x.strip()][:12]
     if changes:
         text += '\n\n' + '\n'.join('• ' + html.escape(x[:120]) for x in changes)

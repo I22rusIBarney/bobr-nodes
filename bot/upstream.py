@@ -918,7 +918,7 @@ class Upstreams:
                             CACHE.drop(prof['id'])
                         if why and why != src.get('said_via'):
                             src['said_via'] = why
-                            await self.notify.emit('upstream.problem', f'{head}\n↪️ серверы продавца снова напрямую, трафик не считается — {html.escape(why)}', prof)
+                            await self.notify.emit('upstream.problem', f'{head}\n🔀 серверы продавца снова напрямую, трафик не считается — {html.escape(why)}', prof)
                     except StepError as e2:
                         lines.append(f'панель: {e2}')
                 self.save_result(base, src)
@@ -943,7 +943,7 @@ class Upstreams:
                 'без учёта, напрямую: ' + ', '.join(res['via_skip']) if res.get('via_skip') else '',
                 'не используются выходы: ' + '; '.join(res['via_bad']) if res.get('via_bad') else '']))
             if bad and bad != src.get('said_via'):
-                msgs.append(f'↪️ учёт трафика через ваши серверы: {bad}')
+                msgs.append(f'🔀 учёт трафика через ваши серверы: {bad}')
             src['said_via'] = bad
             if added:
                 msgs.append('➕ добавлены новые серверы продавца: ' + ', '.join(added))
@@ -954,7 +954,7 @@ class Upstreams:
                 msgs.append('🙈 продавец убрал серверы больше суток назад — хосты выключены: ' + ', '.join(res['hidden']))
             if res.get('returned'):
                 msgs.append('✅ серверы вернулись к продавцу — хосты включены: ' + ', '.join(res['returned']))
-            for key, text in (('missing', '❔ у продавца пропали серверы (хосты оставлены как есть): '),
+            for key, text in (('missing', '❓ у продавца пропали серверы (хосты оставлены как есть): '),
                               ('new', '🆕 у продавца новые серверы — добавить их можно на странице подписки: '),
                               ('gone', '🗑 хосты убраны из панели — больше не обновляю: ')):
                 cur = sorted(res[key])

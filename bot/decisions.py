@@ -49,7 +49,7 @@ class Decisions:
             m[key] = x
         self.store.set('dec:items', json.dumps(m, ensure_ascii=False))
 
-    async def ask(self, prof: dict, key: str, x: dict, icon: str = '❓') -> None:
+    async def ask(self, prof: dict, key: str, x: dict, icon: str = '🤔') -> None:
         """Новый вопрос: в очередь и сразу в Telegram с кнопками."""
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         x = {'pid': prof['id'], 'at': int(time.time()), 'exp': time.time() + KEEP, **x}

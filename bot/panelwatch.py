@@ -157,7 +157,7 @@ API_RISK = {'none': '🟢 Интеграциям (ботам продажи по
 def text(rel: dict, ex: dict, versions: list[str]) -> str:
     """Уведомление в Telegram (HTML)."""
     e = html.escape
-    out = [f'🆕 <b>Вышла панель Remnawave {e(rel["tag"])}</b>' + (f' · у вас {e(", ".join(versions))}' if versions else '')]
+    out = [f'📣 <b>Вышла панель Remnawave {e(rel["tag"])}</b>' + (f' · у вас {e(", ".join(versions))}' if versions else '')]
     if len(rel.get('span') or []) > 1:
         out.append(f'Изменения сразу за {len(rel["span"])} релиза: {e(", ".join(reversed(rel["span"])))}')
     if ex.get('summary'):
