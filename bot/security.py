@@ -86,7 +86,7 @@ class Watch:
                 new = ip not in known
                 self.logins.append({'user': user, 'ip': ip, 'ts': ts, 'new': new})
                 del self.logins[:-20]
-                await self._say('security.login', '🔐 <b>Вход по SSH на сервер Bobr Nodes</b>' + (' · <b>новый IP</b>' if new else '') +
+                await self._say('security.login', '🔐 <b>Вход по SSH на сервер BobrNet</b>' + (' · <b>новый IP</b>' if new else '') +
                                 f'\n\n👤 {html.escape(user)}\n🌐 <code>{html.escape(ip)}</code>\n🕐 {self._when(ts)}' +
                                 ('\n\nЕсли это были не вы — срочно смените пароль и SSH-ключи сервера: '
                                  'в базе бота root-пароли нод и токены панелей.' if new else ''))
@@ -98,7 +98,7 @@ class Watch:
         recent = sum(1 for t in self.bans if t > now - ATTACK_WINDOW)
         if recent >= ATTACK_BANS and now - self.attack_ts > 3600:
             self.attack_ts = now
-            await self._say('security.brute', f'⚠️ <b>Подбор паролей к серверу Bobr Nodes</b>\n\nЗа 10 минут fail2ban заблокировал {recent} IP. '
+            await self._say('security.brute', f'⚠️ <b>Подбор паролей к серверу BobrNet</b>\n\nЗа 10 минут fail2ban заблокировал {recent} IP. '
                             'Защита работает, но если атака не стихает — проверьте, что вход по паролю отключён (bnodes security).')
 
     async def run(self) -> None:

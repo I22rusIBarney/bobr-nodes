@@ -314,7 +314,7 @@ async def main():
     bad = bad[:-1] + ('0' if bad[-1] != '0' else '1')
     ok((await wapi('state', headers={'X-Init-Data': bad}))[0] == 403, 'подделанная подпись — 403')
     page = await web.get('/admin')
-    ok(page.status == 200 and 'Bobr Nodes' in await page.text(), 'страница админки отдаётся')
+    ok(page.status == 200 and 'BobrNet' in await page.text(), 'страница админки отдаётся')
     ok((await web.get('/static/app.css')).status == 200 and (await web.get('/static/ui.css')).status == 404
        and (await web.get('/static/../main.py')).status == 404, 'статика только своя')
     ok((await web.get('/static/fx.js')).status == 200, 'модуль оформления отдаётся')
@@ -1303,7 +1303,7 @@ async def main():
     astra.conf = None
     bctx._catalog = None
 
-    # ── уже купленные серверы: куплены в самом bcloud, а не через Bobr Nodes
+    # ── уже купленные серверы: куплены в самом bcloud, а не через BobrNet
     own = []
     for loc in ('nl', 'de'):
         x = await BS.buy_server(bctx, 1, 0, loc, 'debian12', 'Own1Passw0rdX' + loc)

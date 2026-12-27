@@ -346,7 +346,7 @@ OS_OK = ('ubuntu', 'debian')
 
 async def own_servers(store: Store, prof: dict) -> list[dict]:
     """Серверы покупателя группы в Bobr Cloud (куплены здесь, в боте Bobr Cloud или где угодно) с отметками:
-    used — на нём уже нода из Bobr Nodes, ready — можно ставить (активен, Ubuntu/Debian, не занят).
+    used — на нём уже нода из BobrNet, ready — можно ставить (активен, Ubuntu/Debian, не занят).
     В ответе есть root_password — наружу (в админку) его не отдавать."""
     bc = bcloud_from(store, buyer_of(store, prof))
     bc.RETRY_FOR = 8
@@ -382,7 +382,7 @@ async def own_servers(store: Store, prof: dict) -> list[dict]:
         relay = int(x['id']) in relay_ids or (x.get('ip') or '') in relay_ips  # вход (мост) — под ноду не предлагать
         used = int(x['id']) in used_ids or (x.get('ip') or '') in used_ips or relay
         why = ('вход (мост) для ноды' if relay and not (int(x['id']) in used_ids or (x.get('ip') or '') in used_ips)
-               else 'уже нода Bobr Nodes' if used else 'сервер ещё создаётся' if x.get('status') == 'provisioning'
+               else 'уже нода BobrNet' if used else 'сервер ещё создаётся' if x.get('status') == 'provisioning'
                else f'сервер {x.get("status")}' if x.get('status') != 'active' else '' if os_ok
                else 'нужна Ubuntu или Debian')
         out.append({**{k: x.get(k) for k in ('id', 'name', 'status', 'ip', 'location', 'loc_name', 'flag', 'cpu', 'ram', 'disk',
@@ -733,7 +733,7 @@ def bridge_marks(store: Store) -> dict[int, dict[int, dict]]:
 
 
 async def sync_bridge_marks(store: Store) -> int:
-    """Отметки мостов в кабинете Bobr Cloud — как в Bobr Nodes. Меняет только то, что разошлось; старый
+    """Отметки мостов в кабинете Bobr Cloud — как в BobrNet. Меняет только то, что разошлось; старый
     Bobr Cloud без отметок пропускается молча. Возвращает, сколько серверов поправлено."""
     if not (store.get('bcloud_url') and store.get('bcloud_token')):
         return 0

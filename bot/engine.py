@@ -3049,7 +3049,7 @@ def check_bundle(b) -> dict:
         except ValueError as e:
             raise StepError(f'это не JSON: {e}') from None
     if not isinstance(b, dict) or b.get('kind') != BUNDLE_KIND:
-        raise StepError('это не набор хостов Bobr Nodes (нет "kind": "bobr-nodes/hosts")')
+        raise StepError('это не набор хостов BobrNet (нет "kind": "bobr-nodes/hosts")')
     hosts, profiles, tpls = b.get('hosts') or [], b.get('profiles') or [], b.get('templates') or []
     if not isinstance(hosts, list) or not 1 <= len(hosts) + len(tpls) <= 300:
         raise StepError('в наборе нет хостов и шаблонов (или их слишком много)')

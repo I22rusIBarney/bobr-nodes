@@ -214,7 +214,7 @@ harden() {
   dir="$(pwd)"
   keys=0; [[ -s /root/.ssh/authorized_keys ]] && keys=$(grep -cE '^(ssh-|ecdsa-|sk-)' /root/.ssh/authorized_keys || true)
   cat <<EOF
-${C_B}Защита сервера Bobr Nodes${C_0}
+${C_B}Защита сервера BobrNet${C_0}
   • Файрвол UFW: входящие закрыты, кроме SSH (порт ${port}), 80 и 443
   • fail2ban: блокировка IP после 5 неудачных входов по SSH (на час, повторно — дольше)
   • SSH: не больше 3 попыток за подключение, без пустых паролей и X11
@@ -373,7 +373,7 @@ security_status() {
 
 usage() {
   cat <<EOF
-${C_B}bnodes${C_0} — управление Bobr Nodes
+${C_B}bnodes${C_0} — управление BobrNet
 
   bnodes update    обновить из GitHub и перезапустить
   bnodes restart   перезапустить бота
@@ -486,7 +486,7 @@ ask() {
 }
 yesno() { local a; read -r -p "$1 [Y/n]: " a </dev/tty || true; [[ -z "$a" || "$a" =~ ^[YyДд] ]]; }
 
-say "${C_B}══ Установка Bobr Nodes ══${C_0}"
+say "${C_B}══ Установка BobrNet ══${C_0}"
 
 # ───────── Docker ─────────
 if ! command -v docker >/dev/null 2>&1; then

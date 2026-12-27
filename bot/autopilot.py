@@ -1906,7 +1906,7 @@ class Autopilot:
         now = now if now is not None else time.time()
         cfg = summary_cfg(self.store, uid)
         profs = self.access.profiles_for(uid)
-        head = f'☀️ <b>Сводка Bobr Nodes</b> · {local_now(cfg["tz"], now).strftime("%d.%m")}'
+        head = f'☀️ <b>Сводка BobrNet</b> · {local_now(cfg["tz"], now).strftime("%d.%m")}'
         if not profs:
             return {'full': head + '\n\nГрупп пока нет.', 'groups': [], 'asks': 0}
         gs: list[dict] = []

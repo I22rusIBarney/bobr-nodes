@@ -7491,7 +7491,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import agent, selfupdate as su
         if not log_ and not diag:
             raise ApiError('Журнала нет: бот перезапускался. Повторите действие — он появится')
-        text = f'{head}\nBobr Nodes {su.current()}\n\n' + '\n'.join(log_) + (f'\n\n{diag.strip()}' if diag else '') + '\n'
+        text = f'{head}\nBobrNet {su.current()}\n\n' + '\n'.join(log_) + (f'\n\n{diag.strip()}' if diag else '') + '\n'
         for x in sorted(await asyncio.to_thread(agent.secret_values, store), key=len, reverse=True):
             text = text.replace(x, '[секрет]')
         try:

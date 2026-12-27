@@ -20,7 +20,7 @@ function setTransfer(pid) {
   const sheet = (...k) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:16px' }, ...k);
   let srcBox;
   if (T.src === 'json') srcBox = sheet(
-    fld('JSON', h('textarea', { class: 'inp mono', rows: '8', 'data-k': 'txjson', spellcheck: 'false', placeholder: 'Набор хостов из Bobr Nodes («Скачать набор JSON») или Xray JSON-шаблон', oninput: e => { T.json = e.target.value; } }, T.json),
+    fld('JSON', h('textarea', { class: 'inp mono', rows: '8', 'data-k': 'txjson', spellcheck: 'false', placeholder: 'Набор хостов из BobrNet («Скачать набор JSON») или Xray JSON-шаблон', oninput: e => { T.json = e.target.value; } }, T.json),
       kind === 'bundle' ? `Набор: хостов ${(parsed.hosts || []).length}, профилей ${(parsed.profiles || []).length}, шаблонов ${(parsed.templates || []).length}.`
         : kind === 'template' ? 'Это Xray JSON — бот создаст или обновит шаблон с этим именем.' : 'Набор переносит хосты вместе с их профилями и Xray JSON-шаблонами.'),
     h('div', null, btn('Разобрать', () => render(), 's')),
@@ -42,7 +42,7 @@ function setTransfer(pid) {
           if (!T.hosts.size) return toast('Выберите хосты', null, 'info');
           try { T.exported = JSON.stringify(await api('hosts/export', 'POST', { pid: T.src, hosts: [...T.hosts] }), null, 2); render(); } catch (x) { toast('Не получилось', x.message, 'bad'); }
         }), 's', 'box')),
-        T.exported ? sheet(fld('Набор JSON', h('textarea', { class: 'inp mono', rows: '6', readonly: true }, T.exported), 'Его можно вставить в любом Bobr Nodes: «Откуда → Вставить JSON».'),
+        T.exported ? sheet(fld('Набор JSON', h('textarea', { class: 'inp mono', rows: '6', readonly: true }, T.exported), 'Его можно вставить в любом BobrNet: «Откуда → Вставить JSON».'),
           h('div', null, btn('Скопировать', () => copy(T.exported, 'Набор'), 's', 'copy'))) : null];
     }
   }
