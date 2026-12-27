@@ -335,7 +335,7 @@ function guardCard(pid, key) {
       h('div', { style: 'margin-top:14px' }, actBtns(pid, d, refresh)),
       d.ok ? h('div', { class: 'hint', style: 'margin-top:8px' }, 'Отмечен «всё в порядке»: бот напишет только о новом критичном признаке.') : null) : null,
     sec('Почему подозрительно', d.reasons.length ? `${d.reasons.length}` : '',
-      d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : r.w ? `+${r.w}` : 'не в счёт'))))
+      d.reasons.length ? h('div', { class: 'list' }, d.reasons.map(r => row(r.text, null, h('span', { class: 'st ' + (r.crit ? 'bad' : r.w >= 50 ? 'warn' : '') }, r.crit ? 'критично' : r.w ? `+${r.w}` : r.same ? 'уже учтено' : 'не в счёт'))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Признаков нет: устройства обычные, IP подключений не больше устройств, трафик в норме.')),
     d.month ? sec('Трафик', '', guardTraffic(ck, d.month)) : null,
     sec('Характер трафика', '', guardFlow(pid, key, ck)),
@@ -381,5 +381,5 @@ function guardCard(pid, key) {
       d.links.length ? h('div', { class: 'list' }, d.links.map(l => h('button', { type: 'button', class: 'li', onclick: () => go(`guard/${pid}/${encodeURIComponent(l.key)}`) },
         h('div', { class: 'grow' }, h('div', { class: 't' }, l.name), h('div', { class: 's' }, 'общее: ' + l.via.join(', ') + (l.newer ? ' · этот аккаунт создан после отключения того' : l.off_expired ? ' · у того вышел срок' : ''))),
         h('span', { class: 'st ' + (l.status === 'DISABLED' ? 'bad' : '') }, STATUS_RU[l.status] || l.status), h('span', { class: 'chev' }, ic('chevR')))))
-        : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Общих устройств и IP с другими подписчиками нет.'))];
+        : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Общих устройств и домашних IP с другими подписчиками нет. Адреса CDN, ваших нод, продавцов и мобильных операторов связью не считаются.'))];
 }

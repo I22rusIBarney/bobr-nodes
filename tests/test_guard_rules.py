@@ -133,3 +133,44 @@ def test_uxway_is_an_ordinary_app():
     ix = gd.index(data([user('u1', 'a')], [device('phone0000001', 'u1', ua='UXway/iPhone17,3/1.2.3', platform='IOS', model='iPhone17,3', ip='84.20.4.225')]))
     j = gd.judge(ix, 'u1', CONF, {}, {'84.20.4.225': {'holder': 'CDNEXT Datacamp Limited'}}, NOW)
     assert [r['w'] for r in j['reasons']] == [15] and j['level'] == ''
+
+
+def test_shared_cdn_node_and_operator_addresses_are_not_links():
+    users = [user('u1', 'a'), user('u2', 'b', status='DISABLED')] + [user(f'm{i}', f'm{i}') for i in range(6)]
+    cf, home, many, host, node = '162.159.98.3', '188.186.4.36', '31.13.1.7', '5.9.1.1', '9.9.9.1'
+    d = {**data(users, []), 'conn': [conn(u, ip) for ip in (cf, home, host, node) for u in ('u1', 'u2')]
+         + [conn(u['uuid'], many) for u in users], 'own': {node}}
+    ix = gd.index(d)
+    info = {host: {'holder': 'HETZNER-AS', 'asn': 'AS24940'}}
+    assert gd.relay({}, cf) and gd.relay({}, '172.71.219.40') and not gd.relay({}, home)      # Cloudflare — и без справки о владельце
+    assert [ip for ip in (cf, home, many, host, node) if gd.same_ip(ix, ip, info)] == [home]
+    assert [c for c in codes(gd.judge(ix, 'u1', CONF, {}, info, NOW)) if c.startswith('ban')] == ['ban-ip:u2']
+
+
+def test_same_gigabytes_count_once():
+    users = [user(f'u{i}', f'n{i}') for i in range(24)] + [user('fam', 'fam', hwidDeviceLimit=7), user('hog', 'hog')]
+    devs = [device(f'one{i:09d}', f'u{i}') for i in range(24)] + [device(f'fam{i:09d}', 'fam') for i in range(5)] + [device('hogphone0001', 'hog')]
+    ix = gd.index(data(users, devs))
+    jump = lambda base, last: {gd.day_of(NOW - i * DAY, 0): int(((8 - i) * base + (last - base if i == 0 else 0)) * GB) for i in range(8)}  # noqa: E731
+    h = {**{f'u{i}': hist(3) for i in range(24)}, 'fam': jump(13, 28.4), 'hog': jump(33, 70)}
+    conf = {**CONF, 'day_gb': 25, 'spike': 2}
+    j = gd.judge(ix, 'fam', conf, h, {}, NOW)
+    assert set(codes(j)) == {'day', 'spike'} and j['score'] == max(r['w'] for r in j['reasons']) and j['level'] == ''         # 7 мест куплено, 5 занято — это не много
+    j = gd.judge(ix, 'hog', conf, h, {}, NOW)
+    assert set(codes(j)) == {'peer', 'day', 'spike'} and j['score'] == max(r['w'] for r in j['reasons']) and j['level'] == 'warn'
+    assert sum(1 for r in j['reasons'] if r.get('same')) == 2
+
+
+def test_headline_does_not_ask_for_red_when_there_is_none():
+    base = {'limit': 3, 'devices': 2, 'conn_list': [], 'device_list': [], 'links': [], 'level': 'crit', 'daily': 20 * GB, 'much': 10 * GB}
+    f = gd.facts({**base, 'reasons': [{'crit': False}]})
+    assert f['tone'] == 'warn' and 'красное' not in f['title'] and 'критичный' not in f['todo']
+    assert 'красное' in gd.facts({**base, 'reasons': [{'crit': True}]})['title']
+
+
+def test_nodes_of_other_groups_of_the_owner_are_own(tmp_path):
+    s = Store(str(tmp_path / 'g.db'))
+    a, b = (s.save_profile({'name': n, 'owner_tg': 1, 'panel_url': 'https://' + n, 'panel_token': 't'}) for n in 'ab')
+    g = gd.Guard(s, FakeNotify())
+    g.put(f'guard:nodes:{b}', ['9.9.9.1'])
+    assert g.own_ips(s.profile(a)) == {'9.9.9.1'}
