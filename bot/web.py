@@ -476,10 +476,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     @r.get('/media/emoji/{pack}/{file}')
     async def media_emoji(request):
-        """Картинка из набора: WebP, ?png — PNG; ?dl — скачать файлом (Telegram просит для этого особые заголовки)."""
+        """Картинка из набора: WebP, ?png — PNG, ?s — уменьшенная; ?dl — скачать файлом (Telegram просит для этого особые заголовки)."""
         from . import emoji_pack as ep
         kit = ep.KITS.get(request.match_info['pack'])
-        f = kit.file(request.match_info['file'], 'png' in request.query) if kit else None
+        f = kit.file(request.match_info['file'], 'png' in request.query, 's' in request.query) if kit else None
         if not f or not f.exists():
             raise web.HTTPNotFound()
         dl = {'Content-Disposition': f'attachment; filename="{kit.name}-{f.name}"', 'Access-Control-Allow-Origin': 'https://web.telegram.org'} if 'dl' in request.query else {}
@@ -517,10 +517,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             try:
                 if do == 'check':
                     await pk.check(uid)
-                    note = 'Пробное сообщение отправлено'
+                    note = 'Пробное сообщение отправлено' + (f' — в чат с @{pk.shop()[1]}' if pk.via() == 'shop' else '')
                 elif do == 'sync':
                     note = (await pk.sync())['message']
-                elif do == 'export':
+                elif do == 'export' and not pk.kit.stickers:
                     from aiogram.types import BufferedInputFile
                     data = json.dumps(pk.export(), ensure_ascii=False, indent=2).encode()
                     await pilot().bot.send_document(uid, BufferedInputFile(data, f'{pk.kit.name}-emoji-ids.json'), caption=f'📤 {pk.kit.name}: ключи и Custom Emoji ID', parse_mode='HTML')
@@ -530,7 +530,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             except ValueError as e:
                 raise ApiError(str(e)) from None
             except TelegramAPIError as e:
-                raise ApiError('Telegram не ответил: ' + re.sub(r'\d{6,}:[\w-]{20,}', '…', str(e))[:200]) from None
+                from .emoji_pack import why
+                raise ApiError(why(e)) from None
         elif isinstance(b.get('on'), bool) and pk.kit.send:
             pk.put(on=b['on'])
         return J({**pk.view(), 'message': note})

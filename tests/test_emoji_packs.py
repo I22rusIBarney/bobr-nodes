@@ -21,7 +21,7 @@ class Tg:
 
     def _st(self, emoji):
         self.n += 1
-        return NS(emoji=emoji, custom_emoji_id=str(9000 + self.n))
+        return NS(emoji=emoji, custom_emoji_id=str(9000 + self.n), file_id=f'file{self.n}')
 
     async def get_me(self):
         return NS(username='x_bot')
@@ -32,7 +32,7 @@ class Tg:
         return self.sets[name]
 
     async def create_new_sticker_set(self, name, title, stickers, sticker_type, **k):
-        assert len(stickers) <= 50 and sticker_type == 'custom_emoji'
+        assert len(stickers) <= 50 and all(bool(s.keywords) == (sticker_type == 'regular') for s in stickers)
         self.calls.append(('new', name))
         self.sets[name] = NS(title=title, sticker_type=sticker_type, stickers=[self._st(s.emoji_list[0]) for s in stickers])
 
@@ -67,8 +67,14 @@ def old72(tg, name='BobrNetNodes_by_x_bot'):
 
 
 def test_manifests_and_pictures():
-    assert {k: len(v.items) for k, v in ep.KITS.items()} == {'net': 144, 'go': 48} and [k for k, v in ep.KITS.items() if v.send] == ['net']
-    for kit in ep.KITS.values():
+    assert {k: len(v.items) for k, v in ep.KITS.items()} == {'net': 144, 'go': 48, 'budni': 36} and [k for k, v in ep.KITS.items() if v.send] == ['net']
+    st = ep.KITS['budni']
+    for i in st.items:
+        w = st.file(i['file']).read_bytes()
+        assert w[8:12] == b'WEBP' and len(w) <= 512 * 1024 and st.file(i['file'], small=True).stat().st_size < 30_000 and st.file(i['file'], True) is None
+        assert 1 <= len([i['emoji'], *i['more']]) <= 20 and len(i['words']) <= 20 and len(''.join(i['words'])) <= 64
+    assert (st.dir / 'icon.png').stat().st_size <= 128 * 1024
+    for kit in [k for k in ep.KITS.values() if not k.stickers]:
         for i in kit.items:
             w, p = kit.file(i['file']).read_bytes(), kit.file(i['file'], True).read_bytes()
             assert w[8:12] == b'WEBP' and p[:4] == b'\x89PNG' and struct.unpack('>II', p[16:24]) == (100, 100) and max(len(w), len(p)) < 512 * 1024
@@ -163,3 +169,50 @@ def test_new_arrow_falls_back_to_the_old_one():
     assert [b.icon_custom_emoji_id for b in row] == ['3', '1', None, None]
     s = '<code>🟢</code> <a href="https://a.b/🔴">x</a> <pre>⚡</pre>'
     assert ep.swap_text(s, {i['key']: '5' for i in ep.ITEMS}) == (s, 0)
+
+
+class Shop(Tg):
+    """Бот продаж: свой токен, свои наборы."""
+    def __init__(self):
+        super().__init__()
+        self.session, self.sent = NS(close=self._close), []
+
+    async def _close(self):
+        pass
+
+    async def get_me(self):
+        return NS(username='shop_bot')
+
+    async def set_sticker_set_thumbnail(self, **k):
+        raise TelegramBadRequest(method=None, message='обложка не подошла')       # набору это не мешает
+
+    async def send_sticker(self, uid, ident):
+        self.sent.append((uid, ident))
+
+
+def test_client_packs_are_made_by_the_shop_bot(tmp_path, monkeypatch):
+    import aiogram
+    shop, tg, tok = Shop(), Tg(), ['1:tok', 'shop_bot']
+    monkeypatch.setattr(aiogram, 'Bot', lambda t: shop)
+    ps = ep.packs(Store(tmp_path / 'e.db'), None, lambda: tok)
+    for p in ps.values():
+        p.bot = p.tg = tg
+    b = ps['budni']
+    assert b.view()['by'] == '@shop_bot' and ps['net'].via() == 'self'
+    asyncio.run(b.upload(5))
+    v = b.view()
+    assert v['ready'] == 36 and not v['error'] and b.link() == 'https://t.me/addstickers/BobrGO_Budni_by_shop_bot' and shop.sent[0][0] == 5 and not tg.sets
+    assert shop.sets['BobrGO_Budni_by_shop_bot'].sticker_type == 'regular' and b.tg is tg
+    tok[0] = ''                                                                # бот продаж отключили
+    with pytest.raises(ValueError, match='Подключите'):
+        asyncio.run(b.sync())
+    go = ps['go']
+    asyncio.run(go.upload(5))                                                  # без него набор делает сам BobrNet
+    old = go.ids()
+    assert go.link().endswith('_by_x_bot') and not go.view()['move']
+    tok[0] = '1:tok'
+    assert go.via() == 'self' and go.view()['move']                            # уже созданный сам не переезжает
+    asyncio.run(go.upload(5))
+    assert go.ids() == old and len(shop.sets) == 1
+    asyncio.run(go.upload(5, fresh=True))
+    assert go.link().endswith('_by_shop_bot') and go.view()['ready'] == 48 and 'BobrGONews_by_x_bot' in tg.sets and not go.view()['move']

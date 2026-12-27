@@ -699,3 +699,8 @@ body { overflow-wrap: break-word; }
 .em-card .li svg { width: 18px; height: 18px; flex: none; }
 .em-card .list { margin-bottom: 14px; }
 @media (max-width: 719px) { .em-cats { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; } .em-cats::-webkit-scrollbar { display: none; } .em-cats .chip { flex: none; } }
+.em-some.big { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); max-height: 64px; }
+.em-grid.big { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.em-grid.big .em-c img { width: min(112px, 100%); height: auto; }
+.em-one { display: flex; justify-content: center; padding: 14px; border-radius: 18px; background: var(--rule); margin-bottom: 12px; }
+.em-card > p { margin: 0 0 6px; } .em-card > p + .list { margin-top: 12px; }
