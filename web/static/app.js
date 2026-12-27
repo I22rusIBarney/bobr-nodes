@@ -147,7 +147,7 @@ const OVERLAYS = { node: 'nodes', task: 'activity', deploy: 'overview' };
 const parse = () => { const [name = 'overview', ...rest] = location.hash.replace(/^#\/?/, '').split('/'); return { name: name || 'overview', arg: rest.join('/') ? decodeURIComponent(rest.join('/')) : '' }; };
 const keyOf = r => r.name + (r.arg ? '/' + encodeURIComponent(r.arg) : '');
 function go(path) { if (location.hash === '#/' + path) render(); else location.hash = '#/' + path; }
-function closeOverlay() { go(UI.base ? keyOf(UI.base) : 'overview'); }
+function closeOverlay() { UI.nload = null; go(UI.base ? keyOf(UI.base) : 'overview'); }
 window.addEventListener('hashchange', () => render());
 
 let pending = 0, pressed = false, deferred = false;
@@ -222,7 +222,8 @@ function renderOverlay(r) {
   document.body.style.overflow = key ? 'hidden' : '';
   // нативная «Назад»: окно — закрыть, мастер — шаг назад, вложенная страница — к родителю; на разделах её нет
   const up = parentOf(UI.base);
-  const relayBack = r.name === 'node' && UI.relay && UI.relay.node === r.arg && UI.tabs.node === 'bridge' ? () => { UI.relay = null; render(); } : null;  // мост → список мостов
+  const relayBack = r.name === 'node' && UI.relay && UI.relay.node === r.arg && UI.tabs.node === 'bridge' ? () => { UI.relay = null; render(); }
+    : r.name === 'node' && UI.nload === r.arg && (UI.tabs.node || 'overview') === 'overview' && signalOn() ? () => { UI.nload = null; render(); } : null;  // мост → список мостов
   backHandler = key ? (r.name === 'deploy' ? wizBack : relayBack || closeOverlay) : up ? Object.assign(() => go(up), { nav: true }) : null; syncBack();
   if (!key || D.loading || D.err) return host.replaceChildren();
   let panel;
@@ -709,9 +710,9 @@ function loadDetail(n) {
 }
 function drawerNode(n) {
   loadDetail(n);
-  const tab = UI.tabs.node || 'overview';
+  const tab = UI.tabs.node || 'overview', deep = tab === 'overview' && UI.nload === n.id && signalOn();
   const TABS = [['overview', 'Обзор'], ['more', 'Настройки'], ['bridge', 'Вход через Россию'], ['history', 'История']];
-  const body = { overview: nodeOverview, more: nodeSettings, bridge: nodeBridge, history: nodeHistory }[tab](n, D.detail[n.id] || {});
+  const body = { overview: deep ? sgLoadPage : nodeOverview, more: nodeSettings, bridge: nodeBridge, history: nodeHistory }[tab](n, D.detail[n.id] || {});
   return h('aside', { class: 'drawer' + (signalOn() ? ' ' + sgNodeMood(n) : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Нода ' + n.name },
     signalOn() ? sgNodeHead(n) : h('div', { class: 'drawer-h' }, h('div', { html: postmark(n) }),
       h('div', { style: 'min-width:0;flex:1' },
@@ -719,8 +720,8 @@ function drawerNode(n) {
         h('div', { class: 'mono', style: 'font-size:13px;overflow-wrap:anywhere' }, n.domain || n.address),
         h('div', { class: 'muted', style: 'font-size:13px;margin-top:2px' }, `${n.group}${n.profile ? ' · ' + n.profile : ''}`)),
       h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x'))),
-    h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([v, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(v === tab), onclick: () => { UI.tabs.node = v; UI.relay = null; render(); } }, l))),
-    h('div', { class: 'drawer-body', 'data-keep': 'node-' + n.id + tab + (UI.relay ? UI.relay.id : '') }, body));
+    h('div', { class: 'tabs', role: 'tablist' }, TABS.map(([v, l]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(v === tab), onclick: () => { UI.tabs.node = v; UI.relay = UI.nload = null; render(); } }, l))),
+    h('div', { class: 'drawer-body', 'data-keep': 'node-' + n.id + tab + (UI.relay ? UI.relay.id : '') + (deep ? '-load' : '') }, body));
 }
 const kv = (k, v, act) => [h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), h('div', null, act || null)];
 const copyBtn = (v, what) => h('button', { type: 'button', class: 'icon-btn', style: 'width:30px;height:30px;border:0', onclick: () => copy(v, what), 'aria-label': 'Скопировать ' + what }, ic('copy'));
@@ -767,7 +768,7 @@ function nodeOverview(n, det) {
     det.loading && !d ? h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:16px' }, h('div', { class: 'sk', style: 'height:120px' })) : null,
     det.err ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Подробности не загрузились'), det.err),
       btn('Повторить', () => { D.detail[n.id] = null; render(); }, 's')) : null,
-    d ? loadChart(d.load) : null,
+    d && !signalOn() ? loadChart(d.load) : null,
     nodeChecks(n),
     nodeSpeed(n),
     h('div', { class: 'section-h' }, h('h2', null, 'Опасные действия')),
