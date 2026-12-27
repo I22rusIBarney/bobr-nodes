@@ -21,6 +21,8 @@ from . import engine
 
 MARK = 'BOBR_DONOR'
 ADVISER = None       # нейросеть, которая смотрит на прошедших проверку (disguise.picker); ставит main
+POLICY = None        # (ip) → имя хостера, который запрещает чужие сайты, или '' (own_only_rule); ставит main
+OWN_ONLY = 'Astra'   # настройка own_site_only по умолчанию: хостеры через запятую
 WIDE = 3            # сколько ещё /24 той же сети смотрим, если в своей никого: больше — уже похоже на сканирование
 CHECK = 10          # о скольких лучших узнаём возраст домена, почту и рейтинг
 YEAR = 365 * 86400
@@ -361,10 +363,37 @@ def wide_nets(ip: str, get=None, limit: int = WIDE) -> list[str]:
     return [str(ipaddress.ip_address(x << 8)).rsplit('.', 1)[0] for x in sorted(near, key=lambda x: (abs(x - me), x))[:limit]]
 
 
+def own_only(ip: str) -> str:
+    """Хостер, у которого нельзя показывать чужой сайт и сканировать соседей, — только свой сайт. '' — можно."""
+    return POLICY(ip) if POLICY and ip else ''
+
+
+def own_only_rule(store):
+    """Правило по настройке own_site_only. Серверы Bobr Cloud стоят на Astra — узнаём их по покупке, остальные — по владельцу сети.
+    Владельца узнать не вышло — тоже только свой сайт: ошибиться в эту сторону безопасно."""
+    def rule(ip: str) -> str:
+        from .banlab import cached_info
+        names = [x.strip() for x in store.get('own_site_only', OWN_ONLY).split(',') if x.strip()]
+        if not names:
+            return ''
+        astra = next((n for n in names if n.lower().startswith('astra')), '')
+        if astra and (ip in store.cached('bcloud_ips', lambda: {j['data'].get('ip') for j in store.jobs(2000, include_hidden=True) if j['data'].get('server_id') and not j['data'].get('own')})
+                      or any(x.get('ip') == ip and x.get('source') in ('server', 'buy') for x in store.relays())):
+            return astra
+        holder = str((cached_info(store, ip) or {}).get('holder') or '').lower()
+        if not holder:
+            return 'хостер неизвестен'
+        return next((n for n in names if re.search(r'(?<![a-zа-я0-9])' + re.escape(n.lower()), holder)), '')
+    return rule
+
+
 def find(r, ip: str, log, skip: set[str] = frozenset(), own: set[str] = frozenset(), need=None, know=facts, wide=wide_nets) -> dict | None:
     """Лучший сайт-донор для сервера ip: {'name', 'ip', 'solid', 'about'} или None. Сначала своя /24, потом ближайшие
     подсети той же сети. solid=False — сайт настоящий на вид, но подтвердить это нечем: брать, если нет варианта лучше.
     skip — имена, занятые другими нодами; need(names) → какие прошли свою проверку вызывающего."""
+    if (who := own_only(ip)):
+        log(f'чужой сайт не ищу и соседей не сканирую ({who})')
+        return None
     net = '.'.join(ip.split('.')[:3])
     own = {base_of(d) for d in own if d}
     spare = None

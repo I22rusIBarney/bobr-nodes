@@ -144,6 +144,13 @@ def v_parallel(v, _=None):
     return v.strip()
 
 
+def v_hosters(v, _=None):
+    v = ', '.join(dict.fromkeys(x.strip() for x in v.split(',') if x.strip() not in ('', '-')))
+    if len(v) > 300 or not re.fullmatch(r"[\w .,&'-]*", v):
+        raise ValueError('названия хостеров через запятую, например Astra, Aeza')
+    return v
+
+
 # key: (название, подсказка, секрет, проверка)
 SETTINGS = {
     'bcloud_url': ('Адрес Bobr Cloud', 'Адрес бота Bobr Cloud, как PUBLIC_URL, например https://bobr-cloud.online', False, v_url),
@@ -155,6 +162,8 @@ SETTINGS = {
                    'С токеном можно тратить баланс — никому его не присылайте', True, v_nonempty),
     'cf_token': ('Токен Cloudflare', 'Права: Zone → DNS → Edit и Zone → Zone → Read', True, v_nonempty),
     'ssh_pubkey': ('Мой SSH-ключ', 'Публичный ключ (содержимое .pub) — добавим на каждый сервер. «-» — не добавлять', False, v_pubkey),
+    'own_site_only': ('Хостеры, где можно только свой сайт', 'Через запятую. У них бот не ставит чужие сайты для маскировки и не сканирует соседей: нода прячется за свой сайт на своём домене. '
+                      '«-» — разрешить везде', False, v_hosters),
     'parallel': ('Параллельных установок', 'Сколько нод ставить одновременно, 1–10', False, v_parallel),
 }
 def v_proxy(v, _=None):

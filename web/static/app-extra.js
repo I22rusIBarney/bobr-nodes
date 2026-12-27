@@ -251,7 +251,7 @@ function nodeDecoy(n, d) {
     try { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/decoy`, 'POST', { undo: !!undo, mode, donor: mode === 'masq' ? S.donor : '' }); S.st = { ...(S.st || {}), run: r.run }; render(true); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
   });
-  const R = !!(S.st && S.st.reality);
+  const R = !!(S.st && S.st.reality), O = S.st && S.st.own_only;       // хостер запрещает чужие сайты — только свой
   const log = run && run.log && run.log.length ? h('div', { class: 'mono', style: 'font-size:12px;line-height:1.5;max-height:180px;overflow:auto;white-space:pre-wrap;opacity:.85' }, run.log.slice(-12).join('\n')) : null;
   return [h('div', { class: 'section-h', 'data-decoy': '1' }, h('h2', null, 'Страница для проверяющих'),
       btn('Проверить', () => load(true), 's ghost', 'refresh', { disabled: busy || S.loading, title: 'Зайти на ноду и посмотреть, что стоит' })),
@@ -262,14 +262,16 @@ function nodeDecoy(n, d) {
         h('div', { class: 't' }, h('span', { class: 'st run' }, run.undo ? 'возвращаю' : 'ставлю'), ' ', run.undo ? 'сайт установщика' : DECOY_MODE[run.mode] + (R ? ' · до 10 минут' : ' · обычно 1–3 минуты')), log)
         : run && run.ok === false ? h('div', { class: 'li', style: 'padding:10px 12px;display:grid;gap:8px' },
           h('div', { class: 't', style: 'white-space:normal' }, h('span', { class: 'st bad' }, 'не вышло'), ' ', run.message || ''), log, h('div', null, logBtn(`profiles/${n.pid}/nodes/${n.uuid}/decoy/log`))) : null,
-      R ? h('div', { class: 'muted' }, 'Кто откроет ноду без ключа, увидит этот сайт, а клиенты подключаются под его именем (SNI). Бот заново просмотрит соседей по сети и выберет живой сайт, '
+      O ? h('div', { class: 'muted' }, `Здесь можно только свой сайт (${O}): за чужой сервер могут заблокировать. Бот поставит небольшой сайт на домене ноды, ключи и подключения останутся прежними. Список хостеров — в «Настройки» → «Подключения».`)
+      : R ? h('div', { class: 'muted' }, 'Кто откроет ноду без ключа, увидит этот сайт, а клиенты подключаются под его именем (SNI). Бот заново просмотрит соседей по сети и выберет живой сайт, '
         + 'а если надёжного нет — поставит свой на домене ноды. Переустанавливать ноду не нужно: ключи прежние, перезапустится только Xray. Не заработает — вернёт как было.')
         : h('div', { class: 'muted' }, 'Кто откроет ноду без ключа (например, проверка ТСПУ), увидит обычный сайт. Установщик ставит один и тот же сайт на все ноды — по нему их легко связать. '
         + '«Прокси на сайт-донор»: нода прозрачно показывает настоящий сайт — соседа по подсети (бот найдёт сам, как SNI для моста) или тот, что укажете; '
         + 'вход, загрузки и ссылки ведут на сам донор. Не откроется — будет свой небольшой сайт. Новые ноды получают это сами.'),
-      fld(R ? 'Указать сайт вручную' : 'Сайт-донор', h('input', { class: 'inp mono', placeholder: R ? 'пусто — бот подберёт сам' : 'пусто — бот найдёт соседа по подсети', value: S.donor, oninput: e => { S.donor = e.target.value.trim(); } }),
+      O ? null : fld(R ? 'Указать сайт вручную' : 'Сайт-донор', h('input', { class: 'inp mono', placeholder: R ? 'пусто — бот подберёт сам' : 'пусто — бот найдёт соседа по подсети', value: S.donor, oninput: e => { S.donor = e.target.value.trim(); } }),
         'Настоящий работающий сайт с HTTPS, главная страница должна открываться без переадресации.'),
-      R ? h('div', { class: 'chips' }, btn('Подобрать и применить', go_('masq'), 's primary', 'refresh', { disabled: busy }), btn('Свой сайт на домене ноды', go_('static'), 's', null, { disabled: busy }))
+      O ? h('div', { class: 'chips' }, btn(R ? 'Свой сайт на домене ноды' : 'Свой статический сайт', go_('static'), 's primary', null, { disabled: busy }))
+      : R ? h('div', { class: 'chips' }, btn('Подобрать и применить', go_('masq'), 's primary', 'refresh', { disabled: busy }), btn('Свой сайт на домене ноды', go_('static'), 's', null, { disabled: busy }))
         : h('div', { class: 'chips' }, btn('Прокси на сайт-донор', go_('masq'), 's primary', 'refresh', { disabled: busy }), btn('Свой статический сайт', go_('static'), 's', null, { disabled: busy }),
         btn('Вернуть как было', go_('', true), 's ghost', null, { disabled: busy })))];
 }
