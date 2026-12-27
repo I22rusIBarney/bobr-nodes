@@ -13,7 +13,7 @@ from . import xbridge as xb
 
 FLAGGED_FP = ('chrome', 'safari', 'ios')   # uTLS-отпечатки на подозрении у ТСПУ (Chrome 133 — подтверждено)
 XRAY_MIN = 'v26.10.21'                     # с этой версии — XHTTP с ограничением соединений и свежие отпечатки
-ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge')
+ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge', 'provider')
 
 
 def semver(v: str) -> tuple[int, int, int] | None:
@@ -109,6 +109,18 @@ def foreign_rec(cands: list[dict]) -> dict | None:
             'why': 'Хостер запрещает прятаться за чужие сайты и может заблокировать сервер. Бот поставит вместо них свой сайт на домене ноды.'
                    + (' Там, где чужое имя стоит в самих подключениях, Xray перезапустится, а клиентам может понадобиться обновить подписку.' if hard else ' Клиенты ничего не заметят.'),
             'names': [f'{c["name"]}: {c["donor"]}' for c in cands][:20], 'blocked': ''}
+
+
+def provider_rec(todo: dict[str, dict], names: dict[str, str]) -> dict | None:
+    """Ноды, у которых в панели не указан провайдер, а бот его знает (provider.plan)."""
+    if not todo:
+        return None
+    new = sorted({t['name'] for t in todo.values() if not t['uuid']})
+    return {'id': 'provider', 'kind': 'provider', 'nodes': list(todo),
+            'title': f'Указать провайдера у {len(todo)} {_pl(len(todo), "ноды", "нод", "нод")}',
+            'why': 'В карточке ноды в панели провайдер пустой, а бот его знает. Заполнит только пустые, поставленное вами не изменит. На работу нод не влияет.'
+                   + (f' Заведёт в панели новых провайдеров: {", ".join(new)}.' if new else ''),
+            'names': [f'{names.get(u, u)}: {t["name"]}' for u, t in todo.items()][:20], 'blocked': ''}
 
 
 def xray_rec(nodes: list[dict], target: str) -> dict | None:

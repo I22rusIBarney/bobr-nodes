@@ -433,6 +433,23 @@ class Runner:
             log.warning('bind hosts %s: %s', node.get('domain'), e)
             say('⚠️ хосты к ноде в панели привязать не вышло — на работу это не влияет')
 
+    def set_provider(self, prof: dict, node: dict, d: dict, say) -> None:
+        """Провайдер в карточке ноды панели. Для удобства: не вышло — установка всё равно удалась."""
+        from . import provider, services
+        try:
+            panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''), prof.get('panel_headers'))
+            nodes = panel.call('GET', '/api/nodes')
+            me = next((n for n in nodes if n['uuid'] == node['panel_uuid']), None)
+            if not me or 'providerUuid' not in me or me['providerUuid']:
+                return
+            bots = {**services.bot_jobs_by_ip(self.store, prof['id']), me['address']: {**d, 'ip': node.get('ip') or d.get('ip')}}
+            src = provider.sources(self.store, prof['id'], [n for n in nodes if n is me or n.get('providerUuid')], bots)
+            todo = provider.plan(nodes, src, provider.providers(panel))
+            provider.apply(panel, {k: v for k, v in todo.items() if k == me['uuid']}, say)
+        except Exception as e:  # noqa: BLE001
+            log.warning('provider %s: %s', node.get('domain'), e)
+            say('⚠️ провайдера ноды в панели указать не вышло — на работу это не влияет')
+
     async def _ip_blocked(self, jid: int, ip: str, prof: dict) -> dict | None:
         """Проверка нового IP из России: результат, если IP заблокирован; None — открыт, проверять нечем или выключено."""
         from .monitor import settings_of
@@ -924,6 +941,7 @@ class Runner:
                     await asyncio.to_thread(fn, node, pconf, lf, on_log, on_stage)
                     if node.get('panel_uuid'):
                         await asyncio.to_thread(self.bind_hosts, pconf, node, on_log)
+                        await asyncio.to_thread(self.set_provider, {**pconf, 'id': prof['id']}, node, d, on_log)
             if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)
                 self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
                 if node.get('entry_ips'):  # дополнительные входы ноды: по ним бот найдёт и уберёт их хосты

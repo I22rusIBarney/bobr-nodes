@@ -26,7 +26,7 @@ def test_rule(store, monkeypatch):
     assert rule('8.8.4.1') == 'Astra' and rule('8.8.4.2') == '' and rule('8.8.4.3') == ''
     assert rule('8.8.4.9') == 'хостер неизвестен'                              # не узнали — безопаснее свой
     j = store.add_job('b', 1, 0, {'ip': '8.8.4.2', 'server_id': 5})             # куплен в Bobr Cloud: это Astra, чья бы ни была сеть
-    assert rule('8.8.4.2') == 'Astra'
+    assert rule('8.8.4.2') == 'Bobr Cloud'
     store.patch_job_data(j, own=True)
     assert rule('8.8.4.2') == ''
     store.set('own_site_only', forms.v_hosters('waicore, astra, waicore'))

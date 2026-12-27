@@ -6976,6 +6976,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         PC.drop(p['id'])
         return made
 
+    def provider_todo(p: dict, pl, nodes: list[dict]) -> dict:
+        from . import provider
+        if all('providerUuid' not in n or n['providerUuid'] for n in nodes):
+            return {}
+        try:
+            return provider.plan(nodes, provider.sources(store, p['id'], nodes, bot_jobs_by_ip(p['id']), resolve=resolve), provider.providers(pl))
+        except Exception as e:  # noqa: BLE001 — старая панель или у токена нет права: остальные советы важнее
+            logging.getLogger(__name__).info('provider %s: %s', p['id'], e)
+            return {}
+
     async def advice_scan(p: dict) -> list[dict]:
         """Рекомендации группы: мосты из России, отпечатки хостов, страницы-приманки, Xray на нодах."""
         from . import advisor, banlab
@@ -7056,6 +7066,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         return None
                 return {'uuid': n['uuid'], 'name': n['name'], 'donor': info['donor'], 'reality': False} if info.get('mode') == 'masq' else None
         recs.append(advisor.foreign_rec([x for x in await asyncio.gather(*(foreign(n) for n in nodes if n['uuid'] in ssh_ok)) if x]))
+        todo = await asyncio.to_thread(provider_todo, p, pl, nodes)
+        recs.append(advisor.provider_rec(todo, {n['uuid']: n['name'] for n in nodes}))
         old = [n for n in mine if n['uuid'] in ssh_ok and advisor.xray_old(up.xray_version(n))]
         target = ''
         if old:
@@ -7091,6 +7103,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     for hu in r['hosts']:
                         await asyncio.to_thread(pl.call, 'PATCH', '/api/hosts', {'uuid': hu, 'fingerprint': engine.FP})
                     say(f'отпечаток {engine.FP} на {len(r["hosts"])} хостах')
+                elif r['kind'] == 'provider':
+                    from . import provider
+                    todo = await asyncio.to_thread(provider_todo, p, pl, list(nodes.values()))
+                    try:
+                        await asyncio.to_thread(provider.apply, pl, todo, say, {u: n['name'] for u, n in nodes.items()})
+                    except engine.StepError as e:
+                        bad += 1
+                        say(f'панель: {e}')
                 elif r['kind'] == 'foreign':
                     from . import xenc
                     bots = bot_jobs_by_ip(p['id'])
