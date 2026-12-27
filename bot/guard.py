@@ -45,7 +45,7 @@ import re
 import secrets
 import time
 
-from . import guardx as gx, usage
+from . import cards, guardx as gx, usage
 
 log = logging.getLogger(__name__)
 
@@ -1047,6 +1047,37 @@ def text(prof: dict, f: dict, done: str = '', ai: dict | None = None, show: int 
             n += len(line) + 1
         out = '\n'.join(keep)
     return out
+
+
+# подтверждение действия: подпись, что будет, цвет
+CONFIRM = {'l': ('🐢 Да, ограничить', 'Клиент перейдёт в ограниченный сквад. Вернуть можно в его карточке.', 'primary'),
+           'r': ('🔄 Да, перевыпустить', 'Старая ссылка и ключи перестанут работать у всех, кому клиент их дал. Новую ссылку ему нужно передать.', 'danger'),
+           'd': ('⛔ Да, отключить', 'Клиент потеряет доступ, пока вы не включите его в панели.', 'danger'),
+           'o': ('✅ Да, всё в порядке', 'Дальше бот напишет об этом клиенте, только если появится что-то критичное.', 'success')}
+ADVISE = {'none': 'Страж: похоже, всё в порядке', 'watch': 'Страж советует наблюдать', 'message': 'Страж советует написать клиенту',
+          'revoke': 'Страж советует перевыпустить', 'disable': 'Страж советует отключить'}
+
+
+def brief(prof: dict, f: dict, done: str = '', ai: dict | None = None) -> str:
+    """Первый экран сообщения Стража: совет, кто это и до трёх признаков. Всё остальное — text() на обороте."""
+    e = html.escape
+    head = 'Страж принял меры' if done else ADVISE.get((ai or {}).get('action') or '', 'Страж · нужна проверка')
+    who = f'<code>{e(f["name"])}</code>' + (f' · <code>{e(f["handle"])}</code>' if f.get('handle') else '')
+    facts = [f'{f["devices"]}' + (f' из {f["limit"]}' if f.get('limit') else '') + ' устр.']
+    if f.get('ips'):
+        facts.append(f'{f["nets"]} {cards.plural(f["nets"], "сеть", "сети", "сетей")} сейчас')
+    if f.get('trust') in ('trusted', 'new'):
+        facts.append('давний клиент' if f['trust'] == 'trusted' else 'новый клиент')
+    lines = [f'🧐 <b>{head}</b>', who, e(prof['name']) + ' · ' + ' · '.join(facts), '']
+    if done:
+        lines += [done, '']
+    top = sorted(f['reasons'], key=lambda r: not r.get('crit'))
+    lines += [('🔴 ' if r.get('crit') else '• ') + copyable(r['text'] if len(r['text']) <= 120 else r['text'].split(' — ')[0]) for r in top[:3]]
+    if len(top) > 3:
+        lines.append(f'… и ещё {len(top) - 3} — в «Подробнее»')
+    if ai:
+        lines += ['', f'🤖 Оценка ИИ: {e(VERDICTS[ai["verdict"]])}, уверенность {ai["confidence"]}%'] + ([f'<i>{e(shorten(ai["summary"], 260))}</i>'] if ai.get('summary') else [])
+    return '\n'.join(lines)
 
 
 # ───────── итог дня ─────────
@@ -2056,9 +2087,20 @@ class Guard:
     def markup(self, pid: int, tok: str):
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
         b = lambda label, a: InlineKeyboardButton(text=label, callback_data=f'gd:{a}:{pid}:{tok}')  # noqa: E731
-        soft = [[b('🐢 Ограничить', 'l')]] if cfg(self.store.profile(pid) or {})['squad'] else []
-        return InlineKeyboardMarkup(inline_keyboard=[*self.open_row(pid, tok), *soft, [b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')],
-                                                     [b('✅ Всё в порядке', 'o')]])
+        card = (self.find(pid, tok) or {}).get('card')
+        return InlineKeyboardMarkup(inline_keyboard=[*self.open_row(pid, tok), [b('✅ Всё в порядке', 'o'), b('⚙️ Действия', 'a')],
+                                                     *([[cards.flip(card, '📄 Подробнее')]] if card else [])])
+
+    def actions_markup(self, pid: int, tok: str):
+        """«Действия»: что можно сделать с подпиской. Каждое — ещё с одним подтверждением."""
+        b = lambda label, a: cards.button(label, data=f'gd:{a}:{pid}:{tok}')  # noqa: E731
+        soft = [b('🐢 Ограничить', 'l')] if cfg(self.store.profile(pid) or {})['squad'] else []
+        return cards.rows(soft, [b('🔄 Перевыпустить', 'r'), b('⛔ Отключить', 'd')], [b('⬅️ Назад', 'b')])
+
+    @staticmethod
+    def confirm_markup(pid: int, tok: str, what: str):
+        label, _, style = CONFIRM[what]
+        return cards.rows([cards.button(label, data=f'gd:{what.upper()}:{pid}:{tok}', style=style)], [cards.button('⬅️ Отмена', data=f'gd:b:{pid}:{tok}')])
 
     def open_row(self, pid: int, tok: str = '') -> list:
         """Ряд с кнопкой, которая открывает приложение сразу на карточке подписчика (без tok — на разделе группы)."""
@@ -2067,7 +2109,7 @@ class Guard:
         from aiogram.types import InlineKeyboardButton, WebAppInfo
         key = (self.find(pid, tok) or {}).get('key') if tok else ''
         url = self.app_link(f'guard/{pid}' + (f'/{quote(key, safe="")}' if key else '')) if callable(self.app_link) else None
-        return [[InlineKeyboardButton(text='🔎 Карточка клиента' if key else '🛡 Открыть «Страж»', web_app=WebAppInfo(url=url))]] if url else []
+        return [[InlineKeyboardButton(text='🔎 Карточка клиента' if key else '🛡 Открыть «Страж»', web_app=WebAppInfo(url=url), style='primary' if key else None)]] if url else []
 
     def list_markup(self, pid: int, tok: str = ''):
         """Под сообщением о многих — кнопка в раздел группы, после действия (tok) — в карточку; адреса панели нет — без кнопки."""
@@ -2079,12 +2121,14 @@ class Guard:
         return InlineKeyboardMarkup(inline_keyboard=row) if row else None
 
     async def alert(self, prof: dict, f: dict, done: str = '', ai: dict | None = None) -> None:
-        tok = self.token(prof['id'], f, time.time())
-        try:
-            mk = self.markup(prof['id'], tok)
-        except ImportError:  # тесты без aiogram
-            mk = None
-        await self.notify.emit('security.guard', text(prof, f, done, ai), prof, mk)
+        pid = prof['id']
+        tok, card = self.token(pid, f, time.time()), cards.token()
+        toks = self.get(f'guard:tok:{pid}', {})
+        toks[tok]['card'] = card
+        self.put(f'guard:tok:{pid}', toks)
+        front, mk = brief(prof, f, done, ai), self.markup(pid, tok)
+        cards.save(self.store, card, front, text(prof, f, done, ai), mk, pid=pid)
+        await self.notify.emit('security.guard', front, prof, mk)
 
     async def act(self, prof: dict, key: str, what: str) -> str:
         """revoke | disable | limit | free | ok. Возвращает строку для пользователя."""

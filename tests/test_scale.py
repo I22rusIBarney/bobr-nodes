@@ -95,8 +95,9 @@ def test_plan_same_offer_and_reasons(env):
 
 def test_offer_waits_for_admin_choice_then_buys_once(env):
     store, prof, pilot, bot, BC, created = env
-    extra, markup = asyncio.run(pilot.scale_offer(prof, NODE, BD))
-    assert 'Могу докупить' in extra and 'без подтверждения' in extra and not created   # само ничего не покупает
+    offer, note = asyncio.run(pilot.scale_offer(prof, NODE, BD))
+    text, _ = pilot.load_card(prof, NODE, {'mem': 90, 'cpu': 23, 'disk': 78, 'high': 3}, ['mem'], offer)
+    assert '400 ₽/мес' in text and 'после подтверждения' in text and 'Память занята на 90%' in text and 'CPU 23%' in text and not created   # само ничего не покупает
     [ask] = pilot.scale_pending()
     tok = ask['tok']
     assert pilot.scale_owner(tok) == prof['id'] and ask['price'] == 40000
@@ -117,10 +118,10 @@ def test_offer_waits_for_admin_choice_then_buys_once(env):
 def test_auto_mode_never_buys_by_itself_and_off_mode_silent(env):
     store, prof, pilot, bot, BC, created = env
     store.save_profile({**prof, 'auto': {**prof['auto'], 'scale': 'auto'}})   # старое «докупить сам»
-    extra, markup = asyncio.run(pilot.scale_offer(store.profile(prof['id']), NODE, BD))
-    assert 'Могу докупить' in extra and not created and ap.auto_cfg(store.profile(prof['id']))['scale'] == 'ask'
+    offer, note = asyncio.run(pilot.scale_offer(store.profile(prof['id']), NODE, BD))
+    assert offer['price'] == 40000 and not created and ap.auto_cfg(store.profile(prof['id']))['scale'] == 'ask'
     store.save_profile({**prof, 'auto': {**prof['auto'], 'scale': 'off'}})
-    assert asyncio.run(pilot.scale_offer(store.profile(prof['id']), NODE, BD)) == ('', None)
+    assert asyncio.run(pilot.scale_offer(store.profile(prof['id']), NODE, BD)) == (None, '')
 
 
 def test_balance_warning_once_a_day_per_account(env):
@@ -152,7 +153,7 @@ def test_one_question_per_node_and_refusal(env):
     items = asyncio.run(pilot.decisions.items([prof]))
     assert len(items) == 1
     asyncio.run(pilot.decisions.answer(items[0]['key'], False, [prof]))
-    assert pilot.scale_pending() == [] and offer() == ('', None)
+    assert pilot.scale_pending() == [] and offer() == (None, '')
     store.set(f'ap:scaleno:{prof["id"]}:u1', str(time.time() - ap.SCALE_NO - 1))
     offer()
     assert len(pilot.scale_pending()) == 1

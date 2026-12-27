@@ -115,6 +115,7 @@ ADMIN_ONLY = [
     (r'.*', r'/api/(users|invites)(/.*)?'),
     (r'.*', r'/api/host'),
     (r'.*', r'/api/avatar-live(/.*)?'),
+    (r'.*', r'/api/emoji(/.*)?'),
     (r'.*', r'/api/shop-bot(/.*)?'),
     (r'POST', r'/api/selfupdate'),
     (r'.*', r'/api/selfupdate/.+'),
@@ -472,6 +473,35 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not f or not f.exists():
             raise web.HTTPNotFound()
         return web.FileResponse(f, headers={'Content-Type': 'video/mp4', 'Cache-Control': 'public, max-age=31536000, immutable'})
+
+    @r.get('/media/emoji/{file}')
+    async def media_emoji(request):
+        from . import emoji_pack as ep
+        if request.match_info['file'] not in {i['file'] for i in ep.ITEMS}:
+            raise web.HTTPNotFound()
+        return web.FileResponse(ep.DIR / request.match_info['file'], headers={'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=604800'})
+
+    @r.get('/api/emoji')
+    async def emoji_view(_):
+        return J(pilot().emoji.view())
+
+    @r.post('/api/emoji')
+    async def emoji_save(request):
+        """Фирменные эмодзи: {on} — включить или выключить, {upload: true} — загрузить набор в Telegram, {check: true} — проверить снова."""
+        b, pk = await body(request), pilot().emoji
+        if b.get('upload') or b.get('check'):
+            if pk.run['running']:
+                raise ApiError('Уже загружаю', 409)
+            if b.get('check') and not pk.cfg()['ids']:
+                raise ApiError('Сначала загрузите набор')
+            if b.get('upload'):
+                pk.run = {'running': True, 'done': 0, 'error': ''}
+                pilot()._bg_task(pk.upload(uid_of(request)))
+            else:
+                await pk.check(uid_of(request))
+        elif isinstance(b.get('on'), bool):
+            pk.put(on=b['on'])
+        return J(pk.view())
 
     @r.get('/api/avatar-live')
     async def avatar_live(_):
@@ -7410,8 +7440,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     @r.post('/api/summary/now')
     async def summary_now(request):
-        text = await pilot().summary(uid_of(request))
-        await pilot().send(uid_of(request), text, pilot().button())
+        await pilot().send(uid_of(request), *await pilot().brief(uid_of(request)))
         return J({'ok': True, 'message': 'Сводка отправлена в чат с ботом'})
 
     # ── пользователи и приглашения (только администратор) ──

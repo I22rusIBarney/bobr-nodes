@@ -436,7 +436,7 @@ async def main():
        f'в Bobr Cloud — имена нод, у провайдера — флаг и кто купил: {bnames}, {[m["name"] for m in astra.made.values()]}')
     ok(all(m['os'] == 'debian12' for m in astra.made.values()), 'выбрана Debian 12 (Ubuntu 24.04 в каталоге нет)')
     card = sess.messages[jobs[0]['msg_id']]
-    ok(card.count('✅') >= 7 and 'Root-пароль' in card, 'карточка задачи в чате: все этапы ✅ и пароль')
+    ok('Все этапы пройдены' in card and 'Root-пароль' in card, 'карточка задачи в чате: итог и пароль')
     st, jv = await wapi(f'jobs/{jobs[0]["id"]}')
     ok(st == 200 and jv['status'] == 'done' and jv['password'] and 'ответ: Домен ноды' in jv['log'] and secret[:30] not in jv['log']
        and jv['password'] not in jv['log'], 'задача в админке: журнал без SECRET_KEY и пароля')
@@ -497,7 +497,7 @@ async def main():
     await dp.feed_update(bot, upd_msg('/start ' + token, VASYA))
     ok(any('Доступ открыт' in t for t in sent_to(n, 77)) and any('По приглашению' in t for t in sent_to(n, 1)),
        f'Вася вошёл по ссылке, администратору сообщили: {[m.text[:40] for _, m in sess.sent[n:] if hasattr(m, "text")]}')
-    ok(any('Групп: 1' in t for t in sent_to(n, 77)), 'в меню Васи сразу его группа (завёл администратор)')
+    ok(any('<b>1</b> группа' in t for t in sent_to(n, 77)), 'в меню Васи сразу его группа (завёл администратор)')
 
     # ── оформление для всех: задаёт администратор, личный выбор пользователя после этого снова возможен
     ok((await vwapi('theme', 'POST', {'mode': 'dark'}))[1]['mode'] == 'dark', 'тема — своя у каждого')
@@ -1628,12 +1628,12 @@ async def main():
     st, js = await wapi('summary', 'POST', {'on': True, 'hour': hour, 'tz': 0})
     n0 = len(sess.sent)
     await pilot.tick()
-    sm = [m for name, m in sess.sent[n0:] if name == 'SendMessage' and 'Сводка Bobr Nodes' in m.text]
+    sm = [m for name, m in sess.sent[n0:] if name == 'SendMessage' and '<b>Сводка ·' in m.text]
     ok(st == 200 and js['on'] and sm and sm[0].chat_id == 1 and 'Основная' in sm[0].text and 'на связи' in sm[0].text,
        f'утренняя сводка в назначенный час: {sm[0].text[:300] if sm else ""}')
     n0 = len(sess.sent)
     await pilot.tick()
-    ok(not any('Сводка Bobr Nodes' in m.text for name, m in sess.sent[n0:] if name == 'SendMessage'), 'сводка — раз в день')
+    ok(not any('<b>Сводка ·' in m.text for name, m in sess.sent[n0:] if name == 'SendMessage'), 'сводка — раз в день')
     st, js = await wapi('summary/now', 'POST', {}, headers=HV)
     ok(st == 200 and any(m.chat_id == 77 and 'Сводка' in m.text and 'Основная' not in m.text
                          for name, m in sess.sent[-3:] if name == 'SendMessage'), 'сводка пользователю — только по его группам')

@@ -220,7 +220,7 @@ def test_more_networks_than_limit_needs_repeats(tmp_path):
         if hour < 2:   # одна-две проверки — может быть совпадение: наблюдаем молча
             assert found == [] and n.sent == []
     assert found[0]['reasons'][0]['code'] == 'nets-limit!' and found[0]['nets'] == 5 and len(n.sent) == 1
-    assert '5 разных сетей при лимите 3' in n.sent[0][1] and 'из 5 сетей (5 IP)' in n.sent[0][1]
+    assert '5 разных сетей при лимите 3' in n.sent[0][1] and '5 сетей сейчас' in n.sent[0][1]
     card = g.detail(store.profile(pid), 'u1', t)
     assert card['nets_checks'] == 3 and len(card['conc_history']) == 3 and all(c['live'] for c in card['conn_list'])
 
@@ -337,7 +337,7 @@ def test_ai_card_is_anonymous_cached_and_in_alert(tmp_path):
     for secret in ('secret-name', '424242', '3x-ui-server-0001', '95.142.10.20', '95.142.10.21'):
         assert secret not in sent
     assert '95.142.x.x' in sent and json.loads(sent)['device_list'][0]['server_like']
-    assert 'Нейросеть' in n.sent[0][1] and 'перепродаёт' in n.sent[0][1]
+    assert 'Оценка ИИ' in n.sent[0][1] and 'перепродаёт' in n.sent[0][1]
     a = asyncio.run(g.ai(prof, 'u1', NOW + 60))
     assert a['confidence'] == 100 and a['verdict'] == 'reselling' and a['doubts'] == [] and 'junk' not in a
     assert len(gem.asked) == 1                      # тот же набор признаков — из кэша

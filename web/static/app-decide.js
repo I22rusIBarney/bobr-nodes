@@ -67,6 +67,26 @@ function avatarLive() {
       h('div', { class: 'hint' }, 'Квадратный MP4 до 10 секунд и 2 МБ. Неподвижный кадр виден там, где Telegram не проигрывает ролик.'))];
 }
 
+/* фирменные эмодзи в сообщениях бота: набор загружает сам бот, рисунки подставляются при отправке */
+function emojiPack() {
+  const load = () => api('emoji').then(r => { D.emo = r; }).catch(e => { D.emo = { error: e.message }; }).then(() => { render(true); if (D.emo.running) setTimeout(load, 2000); });
+  if (!D.emo) { D.emo = { loading: true }; load(); }
+  const E = D.emo; if (E.loading || E.error) return null;
+  const save = (body, msg) => e => busyBtn(e, async () => { try { D.emo = await api('emoji', 'POST', body); if (msg) toast(msg); if (D.emo.running) setTimeout(load, 1500); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); });
+  const beavers = E.items.slice(60).concat(E.items.slice(0, 8)), ready = E.ready === E.total;
+  const state = E.running ? `Загружаю: ${E.done} из ${E.total}` : E.error || (!ready ? 'Бот создаст набор в Telegram от вашего имени — это займёт около минуты — и пришлёт пробное сообщение. Набор увидит любой, у кого есть ссылка.'
+    : E.text && E.buttons ? 'Работают в сообщениях и на кнопках.' : E.text ? 'Работают в сообщениях. На кнопках Telegram их не показал — там обычные.'
+      : 'Telegram не показал их в пробном сообщении, поэтому бот шлёт обычные. Нужен Telegram Premium у владельца бота — того, кто создал его в BotFather.');
+  return [h('div', { class: 'section-h' }, h('h2', null, 'Фирменные эмодзи')),
+    h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:18px' },
+      h('div', { 'aria-hidden': 'true', style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:8px;margin-bottom:12px' }, beavers.map(i => h('img', { src: '/media/emoji/' + i.file, alt: '', width: '40', height: '40', loading: 'lazy' }))),
+      h('p', { class: E.error && !E.running ? 'err' : 'muted', role: 'status', style: 'margin:0 0 12px' }, state),
+      h('div', { class: 'chips', style: 'margin:0' },
+        !ready ? btn(E.ready || E.error ? 'Загрузить ещё раз' : 'Загрузить набор', save({ upload: true }), 'primary s' + (E.running ? ' busy' : '')) : btn('Проверить снова', save({ check: true }, 'Пробное сообщение отправлено'), 's', 'refresh'),
+        E.link ? btn('Открыть набор', () => openExternal(E.link), 's') : null)),
+    ready ? h('div', { class: 'list', style: 'margin:-6px 0 18px' }, switchRow('Показывать в сообщениях', 'Выключите — бот вернётся к обычным эмодзи', E.on, v => { api('emoji', 'POST', { on: v }).then(r => { D.emo = r; }).catch(x => toast('Не получилось', x.message, 'bad')).then(() => render()); })) : null];
+}
+
 /* группа «в фоне»: у каждого человека своя отметка */
 function groupBg(g) {
   const turn = v => api(`profiles/${g.id}/background`, 'POST', { on: v }).then(r => { D.st.bg = r.bg; D.av = null; api('decisions').then(q => { D.dec = q.items || []; render(true); }).catch(() => {}); toast(v ? 'Группа в фоне' : 'Группа снова на виду'); }).catch(x => toast('Не получилось', x.message, 'bad')).then(() => render());

@@ -1,0 +1,434 @@
+[
+ {
+  "key": "beaver",
+  "emoji": "🦫",
+  "name": "Bobr Nodes",
+  "file": "01_beaver.webp"
+ },
+ {
+  "key": "deploy",
+  "emoji": "🚀",
+  "name": "Развернуть ноды",
+  "file": "02_deploy.webp"
+ },
+ {
+  "key": "jobs",
+  "emoji": "📋",
+  "name": "Задачи",
+  "file": "03_jobs.webp"
+ },
+ {
+  "key": "panel",
+  "emoji": "⚙️",
+  "name": "Панель управления",
+  "file": "04_panel.webp"
+ },
+ {
+  "key": "home",
+  "emoji": "🏠",
+  "name": "Меню",
+  "file": "05_home.webp"
+ },
+ {
+  "key": "group",
+  "emoji": "🗂️",
+  "name": "Группы",
+  "file": "06_group.webp"
+ },
+ {
+  "key": "server",
+  "emoji": "🗄️",
+  "name": "Серверы",
+  "file": "07_server.webp"
+ },
+ {
+  "key": "owned",
+  "emoji": "📦",
+  "name": "Уже купленные",
+  "file": "08_owned.webp"
+ },
+ {
+  "key": "repair",
+  "emoji": "🛠️",
+  "name": "Настроить или починить",
+  "file": "09_repair.webp"
+ },
+ {
+  "key": "auto",
+  "emoji": "🤖",
+  "name": "Автоматически",
+  "file": "10_auto.webp"
+ },
+ {
+  "key": "edit",
+  "emoji": "✏️",
+  "name": "Ввести вручную",
+  "file": "11_edit.webp"
+ },
+ {
+  "key": "domain",
+  "emoji": "🌐",
+  "name": "Домены",
+  "file": "12_domain.webp"
+ },
+ {
+  "key": "location",
+  "emoji": "📍",
+  "name": "Локации",
+  "file": "13_location.webp"
+ },
+ {
+  "key": "shield",
+  "emoji": "🛡️",
+  "name": "Защита",
+  "file": "14_shield.webp"
+ },
+ {
+  "key": "log",
+  "emoji": "📄",
+  "name": "Журнал",
+  "file": "15_log.webp"
+ },
+ {
+  "key": "retry",
+  "emoji": "🔁",
+  "name": "Повторить",
+  "file": "16_retry.webp"
+ },
+ {
+  "key": "hide",
+  "emoji": "🙈",
+  "name": "Скрыть",
+  "file": "17_hide.webp"
+ },
+ {
+  "key": "refresh",
+  "emoji": "🔄",
+  "name": "Обновить список",
+  "file": "18_refresh.webp"
+ },
+ {
+  "key": "back",
+  "emoji": "⬅️",
+  "name": "Назад",
+  "file": "19_back.webp"
+ },
+ {
+  "key": "next",
+  "emoji": "➡️",
+  "name": "Дальше",
+  "file": "20_next.webp"
+ },
+ {
+  "key": "ok",
+  "emoji": "✅",
+  "name": "Готово",
+  "file": "21_ok.webp"
+ },
+ {
+  "key": "error",
+  "emoji": "❌",
+  "name": "Ошибка",
+  "file": "22_error.webp"
+ },
+ {
+  "key": "warning",
+  "emoji": "⚠️",
+  "name": "Внимание",
+  "file": "23_warning.webp"
+ },
+ {
+  "key": "queue",
+  "emoji": "🕓",
+  "name": "В очереди",
+  "file": "24_queue.webp"
+ },
+ {
+  "key": "progress",
+  "emoji": "⏳",
+  "name": "В работе",
+  "file": "25_progress.webp"
+ },
+ {
+  "key": "pause",
+  "emoji": "⏸️",
+  "name": "Пауза",
+  "file": "26_pause.webp"
+ },
+ {
+  "key": "night",
+  "emoji": "🌙",
+  "name": "Ночью",
+  "file": "27_night.webp"
+ },
+ {
+  "key": "upgrade",
+  "emoji": "⬆️",
+  "name": "Обновить версию",
+  "file": "28_upgrade.webp"
+ },
+ {
+  "key": "pay",
+  "emoji": "💳",
+  "name": "Оплата",
+  "file": "29_pay.webp"
+ },
+ {
+  "key": "wallet",
+  "emoji": "👛",
+  "name": "Баланс",
+  "file": "30_wallet.webp"
+ },
+ {
+  "key": "bill",
+  "emoji": "🧾",
+  "name": "Счёт",
+  "file": "31_bill.webp"
+ },
+ {
+  "key": "cart",
+  "emoji": "🛒",
+  "name": "Купить",
+  "file": "32_cart.webp"
+ },
+ {
+  "key": "cloud",
+  "emoji": "☁️",
+  "name": "Bobr Cloud",
+  "file": "33_cloud.webp"
+ },
+ {
+  "key": "backup",
+  "emoji": "💾",
+  "name": "Резервная копия",
+  "file": "34_backup.webp"
+ },
+ {
+  "key": "bell",
+  "emoji": "🔔",
+  "name": "События",
+  "file": "35_bell.webp"
+ },
+ {
+  "key": "monitor",
+  "emoji": "🖥️",
+  "name": "Мониторинг",
+  "file": "36_monitor.webp"
+ },
+ {
+  "key": "inspect",
+  "emoji": "🔎",
+  "name": "Посмотреть",
+  "file": "37_inspect.webp"
+ },
+ {
+  "key": "key",
+  "emoji": "🔑",
+  "name": "Доступ",
+  "file": "38_key.webp"
+ },
+ {
+  "key": "user",
+  "emoji": "👤",
+  "name": "Клиент",
+  "file": "39_user.webp"
+ },
+ {
+  "key": "feedback",
+  "emoji": "💬",
+  "name": "Обратная связь",
+  "file": "40_feedback.webp"
+ },
+ {
+  "key": "morning",
+  "emoji": "☀️",
+  "name": "Сводка",
+  "file": "41_morning.webp"
+ },
+ {
+  "key": "decide",
+  "emoji": "❓",
+  "name": "Требуется решение",
+  "file": "42_decide.webp"
+ },
+ {
+  "key": "stats",
+  "emoji": "📊",
+  "name": "Статистика",
+  "file": "43_stats.webp"
+ },
+ {
+  "key": "online",
+  "emoji": "👥",
+  "name": "Онлайн",
+  "file": "44_online.webp"
+ },
+ {
+  "key": "alarm",
+  "emoji": "🚨",
+  "name": "Авария",
+  "file": "45_alarm.webp"
+ },
+ {
+  "key": "hot",
+  "emoji": "🔥",
+  "name": "Перегрузка",
+  "file": "46_hot.webp"
+ },
+ {
+  "key": "ram",
+  "emoji": "🧠",
+  "name": "Память",
+  "file": "47_ram.webp"
+ },
+ {
+  "key": "cpu",
+  "emoji": "🧩",
+  "name": "Процессор",
+  "file": "48_cpu.webp"
+ },
+ {
+  "key": "disk",
+  "emoji": "💿",
+  "name": "Диск",
+  "file": "49_disk.webp"
+ },
+ {
+  "key": "traffic",
+  "emoji": "↕️",
+  "name": "Трафик",
+  "file": "50_traffic.webp"
+ },
+ {
+  "key": "offline",
+  "emoji": "📵",
+  "name": "Нет доступа",
+  "file": "51_offline.webp"
+ },
+ {
+  "key": "signal",
+  "emoji": "📶",
+  "name": "Доступность",
+  "file": "52_signal.webp"
+ },
+ {
+  "key": "guard",
+  "emoji": "🕵️",
+  "name": "Страж",
+  "file": "53_guard.webp"
+ },
+ {
+  "key": "phone",
+  "emoji": "📱",
+  "name": "Устройства",
+  "file": "54_phone.webp"
+ },
+ {
+  "key": "link",
+  "emoji": "🔗",
+  "name": "Связь",
+  "file": "55_link.webp"
+ },
+ {
+  "key": "disable",
+  "emoji": "⛔",
+  "name": "Отключить",
+  "file": "56_disable.webp"
+ },
+ {
+  "key": "lock",
+  "emoji": "🔒",
+  "name": "Защита копии",
+  "file": "57_lock.webp"
+ },
+ {
+  "key": "add",
+  "emoji": "➕",
+  "name": "Добавить",
+  "file": "58_add.webp"
+ },
+ {
+  "key": "watch",
+  "emoji": "👁️",
+  "name": "Наблюдать",
+  "file": "59_watch.webp"
+ },
+ {
+  "key": "help",
+  "emoji": "📖",
+  "name": "Инструкция",
+  "file": "60_help.webp"
+ },
+ {
+  "key": "b_coffee",
+  "emoji": "☕",
+  "name": "Утренняя сводка",
+  "file": "61_b_coffee.webp"
+ },
+ {
+  "key": "b_repair",
+  "emoji": "👷",
+  "name": "Идёт ремонт",
+  "file": "62_b_repair.webp"
+ },
+ {
+  "key": "b_alert",
+  "emoji": "😱",
+  "name": "Авария",
+  "file": "63_b_alert.webp"
+ },
+ {
+  "key": "b_done",
+  "emoji": "🥳",
+  "name": "Установка завершена",
+  "file": "64_b_done.webp"
+ },
+ {
+  "key": "b_ask",
+  "emoji": "🤔",
+  "name": "Нужен ответ",
+  "file": "65_b_ask.webp"
+ },
+ {
+  "key": "b_sleep",
+  "emoji": "😴",
+  "name": "Тихие часы",
+  "file": "66_b_sleep.webp"
+ },
+ {
+  "key": "b_guard",
+  "emoji": "🧐",
+  "name": "Проверка Стража",
+  "file": "67_b_guard.webp"
+ },
+ {
+  "key": "b_support",
+  "emoji": "🎧",
+  "name": "Поддержка",
+  "file": "68_b_support.webp"
+ },
+ {
+  "key": "b_hot",
+  "emoji": "🥵",
+  "name": "Высокая нагрузка",
+  "file": "69_b_hot.webp"
+ },
+ {
+  "key": "b_coin",
+  "emoji": "🪙",
+  "name": "Оплата получена",
+  "file": "70_b_coin.webp"
+ },
+ {
+  "key": "b_lock",
+  "emoji": "🔐",
+  "name": "Копия зашифрована",
+  "file": "71_b_lock.webp"
+ },
+ {
+  "key": "b_thumb",
+  "emoji": "👍",
+  "name": "Всё в порядке",
+  "file": "72_b_thumb.webp"
+ }
+]

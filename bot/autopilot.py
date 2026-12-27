@@ -23,7 +23,7 @@ import time
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
-from . import engine, plugins, services as svc, sshaccess, upgrade as up
+from . import cards, engine, plugins, services as svc, sshaccess, upgrade as up
 from .bcloud import BcloudError
 from .notify import Notifier
 from .pcache import CACHE
@@ -285,6 +285,8 @@ def load_text(s: dict) -> str:
     return ', '.join(parts)
 
 
+LOAD_HEAD = {'cpu': 'Процессор загружен', 'mem': 'Память занята', 'disk': 'Диск заполнен'}
+LOAD_SHORT = {'cpu': 'CPU', 'mem': 'память', 'disk': 'диск'}
 ADVICE = {'cpu': 'не хватает процессора', 'mem': 'не хватает памяти', 'disk': 'кончается место на диске'}
 
 
@@ -307,6 +309,40 @@ def forecast(servers: list[dict], balance_kop: int, horizon: int = 120) -> dict:
             return {'days': int(d), 'need_kop': price - bal, 'server': name, 'monthly_kop': monthly, 'balance_kop': int(balance_kop)}
         bal -= price
     return {'days': None, 'need_kop': 0, 'server': '', 'monthly_kop': monthly, 'balance_kop': int(balance_kop)}
+
+
+MONTHS = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
+
+
+def brief_text(d: dict) -> tuple[str, str]:
+    """Короткая сводка: главная авария, онлайн, связь. Второе — нода, о которой речь (для кнопки)."""
+    e, gs = html.escape, d['groups']
+    bad: list[tuple[str, str, str]] = []      # (строка, что с ней, нода)
+    for g in gs:
+        if g.get('err'):
+            bad.append((f'🔗 Панель <b>{e(g["name"])}</b>', 'Не отвечает — что с её нодами, не знаю.', ''))
+    for g in gs:
+        down = {x['ref'] for x in g.get('down') or []}
+        bad += [(f'📵 <b>{e(x["name"])}</b> · {e(g["name"])}', 'Нет связи с панелью.', x['ref']) for x in g.get('down') or []]
+        bad += [(f'📵 <b>{e(x["name"])}</b> · {e(g["name"])}', 'Недоступна из России' + (', чиню.' if x['fix'] else '.'), x['ref']) for x in g.get('ru') or [] if x['ref'] not in down]
+    out = [f'{"😱" if bad else "☕"} <b>Сводка · {d["date"].day} {MONTHS[d["date"].month - 1]}</b>']
+    out += [f'{a}\n{b}' for a, b, _ in bad[:2]]
+    if len(bad) > 2:
+        out.append(f'И ещё {len(bad) - 2} — кнопка «За сутки».')
+    rent = sorted((r for g in gs for r in g.get('rent') or []), key=lambda r: r[1])
+    if rent:
+        name, days = rent[0]
+        out.append(f'💳 Аренда <b>{e(name)}</b> — ' + (f'осталось {engine.days_ru(days)}' if days else 'кончается сегодня') + (f', и ещё {len(rent) - 1}' if len(rent) > 1 else ''))
+    ok = [g for g in gs if not g.get('err')]
+    if ok:
+        part = '' if len(ok) == len(gs) else ' · не считая панелей без ответа'
+        online = sum(g['online'] for g in ok)
+        diff = online - sum(g['was'] for g in ok) if all(g['was'] is not None for g in ok) else None
+        out.append(f'👥 Онлайн <b>{online}</b>' + ('' if diff is None else ' · как вчера' if not diff else f' · {"+" if diff > 0 else "−"}{abs(diff)} за сутки') + part
+                   + f'\n🗄️ Связь с панелью · <b>{sum(g["conn"] for g in ok)} из {sum(g["on"] for g in ok)}</b>')
+        if not bad and not rent:
+            out.append('✅ Всё в порядке')
+    return '\n\n'.join(out), next((r for _, _, r in bad if r), '')
 
 
 class Autopilot:
@@ -342,6 +378,10 @@ class Autopilot:
         from .shopbot import ShopBot
         self.shop = ShopBot(self)            # аватарки бота продаж по временам года
         from .status import Status
+        from .emoji_pack import Pack
+        self.emoji = Pack(store, bot)        # фирменные эмодзи: подставляются при отправке
+        if self.runner is not None:
+            self.runner.app_link = self.app_link
         self.status = Status(self)           # кнопка меню и закреплённое сообщение — каждому своё
         self.peer = PeerWatch(store, self.notify, public_url)   # Bobr Cloud сторожит нас, мы — его
         from .clients import Clients
@@ -580,17 +620,37 @@ class Autopilot:
         s['hist'] = load_hist(prev.get('hist'), s, now)
         if h and s['high'] >= HIGH_CYCLES and now - s['alerted'] >= REALERT:
             s['alerted'] = now
-            why = ' и '.join(ADVICE[k] for k in h)
-            extra, markup = await self.scale_offer(prof, n, bd)
-            await self.say(prof, f'🔥 <b>{html.escape(n["name"])}</b> · {html.escape(prof["name"])}\n'
-                                 f'{load_text(s)} — уже ~{s["high"] * LOAD_EVERY // 60} мин.\n\n'
-                                 f'Ноде {why}: возьмите тариф помощнее или поставьте ещё одну ноду в этой стране — '
-                                 'нагрузка разделится.' + extra, markup or self.button(), type_='node.load', ask=bool(markup))
+            offer, note = await self.scale_offer(prof, n, bd)
+            text, markup = self.load_card(prof, n, s, h, offer, note, (bd.get('flag') or '') + ' ' + (bd.get('loc_name') or ''))
+            await self.say(prof, text, markup, type_='node.load', ask=bool(offer and self.public_url.startswith('https://')))
         elif not h and prev.get('alerted') and prev.get('high', 0) >= HIGH_CYCLES:
             s['alerted'] = 0
             self.scale_drop(prof['id'], n['uuid'])      # нагрузка спала — докупать уже незачем
             await self.say(prof, f'✅ <b>{html.escape(n["name"])}</b> · {html.escape(prof["name"])}\nнагрузка спала: {load_text(s)}.', type_='node.load')
         self.put(key, s)
+
+    def load_card(self, prof: dict, n: dict, s: dict, h: list[str], offer: dict | None, note: str = '', place: str = ''):
+        """Сообщение о перегрузе: что занято и цена второй ноды, все замеры — на обороте."""
+        e, top = html.escape, max(h, key=lambda k: s.get(k) or 0)
+        head = f'🥵 <b>{LOAD_HEAD[top]} на {s[top]}%</b>'
+        who = ' · '.join(x for x in (f'<b>{e(n["name"])}</b>', e(place.strip()), e(prof['name'])) if x)
+        rest = [f'{LOAD_SHORT[k]} {s[k]}%' for k in LOAD_SHORT if k != top and s.get(k) is not None]
+        lines = [head, who, ' · '.join([f'Около {s["high"] * LOAD_EVERY // 60} мин', *rest]), '']
+        if offer:
+            lines += [f'Ещё одна нода — <b>{offer["price"] // 100} ₽/мес.</b>', 'Покупка после подтверждения.']
+        else:
+            lines += [f'Ноде {" и ".join(ADVICE[k] for k in h)}: поможет тариф помощнее или ещё одна нода в этой стране.'] + ([note] if note else [])
+        back = [f'🖥️ <b>Нагрузка на {e(n["name"])}</b>', e(prof['name']), '']
+        back += [f'{ic} {t} <b>{s[k]}%</b>' + (' — много' if k in h else '') for k, ic, t in (('mem', '🧠', 'Память'), ('cpu', '🧩', 'Процессор'), ('disk', '💿', 'Диск')) if s.get(k) is not None]
+        if s.get('rx') is not None:
+            back.append(f'↕️ Трафик: приходит <b>{s["rx"]:g}</b>, уходит <b>{s["tx"]:g}</b> Мбит/с')
+        if offer:
+            back += ['', f'Можно докупить: {e(offer["label"])}.', 'Домен, тариф и сквады выбираете в панели, без подтверждения бот ничего не покупает.']
+        tok = cards.token()
+        mk = cards.rows([cards.button('➕ Выбрать ноду', url=self.app_link('decisions'), style='primary')] if offer else [],
+                        [cards.flip(tok, '🖥️ Нагрузка'), cards.button('🗄️ К ноде', url=self.app_link(f'node/{prof["id"]}~{n["uuid"]}'))])
+        cards.save(self.store, tok, '\n'.join(lines), '\n'.join(back), mk, pid=prof['id'])
+        return '\n'.join(lines), mk
 
     # ───────── автомасштабирование ─────────
     def scaled(self, pid: int) -> list[dict]:
@@ -651,17 +711,17 @@ class Autopilot:
         await self.notify.emit('money.scale', text, prof, self.button())
         return doms[0]
 
-    async def scale_offer(self, prof: dict, n: dict, bd: dict) -> tuple[str, object]:
-        """Дополнение к сообщению о перегрузе: докупил сам / кнопка «Докупить» / почему не докупаю."""
+    async def scale_offer(self, prof: dict, n: dict, bd: dict) -> tuple[dict | None, str]:
+        """Что предложить к сообщению о перегрузе: ({label, price}, '') или (None, почему не предлагаю)."""
         mode = auto_cfg(prof)['scale']
         if mode == 'off' or time.time() - float(self.store.get(f'ap:scaleno:{prof["id"]}:{n["uuid"]}') or 0) < SCALE_NO:
-            return '', None
+            return None, ''
         try:
             plan = await self.plan_scale(prof, n, bd)
         except (BcloudError, ValueError, engine.StepError) as e:
             plan = f'не получилось посчитать покупку: {e}'
         if isinstance(plan, str):
-            return f'\n\n⚖️ Автомасштабирование: не докупаю — {html.escape(plan)}.', None
+            return None, f'Автомасштабирование: не докупаю — {html.escape(plan)}.'
         # покупка — только после подтверждения администратора: домен, тариф и сквады выбирают в панели
         # по этой ноде уже есть вопрос — обновляем его, а не задаём второй такой же
         tok = next((a['tok'] for a in self.scale_pending() if (a['pid'], a['uuid']) == (prof['id'], n['uuid'])), '') or secrets.token_hex(4)
@@ -669,10 +729,7 @@ class Autopilot:
                                         'name': n.get('name') or n['address'], 'label': plan['label'], 'price': plan['price']})
         toks = [t for t in json.loads(self.store.get('ap:scaleasks') or '[]') if t != tok and self.get(f'ap:scaleask:{t}').get('at', 0) > time.time() - 86400]
         self.store.set('ap:scaleasks', json.dumps((toks + [tok])[-50:]))
-        b = self.public_url.startswith('https://') and InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-            text=f'➕ Докупить ноду · {plan["price"] // 100} ₽/мес — выбрать', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))]])
-        return (f'\n\n⚖️ Могу докупить ещё одну: {html.escape(plan["label"])}, {plan["price"] // 100} ₽/мес. '
-                'Домен, тариф и сквады — выберите в панели, без подтверждения бот ничего не покупает.', b or None)
+        return {'label': plan['label'], 'price': plan['price']}, ''
 
     def scale_pending(self) -> list[dict]:
         """Предложения докупить ноду, которые ждут решения администратора (не старше суток): на ноду — одно, самое свежее."""
@@ -903,7 +960,9 @@ class Autopilot:
             st['alerted'], st['told'] = now, True
             self.put(key, st)
             bd = svc.bot_jobs_by_ip(self.store, prof['id']).get(n.get('address')) or {}
-            extra, markup = await self.scale_offer(prof, n, bd)
+            offer, note = await self.scale_offer(prof, n, bd)
+            extra = f'\n\nЕщё одна нода — <b>{offer["price"] // 100} ₽/мес.</b> Покупка после подтверждения.' if offer else f'\n\n{note}' if note else ''
+            markup = cards.rows([cards.button('➕ Выбрать ноду', url=self.app_link('decisions'), style='primary')]) if offer else None
             full = ratio >= 1
             await self.say(prof, f'👥 <b>{name}</b> · {g}\n'
                                  f'Онлайн {online} из {cap} ({round(ratio * 100)}%) — '
@@ -1648,17 +1707,37 @@ class Autopilot:
                 continue
             self.store.set(f'summary_last:{uid}', date)
             try:
-                await self.send(uid, await self.summary(uid, now), self.button())
+                await self.send(uid, *await self.brief(uid, now))
             except Exception:  # noqa: BLE001
                 log.exception('summary %s', uid)
 
     async def summary(self, uid: int, now: float | None = None) -> str:
+        """Подробная сводка одним текстом."""
+        return (await self.collect(uid, now))['full']
+
+    async def brief(self, uid: int, now: float | None = None):
+        """Короткая сводка: (текст, клавиатура). Подробная — на обороте, кнопкой «За сутки»."""
+        from .notify import chunks
+        d = await self.collect(uid, now)
+        if not d['groups']:
+            return d['full'], self.button()
+        text, node = brief_text(d)
+        back = chunks(d['full'], 3900)
+        tok, asks = cards.token(), d['asks']
+        mk = cards.rows([cards.button(f'❓ Разобрать {asks} {cards.plural(asks, "вопрос", "вопроса", "вопросов")}', data='m:dec', style='primary') if asks else None],
+                        [cards.button('🔎 К ноде' if node else '⚙️ Панель', url=self.app_link('node/' + node) if node else (self.app_link('overview') or None)),
+                         cards.flip(tok, '📊 За сутки')])
+        cards.save(self.store, tok, text, back[0] + ('\n\n… остальное — в панели' if len(back) > 1 else ''), mk, uid=uid)
+        return text, mk
+
+    async def collect(self, uid: int, now: float | None = None) -> dict:
         now = now if now is not None else time.time()
         cfg = summary_cfg(self.store, uid)
         profs = self.access.profiles_for(uid)
         head = f'☀️ <b>Сводка Bobr Nodes</b> · {local_now(cfg["tz"], now).strftime("%d.%m")}'
         if not profs:
-            return head + '\n\nГрупп пока нет.'
+            return {'full': head + '\n\nГрупп пока нет.', 'groups': [], 'asks': 0}
+        gs: list[dict] = []
         tags = await asyncio.to_thread(up.hub_tags)
         blocks = []
         day_ago = now - 86400
@@ -1672,6 +1751,7 @@ class Autopilot:
                 nodes, pv = await asyncio.gather(asyncio.to_thread(pl.call, 'GET', '/api/nodes'),
                                                  asyncio.to_thread(up.panel_version, pl))
             except engine.StepError as e:
+                gs.append({'name': prof['name'], 'err': True})
                 blocks.append(f'🗂 <b>{html.escape(prof["name"])}</b> — панель не отвечает: {html.escape(str(e)[:120])}')
                 continue
             on = [n for n in nodes if not n.get('isDisabled')]
@@ -1684,6 +1764,11 @@ class Autopilot:
             if bad:
                 lines.append('🔴 недоступны из России: ' + ', '.join(
                     html.escape(st.get('name') or st.get('addr', '')) + (' (чиню)' if st['status'] == 'repairing' else '') for st in bad)[:300])
+            g = {'name': prof['name'], 'on': len(on), 'conn': len(conn), 'online': online, 'was': self.online_was(prof['id'], online, now), 'rent': [],
+                 'down': [{'name': n['name'], 'ref': f'{prof["id"]}~{n["uuid"]}'} for n in on if not n.get('isConnected')],
+                 'ru': [{'name': st.get('name') or st.get('addr', ''), 'fix': st['status'] == 'repairing',
+                         'ref': f'{prof["id"]}~{st["uuid"]}' if st.get('uuid') else ''} for st in bad]}
+            gs.append(g)
             mine = [j for j in jobs if j['profile_id'] == prof['id']]
             ups = [j for j in mine if j['data'].get('kind') == 'upgrade']
             if ups:
@@ -1710,6 +1795,7 @@ class Autopilot:
             try:
                 risks = self.rent_risks(await self.rent(prof))
                 if risks:
+                    g['rent'] = [(x['domain'] or x['name'], max(0, int(x['days_left']))) for x in risks]
                     lines.append('💳 скоро конец аренды: ' + ', '.join(
                         f'{html.escape(x["domain"] or x["name"])} через {engine.days_ru(max(0, int(x["days_left"])))}' for x in risks)[:300])
             except BcloudError:
@@ -1733,4 +1819,13 @@ class Autopilot:
         asks = await self.decisions.items([p for p in profs if p['id'] not in background(self.store, uid)])
         if asks:
             blocks.insert(0, f'❓ <b>Ждут вашего решения: {len(asks)}</b>\n' + '\n'.join('• ' + html.escape(x['title']) for x in asks[:10]) + '\nОтветить: /decisions')
-        return head + '\n\n' + '\n\n'.join(blocks)
+        return {'full': head + '\n\n' + '\n\n'.join(blocks), 'groups': gs, 'asks': len(asks), 'date': local_now(cfg['tz'], now)}
+
+    def online_was(self, pid: int, online: int, now: float) -> int | None:
+        """Онлайн группы сутки назад (замер от 20 до 28 часов) и запись нынешнего. None — сравнить не с чем."""
+        key = f'ap:online:{pid}'
+        hist = [x for x in json.loads(self.store.get(key) or '[]') if now - x[0] < 28 * 3600]
+        old = [x for x in hist if now - x[0] >= 20 * 3600]
+        if not hist or now - hist[-1][0] >= 1800:
+            self.store.set(key, json.dumps(hist + [[int(now), online]]))
+        return min(old, key=lambda x: abs(now - x[0] - 86400))[1] if old else None

@@ -90,6 +90,9 @@ class Store:
         self._q('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
                 (key, value))
 
+    def unset(self, key: str) -> None:
+        self._q('DELETE FROM settings WHERE key=?', (key,))
+
     # ── несколько входов: дополнительные IPv4 ноды панели (по хосту на каждый) ──
     def entry_ips(self, pid: int, uuid: str) -> list[str]:
         if not uuid:

@@ -41,7 +41,7 @@ def is_ask(type_: str, markup) -> bool:
     if type_ in NEVER or markup is None:
         return False
     rows = getattr(markup, 'inline_keyboard', None) or []
-    return any(getattr(b, 'callback_data', None) for r in rows for b in r)
+    return any((getattr(b, 'callback_data', None) or 'cd:').partition(':')[0] != 'cd' for r in rows for b in r)    # cd: — оборот карточки, не вопрос
 
 
 def clock(ts: float, tz: int | None, start: float) -> str:

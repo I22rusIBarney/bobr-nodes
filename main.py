@@ -112,6 +112,7 @@ async def main():
     autopilot.billing = dp['billing'] = billing
     backups = backup.Backup(store, autopilot.notify, data_dir, version=selfupdate.current)
     autopilot.backup = dp['backup'] = backups
+    backups.app_link = autopilot.app_link
     dp['autopilot'] = autopilot
     dp['guard'] = autopilot.guard
 
