@@ -74,7 +74,7 @@ AI_DAY = 60               # разборов нейросетью в уведо�
 NIGHT_MAX = 30            # подписчиков в ночном разборе группы (самые подозрительные за сутки)
 NIGHT_KEEP = 14           # сколько ночных итогов помним для раздела
 AI_TTL = 24 * 3600        # разбор с тем же набором признаков — из кэша
-RULES = 5                 # версия правил: выводы и «нарушения» по прежним правилам не в счёт
+RULES = 6                 # версия правил: выводы и «нарушения» по прежним правилам не в счёт
 PEER_MIN = 10 * 2**30     # меньше в сутки — не аномалия, сколько бы ни было у других
 PEER_X = 5                # во столько раз больше, чем у подписчиков с тем же числом устройств
 DEV_DAY = 3 * 2**30       # час-полтора видео в HD: столько на каждое устройство в сутки — обычная жизнь, а не раздача
@@ -126,6 +126,11 @@ def hosting(h: str) -> bool:
     return bool(h) and bool(HOSTING.search(h)) and not RELAY_NET.search(h)
 
 
+# адреса, с которых Cloudflare приходит на сервер: узнаём и без справки о владельце IP
+CF_NET = gx.Nets(('173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
+                  '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+                  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22', '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32',
+                  '2405:b500::/32', '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32'))
 LEVELS = {'warn': '🟡', 'crit': '🔴'}
 ACTIONS = {'off': 'только сообщать', 'limit': 'переводить в ограниченный сквад',
            'revoke': 'перевыпускать подписку', 'disable': 'отключать пользователя'}
@@ -445,16 +450,17 @@ def collect(panel, extra_own: set | None = None, conns: bool = True, stage=lambd
         torrents = torrent_reports(panel.call)
     except Exception:  # noqa: BLE001 — плагина нет или он выключен
         pass
-    own, nodes = set(extra_own or ()), []
+    own, mine, nodes = set(extra_own or ()), set(), []
     try:
         from . import engine
         nodes = [n for n in panel.call('GET', '/api/nodes') if isinstance(n, dict)]
         addrs = {str(n.get('address') or '') for n in nodes}
-        own |= {a for a in addrs if re.fullmatch(r'[\d.]+', a)}
+        mine |= {a for a in addrs if re.fullmatch(r'[\d.]+', a)}
         for ips in engine.resolve_many([a for a in addrs if a and not re.fullmatch(r'[\d.]+', a)]).values():
-            own |= set(ips)
+            mine |= set(ips)
     except Exception:  # noqa: BLE001 — без адресов нод просто не отличим «обновил через наш VPN»
         pass
+    own |= mine
     via = {}
     if sold and sold['hosts'] and conns:
         try:
@@ -478,7 +484,7 @@ def collect(panel, extra_own: set | None = None, conns: bool = True, stage=lambd
                 conn += part
         if errs and not conn:
             conn_err = errs[0]
-    return {'users': users, 'devices': devices, 'dev_err': dev_err, 'own': own, 'conn': conn, 'conn_err': conn_err,
+    return {'users': users, 'devices': devices, 'dev_err': dev_err, 'own': own, 'nodes': mine, 'conn': conn, 'conn_err': conn_err,
             'subs': subs, 'subs_err': subs_err, 'torrents': torrents, 'via': via}
 
 
@@ -554,11 +560,12 @@ def norm_for(pr: dict, devices: int) -> float | None:
     return pr['by'].get(_bucket(n)) or (pr['one'] * n if pr.get('one') else None)
 
 
-def much_for(pr: dict, devices: int) -> float | None:
+def much_for(pr: dict, devices: int, limit: int = 0) -> float | None:
     """С какого расхода в сутки это много для стольких устройств. Середина группы — не предел: половина честных клиентов выше неё.
-    Поэтому берём самое большое: пять середин, расход девяти из десяти похожих и запас на каждое устройство."""
+    Поэтому берём самое большое: пять середин, расход девяти из десяти похожих и запас на каждое устройство. Запас считаем и на
+    купленные места, но не больше чем вдвое против подключённых: приложения не всегда сообщают об устройстве."""
     norm, n = norm_for(pr, devices), max(devices, 1)
-    return max(PEER_X * norm, (pr.get('top') or {}).get(_bucket(n)) or 0, DEV_DAY * n, PEER_MIN) if norm else None
+    return max(PEER_X * norm, (pr.get('top') or {}).get(_bucket(n)) or 0, DEV_DAY * max(n, min(limit, 2 * n)), PEER_MIN) if norm else None
 
 
 def remember_off(mem: dict, ix: dict, now: float) -> dict:
@@ -656,6 +663,20 @@ def holder(ipinfo: dict, ip: str) -> str:
     return str((ipinfo.get(ip) or {}).get('holder') or '')
 
 
+def relay(ipinfo: dict, ip: str) -> bool:
+    """CDN, WARP, iCloud Private Relay: за таким IP — множество разных людей, а самого клиента не видно."""
+    return bool(RELAY_NET.search(holder(ipinfo, ip))) or ip in CF_NET
+
+
+def same_ip(ix: dict, ip: str, ipinfo: dict) -> set[str]:
+    """У кого ещё этот IP — если он вообще говорит о связи. Свои ноды, серверы продавцов, CDN, хостинги (чужой VPN) и адреса,
+    за которыми сразу много подписчиков (оператор), связью не считаем."""
+    who = ix['ip'].get(ip) or set()
+    if len(who) > SHARED_MAX or ip in ix['own'] or ip in ix['sellers'] or relay(ipinfo, ip) or hosting(holder(ipinfo, ip)):
+        return set()
+    return set() if net_of(ipinfo, ip) in ix['seller_nets'] else who
+
+
 def net_of(ipinfo: dict, ip: str) -> str:
     """Сеть IP — оператор (ASN). Неизвестные — в одну кучу «?»: лучше недосчитать сеть, чем обвинить зря."""
     i = ipinfo.get(ip) or {}
@@ -670,7 +691,7 @@ def concurrent(ix: dict, k: str) -> list[dict]:
 
 def direct(ix: dict, k: str, ipinfo: dict) -> list[dict]:
     """Одновременные подключения, по которым видно сеть клиента: без CDN и WARP и без серверов продавца."""
-    return [c for c in concurrent(ix, k) if c['ip'] not in ix['sellers'] and not RELAY_NET.search(holder(ipinfo, c['ip']))]
+    return [c for c in concurrent(ix, k) if c['ip'] not in ix['sellers'] and not relay(ipinfo, c['ip'])]
 
 
 def remember_conc(mem: dict, ix: dict, ipinfo: dict, now: float) -> dict:
@@ -800,7 +821,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
             add('pc:' + name, 10, f'компьютер «{d["model"]}» — с тем же именем есть у {names}', dev=d)
     mine_ips = {d['ip'] for d in devs if d['ip']} | set(ix['conn'].get(k) or {})
     for ip in sorted(mine_ips - own):
-        for o in sorted((ix['ip'].get(ip, set()) & banned) - {k})[:2]:
+        for o in sorted((same_ip(ix, ip, ipinfo) & banned) - {k})[:2]:
             add('ban-ip:' + o, 20, f'тот же IP {ip}, что у отключённого {ix["users"][o]["name"]}', ip=ip,
                 dev=next((d for d in devs if d['ip'] == ip), None))
     # подключения на нодах. Число IP — не признак (вышки, CGNAT, Wi-Fi). Признак — из скольких СЕТЕЙ подключён
@@ -894,7 +915,7 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
     if 'peers' not in ex:
         ex['peers'] = peers(ix, hist, now, conf['tz'])
     avg, norm = daily(hist.get(k) or {}, now, conf['tz']), norm_for(ex['peers'], len(devs))
-    much = much_for(ex['peers'], len(devs))
+    much = much_for(ex['peers'], len(devs), int(u.get('limit') or 0))
     if avg is not None and much and avg >= much:
         add('peer', 75 if avg >= 2 * much else 50, f'в среднем {gb(avg)} в сутки: для такого числа устройств ({len(devs)}) много — уже от {gb(much)}. '
                                                    f'Половина похожих клиентов тратит меньше {gb(norm)}')
@@ -904,7 +925,8 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
             add('day', 10 if usual_here else 40, f'за вчера {gb(y)} — больше порога {conf["day_gb"]} ГБ'
                 + (', но для такого числа устройств это обычно' if usual_here else ''))
         if conf['spike'] and base and base > 2**30 and y > 5 * 2**30 and y > conf['spike'] * base:
-            add('spike', 30, f'за вчера {gb(y)} — в {fold(y / base)} больше обычного ({gb(base)} в сутки)')
+            # вдесятеро больше своего и сверх порога — сам по себе повод сообщить
+            add('spike', 50 if y >= 10 * base and conf['day_gb'] and y > conf['day_gb'] * 2**30 else 30, f'за вчера {gb(y)} — в {fold(y / base)} больше обычного ({gb(base)} в сутки)')
     uniq = {}
     for r in reasons:  # одна и та же причина — один раз
         uniq.setdefault(r['code'], r)
@@ -913,6 +935,9 @@ def judge(ix: dict, k: str, conf: dict, hist: dict, ipinfo: dict, now: float, ex
             uniq[code] = {**uniq[code], 'w': 0, 'text': uniq[code]['text'] + usage.SOFT}
     mute = set(conf.get('mute') or ())
     reasons = sorted((r for r in uniq.values() if r['crit'] or gx.sign_of(r['code']) not in mute), key=lambda r: -r['w'])
+    # «много за вчера», «выше обычного», «больше других» — об одних и тех же гигабайтах: в счёт идёт только самый сильный
+    top = next((r for r in reasons if r['code'] in usage.VOLUME and r['w']), None)
+    reasons = [{**r, 'w': 0, 'same': True} if r['code'] in usage.VOLUME and r['w'] and r is not top else r for r in reasons]
     score = sum(r['w'] for r in reasons)
     crit = any(r['crit'] for r in reasons)
     strikes = (ex.get('strike') or {}).get(k) or {}
@@ -1458,8 +1483,9 @@ def facts(d: dict, places: list[dict] = ()) -> dict:
         add('warn' if lim and len(now_in) > lim else '', 'Сейчас: ' + ', '.join(now_in[:5]) + (f' и ещё {len(now_in) - 5}' if len(now_in) > 5 else ''))
     if d.get('trust') == 'trusted':
         add('ok', 'Давний клиент без нарушений')
-    tones = {x['tone'] for x in out}
-    head = ('bad', 'Есть серьёзные признаки — смотрите красное') if 'bad' in tones or d.get('level') == 'crit' else \
+    tones, red = {x['tone'] for x in out}, any(r.get('crit') for r in d.get('reasons') or [])
+    head = ('bad', 'Есть серьёзные признаки — смотрите красное') if 'bad' in tones or red else \
+        ('warn', 'Несколько признаков сразу — посмотрите внимательно') if d.get('level') == 'crit' else \
         ('warn', 'Есть на что посмотреть, но явного нарушения нет') if 'warn' in tones else ('ok', 'На нарушителя не похож')
     if serv:
         todo = 'Перевыпустите подписку: ссылка на сервере перестанет работать. Клиенту отправьте новую.'
@@ -1467,9 +1493,9 @@ def facts(d: dict, places: list[dict] = ()) -> dict:
         todo = 'Посмотрите, за что отключили тот аккаунт. Если за раздачу — отключайте и этот.'
     elif 'bad' in tones:
         todo = 'Напишите клиенту, что лимит устройств превышен. Не поможет — перевыпустите подписку.'
-    elif d.get('level') == 'crit':
+    elif red:
         todo = 'Прочитайте критичный признак ниже: решение зависит от него.'
-    elif 'warn' in tones:
+    elif 'warn' in tones or d.get('level') == 'crit':
         todo = st['todo'] if st.get('tone') == 'warn' and st.get('kind') != 'spike' and st.get('todo') else 'Пока ничего не отключайте. Если повторится, бот напишет сам.'
     else:
         todo = 'Ничего делать не нужно.' + ('' if d.get('ok') or not d.get('level') else ' Чтобы бот больше не писал об этом, нажмите «Всё в порядке».')
@@ -1664,7 +1690,12 @@ class Guard:
     def own_ips(self, prof: dict) -> set[str]:
         """Свои серверы группы, через которые идут пользователи: входы мостов и проброса (их IP — не «хостинг клиента»)."""
         try:
-            return {str(r.get('ip')) for r in self.store.relays() if r.get('ip')}
+            own = {str(r.get('ip')) for r in self.store.relays() if r.get('ip')}
+            me = self.ban_key(prof)
+            for p in self.store.profiles():      # ноды других групп того же владельца: клиент мог идти и через них
+                if p['id'] != prof['id'] and self.ban_key(p) == me:
+                    own |= set(self.get(f'guard:nodes:{p["id"]}', []))
+            return own
         except Exception:  # noqa: BLE001
             return set()
 
@@ -1738,6 +1769,8 @@ class Guard:
     def crunch(self, prof: dict, data: dict, now: float) -> tuple[list[dict], dict, set]:
         """Тяжёлая часть проверки (в потоке, чтобы не задерживать бота): трафик, сети IP, разбор, срез для карточек."""
         conf, pid = cfg(prof), prof['id']
+        if data.get('nodes'):
+            self.put(f'guard:nodes:{pid}', sorted(data['nodes']))
         hist = remember_traffic(self.get(f'guard:traf:{pid}', {}), data['users'], now, conf['tz'])
         self.put(f'guard:traf:{pid}', hist)
         mine, words = gx.split_nets(conf['nets'])
@@ -1899,7 +1932,7 @@ class Guard:
         cur = {d['hwid'] for d in ix['dev'].get(key, [])}
         hours = active_hours(ex['hourly'].get(key), at)
         net = lambda ip: {'holder': holder(info, ip), 'hosting': hosting(holder(info, ip)) and ip not in ix['sellers'], 'own': ip in ix['own'], 'seller': ip in ix['sellers'],  # noqa: E731
-                          'relay': bool(RELAY_NET.search(holder(info, ip)))}
+                          'relay': relay(info, ip)}
         # откуда забирали подписку: тот же хостер, что у продавца, — это выход его сервера
         net_sub = lambda ip: {**(n := net(ip)), **({'seller': True, 'hosting': False} if n['hosting'] and net_of(info, ip) in ix['seller_nets'] else {})}  # noqa: E731
         links = {}
@@ -1910,7 +1943,7 @@ class Guard:
                 if o != key:
                     links.setdefault(o, set()).add(f'имя ПК {d["model"]}')
         for ip in ips:
-            for o in ix['ip'].get(ip, set()) - {key}:
+            for o in same_ip(ix, ip, info) - {key}:
                 links.setdefault(o, set()).add(f'IP {ip}')
         h = hist.get(key) or {}
         days = sorted(h)
@@ -1927,7 +1960,7 @@ class Guard:
         return {**{k: f[k] for k in ('key', 'name', 'tg', 'handle', 'status', 'score', 'level', 'devices', 'ips', 'nets', 'sub_nets', 'nets_checks',
                                       'limit', 'yesterday', 'usual', 'addrs', 'daily', 'norm', 'much', 'over')},
                 'conc_history': [{'at': e[0], 'nets': e[1], 'ips': e[2]} for e in (ex['conc'].get(key) or []) if e[0] >= at - 86400],
-                'reasons': [{'text': r['text'], 'w': r['w'], 'crit': r['crit']} for r in f['reasons']],
+                'reasons': [{'text': r['text'], 'w': r['w'], 'crit': r['crit'], **({'same': True} if r.get('same') else {})} for r in f['reasons']],
                 'used': u['used'], 'at': snap.get('at'), 'ok': key in set(self.get(f'guard:ok:{pid}', [])),
                 'device_list': [{**{k: d[k] for k in ('hwid', 'platform', 'os', 'model', 'ua', 'ip', 'created')},
                                  'server': bool(SERVER_UA.search(' '.join((d['ua'], d['hwid']))) and not CLIENT_UA.search(d['ua'])),
@@ -1940,7 +1973,7 @@ class Guard:
                 'today': {'day': days[-1], 'bytes': u['used'] - h[days[-1]]} if days and u['used'] >= h[days[-1]] else None,
                 'steps': usage.steps(ex['hourly'].get(key), at), 'even': bool(hours and hours['total'] >= 5 * 2**30 and hours['active'] >= 22 and steady(hours['hours'])),
                 'links': [{'key': o, 'name': ix['users'][o]['name'], 'status': ix['users'][o]['status'], 'via': sorted(v), **off_info(o)}
-                          for o, v in sorted(links.items()) if o in ix['users']][:20],
+                          for o, v in sorted(links.items(), key=lambda x: (all(t.startswith('IP ') for t in x[1]), x[0])) if o in ix['users']][:20],
                 'conn_err': snap.get('conn_err', ''), 'dev_err': snap.get('dev_err', ''),
                 'trust': f['trust'], 'strikes': f['strikes'], 'limited': key in self.get(f'guard:limited:{pid}', {}), 'can_limit': bool(conf['squad']),
                 'week_devices': f['week_devices'], 'active_hours': f['active_hours'], 'torrents': f['torrents'],
