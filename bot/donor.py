@@ -379,7 +379,7 @@ def own_only_rule(store):
         astra = next((n for n in names if n.lower().startswith('astra')), '')
         if astra and (ip in store.cached('bcloud_ips', lambda: {j['data'].get('ip') for j in store.jobs(2000, include_hidden=True) if j['data'].get('server_id') and not j['data'].get('own')})
                       or any(x.get('ip') == ip and x.get('source') in ('server', 'buy') for x in store.relays())):
-            return astra
+            return 'Bobr Cloud'     # покупателю Bobr Cloud чужое имя ничего не скажет
         holder = str((cached_info(store, ip) or {}).get('holder') or '').lower()
         if not holder:
             return 'хостер неизвестен'
