@@ -130,6 +130,24 @@ function nightBlock(pid, a) {
       h('div', { class: 'hint', style: 'margin-top:6px' }, 'Нейросеть не видит имён, TG ID, HWID и полных IP и может ошибаться: решение за вами.')));
 }
 
+/* ключ, по которому магазин забирает выводы стража этой группы (только чтение) */
+function extBlock(pid, a) {
+  const put = async m => { const r = await api(`profiles/${pid}/guard/ext`, m, m === 'POST' ? {} : undefined); guardGroup(pid, true); return r; };
+  const make = e => busyBtn(e, async () => { try { GU.ext = { pid, ...await put('POST') }; } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); });
+  const off = () => confirmAct({ title: 'Отключить магазин?', text: 'Ключ перестанет работать, магазин больше не увидит выводы стража.', ok: 'Отключить', cls: 'danger', icon: ['shield', 'bad'],
+    fn: async () => { await put('DELETE'); GU.ext = null; render(); } });
+  const x = GU.ext && GU.ext.pid === pid ? GU.ext : null;
+  return h('section', { class: 'section', style: 'margin-top:18px' },
+    h('div', { class: 'section-h' }, h('h2', null, 'Для магазина')),
+    h('div', { class: 'sheet', style: 'padding:14px 16px' },
+      h('p', { style: 'margin:0 0 10px' }, 'Магазин покажет выводы стража в карточке клиента. Ключ даёт только чтение и только этой группы.'),
+      x ? h('div', null,
+        h('p', { style: 'margin:0 0 8px' }, 'Скопируйте сейчас, второй раз ключ не покажем. В магазине: «Безопасность» → «Страж подписок».'),
+        h('div', { class: 'chips', style: 'margin-bottom:10px' }, btn('Скопировать адрес', () => copy(x.url, 'Адрес'), 's'), btn('Скопировать ключ', () => copy(x.token, 'Ключ'), 's primary'))) : null,
+      a.ext && !x ? h('p', { class: 'faint', style: 'margin:0 0 10px' }, a.ext.used ? `Магазин подключён, заходил ${ago(a.ext.used * 1000)}` : 'Ключ создан, магазин ещё не подключался') : null,
+      h('div', { class: 'chips' }, x ? null : btn(a.ext ? 'Создать новый ключ' : 'Создать ключ', make, 's'), a.ext ? btn('Отключить', off, 's danger') : null)));
+}
+
 function guardGroupView(pid) {
   const g = groups().find(p => p.id === pid);
   const back = h('button', { type: 'button', class: 'back', onclick: () => go('guard') }, ic('chevL'), 'Страж');
@@ -175,7 +193,8 @@ function guardGroupView(pid) {
         f.ai ? h('div', { class: 's' }, 'Нейросеть: ' + f.ai) : null,
         f.reasons.slice(0, 3).map(r => h('div', { class: 's' }, '• ' + r))),
       h('span', { class: 'chev' }, ic('chevR')))))
-      : last.at ? empty('shield', lvl === 'all' ? 'Подозрительных нет' : 'Таких нет', 'Бот напишет, если кто-то начнёт раздавать или перепродавать подписку.') : null];
+      : last.at ? empty('shield', lvl === 'all' ? 'Подозрительных нет' : 'Таких нет', 'Бот напишет, если кто-то начнёт раздавать или перепродавать подписку.') : null,
+    extBlock(pid, a)];
 }
 
 const VERDICT = { honest: ['честный клиент', 'ok'], family: ['семья или друзья', 'ok'], sharing: ['пользуется сверх лимита', 'warn'], traffic: ['аномальный трафик', 'warn'], reselling: ['перепродаёт подписку', 'bad'],

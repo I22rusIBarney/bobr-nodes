@@ -125,6 +125,7 @@ class Store:
 
     def delete_profile(self, pid: int) -> None:
         self._q('DELETE FROM profiles WHERE id=?', (pid,))
+        self.set(f'guard:ext:{pid}', '{}')   # номер может достаться другой группе — старый ключ магазина её видеть не должен
 
     # ── мои скрипты ──
     def scripts(self) -> list[dict]:

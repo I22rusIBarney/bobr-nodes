@@ -5754,6 +5754,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 'limited': [{'key': k, 'name': x['name'], 'at': x['at'], 'clean': x.get('clean', 0)} for k, x in box.items()],
                 'gov': {'n': len(gov.get('nets') or []), 'at': gov.get('at')}, 'admin': admin,
                 'ai_ready': admin and bool(ai.main(store)), 'running': guard_of().running.get(p['id']),
+                'ext': {k: v for k, v in guard_of().get(f'guard:ext:{p["id"]}', {}).items() if k != 'hash'} or None,
                 'nights': guard_of().get(f'guard:nights:{p["id"]}', [])[:7], 'night_running': p['id'] in guard_of().nightly}
 
     @r.get('/api/profiles/{pid}/guard')
@@ -5783,6 +5784,45 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except engine.StepError as e:
             raise ApiError(f'Панель: {e}') from None
         return J({'squads': [{'uuid': x['uuid'], 'name': x.get('name') or ''} for x in raw.get('internalSquads', [])]})
+
+    # выводы стража для магазина: отдельный ключ, только чтение и только эта группа
+    @r.post('/api/profiles/{pid}/guard/ext')
+    async def guard_ext_new(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        if not public_url:
+            raise ApiError('У бота не задан публичный адрес (PUBLIC_URL) — магазину не к чему подключаться')
+        tok = f'bng_{p["id"]}_{secrets.token_urlsafe(32)}'
+        guard_of().put(f'guard:ext:{p["id"]}', {'hash': hashlib.sha256(tok.encode()).hexdigest(), 'at': int(time.time()), 'used': 0})
+        return J({'token': tok, 'url': public_url.rstrip('/')})     # ключ виден один раз: храним только отпечаток
+
+    @r.delete('/api/profiles/{pid}/guard/ext')
+    async def guard_ext_del(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        guard_of().put(f'guard:ext:{p["id"]}', {})
+        return J({'ok': True})
+
+    @r.get('/ext/guard')
+    async def guard_ext(request):
+        ip, now = client_ip(request), time.time()
+        recent = [t for t in fails.get(ip, []) if t > now - FAIL_WINDOW]
+        if len(recent) >= FAIL_LIMIT:
+            return web.json_response({'detail': 'Слишком много запросов с неверным ключом — подождите 10 минут.'}, status=429)
+        tok = request.headers.get('Authorization', '').removeprefix('Bearer ').strip()
+        m = re.fullmatch(r'bng_(\d{1,9})_[\w-]{20,80}', tok)
+        g = getattr(pilot(), 'guard', None)
+        p = store.profile(int(m.group(1))) if m else None
+        rec = g.get(f'guard:ext:{p["id"]}', {}) if g is not None and p else {}
+        if not rec.get('hash') or not hmac.compare_digest(rec['hash'], hashlib.sha256(tok.encode()).hexdigest()):
+            fails[ip] = recent + [now]
+            return web.json_response({'detail': 'Неверный ключ. Создайте новый в разделе «Страж» группы.'}, status=401)
+        if now - rec.get('used', 0) > 60:
+            g.put(f'guard:ext:{p["id"]}', {**rec, 'used': int(now)})
+        from . import guard as gd
+        last = g.get(f'guard:last:{p["id"]}', {})
+        box = g.get(f'guard:limited:{p["id"]}', {})
+        return web.json_response({'group': p['name'], 'on': bool(gd.cfg(p).get('on')), 'at': last.get('at'), 'error': last.get('error', ''), 'users': last.get('users'),
+                                  'found': [{**{k: f.get(k) for k in ('key', 'name', 'tg', 'score', 'level', 'devices', 'ips', 'limit', 'reasons', 'ai')},
+                                             'ok': bool(f.get('ok') or f.get('calm')), 'limited': f['key'] in box} for f in last.get('found') or []]})
 
     @r.post('/api/profiles/{pid}/guard/check')
     async def guard_check(request):
