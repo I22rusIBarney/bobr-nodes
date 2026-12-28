@@ -5786,14 +5786,18 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         return J({'squads': [{'uuid': x['uuid'], 'name': x.get('name') or ''} for x in raw.get('internalSquads', [])]})
 
     # выводы стража для магазина: отдельный ключ, только чтение и только эта группа
+    def shop_url() -> str:
+        """Адрес для магазина: свой адрес сайта, если он есть, иначе адрес бота."""
+        return WL.url if WL.domain else (public_url or '').rstrip('/')
+
     @r.post('/api/profiles/{pid}/guard/ext')
     async def guard_ext_new(request):
         p = profile_or_404(request.match_info['pid'], request)
-        if not public_url:
+        if not shop_url():
             raise ApiError('У бота не задан публичный адрес (PUBLIC_URL) — магазину не к чему подключаться')
         tok = f'bng_{p["id"]}_{secrets.token_urlsafe(32)}'
         guard_of().put(f'guard:ext:{p["id"]}', {'hash': hashlib.sha256(tok.encode()).hexdigest(), 'at': int(time.time()), 'used': 0})
-        return J({'token': tok, 'url': public_url.rstrip('/')})     # ключ виден один раз: храним только отпечаток
+        return J({'code': f'{shop_url()}#{tok}', 'url': shop_url()})     # код (адрес и ключ) виден один раз: храним только отпечаток
 
     @r.delete('/api/profiles/{pid}/guard/ext')
     async def guard_ext_del(request):
@@ -5820,7 +5824,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import guard as gd
         last = g.get(f'guard:last:{p["id"]}', {})
         box = g.get(f'guard:limited:{p["id"]}', {})
-        return web.json_response({'group': p['name'], 'on': bool(gd.cfg(p).get('on')), 'at': last.get('at'), 'error': last.get('error', ''), 'users': last.get('users'),
+        return web.json_response({'group': p['name'], 'on': bool(gd.cfg(p).get('on')), 'at': int(last.get('at') or 0), 'error': last.get('error', ''), 'users': last.get('users'),
                                   'found': [{**{k: f.get(k) for k in ('key', 'name', 'tg', 'score', 'level', 'devices', 'ips', 'limit', 'reasons', 'ai')},
                                              'ok': bool(f.get('ok') or f.get('calm')), 'limited': f['key'] in box} for f in last.get('found') or []]})
 

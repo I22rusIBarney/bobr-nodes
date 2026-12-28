@@ -142,10 +142,11 @@ function extBlock(pid, a) {
     h('div', { class: 'sheet', style: 'padding:14px 16px' },
       h('p', { style: 'margin:0 0 10px' }, 'Магазин покажет выводы стража в карточке клиента. Ключ даёт только чтение и только этой группы.'),
       x ? h('div', null,
-        h('p', { style: 'margin:0 0 8px' }, 'Скопируйте сейчас, второй раз ключ не покажем. В магазине: «Безопасность» → «Страж подписок».'),
-        h('div', { class: 'chips', style: 'margin-bottom:10px' }, btn('Скопировать адрес', () => copy(x.url, 'Адрес'), 's'), btn('Скопировать ключ', () => copy(x.token, 'Ключ'), 's primary'))) : null,
-      a.ext && !x ? h('p', { class: 'faint', style: 'margin:0 0 10px' }, a.ext.used ? `Магазин подключён, заходил ${ago(a.ext.used * 1000)}` : 'Ключ создан, магазин ещё не подключался') : null,
-      h('div', { class: 'chips' }, x ? null : btn(a.ext ? 'Создать новый ключ' : 'Создать ключ', make, 's'), a.ext ? btn('Отключить', off, 's danger') : null)));
+        h('p', { style: 'margin:0 0 8px' }, 'В коде сразу и адрес, и ключ. Скопируйте его сейчас, второй раз не покажем, и вставьте в магазине: «Безопасность» → «Страж подписок».'),
+        h('div', { class: 'chips', style: 'margin-bottom:10px' }, btn('Скопировать код', () => copy(x.code, 'Код'), 's primary')),
+        h('p', { class: 'faint', style: 'margin:0 0 10px;overflow-wrap:anywhere' }, 'Адрес: ' + x.url)) : null,
+      a.ext && !x ? h('p', { class: 'faint', style: 'margin:0 0 10px' }, a.ext.used ? `Магазин подключён, заходил ${ago(a.ext.used * 1000)}` : 'Код создан, магазин ещё не подключался') : null,
+      h('div', { class: 'chips' }, x ? null : btn(a.ext ? 'Создать новый код' : 'Создать код', make, 's'), a.ext ? btn('Отключить', off, 's danger') : null)));
 }
 
 function guardGroupView(pid) {
