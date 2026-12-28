@@ -152,8 +152,10 @@ window.addEventListener('hashchange', () => render());
 
 let pending = 0, pressed = false, deferred = false;
 // фоновое обновление не должно перерисовать экран посреди нажатия — иначе нажатие теряется
-document.addEventListener('pointerdown', () => { pressed = true; }, true);
-const release = () => setTimeout(() => { pressed = false; if (deferred) { deferred = false; render(true); } });
+let letGo = 0;
+document.addEventListener('pointerdown', () => { clearTimeout(letGo); pressed = true; }, true);
+// на телефоне само нажатие приходит чуть позже, чем палец отпущен: перерисуй экран раньше — и оно пропадёт
+const release = () => { clearTimeout(letGo); letGo = setTimeout(() => { pressed = false; if (deferred) { deferred = false; render(true); } }, 120); };
 document.addEventListener('pointerup', release, true);
 document.addEventListener('pointercancel', release, true);
 // выбор в системном списке (на iPhone фокус с <select> уходит, пока открыт выбор): фоновая перерисовка его закрыла бы
