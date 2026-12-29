@@ -44,10 +44,8 @@ function hostName(x) {
 }
 const hostAddr = x => x.address + (x.port ? ':' + x.port : '');
 const hostPill = s => h('span', { class: 'hs-p ' + (s.all ? s.k : ''), 'aria-label': HS_WORD[s.k] }, s.all ? `${s.ok}/${s.all}` : s.k === 'wait' ? '…' : '—');
-/* деление шкалы — час: зелёного столько, сколько проверок прошло (два чекера, один не открыл — половина на половину).
-   Редкий промах виден тоже: красного не меньше одной пятой */
-const hostCells = H => (H.pct || []).map(p => h('i', p == null ? null : { class: 'v', style: `--ok:${p === 100 ? 100 : Math.min(80, p)}%` }));
-const hostStrip = x => (x.hist ? h('div', { class: 'hs-up', 'aria-hidden': 'true' }, hostCells(x.hist)) : null);
+/* полоса в списке — только «сейчас»: 24 деления, красных столько, какая доля чекеров не открыла хост */
+const hostBar = s => { const n = s.all ? Math.round(24 * s.ok / s.all) : -1; return h('div', { class: 'hs-up', 'aria-hidden': 'true' }, Array.from({ length: 24 }, (_, i) => h('i', { class: n < 0 ? '' : i < n ? 'o' : 'b' }))); };
 const hostErr = (pid, x) => h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Список хостов не загрузился'), x.err), btn('Повторить', () => loadHosts(pid, true), 's'));
 function hostsWatch(pid) {
   if (UI.hg !== pid) Object.assign(UI, { hg: pid, hq: '', hf: '', ht: '', hsel: null });   // поиск и фильтры — свои у каждой группы
@@ -65,7 +63,7 @@ function hostsWatch(pid) {
     return h('button', { type: 'button', class: 'hs-row' + (s.k === 'off' ? ' off' : ''), 'data-host': x.uuid, disabled: sel && !can || null, 'aria-pressed': sel ? String(sel.has(x.uuid)) : null,
       onclick: () => { if (!sel) return go(`group/${pid}/hosts/${x.uuid}`); sel.has(x.uuid) ? sel.delete(x.uuid) : sel.add(x.uuid); render(); } },
       sel ? h('input', { type: 'checkbox', class: 'ns-ck', checked: sel.has(x.uuid) || null, disabled: !can || null, tabindex: '-1', style: 'pointer-events:none', 'aria-hidden': 'true' }) : h('span', { class: 'fl' }, n.flag || ic(x.kind === 'balancer' ? 'layers' : 'globe')),
-      h('span', { style: 'min-width:0' }, h('span', { class: 'nm', style: 'display:block' }, n.name), h('span', { class: 'ad' + (lost ? ' warn' : ''), style: lost ? 'display:block' : null }, lost ? 'Скрыт, клиенты его не получают' : [h('span', null, x.address), x.port ? h('span', null, ':' + x.port) : null]), s.k === 'off' ? null : hostStrip(x)),
+      h('span', { style: 'min-width:0' }, h('span', { class: 'nm', style: 'display:block' }, n.name), h('span', { class: 'ad' + (lost ? ' warn' : ''), style: lost ? 'display:block' : null }, lost ? 'Скрыт, клиенты его не получают' : [h('span', null, x.address), x.port ? h('span', null, ':' + x.port) : null]), s.k === 'off' ? null : hostBar(s)),
       hostPill(s), h('span', { class: 'ms' }, s.ms ? `${s.ms} мс` : x.kind === 'disabled' ? '' : '—')); };
   const sum = h(bad.length ? 'button' : 'div', { type: bad.length ? 'button' : null, class: 'sheet hs-sum ' + (bad.some(r => r.s.k === 'bad') ? 'sg-t-hot' : bad.length ? 'sg-t-near' : 'sg-t-ok'), onclick: bad.length ? () => { UI.hf = f === 'bad' ? '' : 'bad'; UI.hq = UI.ht = ''; render(); } : null },
     h('span', null, h('small', null, 'Под наблюдением'), h('b', null, `${on.length} из ${all.length}`), dis ? h('small', null, `${dis} ${dis === 1 ? 'выключен' : 'выключены'} в панели`) : null),
@@ -113,18 +111,32 @@ function hostPage(g, uuid) {
       s.all ? h('div', { class: 'hs-2' }, h('div', null, h('b', null, `${s.ok} из ${s.all}`), h('span', null, 'Чекеров проходят')), h('div', null, h('b', null, s.ms ? `${s.ms} мс` : '—'), h('span', null, 'Лучший отклик'))) : null),
     hostLost(x) ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Клиенты его не получают'), 'Хост скрыт и не входит ни в один балансировщик. Добавьте ему тег, который подхватывает балансировщик, например NORMAL или тег страны.')) : null,
     x.kind === 'disabled' ? null : h('div', { class: 'list go-list' }, switchRow('Проверять из России', s.k === 'off' ? '' : 'Перестанет открываться — бот напишет', s.k !== 'off', v => hwSet(pid, [x], v))),
-    by.length && s.k !== 'off' ? card(head('Чекеры'), h('div', { class: 'hs-kv' }, by.map(([id, v]) => h('div', null, h('span', null, names[id] || 'Чекер'), h('b', { class: v[0] ? '' : 'bad' }, v[0] ? (v[2] ? `${v[2]} мс` : 'проходит') : 'не проходит'))))) : null,
-    H && s.k !== 'off' ? hostHistory(H, okCard, head) : null,
+    by.length && s.k !== 'off' ? hostLanes(by, H, names, okCard, head) : null,
     s.k === 'off' ? null : h('div', { class: 'chips', style: 'margin-bottom:14px' }, btn('Проверить сейчас', check, '', 'refresh')),
     h('div', { class: 'sheet go-card' }, head('Параметры'), h('div', { class: 'hs-kv' }, [['Тип', HKIND[x.kind]], ['Видимость', x.hidden ? 'Скрыт' : 'Виден клиентам'], (x.tags || []).length ? ['Теги', x.tags.join(' · ')] : null].filter(Boolean).map(([k, v]) => h('div', null, h('span', null, k), h('b', null, v))))),
     x.hidden && (x.reach || []).length ? h('div', { class: 'sheet go-card' }, head('В подписке через'), h('div', { class: 'hs-kv' }, x.reach.map(r => h('div', null, h('b', { style: 'text-align:left' }, r))))) : null,
     node ? h('div', { class: 'list go-list' }, h('button', { type: 'button', class: 'li', onclick: () => go('node/' + node.id) }, h('div', { class: 'ic-tile' }, ic('server')), h('div', { class: 'grow' }, h('div', { class: 't' }, node.name), h('div', { class: 's' }, 'Нода этого хоста')), h('span', { class: 'chev' }, ic('chevR')))) : null);
 }
-function hostHistory(H, card, head) {
-  const t0 = Math.floor(Date.now() / 3600e3) - 23, hh = i => new Date((t0 + i) * 3600e3).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), word = p => p == null ? 'не проверяли' : p === 100 ? 'всё прошло' : p ? `прошло ${p}% проверок` : 'не открывался';
-  const out = h('div', { class: 'go-read', 'aria-live': 'polite' }), cs = hostCells(H);
-  const show = i => { cs.forEach((c, k) => c.classList.toggle('on', k === i)); out.replaceChildren(h('span', null, `${hh(i)} – ${hh(i + 1)}`), h('span', null, word(H.pct[i]) + (H.ms[i] ? ` · ${H.ms[i]} мс` : ''))); };
-  const pick = e => { const b = box.getBoundingClientRect(); show(Math.max(0, Math.min(23, Math.floor((e.clientX - b.left) / b.width * 24)))); };
-  const box = h('div', { class: 'hs-up big', role: 'img', 'aria-label': 'Доступность за сутки по часам', onpointerdown: pick, onpointermove: pick }, cs); show(23);
-  return card(head('За сутки', H.week == null ? '' : `${H.hours >= 160 ? 'за неделю' : H.hours >= 24 ? `за ${pl(Math.round(H.hours / 24), 'день', 'дня', 'дней')}` : `за ${pl(H.hours, 'час', 'часа', 'часов')}`} ${String(H.week).replace('.', ',')}%`), box, h('div', { class: 'hs-ax', 'aria-hidden': 'true' }, h('span', null, 'сутки назад'), h('span', null, 'сейчас')), out);
+/* сутки по каждому чекеру: своя дорожка, час — деление. Сверху — вывод словами, под пальцем — что было в этот час */
+function hostLanes(by, H, names, card, head) {
+  const t0 = Math.floor(Date.now() / 3600e3) - 23, hh = i => new Date((t0 + i) * 3600e3).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const rows = by.map(([id, v]) => ({ name: names[id] || 'Чекер', now: v[0], ms: v[2], c: ((H || {}).by || {})[id] || Array(24).fill(null) }));
+  const cls = p => p == null ? '' : p === 100 ? 'o' : p ? 'w' : 'b', bad = rows.filter(r => !r.now), list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' и ' + a[a.length - 1] : a[0];
+  const from = r => { let i = 23; while (i > 0 && r.c[i - 1] != null && r.c[i - 1] < 100) i--; return i; };
+  const hrs = rows[0].c.map((_, i) => rows.some(r => r.c[i] != null && r.c[i] < 100)).filter(Boolean).length;
+  const say = bad.length ? (bad.length === rows.length ? 'Никто не открывает' : `${list(bad.map(r => r.name))} не ${bad.length > 1 ? 'открывают' : 'открывает'}`) + (f => f < 23 ? `\u00a0с\u00a0${hh(f)}` : '')(Math.min(...bad.map(from)))
+    : hrs ? `Сейчас открывают все. Сбои за сутки были ${hrs === 1 ? 'в одном часе' : `в ${hrs} часах`} из 24` : 'Открывают все, сбоев за сутки не было';
+  const cells = rows.map(r => r.c.map(p => h('i', { class: cls(p) }))), out = h('div', { class: 'go-read', 'aria-live': 'polite' });
+  const show = i => { cells.forEach(l => l.forEach((c, k) => c.classList.toggle('on', k === i)));
+    const b = rows.filter(r => r.c[i] === 0), w = rows.filter(r => r.c[i] > 0 && r.c[i] < 100), any = rows.some(r => r.c[i] != null);
+    out.replaceChildren(h('span', null, `${hh(i)} – ${hh(i + 1)}`), h('span', null, !any ? 'нет данных' : !b.length && !w.length ? 'открывался' : [b.length ? 'не открывался: ' + list(b.map(r => r.name)) : '', w.length ? 'с перебоями: ' + list(w.map(r => r.name)) : ''].filter(Boolean).join('; '))); };
+  const pick = e => { const b = cells[0][0].parentNode.getBoundingClientRect(); show(Math.max(0, Math.min(23, Math.floor((e.clientX - b.left) / b.width * 24)))); };
+  const wk = H && H.week != null ? `${H.hours >= 160 ? 'за неделю' : H.hours >= 24 ? `за ${pl(Math.round(H.hours / 24), 'день', 'дня', 'дней')}` : `за ${pl(H.hours, 'час', 'часа', 'часов')}`} ${String(H.week).replace('.', ',')}%` : '';
+  const box = h('div', { class: 'hs-lanes', role: 'img', 'aria-label': say, onpointerdown: pick, onpointermove: pick }, rows.map((r, k) => h('div', null,
+    h('div', { class: 'hs-ln' }, h('b', null, r.name), h('span', { class: r.now ? '' : 'bad' }, r.now ? (r.ms ? `сейчас ${r.ms} мс` : 'сейчас открывает') : 'сейчас не открывает')), h('div', { class: 'hs-up big' }, cells[k]))));
+  const ax = []; for (let i = 0; i < 23; i++) if (new Date((t0 + i) * 3600e3).getHours() % 6 === 0) ax.push(h('span', { style: `left:${(i + .5) / 24 * 100}%` }, hh(i)));
+  const seen = new Set(rows.flatMap(r => r.c.map(cls)));
+  show(23);
+  return card(head('За сутки', wk), h('p', { class: 'hs-say' }, say), box, h('div', { class: 'go-x', 'aria-hidden': 'true' }, ax),
+    h('div', { class: 'hs-leg' }, [['o', 'открывался'], ['w', 'с перебоями'], ['b', 'не открывался'], ['', 'нет данных']].filter(([c]) => c === 'o' || seen.has(c)).map(([c, l]) => h('span', null, h('i', { class: c }), l))), out);
 }

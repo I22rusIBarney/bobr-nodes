@@ -5556,7 +5556,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         'kind': kind, 'hidden': bool(h.get('isHidden')), 'tags': h.get('tags') or [],
                         **({'reach': reach[h['uuid']]} if h['uuid'] in reach else {}),
                         'watched': kind != 'disabled' and watch.get(h['uuid'], kind == 'loose'),
-                        'node': owners.get(h['uuid'], ''), 'hist': hosthist.view(hist.get(h['uuid']), now),
+                        'node': owners.get(h['uuid'], ''), 'hist': hosthist.view(hist.get(h['uuid']), now, (st or {}).get('by') or {}),
                         'mon': {k: st.get(k) for k in keep} if st else None})
         return J({'hosts': out, 'enabled': bool(p.get('mon_sub')), 'known': bool(kinds), 'checkers': {str(c['id']): c.get('name') or 'Чекер' for c in store.checkers()}})
 
