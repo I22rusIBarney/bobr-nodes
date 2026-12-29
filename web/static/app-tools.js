@@ -203,6 +203,33 @@ function upLoad(U) {
   api(`profiles/${U.pid}/upstreams`).then(r => { if (U.listPid === U.pid) { U.list = r; render(true); } })
     .catch(e => { if (U.listPid === U.pid) { U.list = { error: e.message }; render(true); } });
 }
+// хосты, которые отвязали от подписки, а в панели они остались — клиенты их видят, обновлять их некому
+function upLeft(U) {
+  if (U.leftPid !== U.pid) { U.leftPid = U.pid; const pid = U.pid;
+    api(`profiles/${pid}/upstreams/left`).then(r => { if (U.leftPid === pid) { U.left = r.hosts; render(true); } }).catch(() => { if (U.leftPid === pid) { U.left = []; } }); }
+  const L = U.left || [];
+  if (!L.length) return null;
+  const pick = () => {
+    const sel = new Set(), rows = [];
+    const all = btn('Выбрать все', () => { const on = sel.size < L.length; rows.forEach(([o, i]) => { i.checked = on; on ? sel.add(o.uuid) : sel.delete(o.uuid); }); }, 's');
+    modal({ title: 'Убрать хосты из панели', icon: ['trash', 'bad'], body: h('div', { class: 'form' },
+      h('div', null, 'Бот удалит выбранные хосты, вернуть их нельзя. У клиентов они пропадут после обновления подписки. Не отмечайте те, которыми ещё пользуетесь.'),
+      h('div', null, all),
+      h('div', { class: 'list', style: 'max-height:300px;overflow:auto' }, L.map(o => { const i = h('input', { type: 'checkbox', 'aria-label': o.name, onchange: e => { e.target.checked ? sel.add(o.uuid) : sel.delete(o.uuid); } }); rows.push([o, i]);
+        return h('label', { class: 'li', style: 'cursor:pointer' }, i, h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, o.name),
+          h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, o.address + (o.off ? ' · выключен' : '')))); }))),
+      actions: [{ l: 'Отмена' }, { l: 'Удалить', cls: 'danger solid', fn: async (c, b) => {
+        if (!sel.size) { toast('Выберите хосты', 'Хотя бы один', 'bad'); return; }
+        b.classList.add('busy');
+        try { const r = await api(`profiles/${U.pid}/upstreams/left`, 'POST', { hosts: [...sel] }); c(); toast('Убрано', pl(r.removed.length, 'хост', 'хоста', 'хостов')); }
+        catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); }
+        U.leftPid = null; U.metaPid = null; render(); } }] });
+  };
+  return h('div', { class: 'notice', style: 'margin:16px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('info')),
+    h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, 'Отвязаны, но остались в панели: ' + L.length),
+      'Из подписки продавца они не обновляются. ' + (L.some(o => !o.off) ? 'Клиенты их до сих пор видят.' : 'Все выключены, клиенты их не видят.')),
+    h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Посмотреть и убрать', pick, 's primary')));
+}
 /* выбор серверов: новый хост, привязать к существующему или не брать; заглушки и уже привязанные — без выбора */
 // название хоста: своё, если ввели; для нового хоста — как у продавца или по-английски (+ начало названия)
 const upName = (F, it) => F.names[it.key] !== undefined ? F.names[it.key] : F.picks[it.key] ? '' : (F.prefix || '') + (F.en ? it.en || it.remark : it.remark);
@@ -400,13 +427,23 @@ function upCard(U, x, hosts) {
         try { const q = await api(`upstreams/${x.id}/rename`, 'POST', { en: true }); r.names.forEach(n => hnSet(U, n.host, n.name)); c(); render(); toast('Переименовано', pl(q.renamed.length, 'хост', 'хоста', 'хостов')); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
+  const detach = l => {
+    let drop = true; const name = H(l.host) || l.remark;
+    modal({ title: 'Отвязать сервер?', icon: ['trash', 'warn'], body: h('div', { class: 'form' },
+      h('div', { style: 'overflow-wrap:anywhere' }, `«${name}» больше не будет обновляться из подписки продавца.`),
+      switchRow('Убрать и у клиентов', (l.created ? 'Бот удалит хост из панели.' : 'Это ваш хост, поэтому бот его не удалит, а выключит.') + ' Если не убирать, клиенты так и будут видеть этот сервер.', true, v => { drop = v; })),
+      actions: [{ l: 'Отмена' }, { l: 'Отвязать', cls: 'danger solid', fn: async (c, b) => { b.classList.add('busy');
+        try { await api(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key], ...(drop ? { drop: 1 } : {}) }); c(); U.listPid = null; U.metaPid = null; U.leftPid = null; render();
+          toast(drop ? (l.created ? 'Хост удалён' : 'Хост выключен') : 'Отвязан, хост остался', drop ? 'У клиентов пропадёт после обновления подписки в приложении' : ''); }
+        catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
+  };
   const remove = () => {
-    let drop = false;
+    let drop = x.links.some(l => l.created);
     modal({ title: 'Отключить подписку?', icon: ['trash', 'bad'], body: h('div', { class: 'form' },
       h('div', null, 'Бот перестанет обновлять хосты из этой подписки.'),
-      x.links.some(l => l.created) ? switchRow('Убрать и созданные хосты', `Хосты и шаблоны, которые бот создал для подписки (${x.links.filter(l => l.created).length}). Ваши хосты, к которым привязаны серверы, останутся.`, false, v => { drop = v; }) : null),
+      x.links.some(l => l.created) ? switchRow('Убрать и созданные хосты', `Хосты и шаблоны, которые бот создал для подписки (${x.links.filter(l => l.created).length}). Ваши хосты, к которым привязаны серверы, останутся. Если не убирать, клиенты так и будут видеть эти серверы.`, true, v => { drop = v; }) : null),
       actions: [{ l: 'Отмена' }, { l: 'Отключить', cls: 'danger solid', fn: async (c, b) => { b.classList.add('busy');
-        try { const q = await api(`upstreams/${x.id}` + (drop ? '?drop=1' : ''), 'DELETE'); c(); U.listPid = null; render();
+        try { const q = await api(`upstreams/${x.id}` + (drop ? '?drop=1' : ''), 'DELETE'); c(); U.listPid = null; if (!drop) U.leftPid = null; render();
           toast('Подписка отключена', q.background ? 'Созданные хосты убираю из панели — это займёт до пары минут' : ''); }
         catch (er) { toast('Не получилось', er.message, 'bad'); b.classList.remove('busy'); } } }] });
   };
@@ -510,7 +547,7 @@ function upCard(U, x, hosts) {
         h('div', { class: 'grow', style: 'min-width:0;flex:1 1 180px' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, H(l.host) || l.remark),
           h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, 'у продавца: ' + l.remark + (l.created ? ' · создан ботом' : ''))),
         btn('', () => rename(l), 's ghost', 'edit', { 'aria-label': 'Переименовать', title: 'Переименовать хост' }),
-        btn('Отвязать', act(`upstreams/${x.id}`, 'PATCH', { unlink: [l.key] }), 's ghost', null, { title: 'Перестать обновлять этот хост из подписки (сам хост останется)' })))),
+        btn('Отвязать', () => detach(l), 's ghost')))),
       h('div', { class: 'chips', style: 'margin:8px 0 0;padding:0' }, btn('Назвать по-английски', namesEn, 's', 'globe'))) : null,
     V ? h('div', { class: 'notice' + (VS.via_error ? '' : (VS.via_skip || []).length || (VS.via_bad || []).length ? ' info' : ' ok'), style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic(VS.via_error ? 'alert' : 'chart')),
       h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, VS.via_error ? 'Трафик не считается' : VH.length > 1 ? 'Трафик считают ваши серверы' : 'Трафик считает ваш сервер'),
@@ -554,6 +591,7 @@ function setUpstreams(pid) {
         (r.log || []).length ? h('div', { class: 'log', style: 'margin-top:8px' }, r.log.join('\n')) : null),
       btn('', () => { U.result = null; render(); }, 's ghost', 'x', { 'aria-label': 'Скрыть' })) : null,
     U.form && !U.form.id ? upForm(U, M) : U.form ? null : btn('Подключить подписку продавца', startForm, 'primary', 'plus'),
+    upLeft(U),
     h('div', { style: 'margin-top:16px' },
       !L ? sk(120) : L.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, L.error))
         : !L.upstreams.length ? (U.form ? null : h('p', { class: 'faint' }, 'Подписок продавцов в этой группе пока нет.'))

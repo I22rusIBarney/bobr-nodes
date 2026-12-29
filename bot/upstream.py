@@ -709,6 +709,61 @@ def unlink(panel, src: dict, log, drop: bool) -> int:
     return n
 
 
+def detach(panel, links: list[dict], log) -> dict:
+    """Отвязать серверы и убрать их из подписок клиентов: созданный ботом хост удаляем вместе с шаблоном, ваш — выключаем."""
+    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+    out = {'removed': [], 'disabled': []}
+    for ln in links:
+        h = hosts.get(ln['host'])
+        if not h:
+            continue
+        name = h.get('remark') or ln.get('remark') or ''
+        if not ln.get('created'):
+            if not h.get('isDisabled'):
+                panel.call('PATCH', '/api/hosts', {'uuid': h['uuid'], 'isDisabled': True})
+            out['disabled'].append(name)
+            log(f'«{name}»: хост выключен')
+            continue
+        _drop_host(panel, hosts, h, name, ln.get('tpl') or '', log)
+        out['removed'].append(name)
+    return out
+
+
+def _drop_host(panel, hosts: dict, h: dict, name: str, tpl: str, log) -> None:
+    """Удалить хост и его шаблон; шаблон, который нужен ещё какому-то хосту, остаётся."""
+    panel.call('DELETE', f'/api/hosts/{h["uuid"]}')
+    hosts.pop(h['uuid'], None)
+    if tpl and not any(o.get('xrayJsonTemplateUuid') == tpl for o in hosts.values()):
+        try:
+            panel.call('DELETE', f'/api/subscription-templates/{tpl}')
+        except StepError as e:
+            log(f'шаблон «{name}»: {e}')
+    log(f'«{name}»: хост убран из панели')
+
+
+def leftovers(panel, linked_hosts: set[str]) -> list[dict]:
+    """Хосты, которые остались после отвязки: шаблон заведён ботом для подписки продавца (Up<номер>…), но ни одна
+    подписка хост больше не обновляет. Содержимое шаблонов не нужно — хватает списка с именами."""
+    ours = {t['uuid'] for t in panel.call('GET', '/api/subscription-templates')['templates']
+            if t.get('templateType') == 'XRAY_JSON' and re.fullmatch(r'Up\d+(-.*)?', t.get('name') or '')}
+    return [{'uuid': h['uuid'], 'name': h.get('remark') or '', 'address': h.get('address') or '', 'off': bool(h.get('isDisabled')),
+             'tpl': h['xrayJsonTemplateUuid']} for h in panel.call('GET', '/api/hosts')
+            if h.get('xrayJsonTemplateUuid') in ours and h['uuid'] not in linked_hosts]
+
+
+def drop_leftovers(panel, linked_hosts: set[str], uuids: list[str], log) -> list[str]:
+    """Убрать выбранные из оставшихся. Список сверяем заново: хост могли тем временем снова привязать."""
+    left = {x['uuid']: x for x in leftovers(panel, linked_hosts)}
+    hosts = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+    done = []
+    for u in uuids:
+        x = left.get(u)
+        if x and u in hosts:
+            _drop_host(panel, hosts, hosts[u], x['name'], x['tpl'], log)
+            done.append(x['name'])
+    return done
+
+
 def clean_every(v) -> int:
     try:
         n = int(v)

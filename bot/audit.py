@@ -44,6 +44,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/hosts/templates/apply', 'hosts.routing', 'Обновил роутинг (Xray JSON) хостов'),
     ('POST', r'/api/hosts/templates/undo', 'hosts.routing', 'Вернул прежний роутинг хостов'),
     ('POST', r'/api/upstreams', 'upstream.add', 'Подключил подписку продавца'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/upstreams/left', 'upstream.left', 'Убрал отвязанные хосты продавцов из панели'),
     ('POST', r'/api/upstreams/(?P<sid>\d+)/link', 'upstream.link', 'Добавил серверы из подписки продавца'),
     ('PATCH', r'/api/upstreams/(?P<sid>\d+)', 'upstream.edit', 'Изменил подписку продавца'),
     ('POST', r'/api/upstreams/(?P<sid>\d+)/rename', 'upstream.rename', 'Переименовал хосты подписки продавца'),

@@ -85,6 +85,8 @@ class Panel:
 
     def call(self, method, path, body=None):
         self.calls.append((method, path, body))
+        if (method, path) == ('GET', '/api/subscription-templates'):
+            return {'templates': [{k: v for k, v in t.items() if k != 'templateJson'} for t in self.tpls.values()]}
         if (method, path) == ('GET', '/api/hosts'):
             return [dict(h) for h in self.hosts.values()]
         if (method, path) == ('POST', '/api/subscription-templates'):
@@ -474,3 +476,69 @@ def test_web_saves_profile_choice(tmp_path, monkeypatch):
         await c.close()
     asyncio.run(go())
     assert [h['inbound']['configProfileInboundUuid'] for h in pl.hosts.values()] == ['ia', 'il']
+
+
+def _seller_panel():
+    """Два хоста созданы ботом, один ваш; ещё один создан ботом, но давно отвязан."""
+    xj = {'templateType': 'XRAY_JSON'}
+    return Panel([{'uuid': 'a', 'remark': 'A', 'address': '1.1.1.1', 'xrayJsonTemplateUuid': 'ta'},
+                  {'uuid': 'b', 'remark': 'B', 'address': '2.2.2.2', 'xrayJsonTemplateUuid': 'tb'},
+                  {'uuid': 'mine', 'remark': 'M', 'address': '3.3.3.3', 'xrayJsonTemplateUuid': 'tm'},
+                  {'uuid': 'old', 'remark': 'Old', 'address': '4.4.4.4', 'xrayJsonTemplateUuid': 'to'},
+                  {'uuid': 'plain', 'remark': 'P', 'address': '5.5.5.5'}],
+                 [{'uuid': 'ta', 'name': 'Up1-A', **xj}, {'uuid': 'tb', 'name': 'Up1-B', **xj}, {'uuid': 'tm', 'name': 'Upstairs', **xj},
+                  {'uuid': 'to', 'name': 'Up1', **xj}])
+
+
+def test_leftovers_only_bot_hosts_nobody_updates():
+    pl = _seller_panel()
+    assert [x['uuid'] for x in U.leftovers(pl, {'a', 'b'})] == ['old']            # ваш шаблон «Upstairs» и обычный хост не трогаем
+    assert U.drop_leftovers(pl, {'a', 'b'}, ['old', 'a', 'mine', 'plain'], lambda t: None) == ['Old']
+    assert set(pl.hosts) == {'a', 'b', 'mine', 'plain'} and 'to' not in pl.tpls
+
+
+def test_detach_keeps_template_used_by_other_host():
+    pl = _seller_panel()
+    pl.hosts['plain']['xrayJsonTemplateUuid'] = 'ta'
+    U.detach(pl, [{'host': 'a', 'tpl': 'ta', 'created': True}], lambda t: None)
+    assert 'a' not in pl.hosts and 'ta' in pl.tpls
+
+
+def test_web_unlink_removes_host_from_clients(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot import engine
+    from bot.access import Access
+    from bot.runner import Runner
+    from bot.web import build_web
+    from tests.test_tenant_guard import ADMIN, init_data
+    store = Store(tmp_path / 'bot.db')
+    pid = store.save_profile({'name': 'g', 'panel_url': 'https://p', 'panel_token': 't'})
+    pl = _seller_panel()
+    monkeypatch.setattr(engine, 'Panel', lambda *a, **k: pl)
+    sid = store.save_upstream({'pid': pid, 'url': 'https://s.example/x', 'hwid': 'abcd', 'links': [
+        {'key': 'a', 'remark': 'A', 'host': 'a', 'tpl': 'ta', 'created': True},
+        {'key': 'b', 'remark': 'B', 'host': 'b', 'tpl': 'tb', 'created': True},
+        {'key': 'm', 'remark': 'M', 'host': 'mine', 'tpl': 'tm', 'created': False}]})
+
+    async def go():
+        client = TestClient(TestServer(build_web(store, Runner(store, None, tmp_path / 'logs'), '42:TEST', {ADMIN},
+                                                 access=Access(store, {ADMIN}), data_dir=tmp_path)))
+        await client.start_server()
+        try:
+            hd = {'X-Init-Data': init_data(ADMIN)}
+            r = await client.patch(f'/api/upstreams/{sid}', json={'unlink': ['a', 'm'], 'drop': 1}, headers=hd)
+            assert r.status == 200, await r.text()
+            assert 'a' not in pl.hosts and 'ta' not in pl.tpls
+            assert pl.hosts['mine']['isDisabled'] is True and 'tm' in pl.tpls     # ваш хост — только выключен
+            assert [ln['key'] for ln in store.upstream(sid)['links']] == ['b']
+            assert set(store.upstream(sid)['ignored']) == {'a', 'm'}              # не предлагаем заново как новые
+            await client.patch(f'/api/upstreams/{sid}', json={'unlink': ['b']}, headers=hd)
+            assert 'b' in pl.hosts                                                # без drop хост остаётся…
+            left = await (await client.get(f'/api/profiles/{pid}/upstreams/left', headers=hd)).json()
+            assert [x['uuid'] for x in left['hosts']] == ['b', 'old']             # …и виден как оставшийся
+            r = await client.post(f'/api/profiles/{pid}/upstreams/left', json={'hosts': ['b', 'old', 'plain']}, headers=hd)
+            assert (await r.json())['removed'] == ['B', 'Old'] and set(pl.hosts) == {'mine', 'plain'}
+        finally:
+            await client.close()
+    asyncio.run(go())
