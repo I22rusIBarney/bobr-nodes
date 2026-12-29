@@ -134,70 +134,6 @@ const AUTO_PAGE = {
 };
 
 /* ═════════ Страж подписок: раздача и перепродажа ═════════ */
-function groupGuard(g) {
-  const key = 'gd' + g.id, st = GD[key];
-  if (!st) { GD[key] = { loading: true }; api(`profiles/${g.id}/guard`).then(r => { GD[key] = { a: r }; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); }
-  if (!st || st.loading) return h('div', { class: 'sk', style: 'height:300px' });
-  if (st.err) return empty('alert', 'Не загрузилось', st.err, btn('Повторить', () => { delete GD[key]; render(); }, 'primary'));
-  const a = st.a, last = a.last || {};
-  const save = async patch => { try { st.a = await api(`profiles/${g.id}/guard`, 'POST', { ...patch, tz: tzNow() }); toast('Сохранено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
-  const check = () => guardStart(g.id, r => { st.a = r; });
-  if (a.running) guardWatch(g.id, r => { st.a = r; });
-  const act = (f, what) => {
-    const T = { revoke: ['Перевыпустить подписку?', 'Старая ссылка и ключи перестанут работать — пользователю нужно будет заново добавить подписку из бота продаж.', 'Перевыпустить', 'primary'],
-      disable: ['Отключить пользователя?', 'Пользователь будет отключён в панели Remnawave. Включить обратно можно в самой панели.', 'Отключить', 'danger solid'],
-      ok: ['Всё в порядке?', 'Бот больше не будет писать об этом пользователе — только если появится что-то критичное.', 'Да, всё в порядке', 'primary'] }[what];
-    confirmAct({ title: T[0], text: T[1], ok: T[2], cls: T[3], icon: ['shield', what === 'disable' ? 'bad' : what === 'ok' ? 'run' : 'warn'],
-      fn: async () => { const r = await api(`profiles/${g.id}/guard/users/${encodeURIComponent(f.key)}/${what}`, 'POST', {}); toast(r.msg); if (what === 'ok') f.ok = true; render(); } });
-  };
-  const sheet = (...kids) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, ...kids);
-  const found = last.found || [];
-  return h('div', { style: 'max-width:760px' },
-    section('Страж подписок',
-      h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Следить за подписчиками', 'Раз в час бот смотрит подписчиков в панели: серверы и скрипты вместо приложений, IP подключений больше, чем устройств, смена устройств, раздача ссылки, круглосуточный трафик, хостинги, обход бана, сбор пробных периодов. Делиться в пределах лимита устройств — не нарушение. О подозрительных — сообщение с кнопками', a.on, v => save({ on: v }))),
-      a.on ? sheet(
-        fld('При критичных признаках', optSel(a.actions, a.auto, x => save({ auto: x }), 'Автодействие'),
-          'Критичные — устройство-сервер (3x-ui, xray, curl…) или устройство отключённого пользователя. Бот действует, если признак повторился в следующей проверке. Давних клиентов без нарушений сам не трогает.'),
-        fld('Ограниченный сквад', st.squads ? h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Ограниченный сквад', onchange: e => save({ squad: e.target.value }) },
-          h('option', { value: '', selected: !a.squad || null }, 'не выбран'), st.squads.map(x => h('option', { value: x.uuid, selected: a.squad === x.uuid || null }, x.name)))
-          : btn(a.squad ? 'Выбран · сменить' : 'Выбрать', e => busyBtn(e, async () => { try { st.squads = (await api(`profiles/${g.id}/guard/squads`)).squads; } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); }), 's'),
-          'Мягкая мера: сюда переводят подозрительного вместо отключения. Создайте в панели сквад, например, с одной нодой. Через сутки без признаков бот вернёт прежние сквады.'),
-        h('div', { class: 'row2' },
-          fld('Трафик за сутки, ГБ', numIn(a.day_gb, x => save({ day_gb: x })), 'больше — подозрительно; 0 — не смотреть'),
-          fld('Всплеск, во сколько раз', numIn(a.spike, x => save({ spike: x })), 'выше обычного; 0 — не смотреть')),
-        h('div', { class: 'row2' },
-          fld('Новых устройств за сутки', numIn(a.burst, x => save({ burst: x })), 'только у подписок без лимита устройств; 0 — не смотреть'),
-          fld('Расход в час, ГБ', numIn(a.hour_gb, x => save({ hour_gb: x })), 'только подписки без лимита трафика; 0 — не смотреть')),
-        h('div', { class: 'list', style: 'background:var(--sheet-2)' }, switchRow('Искать сканеры и госсети',
-          'Подписку забирают день за днём, а VPN не пользуются — так собирают адреса нод для блокировки. ' + (a.gov && a.gov.n ? `Список госсетей: ${a.gov.n.toLocaleString('ru-RU')}, обновлён ${ago(a.gov.at * 1000)}` : 'Список госсетей загрузится при первой проверке'), a.scout, v => save({ scout: v }))),
-        fld('Свои сети', h('textarea', { class: 'inp mono', rows: '3', spellcheck: 'false', placeholder: '203.0.113.0/24\nrostelecom-office', onchange: e => save({ nets: e.target.value }) }, a.nets || ''),
-          'По одной в строке: IP, подсеть или слово из названия сети. Офис, свои серверы — эти адреса не считаются признаком.'),
-        Object.keys(a.fp || {}).length || (a.mute || []).length ? h('div', { class: 'fld' }, h('label', null, 'Признаки, которые ошибаются'),
-          h('div', { class: 'list', style: 'background:var(--sheet-2)' }, [...new Set([...(a.mute || []), ...Object.keys(a.fp || {})])].map(k => switchRow(a.signs[k][0].toUpperCase() + a.signs[k].slice(1),
-            ((a.fp || {})[k] ? `«всё в порядке» нажато раз: ${a.fp[k]}. ` : '') + (a.mute.includes(k) ? 'Не учитывается' : 'Учитывается'), !a.mute.includes(k), v => save({ mute: v ? a.mute.filter(x => x !== k) : [...a.mute, k] }))))) : null,
-        fld('Какие подписки проверять', h('input', { class: 'inp mono', value: a.names ?? '', placeholder: 'все', spellcheck: 'false', onchange: e => save({ names: e.target.value.trim() }) }),
-          'Шаблон имени (регулярное выражение). По умолчанию — подписки бота продаж: BOBR_123… и 160_123…; test, bridge_…, statistics и другие системные не проверяются. Пусто — все.'),
-        a.admin ? h('div', { class: 'list', style: 'background:var(--sheet-2)' }, switchRow('Писать, только если согласна нейросеть',
-          a.ai_ready ? 'Нейросеть разбирает подозрительного до сообщения. Считает, что клиент в норме, — бот не пишет, он виден только в «Страже». О критичном (сервер, устройство отключённого) пишет всегда, как и если нейросеть не ответила. Имени, TG ID, HWID и полных IP она не видит. До 60 разборов в сутки на группу'
-            : 'Нужен ключ нейросети — задайте его в «Подключениях»', a.ai, v => save({ ai: v })),
-          switchRow('Итог дня от нейросети', a.ai_ready ? 'В полночь по времени группы нейросеть разбирает всех подозрительных за сутки и присылает одно сообщение: с кем действовать, кого понаблюдать, где ложная тревога. Один запрос к нейросети в сутки'
-            : 'Нужен ключ нейросети — задайте его в «Подключениях»', a.night, v => save({ night: v }))) : null) : h('div', { style: 'margin-bottom:22px' })),
-    a.on || found.length ? section('Последняя проверка',
-      h('div', { class: 'chips', style: 'margin-bottom:10px' },
-        a.running ? guardRunning(a.running) : h('span', { class: 'faint' }, last.at ? `${ago(last.at * 1000)} · подписок ${last.users ?? '—'}` + (last.skipped ? ` (ещё ${last.skipped} не по шаблону)` : '') + `, устройств ${last.devices ?? '—'}` : 'ещё не было'),
-        a.running ? null : btn('Проверить сейчас', check, 's', 'radar'), btn('Открыть раздел «Страж»', () => go('guard/' + g.id), 's', 'shield')),
-      last.error ? h('div', { class: 'err', role: 'alert', style: 'margin-bottom:10px' }, 'Панель не ответила: ' + last.error) : null,
-      last.dev_err ? h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'Список устройств панель не отдала — проверяю только трафик. ' + last.dev_err) : null,
-      found.length ? h('div', { class: 'list' }, found.map(f => h('div', { class: 'li', style: 'align-items:flex-start' },
-        h('span', { class: 'st ' + (f.level === 'crit' ? 'bad' : 'warn') }, f.level === 'crit' ? 'критично' : 'внимание'),
-        h('div', { class: 'grow', style: 'min-width:0' },
-          h('div', { class: 't' }, f.name + (f.ok ? ' · отмечен «всё в порядке»' : '')),
-          h('div', { class: 's' }, `устройств ${f.devices}` + (f.limit ? ` из ${f.limit}` : '') + (f.ips ? ` · IP сейчас ${f.ips}` : '') + (f.tg ? ` · TG ${f.tg}` : '')),
-          f.reasons.slice(0, 5).map(r => h('div', { class: 's' }, '• ' + r)),
-          h('div', { class: 'chips', style: 'margin-top:8px' },
-            btn('Перевыпустить', () => act(f, 'revoke'), 's'), btn('Отключить', () => act(f, 'disable'), 's'),
-            f.ok ? null : btn('Всё в порядке', () => act(f, 'ok'), 's')))))) : last.at ? empty('shield', 'Подозрительных нет', 'Бот напишет, если кто-то начнёт раздавать или перепродавать подписку.') : null) : null);
-}
 
 /* ═════════ Проверка и починка ═════════ */
 function groupMon(g) {
@@ -305,52 +241,10 @@ function banDuration(cur, onpick) {
   const apply = () => { const v = Math.round(parseFloat(String(S.n).replace(',', '.')) * S.u); if (!(v >= 60 && v <= 30 * 86400)) return toast('Срок бана: от 1 минуты до 30 дней', '', 'bad'); onpick(v); };
   return h('div', null,
     seg(PDUR, cur, onpick, 'Срок бана'),
-    h('div', { class: 'muted', style: 'margin:8px 0 6px' }, 'Сейчас: ' + durText(cur) + (known ? '' : ' (своё значение)')),
-    h('div', { class: 'chips', style: 'align-items:center' },
+    h('details', { class: 'more-opts', style: 'margin-top:10px', open: known ? null : true }, h('summary', null, known ? 'Свой срок' : 'Свой срок: ' + durText(cur)), h('div', { class: 'chips', style: 'align-items:center;margin-top:10px' },
       h('input', { class: 'inp mono', 'data-k': 'tbdur', type: 'text', inputmode: 'decimal', style: 'width:90px', value: S.n, 'aria-label': 'Свой срок бана', oninput: e => { S.n = e.target.value; } }),
       seg(DUNIT, S.u, v => { S.u = v; render(true); }, 'Единица срока'),
-      btn('Задать', apply, 's')));
-}
-function groupPlugins(g) {
-  const key = 'p' + g.id, st = GD[key];
-  const load = () => { GD[key] = { loading: true }; api(`profiles/${g.id}/plugins`).then(r => { GD[key] = { p: r }; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); };
-  if (!st) load();
-  if (!st || st.loading) return h('div', { class: 'sk', style: 'height:300px' });
-  if (st.err) return empty('alert', 'Плагины не загрузились', st.err, btn('Повторить', load, 'primary'));
-  const P = st.p, F = st.f || (st.f = { ignore: (P.torrent.ignore_ips || []).join('\n'), ig: P.ingress.manual.join('\n'), egIps: P.egress.manual_ips.join('\n'), egPorts: P.egress.manual_ports.join('\n') });
-  const done = r => { GD[key] = { p: r }; render(); };
-  const save = async (patch, msg) => { try { done(await api(`profiles/${g.id}/plugins`, 'POST', patch)); toast(msg); } catch (x) { toast('Не получилось', x.message, 'bad'); render(); } };
-  const preset = async (kind, id, on) => { try { done(await api(`profiles/${g.id}/plugins/preset`, 'POST', { kind, id, on })); toast(on ? 'Пресет добавлен' : 'Пресет убран'); } catch (x) { toast('Не получилось', x.message, 'bad'); render(); } };
-  const all = P.total > 0 && P.bound === P.total, T = P.torrent, I = P.ingress, E = P.egress;
-  const sheet = (...kids) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:10px' }, ...kids);
-  return h('div', { style: 'max-width:760px' },
-    h('div', { class: 'list', style: 'margin-bottom:22px' }, dangerRow('layers', P.exists ? `Нод под плагином: ${P.bound} из ${P.total}` : 'Плагин ещё не создан',
-      P.exists ? `${P.name} · новые ноды бот привязывает сам` : 'Создастся при первом включении функции',
-      P.exists && !all ? btn('Привязать ко всем', () => P.foreign.length
-        ? modal({ title: 'У части нод другой плагин', icon: ['layers', 'warn'], body: `${P.foreign.slice(0, 5).join(', ')}${P.foreign.length > 5 ? '…' : ''} — у ноды может быть только один плагин. Заменить на этот?`,
-          actions: [{ l: 'Только свободные', fn: c => { c(); save({ bind: false }, 'Привязано'); } }, { l: 'Заменить', cls: 'primary', fn: c => { c(); save({ bind: true }, 'Привязано'); } }] })
-        : save({ bind: false }, 'Привязано'), 's primary') : P.exists ? h('span', { class: 'st ok' }, 'все') : null)),
-    section('Блокировка торрентов',
-      h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Torrent Blocker', 'IP пользователя банится после первого торрент-пакета (nftables на ноде)', T.on, v => save({ torrent: { on: v } }, v ? 'Включено' : 'Выключено'))),
-      T.on ? sheet(fld('Срок бана', banDuration(T.duration, x => save({ torrent: { duration: x } }, 'Срок бана: ' + durText(x)))),
-        fld('Не банить эти IP (по одному в строке)', area(F.ignore, 3, x => { F.ignore = x; })),
-        h('div', { class: 'chips' }, btn('Сохранить исключения', () => save({ torrent: { ignore_ips: F.ignore } }, 'Сохранено'), 's'), btn('Срабатывания', () => torrentStats(g), 's', 'activity'))) : null,
-      T.on ? tbHook(g) : null,
-      h('div', { style: 'margin-bottom:12px' })),
-    section('Фильтр входящих',
-      h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Ingress Filter', I.count ? `в списке ${I.count} подсетей — сканеры не получают ответа от ноды` : 'список пуст — включите пресет', I.on, v => save({ ingress: { on: v } }, v ? 'Включено' : 'Выключено')),
-        I.presets.map(x => switchRow(x.title, x.on ? `${x.sub} · ${x.count} подсетей` : x.sub, x.on, v => preset('ingress', x.id, v)))),
-      sheet(fld('Свои адреса и подсети IPv4', area(F.ig, 3, x => { F.ig = x; })),
-        h('div', { class: 'chips' }, btn('Сохранить свои адреса', () => save({ ingress: { manual: F.ig } }, 'Сохранено'), 's'),
-          I.presets.some(x => x.on) ? btn('Обновить пресеты', async e => busyBtn(e, async () => { for (const x of I.presets.filter(y => y.on)) await preset('ingress', x.id, true); }), 's', 'refresh') : null)),
-      h('div', { style: 'margin-bottom:12px' })),
-    section('Фильтр исходящих',
-      h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Egress Filter', 'Куда серверу ноды нельзя подключаться: взломанный аккаунт не уйдёт в частные сети и не начнёт рассылать спам', E.on, v => save({ egress: { on: v } }, v ? 'Включено' : 'Выключено')),
-        E.presets.map(x => switchRow(x.title, x.sub, x.on, v => (v && x.id === 'private')
-          ? confirmAct({ title: 'Закрыть частные сети?', icon: ['shield', 'warn'], ok: 'Закрыть', text: 'Если у серверов нод внутренняя сеть провайдера или DNS в этих диапазонах, ноды потеряют связь. На обычных VPS это безопасно.', fn: async () => preset('egress', x.id, true) })
-          : preset('egress', x.id, v)))),
-      sheet(fld('Свои адреса и подсети (IPv4 / IPv6)', area(F.egIps, 2, x => { F.egIps = x; })), fld('Свои порты', area(F.egPorts, 1, x => { F.egPorts = x; })),
-        h('div', { class: 'chips' }, btn('Сохранить свои списки', () => save({ egress: { manual_ips: F.egIps, manual_ports: F.egPorts } }, 'Сохранено'), 's')))));
+      btn('Задать', apply, 's'))));
 }
 /* вебхук срабатываний в VPN-бот: формат xray-torrent-blocker, бот шлёт его сам по отчётам панели */
 function tbHook(g) {
@@ -367,14 +261,11 @@ function tbHook(g) {
   const test = async e => { const b = e.currentTarget; if (b.dataset.u && !F.tu) return toast('Укажите клиента', 'Telegram ID или имя в панели', 'bad'); b.classList.add('busy');
     try { const r = await api(`profiles/${g.id}/torrent-hook/test`, 'POST', e.currentTarget.dataset.u ? { user: F.tu || '' } : {}); r.ok ? toast('Доходит', r.note) : toast('Не доходит', r.error, 'bad'); } catch (x) { toast('Не получилось', x.message, 'bad'); }
     b.classList.remove('busy'); };
-  const state = !W.set ? null : W.paused ? h('span', { class: 'st warn' }, 'пауза') : W.last_err ? h('span', { class: 'st bad' }, 'не доходит') : h('span', { class: 'st ok' }, 'работает');
-  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:10px;min-width:0' },
-    h('div', { style: 'display:flex;gap:10px;align-items:flex-start' }, h('div', { style: 'flex:1;min-width:0' }, h('b', null, 'Вебхук в ваш VPN-бот'),
-      h('div', { class: 'hint', style: 'margin-top:4px' }, 'Бот сообщит клиенту о блокировке сам. Срабатывания уходят в формате xray-torrent-blocker: username, ip, server, action, duration, timestamp — примерно через полминуты.')), state),
-    W.set ? h('div', { class: 's muted', style: 'overflow-wrap:anywhere' }, [W.url, W.sent ? 'отправлено ' + W.sent : 'пока ничего не отправлено', W.last_ok ? 'последнее ' + ago(W.last_ok * 1000) : ''].filter(Boolean).join(' · ')) : null,
-    W.last_err ? h('div', { class: 'err' }, W.last_err + '. Бот повторяет отправку сам.') : null,
-    W.replay ? h('div', { class: 's muted' }, `Последняя рассылка прошлых: ${W.replay.sent} из ${W.replay.records}, клиентов ${W.replay.clients}` + (W.replay.failed ? `, ошибок ${W.replay.failed}: ${(W.replay.errors || [])[0] || ''}` : '') + (W.replay.at ? ' · ' + ago(W.replay.at * 1000) : '')) : null,
-    F.open ? [
+  return h('div', null, !W.set ? h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Ваш бот сам напишет клиенту, что его IP заблокирован за торрент. Срабатывания уходят в формате xray-torrent-blocker.') : null,
+    W.last_err ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не доходит'), W.last_err + '. Бот повторяет отправку сам.')) : null,
+    W.set && !F.open ? h('div', { class: 'list', style: 'margin-bottom:18px' }, switchRow('Отправлять срабатывания', [W.sent ? 'отправлено ' + W.sent : 'пока ничего не отправлено', W.last_ok ? ago(W.last_ok * 1000) : ''].filter(Boolean).join(' · '), !W.paused, v => save({ paused: !v }, v ? 'Вебхук включён' : 'Вебхук на паузе')),
+      hubRow(['sliders', 'Адрес и формат', W.url, () => { F.open = true; render(); }])) : null,
+    F.open ? h('div', { class: 'sheet form', style: 'padding:16px' }, [
       fld('Webhook URL', h('input', { class: 'inp mono', 'data-k': 'tbhurl', value: F.url, placeholder: W.set ? 'пусто — оставить прежний' : 'https://bot.example.com/api/webhook/…', autocomplete: 'off', spellcheck: 'false',
         oninput: e => { F.url = e.target.value.trim(); } }), 'Скопируйте из настроек Torrent Blocker в админке вашего бота. Адрес — это доступ: бот хранит его у себя и целиком не показывает.'),
       fld('Заголовок авторизации', h('input', { class: 'inp mono', value: F.header, placeholder: 'можно пусто, например Authorization: Bearer токен', autocomplete: 'off', spellcheck: 'false',
@@ -384,18 +275,17 @@ function tbHook(g) {
       fld('Как называть сервер', seg([{ v: 'name', l: 'Имя' }, { v: 'flag', l: 'Флаг + имя' }, { v: 'full', l: 'Флаг + имя + адрес' }], W.srv, v => { W.srv = v; render(); }, 'Сервер'),
         'Что клиент увидит в поле «Сервер»: например «DE-1», «🇩🇪 DE-1» или «🇩🇪 DE-1 (de1.example.com)». Страна и адрес берутся из ноды в панели.'),
       h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить', e => save({ ...(F.url ? { url: F.url } : {}), header: F.header, who: W.who, srv: W.srv }, 'Вебхук сохранён', e), 'primary', null, { disabled: !W.set && !F.url }),
-        W.set ? btn('Отмена', () => { F.open = false; render(); }, 's ghost') : null)]
-      : h('div', { class: 'chips', style: 'margin:0;padding:0' },
-        btn('Проверить', test, 's', 'zap'),
-        h('input', { class: 'inp mono', style: 'max-width:170px', placeholder: 'Telegram ID или имя', value: F.tu || '', autocomplete: 'off', oninput: e => { F.tu = e.target.value.trim(); } }),
-        btn('Срабатывание клиенту', e => { e.currentTarget.dataset.u = '1'; return test(e); }, 's', 'zap'),
-        btn('Разослать прошлые', async () => { let c; try { c = await api(`profiles/${g.id}/torrent-hook/replay`, 'POST', { limit: 20, dry: true }); } catch (x) { return toast('Не получилось', x.message, 'bad'); }
+        W.set ? btn('Отмена', () => { F.open = false; render(); }, 's ghost') : null)])
+      : [h('div', { class: 'ns-g' }, 'Проверка'), h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' },
+          fld('Клиент', h('div', { style: 'display:flex;gap:8px' }, h('input', { class: 'inp mono', style: 'flex:1;min-width:0', placeholder: 'Telegram ID или имя', value: F.tu || '', autocomplete: 'off', oninput: e => { F.tu = e.target.value.trim(); } }),
+            btn('Отправить', e => { if (F.tu) e.currentTarget.dataset.u = '1'; else delete e.currentTarget.dataset.u; return test(e); }, '')), 'Клиент получит пробное сообщение о блокировке. Пусто — проверится только связь с вашим ботом.')),
+        W.replay ? h('p', { class: 'muted', style: 'margin:0 0 12px;font-size:14px' }, `Прошлые срабатывания: отправлено ${W.replay.sent} из ${W.replay.records}` + (W.replay.failed ? `, ошибок ${W.replay.failed}: ${(W.replay.errors || [])[0] || ''}` : '') + (W.replay.at ? ', ' + ago(W.replay.at * 1000) : '')) : null,
+        h('div', { class: 'chips' }, btn('Разослать прошлые', async () => { let c; try { c = await api(`profiles/${g.id}/torrent-hook/replay`, 'POST', { limit: 20, dry: true }); } catch (x) { return toast('Не получилось', x.message, 'bad'); }
           if (!c.records) return toast('Прошлых срабатываний нет', 'В панели пока нет записей Torrent Blocker', 'bad');
           confirmAct({ title: 'Разослать прошлые срабатывания?', icon: ['zap', 'warn'], ok: 'Разослать', text: `Последние ${c.records} срабатываний (клиентов: ${c.clients}) уйдут в ваш бот так, как будто они только что произошли. Клиенты получат уведомления о блокировке.`,
-            fn: async () => { const r = await api(`profiles/${g.id}/torrent-hook/replay`, 'POST', { limit: 20 }); W.replay = r; r.failed ? toast('Дошло не всё', `${r.sent} из ${r.records}. ${r.errors[0] || ''}`, 'bad') : toast('Разослано', `${r.sent} из ${r.records}, клиентов: ${r.clients}`); render(); } }); }, 's', 'zap'), btn('Изменить', () => { F.open = true; render(); }, 's', 'sliders'),
-        btn(W.paused ? 'Включить' : 'Пауза', e => save({ paused: !W.paused }, W.paused ? 'Вебхук включён' : 'Вебхук на паузе', e), 's'),
-        btn('Убрать', () => confirmAct({ title: 'Убрать вебхук?', icon: ['trash', 'warn'], ok: 'Убрать', text: 'Бот перестанет отправлять срабатывания Torrent Blocker в ваш VPN-бот.',
-          fn: async () => { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', { off: true }) }; render(); toast('Вебхук убран'); } }), 's danger')));
+            fn: async () => { const r = await api(`profiles/${g.id}/torrent-hook/replay`, 'POST', { limit: 20 }); W.replay = r; r.failed ? toast('Дошло не всё', `${r.sent} из ${r.records}. ${r.errors[0] || ''}`, 'bad') : toast('Разослано', `${r.sent} из ${r.records}, клиентов: ${r.clients}`); render(); } }); }, 's'),
+          btn('Убрать вебхук', () => confirmAct({ title: 'Убрать вебхук?', icon: ['trash', 'warn'], ok: 'Убрать', text: 'Бот перестанет отправлять срабатывания Torrent Blocker в ваш VPN-бот.',
+          fn: async () => { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', { off: true }) }; render(); toast('Вебхук убран'); } }), 's danger'))]);
 }
 async function torrentStats(g) {
   let S; try { S = await api(`profiles/${g.id}/plugins/stats`); } catch (x) { return toast('Не загрузилось', x.message, 'bad'); }

@@ -126,20 +126,3 @@ function aiWhere(S, pid, uuid, pick) {
 }
 /* проверка профилей Xray группы */
 const CFG = {};
-function configCard(pid) {
-  if (!isAdmin()) return null;
-  const S = CFG[pid] || (CFG[pid] = {}), url = `profiles/${pid}/config-check`;
-  if (!S.d) return section('Проверка конфига Xray', lkWait(S, url));
-  const d = S.d, LV = { bad: ['bad', 'исправить'], warn: ['warn', 'риск'], info: ['', 'можно лучше'] };
-  if (!d.profiles.length) return null;
-  const check = p => e => busyBtn(e, async () => { S.busy = p.uuid; render(); try { S.d = await api(url, 'POST', { uuid: p.uuid }); } catch (x) { toast('Не получилось', x.message, 'bad'); } S.busy = ''; render(); });
-  return section('Проверка конфига Xray',
-    h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13px' }, 'Нейросеть ищет в профиле опасные, нерабочие и заметные для блокировок настройки. Ключи, пароли и пользователи ей не уходят. Сама она ничего не меняет.'),
-    !d.ready ? h('div', { class: 'chips', style: 'margin-bottom:22px' }, btn('Подключить нейросеть', () => go('settings/connections'), 's', 'key')) :
-    h('div', { style: 'display:grid;gap:10px;margin-bottom:22px' }, d.profiles.map(p => h('div', { class: 'sheet', style: 'padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px' },
-      h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('div', { style: 'flex:1 1 160px;min-width:0' }, h('b', { style: 'display:block' }, p.name || 'Профиль'),
-          h('span', { class: 'faint', style: 'font-size:13px' }, [pl(p.nodes, 'нода', 'ноды', 'нод'), p.res ? `${p.res.who}, ${ago(p.res.at * 1000)}` : 'не проверялся', p.res && p.res.old ? 'с тех пор конфиг изменился' : ''].filter(Boolean).join(' · '))),
-        btn(S.busy === p.uuid ? 'Проверяю…' : p.res ? 'Проверить снова' : 'Проверить', check(p), 's', 'refresh', { disabled: !!S.busy })),
-      p.res ? [h('div', null, p.res.summary || (p.res.items.length ? '' : 'Замечаний нет.')), p.res.items.map(x => h('details', { class: 'more-opts' }, h('summary', { style: 'padding:4px 0' }, x.title, h('span', { class: 'st ' + LV[x.level][0], style: 'margin-left:8px' }, LV[x.level][1])),
-        h('div', { style: 'display:grid;gap:4px;padding:4px 0 6px' }, x.where ? h('div', { class: 'faint mono', style: 'font-size:13px;overflow-wrap:anywhere' }, x.where) : null, h('div', null, x.why), x.fix ? h('div', null, h('b', null, 'Как исправить: '), x.fix) : null)))] : null))));
-}
