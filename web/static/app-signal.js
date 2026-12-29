@@ -11,8 +11,10 @@ function sgState() {
   const off = ns.filter(offline), blk = ns.filter(n => !offline(n) && !n.disabled && ruState(n) === 'bad');
   const errs = gs.filter(p => D.nerr[p.id]), loading = gs.some(p => !D.nodes[p.id] && !D.nerr[p.id]);
   const mood = off.length + blk.length ? 'bad' : errs.length || loading || !gs.length ? 'wait' : 'ok';
+  // хосты под отдельным наблюдением: сами ноды в порядке, но «Всё работает» — уже неправда
+  const hs = ((D.mon || {}).groups || []).filter(g => gs.some(p => p.id === g.id)).flatMap(g => g.nodes || []).filter(x => x.kind === 'host' && x.data && !x.parent), hb = hs.filter(x => x.fail * 2 > x.data).length, hw = hs.some(x => x.fail);
   return { ns, off, blk, errs, loading, mood,
-    word: mood === 'ok' ? 'Всё работает' : off.length ? 'Авария' : blk.length ? 'Блокировка' : errs.length ? 'Не все данные' : gs.length ? 'Проверяю…' : all.length ? 'Всё в фоне' : 'Нет групп', back: all.length - gs.length };
+    word: mood === 'ok' ? (hb ? (hb > 1 ? 'Сбои хостов' : 'Сбой хоста') : hw ? 'Ноды в сети' : 'Всё работает') : off.length ? 'Авария' : blk.length ? 'Блокировка' : errs.length ? 'Не все данные' : gs.length ? 'Проверяю…' : all.length ? 'Всё в фоне' : 'Нет групп', back: all.length - gs.length };
 }
 const SG_MOODS = ['sg-ok', 'sg-bad', 'sg-wait'];
 function sgApplyMood() {
