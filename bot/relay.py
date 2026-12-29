@@ -245,6 +245,8 @@ def clone_hosts(panel: engine.Panel, hosts: list[dict], address: str, port: int,
         body.update({'address': address, 'port': int(port),
                      'remark': (remark if len(src) == 1 else f'{remark} {i}')[:100]})
         body.pop('overrideSniFromAddress', None)
+        from . import squadview
+        body.update(squadview.copy_fields(h))  # вход через Россию видят те же сквады, что и ноду
         made.append(panel.call('POST', '/api/hosts', body)['uuid'])
     log(f'панель: хостов через Россию — {len(made)}')
     return made

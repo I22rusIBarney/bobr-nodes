@@ -38,6 +38,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/address-domain', 'node.address', 'Сменил адрес ноды'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/restart', 'node.restart', 'Перезагрузил ноду'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/rollback', 'node.rollback', 'Откатил версию ноды'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/squads', 'node.squads', 'Изменил, какие сквады видят ноду'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/apply', 'node.apply', 'Применил дополнения к ноде'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/apply-many', 'node.apply', 'Применил дополнения к нодам'),
     ('POST', r'/api/hosts/import', 'hosts.import', 'Перенёс хосты в панель'),
