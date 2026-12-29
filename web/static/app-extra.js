@@ -106,6 +106,7 @@ function nodeSettings(n, det) {
     !st.stealth && st.mask === true ? extrasFields({ mask: true }) : null,
     h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, changes ? pl(changes, 'изменение', 'изменения', 'изменений') : 'Изменений нет'),
       h('span', { class: 'sp' }), changes ? btn('Сбросить', () => { UI.ns = null; render(); }, 's') : null, btn('Применить', apply, 's primary', null, { disabled: !changes })),
+    nodeSquads(n),
     nodeEntries(n, d),
     nodeExitIp(n, d),
     nodeXray(n, d),
@@ -180,6 +181,33 @@ function nodeEntries(n, d) {
             : fld('Теги', tagIn('tags', 'NORMAL'))],
       h('div', { style: 'margin-top:12px' }, btn('Добавить входы', go_, 's primary', 'layers', { disabled: !!badIp.length || !(d.domain) })),
       !d.domain ? h('div', { class: 'hint' }, 'Нужен домен ноды: на дополнительных IP клиенты подключаются с SNI домена.') : null)];
+}
+/* какие сквады видят ноду: у хостов в панели своё ограничение, профиль и соседние ноды не трогаем */
+function nodeSquads(n) {
+  const url = `profiles/${n.pid}/nodes/${n.uuid}/squads`;
+  const S = UI.nsq && UI.nsq.id === n.id ? UI.nsq : (UI.nsq = { id: n.id, d: null, err: '', sel: null });
+  const take = r => { S.d = r; S.err = ''; S.sel = new Set(r.squads.filter(x => x.on).map(x => x.uuid)); };
+  const load = () => { S.err = ''; S.busy = true; api(url).then(take, e => { S.err = e.message; }).then(() => { S.busy = false; render(true); }); };
+  if (!S.d && !S.err && !S.busy) load();
+  const head = h('div', { class: 'section-h' }, h('h2', null, 'Кто видит ноду'));
+  if (S.err) return [head, h('div', { class: 'notice', style: 'margin-bottom:24px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, S.err), btn('Повторить', () => { load(); render(); }, 's'))];
+  if (!S.d) return [head, h('div', { class: 'sk', style: 'height:120px;margin-bottom:24px' })];
+  const L = S.d.squads, was = new Set(L.filter(x => x.on).map(x => x.uuid)), changed = L.filter(x => was.has(x.uuid) !== S.sel.has(x.uuid)), part = L.some(x => x.part);
+  const news = changed.filter(x => S.sel.has(x.uuid) && !x.inbound);
+  if (!S.d.hosts.length) return [head, h('p', { class: 'muted', style: 'margin:0 0 24px' }, 'У ноды нет хостов в панели, поэтому в подписках её нет ни у кого.')];
+  const save = () => confirmAct({ title: 'Изменить, кто видит ноду?', icon: ['users', 'run'], ok: 'Изменить',
+    text: h('div', null, `${n.name} увидят: ${L.filter(x => S.sel.has(x.uuid)).map(x => x.name).join(', ')}.`,
+      h('div', { style: 'margin-top:8px' }, 'У остальных она пропадёт после обновления подписки в приложении.'),
+      news.length ? h('div', { style: 'margin-top:8px' }, `Пока без доступа к профилю ноды: ${news.map(x => x.name).join(', ')}. Бот его добавит, и панель перезапустит все ноды этого профиля на несколько секунд. Другие ноды эти сквады не увидят.`) : null),
+    fn: async () => { take(await api(url, 'POST', { squads: [...S.sel] })); toast('Сохранено'); render(); } });
+  return [head,
+    h('p', { class: 'muted', style: 'margin:0 0 10px' }, S.d.can ? 'Отметьте сквады, у которых нода есть в подписке. Если отмечены не все, новые сквады её тоже не увидят.' : 'Эта версия панели не умеет ограничивать хосты по сквадам. Обновите Remnawave, и здесь можно будет выбирать.'),
+    h('div', { class: 'list', style: 'margin-bottom:12px' }, L.map(x => h('label', { class: 'li', style: 'cursor:pointer' },
+      h('input', { type: 'checkbox', checked: S.sel.has(x.uuid) || null, disabled: !S.d.can || null, onchange: e => { e.target.checked ? S.sel.add(x.uuid) : S.sel.delete(x.uuid); render(); } }),
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, x.name),
+        x.members != null || x.part ? h('div', { class: 's' }, [x.members != null ? pl(x.members, 'клиент', 'клиента', 'клиентов') : '', x.part ? 'видит не все хосты ноды' : ''].filter(Boolean).join(' · ')) : null)))),
+    S.d.can ? h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, !S.sel.size ? 'Нужен хотя бы один сквад' : changed.length ? pl(changed.length, 'изменение', 'изменения', 'изменений') : part ? 'Часть хостов видна не всем' : 'Изменений нет'),
+      h('span', { class: 'sp' }), changed.length ? btn('Сбросить', () => { S.sel = was; render(); }, 's') : null, btn('Сохранить', save, 's primary', null, { disabled: !S.sel.size || (!changed.length && !part) })) : null];
 }
 /* своя версия Xray: релизы XTLS или как в образе ноды (по версии панели — так рекомендует Remnawave) */
 function nodeXray(n, d) {

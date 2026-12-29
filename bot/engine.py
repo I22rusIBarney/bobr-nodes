@@ -1315,16 +1315,9 @@ class Panel:
         # Сначала сквады: панель собирает пользователей ноды из сквадов в момент смены профиля.
         # Если inbound в сквады попадёт позже, нода поднимется с новым профилем без пользователей —
         # и подключиться к ней нельзя, пока её не перезапустят.
-        if squads:
-            targets = set(umap.values())
-            for sq in self.call('GET', '/api/internal-squads')['internalSquads']:
-                ids = [i['uuid'] for i in sq.get('inbounds', [])]
-                add = [umap[u] for u in ids if u in umap and umap[u] not in ids]
-                if add or any(u in umap or u in targets for u in ids):
-                    add += [u for u in extra_in if u not in ids and u not in add]
-                if add:
-                    self.call('PATCH', '/api/internal-squads', {'uuid': sq['uuid'], 'inbounds': ids + add})
-                    log(f'панель: inbound «{vname}» добавлен в сквад «{sq["name"]}»')
+        # Круг тех, кто видит ноду, при этом не меняется: «личная» нода остаётся личной.
+        from . import squadview
+        squadview.carry(self, hosts, umap, extra_in, log, vname, grant=squads)
         self.call('PATCH', '/api/nodes', {'uuid': pnode['uuid'],
                                           'configProfile': {'activeConfigProfileUuid': prof['uuid'], 'activeInbounds': active}})
         pnode['configProfile'] = {'activeConfigProfileUuid': prof['uuid'], 'activeInbounds': active}
@@ -1653,6 +1646,8 @@ class Panel:
                 if not body.get('sni') and old and not is_ip(old):
                     body['sni'] = old  # адрес — IP, SNI остаётся доменом ноды: сертификат выпущен на него
                 body.pop('overrideSniFromAddress', None)
+                from . import squadview
+                body.update(squadview.copy_fields(h))  # новый вход видят те же сквады
                 if doms.get(ip) and body.get('sni'):  # свой домен входа — свой SNI (он есть в сертификате ноды)
                     body['sni'] = doms[ip]
                 remark = f'{h.get("remark") or pnode.get("name") or domain} · {k}'
@@ -2743,6 +2738,7 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
         profiles = panel.call('GET', '/api/config-profiles')['configProfiles']
         cur = next((p for p in profiles if p['uuid'] == (pnode.get('configProfile') or {}).get('activeConfigProfileUuid')), None)
         before = cur
+        had = {h['uuid'] for h in panel.call('GET', '/api/hosts')} if {'xhttp', 'hy2'} & set(extras) else set()
         if extras:
             cur = panel.upgrade_node(pnode, extras, hosts, log)
         if 'xhttp' in extras:
@@ -2755,6 +2751,12 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
             remark = next((h['remark'] for h in hosts if (h.get('inbound') or {}).get('configProfileInboundUuid') in main_in
                            and h.get('address') == domain), None) or pnode['name']
             panel.hy2_publish(cur, domain, remark, None, log, extras['hy2'].get('hop') or '')
+        if had:
+            from . import squadview
+            own = {h['uuid']: h for h in panel.call('GET', '/api/hosts')}
+            squadview.like_main(panel, had, [own[h['uuid']] for h in hosts if h['uuid'] in own],
+                                {i['uuid'] for i in (cur or {}).get('inbounds', []) if i['tag'].startswith(EXTRA_PREFIXES)},
+                                {domain, CDN_PREFIX + domain}, log)
         if want_port is not None and want_port != '':
             active = set(active_inbounds(pnode))
             ib = next((i for i in (cur or {}).get('inbounds', []) if i['uuid'] in active and i.get('port')), None)

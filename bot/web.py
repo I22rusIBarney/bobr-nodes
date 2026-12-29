@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, unquote
 import httpx
 from aiohttp import web
 
-from . import agent as agent_mod, ai, aihelp, audit, engine, forms, hosters, names_en, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, searchrank, services as svc, upgrade as up
+from . import agent as agent_mod, ai, aihelp, audit, engine, forms, hosters, names_en, naming, notify, xbridge as xb, plugins, relay as rl, scripts as sc, searchrank, services as svc, squadview, upgrade as up
 from .pcache import CACHE as PC
 from .pcache import HOT as PC_HOT
 from .access import INVITE_PREFIX, Access, uname
@@ -1641,6 +1641,49 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                   'busy': any(j['data'].get('node_uuid') == uuid for j in store.active_jobs() if j['profile_id'] == p['id']),
                   'net': net if ip0 or not ip else await node_net(p['id'], n['address'], ip),
                   'stale': stale})
+
+    def squad_hosts(p: dict, pl, uuid: str) -> list[dict]:
+        n = next((x for x in pl.call('GET', '/api/nodes') if x['uuid'] == uuid), None)
+        if not n:
+            raise ApiError('Ноды нет в панели', 404)
+        bd = bot_jobs_by_ip(p['id']).get(n['address']) or {}
+        by_ip = engine.is_ip(n['address'])
+        ips = {bd.get('ip') or (n['address'] if by_ip else resolve(n['address']))} | set(store.entry_ips(p['id'], uuid))
+        return pl.node_hosts(n, {bd.get('domain') or ('' if by_ip else n['address'])} - {''}, ips - {'', None})
+
+    @r.get('/api/profiles/{pid}/nodes/{uuid}/squads')
+    async def node_squads(request):
+        """Какие сквады видят ноду."""
+        p, uuid = profile_or_404(request.match_info['pid'], request), request.match_info['uuid']
+
+        def run():
+            pl = panel_of(p)
+            return squadview.view(pl, squad_hosts(p, pl, uuid))
+        try:
+            return J(await asyncio.to_thread(run))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+
+    @r.post('/api/profiles/{pid}/nodes/{uuid}/squads')
+    async def node_squads_set(request):
+        """{squads: [uuid]} — ноду видят ровно эти сквады."""
+        p, uuid = profile_or_404(request.match_info['pid'], request), request.match_info['uuid']
+        want = [str(x)[:64] for x in (await body(request)).get('squads') or []][:500]
+        if any(j['data'].get('node_uuid') == uuid for j in store.active_jobs() if j['profile_id'] == p['id']):
+            raise ApiError('По ноде уже идёт задача — дождитесь её')
+
+        def run():
+            with engine.PANEL_LOCK:
+                pl = panel_of(p)
+                mine = squad_hosts(p, pl, uuid)
+                res = squadview.choose(pl, mine, want, lambda t: None)
+                return {**squadview.view(pl, squad_hosts(p, pl, uuid)), **res}
+        try:
+            return J(await asyncio.to_thread(run))
+        except engine.StepError as e:
+            raise ApiError(f'Не получилось: {e}') from None
+        finally:
+            PC.drop(p['id'])
 
     async def node_net(pid: int, addr: str, ip: str) -> dict:
         """Сеть ноды: ASN и владелец (RIPEstat, кэш на 30 дней), /24, хостер (подписан вручную) и последняя проверка соседей."""
