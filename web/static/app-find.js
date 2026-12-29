@@ -68,15 +68,15 @@ const PLACES = [
   ['n:overview', 'Перезагрузить ноду', 'перезапустить xray сервер зависла reboot restart', { i: 'refresh', at: '' }],
   ['n:overview', 'Скорость из России', 'замер мбит проверить на 16 кб ноды', { i: 'chart' }],
   ['n:overview', 'Сменить IP или убрать ноду', 'опасные действия удалить ноду новый адрес', { i: 'globe', at: 'Опасные действия' }],
-  ['n:more', 'Дополнения ноды', 'psiphon warp запасной xhttp hysteria2 шифрование смена портов port hopping', { i: 'plus', at: 'Дополнения' }],
-  ['n:more', 'Подключение: порт и маскировка', 'порт для клиентов уникальные настройки final mask', { i: 'sliders', at: 'Подключение' }],
-  ['n:more', 'Кто видит ноду', 'сквады squad доступ личная персональная нода скрыть от клиентов', { i: 'users' }],
-  ['n:more', 'Несколько входов', 'дополнительные ip от хостера свой домен на каждом ip', { i: 'route' }],
-  ['n:more', 'IP для выхода', 'отдельный адрес исходящий', { i: 'globe' }],
-  ['n:more', 'Версия Xray', 'обновить ядро xray заодно обновить ноду', { i: 'up' }],
-  ['n:more', 'Страница для проверяющих', 'приманка сайт маскировка sni донор reality чужой сайт свой статический astra', { i: 'globe' }],
-  ['n:more', 'Доступ SSH', 'пароль ключ вход на сервер root', { i: 'key' }],
-  ['n:more', 'Поставить ноду заново', 'переустановка переустановить', { i: 'refresh', at: 'Переустановка' }],
+  ['n:more/extras', 'Дополнения ноды', 'psiphon warp запасной xhttp hysteria2 шифрование смена портов port hopping', { i: 'plus', at: '' }],
+  ['n:more/conn', 'Подключение: порт и маскировка', 'порт для клиентов уникальные настройки final mask', { i: 'sliders', at: '' }],
+  ['n:more/squads', 'Кто видит ноду', 'сквады squad доступ личная персональная нода скрыть от клиентов', { i: 'users', at: '' }],
+  ['n:more/ip', 'Несколько входов', 'дополнительные ip от хостера свой домен на каждом ip', { i: 'route' }],
+  ['n:more/ip', 'IP для выхода', 'отдельный адрес исходящий', { i: 'globe' }],
+  ['n:more/xray', 'Версия Xray', 'обновить ядро xray заодно обновить ноду', { i: 'up', at: '' }],
+  ['n:more/decoy', 'Страница для проверяющих', 'приманка сайт маскировка sni донор reality чужой сайт свой статический astra', { i: 'globe', at: '' }],
+  ['n:more/ssh', 'Доступ SSH', 'пароль ключ вход на сервер root', { i: 'key', at: '' }],
+  ['n:more', 'Поставить ноду заново', 'переустановка переустановить', { i: 'refresh', at: 'Переустановить ноду' }],
   ['n:bridge', 'Вход через Россию', 'мост каскад реле relay', { i: 'route', at: '' }],
   ['n:history', 'История ноды', 'что было задачи блокировки', { i: 'clock', at: '' }],
 
@@ -139,9 +139,9 @@ function placeCmds() {
     const inGroup = pid => { if (k === 'h') UI.ghost = sub; run(k === 'guard' ? 'guard/' + pid : `group/${pid}/${k === 'h' ? 'hosts' : sub}`); };
     const askGroup = () => gs.length === 1 ? inGroup(gs[0].id) : openPalette({ ph: 'В какой группе?', cmds: gs.map(p => ({ g: 'Группы', once: 1, l: p.name, s: inBg(p.id) ? 'в фоне' : '', i: 'layers', fn: () => inGroup(p.id) })) });
     const askNode = () => openPalette({ ph: 'У какой ноды?', cmds: ns.map(n => ({ g: 'Ноды', once: 1, l: n.name, s: (n.domain || n.address) + ' · ' + n.group, flag: n.country,
-      fn: () => { UI.tabs.node = sub; UI.relay = null; run('node/' + n.id); }, q: [n.name, n.address, n.domain, n.country, n.group].join(' ') })) });
+      fn: () => { const [tab, page] = sub.split('/'); UI.tabs.node = tab; UI.relay = null; UI.nset = page ? { id: n.id, page, jump: true } : null; if (parse().name === 'node') UI.ovKey = ''; run('node/' + n.id); }, q: [n.name, n.address, n.domain, n.country, n.group].join(' ') })) });
     const S = k === 'g' ? GSEC(gs[0], []).find(x => x.id === sub).l : '', set = w.startsWith('settings/') && SETTINGS().find(x => 'settings/' + x.id === w), nav = NAV.find(x => x.id === w);
-    const where = k === 'g' ? 'Группа → ' + S : k === 'h' ? 'Группа → Хосты' : k === 'n' ? NW[sub] : k === 'guard' ? 'Страж' : set ? 'Настройки → ' + set.l : nav ? nav.l : '';
+    const where = k === 'g' ? 'Группа → ' + S : k === 'h' ? 'Группа → Хосты' : k === 'n' ? NW[sub.split('/')[0]] : k === 'guard' ? 'Страж' : set ? 'Настройки → ' + set.l : nav ? nav.l : '';
     if (w.startsWith('settings/') && !set) return null;
     return { g: 'Внутри разделов', l, s: where, i: o.i, k: 'place/' + w + '/' + l, q: [l, kw, where].join(' '), fn: k === 'n' ? askNode : /^(g|h|guard)$/.test(k) ? askGroup : () => run(w) };
   }).filter(Boolean);

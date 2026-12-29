@@ -44,7 +44,9 @@ def test_places_point_to_real_sections():
         elif k == 'h':
             assert f"['{sub}'" in more, where
         elif k == 'n':
-            assert f"['{sub}'" in app, where
+            tab, _, page = sub.partition('/')
+            assert f"['{tab}'" in app, where
+            assert not page or re.search(rf"\b{page}: \['", every[every.index('const NSET'):][:700]), where
         elif k.startswith('settings/'):
             assert f"id: '{k[9:]}'" in more, where
         elif k != 'guard':

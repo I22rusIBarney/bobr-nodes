@@ -54,10 +54,61 @@ function cdnXhttp(n, d, after) {
     fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/apply`, 'POST', { xhttp: { enabled: true, mode } });
       jobToast(`${n.name}: XHTTP через CDN`, r.id); if (after) after(); refreshSoon(); } });
 }
+/* Настройки ноды: короткий список с тем, что стоит сейчас, а каждая настройка — на своей странице */
+const NSET = { squads: ['Кто видит ноду', 'users'], extras: ['Дополнения', 'layers'], conn: ['Подключение', 'sliders'], ip: ['IP-адреса', 'route'],
+  decoy: ['Страница для проверяющих', 'globe'], xray: ['Версия Xray', 'up'], ssh: ['Доступ SSH', 'key'] };
+const nsPage = n => (UI.nset && UI.nset.id === n.id && UI.tabs.node === 'more' ? UI.nset.page : '');
+const nsOpen = (n, page) => { UI.nset = page ? { id: n.id, page } : null; render(); };
+function nsHead(n) {  // шапка страницы настройки: название крупно, под ним — чья она; «Назад» в Telegram своя
+  return h('div', { class: 'drawer-h ns-h' }, h('div', { style: 'min-width:0;flex:1' },
+    h('button', { type: 'button', class: 'back', onclick: () => nsOpen(n, '') }, ic('chevL'), 'Настройки'),
+    h('h2', { class: 'set-h' }, NSET[nsPage(n)][0]), h('p', { class: 'muted', style: 'margin:2px 0 0;overflow-wrap:anywhere' }, n.name)),
+    h('button', { type: 'button', class: 'icon-btn x', onclick: closeOverlay, 'aria-label': 'Закрыть' }, ic('x')));
+}
+function nsSaved(n, d) { return UI.ns && UI.ns.id === n.id ? UI.ns : (UI.ns = { id: n.id, add: {}, port: '', mask: null, xhMode: 'direct', xhChange: null, hyHop: false, ssh: { user: d.ssh.user, port: String(d.ssh.port), key: d.ssh.key, password: '', key_text: '', sudo_password: '' } }); }
+/* порт, на который идут клиенты: у основного хоста, а не у запасных входов */
+const nsPort = d => ((d.hosts || []).find(x => x.port && x.address === (d.domain || d.address) && !/(XHTTP|HY2|CDN)\s*$/.test(x.remark || '')) || {}).port || d.inbound_port || 443;
 function nodeSettings(n, det) {
   const d = det.d;
   if (!d) return det.err ? empty('alert', 'Не загрузилось', det.err) : h('div', { class: 'sk', style: 'height:280px' });
-  const st = UI.ns && UI.ns.id === n.id ? UI.ns : (UI.ns = { id: n.id, add: {}, port: '', mask: null, xhMode: 'direct', xhChange: null, hyHop: false, ssh: { user: d.ssh.user, port: String(d.ssh.port), key: d.ssh.key, password: '', key_text: '', sudo_password: '' } });
+  const page = nsPage(n);
+  if (!page) return nsHub(n, d);
+  const body = { squads: () => nodeSquads(n), extras: () => nodeTune(n, d, 'extras'), conn: () => nodeTune(n, d, 'conn'), decoy: () => nodeDecoy(n, d),
+    ip: () => [...nodeEntries(n, d), ...nodeExitIp(n, d)], xray: () => nodeXray(n, d), ssh: () => nodeSsh(n, d, nsSaved(n, d).ssh) }[page]();
+  return h('div', { class: 'ns-page' + (page === 'ip' ? '' : ' one') }, body);
+}
+function nsHub(n, d) {
+  const st = nsSaved(n, d), Q = squadState(n), I = exitState(n).info, Y = decoyState(n);
+  if (!Q.d && !Q.err && !Q.busy) Q.load();
+  if (d.domain && !Y.st && !Y.loading) setTimeout(() => Y.load(false), 0);
+  const has = d.features || [], on = Q.d ? Q.d.squads.filter(x => x.on) : [], ents = (d.entries || []).length, info = Y.st && Y.st.info, run = Y.st && Y.st.run;
+  const wait = (Object.keys(st.add).some(k => st.add[k]) || (st.xhChange && st.xhChange !== d.xhttp_mode)) ? 'extras' : '', wait2 = st.stealth || st.port || st.mask != null;
+  const unsaved = 'Есть неприменённые изменения', old = xrayBelow(d.xray, XRAY_RU_MIN);
+  // [что сейчас, требует внимания, коротко справа]
+  const now = {
+    squads: Q.err ? ['Не загрузилось', 1] : !Q.d ? ['Смотрю…'] : !Q.d.hosts.length ? ['У ноды нет хостов в панели', 1] : !on.length ? ['Никто', 1]
+      : [on.length === Q.d.squads.length ? 'Все сквады' : `${on.length} из ${Q.d.squads.length}: ${on.slice(0, 3).map(x => x.name).join(', ')}${on.length > 3 ? '…' : ''}`],
+    extras: [wait ? unsaved : has.length ? EXTRAS.filter(([k]) => has.includes(k)).map(([k, t]) => t + (k === 'xhttp' && XH_LABEL[d.xhttp_mode] ? ' ' + XH_LABEL[d.xhttp_mode] : '')).join(' · ') : 'Не стоят', wait],
+    conn: [wait2 ? unsaved : `Порт ${nsPort(d)} · Final Mask ${(d.hosts || []).some(x => x.final_mask) ? 'включён' : 'выключен'}`, wait2],
+    ip: [`${ents ? pl(1 + ents, 'вход', 'входа', 'входов') : 'Один вход'} · ${!I ? 'выход с него же' : I.on ? 'выход ' + I.ip : I.ip ? 'отдельный выход не работает' : 'выход с него же'}`, I && !I.on && I.ip],
+    decoy: !d.domain ? ['Нужен домен'] : run && run.running ? ['Ставлю…'] : info ? [info.mode !== 'other' && info.up === false ? 'Не работает' : info.mode === 'masq' && info.masq_up === false ? 'Прокси не запущен, показывается запасной сайт'
+      : info.mode === 'installer' ? 'Общий сайт установщика' : info.mode === 'other' ? 'Не от нашего установщика' : info.donor && !info.own ? info.donor : 'Свой сайт', (info.mode !== 'other' && info.up === false) || (info.mode === 'masq' && info.masq_up === false)]
+      : Y.st && Y.st.error ? ['Не удалось проверить', 1] : [Y.st ? 'Ещё не проверял' : 'Смотрю…'],
+    xray: [old ? 'Старая: в новых есть исправления для России' : '', old, d.xray || '?'],
+    ssh: d.ssh.bad ? ['Вход не удаётся', 1] : !d.ssh.source ? ['Не указан, бот не сможет зайти на сервер', 1] : [d.ssh.summary.replace(/ — с тех пор.*/, '')],
+  };
+  const row = k => { const [text, bad, side] = now[k];
+    return h('button', { type: 'button', class: 'li', 'data-ns': k, onclick: () => nsOpen(n, k) }, h('div', { class: 'ic-tile' + (bad ? ' ns-bad' : '') }, ic(bad ? 'alert' : NSET[k][1])),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, NSET[k][0]), text ? h('div', { class: 's' + (bad ? ' ns-badt' : '') }, text) : null),
+      side ? h('span', { class: 'faint mono', style: 'font-size:14px' }, side) : null, h('span', { class: 'chev' }, ic('chevR'))); };
+  const group = (t, ks) => [h('div', { class: 'ns-g' }, t), h('div', { class: 'list', style: 'margin-bottom:18px' }, ks.map(row))];
+  return [group('Для клиентов', ['squads', 'extras', 'conn']), group('Сервер', ['ip', 'decoy', 'xray', 'ssh']),
+    h('div', { class: 'list', style: 'margin-bottom:24px' }, h('button', { type: 'button', class: 'li', onclick: () => openRebuild(n) }, h('div', { class: 'ic-tile' }, ic('refresh')),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, 'Переустановить ноду'), h('div', { class: 's' }, 'На том же сервере, начисто')), h('span', { class: 'chev' }, ic('chevR'))))];
+}
+/* дополнения и подключение: выбор общий, применяется вместе — нода перезапустится один раз */
+function nodeTune(n, d, part) {
+  const st = nsSaved(n, d), port = nsPort(d);
   const has = new Set(d.features || []), adds = Object.keys(st.add).filter(k => st.add[k]);
   const xhNow = d.xhttp_mode || '', xhChanged = has.has('xhttp') && !!st.xhChange && st.xhChange !== xhNow;
   const changes = adds.length + (xhChanged ? 1 : 0) + (st.stealth ? 1 : (st.port ? 1 : 0) + (st.mask != null ? 1 : 0));
@@ -79,7 +130,9 @@ function nodeSettings(n, det) {
       UI.ns = null; jobToast(`${n.name}: настройки применяются`, r.id); refreshSoon();
     } });
   const hasFM = (d.hosts || []).some(x => x.final_mask);
-  return [
+  const bar = changes ? h('div', { class: 'apply-bar' }, h('span', { class: 'muted' }, pl(changes, 'изменение', 'изменения', 'изменений')),
+    h('span', { class: 'sp' }), btn('Сбросить', () => { UI.ns = null; render(); }, 's'), btn('Применить', apply, 's primary')) : null;
+  if (part === 'extras') return [
     h('div', { class: 'section-h' }, h('h2', null, 'Дополнения'), has.size ? btn('Убрать все', () => confirmAct({ title: 'Убрать дополнения?', icon: ['trash', 'warn'], ok: 'Убрать',
       text: `Нода и её хосты вернутся в профиль без ${[...has].map(k => (EXTRAS.find(x => x[0] === k) || [k, k])[1]).join(', ')}. Бот зайдёт по SSH и перезапустит ноду.`,
       fn: async () => { const r = await api(`profiles/${n.pid}/nodes/${n.uuid}/rollback`, 'POST', {}); jobToast(`${n.name}: убираю дополнения`, r.id); refreshSoon(); } }), 's ghost', null, { style: 'margin-left:auto' }) : null),
@@ -95,36 +148,29 @@ function nodeSettings(n, det) {
           seg(XH_MODES, cur, v => { if (has.has('xhttp')) st.xhChange = v; else st.xhMode = v; render(); }, 'Режим XHTTP'),
           (has.has('xhttp') && !xhChanged ? 'Выберите другой режим, чтобы сменить. ' : '') + xhNote(cur)));
     })() : null,
+    bar,
+  ];
+  return [
     h('div', { class: 'section-h' }, h('h2', null, 'Подключение')),
     h('div', { class: 'list', style: 'margin-bottom:12px' }, switchRow('Уникальные настройки', 'Случайные порт (половина нод остаётся на 443), TLS-отпечаток и фрагментация — чтобы ноды не были похожи друг на друга. 443 продолжит работать для старых подписок',
       !!st.stealth, v => { st.stealth = v; render(); })),
     st.stealth ? null : h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:12px' },
-      fld('Порт для клиентов', h('input', { class: 'inp mono', 'data-k': 'nport', inputmode: 'numeric', style: 'max-width:160px', placeholder: String(d.inbound_port || 443), value: st.port,
-        oninput: e => { st.port = e.target.value.trim(); render(); } }), `Сейчас ${d.inbound_port || 443}. Пусто — не менять, 443 — вернуть стандартный.`),
+      fld('Порт для клиентов', h('input', { class: 'inp mono', 'data-k': 'nport', inputmode: 'numeric', style: 'max-width:160px', placeholder: String(port), value: st.port,
+        oninput: e => { st.port = e.target.value.trim(); render(); } }), `Сейчас ${port}. Пусто — не менять, 443 — вернуть стандартный.`),
       fld('Final Mask', seg([{ v: null, l: 'Не менять' }, { v: true, l: 'Включить' }, { v: false, l: 'Выключить' }], st.mask, v => { st.mask = v; render(); }, 'Final Mask'),
         `Сейчас ${hasFM ? 'включён' : 'выключен'}. Маскирует начало соединения — помогает, когда провайдер режет по шаблону.`)),
     !st.stealth && st.mask === true ? extrasFields({ mask: true }) : null,
-    h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, changes ? pl(changes, 'изменение', 'изменения', 'изменений') : 'Изменений нет'),
-      h('span', { class: 'sp' }), changes ? btn('Сбросить', () => { UI.ns = null; render(); }, 's') : null, btn('Применить', apply, 's primary', null, { disabled: !changes })),
-    nodeSquads(n),
-    nodeEntries(n, d),
-    nodeExitIp(n, d),
-    nodeXray(n, d),
-    nodeDecoy(n, d),
-    nodeSsh(n, d, st.ssh),
-    h('div', { class: 'section-h' }, h('h2', null, 'Переустановка')),
-    h('div', { class: 'list', style: 'margin-bottom:24px' },
-      dangerRow('refresh', 'Переустановить ноду', d.bcloud && d.bcloud.server_id
-        ? 'На том же сервере: бот почистит его или Bobr Cloud переустановит систему, затем выберете скрипт установки, домен и дополнения'
-        : 'На том же сервере: бот почистит его по SSH или вы переустановите систему у хостера, затем выберете скрипт установки, домен и дополнения',
-      btn('Переустановить', () => openRebuild(n), 's', 'refresh'))),
+    bar,
   ];
 }
 /* отдельный IP для выхода: сайты видят не тот адрес, на который подключаются клиенты */
-function nodeExitIp(n, d) {
+function exitState(n) {
   const S = UI.xip && UI.xip.id === n.id ? UI.xip : (UI.xip = { id: n.id, ip: '', info: undefined, busy: false });
-  const url = `profiles/${n.pid}/nodes/${n.uuid}/exit-ip`;
-  if (S.info === undefined) { S.info = null; api(url).then(r => { if (r.info) { S.info = r.info; render(true); } }).catch(() => {}); }
+  if (S.info === undefined) { S.info = null; api(`profiles/${n.pid}/nodes/${n.uuid}/exit-ip`).then(r => { if (r.info) { S.info = r.info; render(true); } }).catch(() => {}); }
+  return S;
+}
+function nodeExitIp(n, d) {
+  const S = exitState(n), url = `profiles/${n.pid}/nodes/${n.uuid}/exit-ip`;
   const run = f => async () => { if (S.busy) return; S.busy = true; render();
     try { const r = await f(); S.info = { ...r.info, at: Date.now() / 1000 }; if (r.ok) toast(r.info.on ? 'Готово' : 'Выход с основного IP', r.info.on ? `Сайты теперь видят ${r.info.ip}` : ''); }
     catch (x) { toast('Не получилось', x.message, 'bad'); }
@@ -183,31 +229,40 @@ function nodeEntries(n, d) {
       !d.domain ? h('div', { class: 'hint' }, 'Нужен домен ноды: на дополнительных IP клиенты подключаются с SNI домена.') : null)];
 }
 /* какие сквады видят ноду: у хостов в панели своё ограничение, профиль и соседние ноды не трогаем */
+function squadState(n) {
+  if (UI.nsq && UI.nsq.id === n.id) return UI.nsq;
+  const S = UI.nsq = { id: n.id, d: null, err: '', sel: null, q: '' };
+  S.take = r => { S.d = r; S.err = ''; S.sel = new Set(r.squads.filter(x => x.on).map(x => x.uuid)); };
+  S.load = () => { S.err = ''; S.busy = true; api(`profiles/${n.pid}/nodes/${n.uuid}/squads`).then(S.take, e => { S.err = e.message; }).then(() => { S.busy = false; render(true); }); };
+  return S;
+}
 function nodeSquads(n) {
-  const url = `profiles/${n.pid}/nodes/${n.uuid}/squads`;
-  const S = UI.nsq && UI.nsq.id === n.id ? UI.nsq : (UI.nsq = { id: n.id, d: null, err: '', sel: null });
-  const take = r => { S.d = r; S.err = ''; S.sel = new Set(r.squads.filter(x => x.on).map(x => x.uuid)); };
-  const load = () => { S.err = ''; S.busy = true; api(url).then(take, e => { S.err = e.message; }).then(() => { S.busy = false; render(true); }); };
-  if (!S.d && !S.err && !S.busy) load();
+  const S = squadState(n);
+  if (!S.d && !S.err && !S.busy) S.load();
   const head = h('div', { class: 'section-h' }, h('h2', null, 'Кто видит ноду'));
-  if (S.err) return [head, h('div', { class: 'notice', style: 'margin-bottom:24px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, S.err), btn('Повторить', () => { load(); render(); }, 's'))];
-  if (!S.d) return [head, h('div', { class: 'sk', style: 'height:120px;margin-bottom:24px' })];
-  const L = S.d.squads, was = new Set(L.filter(x => x.on).map(x => x.uuid)), changed = L.filter(x => was.has(x.uuid) !== S.sel.has(x.uuid)), part = L.some(x => x.part);
-  const news = changed.filter(x => S.sel.has(x.uuid) && !x.inbound);
-  if (!S.d.hosts.length) return [head, h('p', { class: 'muted', style: 'margin:0 0 24px' }, 'У ноды нет хостов в панели, поэтому в подписках её нет ни у кого.')];
-  const save = () => confirmAct({ title: 'Изменить, кто видит ноду?', icon: ['users', 'run'], ok: 'Изменить',
-    text: h('div', null, `${n.name} увидят: ${L.filter(x => S.sel.has(x.uuid)).map(x => x.name).join(', ')}.`,
-      h('div', { style: 'margin-top:8px' }, 'У остальных она пропадёт после обновления подписки в приложении.'),
-      news.length ? h('div', { style: 'margin-top:8px' }, `Пока без доступа к профилю ноды: ${news.map(x => x.name).join(', ')}. Бот его добавит, и панель перезапустит все ноды этого профиля на несколько секунд. Другие ноды эти сквады не увидят.`) : null),
-    fn: async () => { take(await api(url, 'POST', { squads: [...S.sel] })); toast('Сохранено'); render(); } });
+  if (S.err) return [head, h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, S.err), btn('Повторить', () => { S.load(); render(); }, 's'))];
+  if (!S.d) return [head, h('div', { class: 'sk', style: 'height:280px' })];
+  const L = S.d.squads, was = new Set(L.filter(x => x.on).map(x => x.uuid)), plus = L.filter(x => S.sel.has(x.uuid) && !was.has(x.uuid)), minus = L.filter(x => was.has(x.uuid) && !S.sel.has(x.uuid));
+  const part = L.some(x => x.part), news = plus.filter(x => !x.inbound), names = a => a.map(x => x.name).join(', ');
+  if (!S.d.hosts.length) return [head, h('p', { class: 'muted', style: 'margin:0' }, 'У ноды нет хостов в панели, поэтому в подписках её нет ни у кого.')];
+  const send = async () => { S.take(await api(`profiles/${n.pid}/nodes/${n.uuid}/squads`, 'POST', { squads: [...S.sel] })); toast('Сохранено', minus.length ? 'У остальных нода пропадёт после обновления подписки' : ''); render(); };
+  // спрашиваем, только если это заденет и другие ноды; остальное меняется обратно одной галочкой
+  const save = e => news.length ? confirmAct({ title: 'Перезапустить ноды профиля?', icon: ['refresh', 'run'], ok: 'Сохранить',
+    text: `Пока без доступа к профилю ноды: ${names(news)}. Бот его добавит, и панель перезапустит все ноды этого профиля на несколько секунд. Другие ноды эти сквады не увидят.`, fn: send })
+    : busyBtn(e, async () => { try { await send(); } catch (x) { toast('Не получилось', x.message, 'bad'); } });
+  const q = S.q.trim().toLowerCase(), shown = L.filter(x => !q || x.name.toLowerCase().includes(q)), all = S.sel.size === L.length;
   return [head,
-    h('p', { class: 'muted', style: 'margin:0 0 10px' }, S.d.can ? 'Отметьте сквады, у которых нода есть в подписке. Если отмечены не все, новые сквады её тоже не увидят.' : 'Эта версия панели не умеет ограничивать хосты по сквадам. Обновите Remnawave, и здесь можно будет выбирать.'),
-    h('div', { class: 'list', style: 'margin-bottom:12px' }, L.map(x => h('label', { class: 'li', style: 'cursor:pointer' },
-      h('input', { type: 'checkbox', checked: S.sel.has(x.uuid) || null, disabled: !S.d.can || null, onchange: e => { e.target.checked ? S.sel.add(x.uuid) : S.sel.delete(x.uuid); render(); } }),
-      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, x.name),
-        x.members != null || x.part ? h('div', { class: 's' }, [x.members != null ? pl(x.members, 'клиент', 'клиента', 'клиентов') : '', x.part ? 'видит не все хосты ноды' : ''].filter(Boolean).join(' · ')) : null)))),
-    S.d.can ? h('div', { class: 'apply-bar', style: 'margin-bottom:24px' }, h('span', { class: 'muted' }, !S.sel.size ? 'Нужен хотя бы один сквад' : changed.length ? pl(changed.length, 'изменение', 'изменения', 'изменений') : part ? 'Часть хостов видна не всем' : 'Изменений нет'),
-      h('span', { class: 'sp' }), changed.length ? btn('Сбросить', () => { S.sel = was; render(); }, 's') : null, btn('Сохранить', save, 's primary', null, { disabled: !S.sel.size || (!changed.length && !part) })) : null];
+    h('p', { class: 'muted', style: 'margin:0 0 14px' }, S.d.can ? 'Нода будет в подписке у отмеченных сквадов.' : 'Эта версия панели не умеет ограничивать хосты по сквадам. Обновите Remnawave, и здесь можно будет выбирать.'),
+    L.length > 8 ? h('input', { class: 'inp', type: 'search', 'data-k': 'sqq', placeholder: 'Найти сквад', 'aria-label': 'Найти сквад', value: S.q, style: 'margin-bottom:12px', oninput: e => { S.q = e.target.value; render(); } }) : null,
+    h('div', { class: 'ns-sum' }, h('b', { 'aria-live': 'polite' }, `Выбрано ${S.sel.size} из ${L.length}`), S.d.can && !q ? h('button', { type: 'button', class: 'ns-all', onclick: () => { S.sel = new Set(all ? [] : L.map(x => x.uuid)); render(); } }, all ? 'Снять все' : 'Выбрать все') : null),
+    shown.length ? h('div', { class: 'list' }, shown.map(x => h('label', { class: 'li ns-sq' },
+      h('input', { type: 'checkbox', class: 'ns-ck', checked: S.sel.has(x.uuid) || null, disabled: !S.d.can || null, onchange: e => { e.target.checked ? S.sel.add(x.uuid) : S.sel.delete(x.uuid); render(); } }),
+      h('span', { class: 'grow' }, h('span', { class: 't' }, x.name), x.part ? h('span', { class: 's', style: 'display:block' }, 'видит не все хосты ноды') : null),
+      x.members != null ? h('span', { class: 'faint num' }, pl(x.members, 'клиент', 'клиента', 'клиентов')) : null))) : h('p', { class: 'muted' }, 'Такого сквада нет.'),
+    S.d.can && S.sel.size && S.sel.size < L.length ? h('p', { class: 'muted', style: 'margin:12px 0 0;font-size:14px' }, 'Новые сквады ноду не увидят, пока вы не отметите их здесь.') : null,
+    S.d.can && (plus.length || minus.length || part) ? h('div', { class: 'apply-bar ns-bar' }, h('span', { class: 'ns-diff' }, !S.sel.size ? 'Нужен хотя бы один сквад'
+      : [plus.length ? h('span', null, 'Увидят: ' + names(plus)) : null, minus.length ? h('span', null, 'Перестанут видеть: ' + names(minus)) : null, !plus.length && !minus.length ? 'Часть хостов видна не всем' : null]),
+      btn('Сохранить', save, 'primary', null, { disabled: !S.sel.size })) : null];
 }
 /* своя версия Xray: релизы XTLS или как в образе ноды (по версии панели — так рекомендует Remnawave) */
 function nodeXray(n, d) {
@@ -251,15 +306,10 @@ function decoyNow(i) {
       h('div', { class: 's', style: 'white-space:normal' }, (mdown ? 'прокси не запущен — показывается запасной сайт · ' : '') + (i.why ? i.why + ' · ' : '') + (i.ts ? 'проверено ' + ago(i.ts * 1000) : ''))),
     i.mode === 'reality' && i.up == null ? null : h('span', { class: 'st ' + (down ? 'bad' : mdown ? 'warn' : i.mode === 'installer' ? 'off' : 'ok') }, down ? 'не работает' : mdown ? 'запасной' : i.mode === 'installer' ? 'общий' : 'работает'));
 }
-function nodeDecoy(n, d) {
-  if (d && !d.domain) return [h('div', { class: 'section-h' }, h('h2', null, 'Страница для проверяющих')),
-    h('div', { class: 'notice', style: 'margin-bottom:20px' }, h('span', { class: 'i' }, ic('globe')),
-      h('div', { class: 'grow' }, h('b', null, 'У ноды нет домена'),
-        'Нода подключена по голому IP — без домена нет сертификата, а с ним ни своей страницы, ни прокси на сайт-донор. '
-        + 'Бот может поставить её заново на этом же сервере — с доменом, как новую.'),
-      btn('Поставить заново', () => openRebuild(n), 's primary', 'refresh'))];
-  const S = UI.decoy && UI.decoy.id === n.uuid ? UI.decoy : (UI.decoy = { id: n.uuid, donor: '', st: null, loading: false, checked: false });
-  const load = check => {
+function decoyState(n) {
+  if (UI.decoy && UI.decoy.id === n.uuid) return UI.decoy;
+  const S = UI.decoy = { id: n.uuid, donor: '', st: null, loading: false, checked: false };
+  S.load = check => {
     if (S.loading) return;
     S.loading = true;
     api(`profiles/${n.pid}/nodes/${n.uuid}/decoy` + (check ? '?check=1' : '')).then(r => {
@@ -271,6 +321,16 @@ function nodeDecoy(n, d) {
       render(true);
     }).catch(x => { S.loading = false; if (S.st && S.st.error === x.message) return; S.st = { ...(S.st || {}), error: x.message }; render(true); });
   };
+  return S;
+}
+function nodeDecoy(n, d) {
+  if (d && !d.domain) return [h('div', { class: 'section-h' }, h('h2', null, 'Страница для проверяющих')),
+    h('div', { class: 'notice', style: 'margin-bottom:20px' }, h('span', { class: 'i' }, ic('globe')),
+      h('div', { class: 'grow' }, h('b', null, 'У ноды нет домена'),
+        'Нода подключена по голому IP — без домена нет сертификата, а с ним ни своей страницы, ни прокси на сайт-донор. '
+        + 'Бот может поставить её заново на этом же сервере — с доменом, как новую.'),
+      btn('Поставить заново', () => openRebuild(n), 's primary', 'refresh'))];
+  const S = decoyState(n), load = S.load;
   if (!S.st && !S.loading) setTimeout(() => load(false), 0);
   else if (S.st && !S.st.info && !S.st.error && !S.checked && !S.loading && !(S.st.run && S.st.run.running)) { S.checked = true; setTimeout(() => load(true), 0); }
   const run = S.st && S.st.run, busy = !!(run && run.running);
