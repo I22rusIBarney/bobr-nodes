@@ -4156,13 +4156,60 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             x['paused'] = bool(b['paused'])
         if 'ignored' in b:
             x['ignored'] = [str(k)[:200] for k in (b.get('ignored') or [])][:500]
-        if b.get('unlink'):  # перестать обновлять хост из подписки; сам хост остаётся в панели
-            drop = set(b['unlink'])
-            if (x.get('auto') or {}).get('on'):  # отвязали сами — автодобавление не вернёт
+        done = None
+        if b.get('unlink'):  # перестать обновлять хост из подписки; drop — ещё и убрать его из подписок клиентов
+            drop = {str(k) for k in b['unlink']}
+            if b.get('drop'):
+                gone = [ln for ln in x.get('links') or [] if ln['key'] in drop]
+
+                def run():
+                    with engine.PANEL_LOCK:
+                        return ups.detach(panel_of(p), gone, lines.append)
+                lines: list[str] = []
+                try:
+                    done = await asyncio.to_thread(run)
+                except engine.StepError as e:
+                    raise ApiError(f'Панель: {e}') from None
+                finally:
+                    PC.drop(p['id'])
+                x = store.upstream(x['id']) or x   # пока панель отвечала, подписка могла обновиться
+            if b.get('drop') or (x.get('auto') or {}).get('on'):  # отвязали сами — автодобавление не вернёт
                 x['ignored'] = list(dict.fromkeys([*(x.get('ignored') or []), *drop]))[-500:]
             x['links'] = [ln for ln in x.get('links') or [] if ln['key'] not in drop]
         store.save_upstream(x)
-        return J({'ok': True, 'upstream': ups_view(x)})
+        return J({'ok': True, 'upstream': ups_view(x), **(done or {})})
+
+    def ups_linked() -> set[str]:
+        return {ln['host'] for s in store.upstreams() for ln in s.get('links') or []}
+
+    @r.get('/api/profiles/{pid}/upstreams/left')
+    async def ups_left(request):
+        """Хосты продавцов, которые остались в панели после отвязки: их никто не обновляет, но клиенты их видят."""
+        p = profile_or_404(request.match_info['pid'], request)
+        try:
+            left = await asyncio.to_thread(lambda: ups.leftovers(panel_of(p), ups_linked()))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+        return J({'hosts': [{k: v for k, v in x.items() if k != 'tpl'} for x in left]})
+
+    @r.post('/api/profiles/{pid}/upstreams/left')
+    async def ups_left_drop(request):
+        p = profile_or_404(request.match_info['pid'], request)
+        want = [str(u)[:64] for u in (await body(request)).get('hosts') or []][:500]
+        if not want:
+            raise ApiError('Выберите хотя бы один хост')
+        lines: list[str] = []
+
+        def run():
+            with engine.PANEL_LOCK:
+                return ups.drop_leftovers(panel_of(p), ups_linked(), want, lines.append)
+        try:
+            done = await asyncio.to_thread(run)
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+        finally:
+            PC.drop(p['id'])
+        return J({'ok': True, 'removed': done, 'log': lines})
 
     @r.get('/api/upstreams/{sid}/names-en')
     async def ups_names_en(request):
