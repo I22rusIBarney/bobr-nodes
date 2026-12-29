@@ -95,14 +95,30 @@ function wizScript(w) {
   return { id: w.script, title: s ? s.title : 'скрипт #' + w.script };
 }
 const wizScriptOut = w => ({ script_id: w.script === undefined ? 'group' : (w.script || null) });
+/* что было с нодами, которые уже стояли на этом IP */
+const wizStale = x => { const L = x.left || [x.domain || x.ip];
+  return L.length ? ` · система переустановлена — ${L.length > 1 ? 'прежние ноды' : 'прежняя нода'} ${L.join(', ')} ${L.length > 1 ? 'уйдут' : 'уйдёт'} из панели` : ' · система переустановлена, сервер чистый'; };
+const wizAgo = s => s < 5400 ? 'в первый час' : s < 172800 ? `через ${Math.round(s / 3600)} ч` : `через ${pl(Math.round(s / 86400), 'день', 'дня', 'дней')}`;
+function wizPast(C) {
+  const P = C.past; if (!P || !P.nodes) return null;
+  if (!P.bad.length) return h('div', { class: 'muted', style: 'font-size:13px;margin-bottom:8px' },
+    `Бот уже ставил сюда ноды: ${P.nodes}. Блокировок из России мониторинг у них не записал. Если клиенты жаловались, дело может быть в их операторах: у чекеров бот этого не увидит.`);
+  return h('div', { class: 'notice', style: 'margin:0 0 10px;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('alert')),
+    h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px;overflow-wrap:anywhere' }, h('b', null, `На этом IP ноды уже блокировали: ${P.bad.length} из ${P.nodes}`),
+      P.bad.slice(0, 3).map(b => h('div', null, `${b.domain}: ${b.partial ? 'не открывалась у части чекеров' : 'заблокирована'} ${wizAgo(b.after)} после установки` + (b.how ? `. ${b.how[0].toUpperCase()}${b.how.slice(1)}` : ''))),
+      h('div', { style: 'margin-top:4px' }, 'Проверка ниже видит только сам адрес, а не VPN на нём. Надёжнее сменить IP или взять другой сервер, чем ставить сюда снова.')));
+}
 /* открывается ли сервер из России: заблокирован — предлагаем установщик с хостом через Cloudflare CDN */
 function wizIpHint(w) {
+  const x = wizIpState(w); return x ? [w.ipchk.st === 'done' ? wizPast(w.ipchk) : null, x] : null;
+}
+function wizIpState(w) {
   const ip = w.src === 'ssh' ? w.ssh.ip.trim() : w.src === 'own' && w.sel.size === 1 ? ((w.own || []).find(s => w.sel.has(s.id)) || {}).ip || '' : '';
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return null;
   const C = w.ipchk && w.ipchk.ip === ip ? w.ipchk : (w.ipchk = { ip, st: 'wait' });
   if (C.st === 'wait') {
     C.st = 'loading';
-    api('ipcheck', 'POST', { pid: w.pid, ip }).then(r => { C.st = 'done'; C.blocked = r.blocked; C.why = r.why; })
+    api('ipcheck', 'POST', { pid: w.pid, ip }).then(r => { C.st = 'done'; C.blocked = r.blocked; C.why = r.why; C.past = r.past; C.part = r.part; C.bad = r.bad; C.total = r.total; })
       .catch(e => { C.st = 'done'; C.blocked = null; C.why = e.message; }).then(() => render(true));
   }
   const blocked = C.manual != null ? C.manual : C.blocked, isCdn = wizScript(w).xenc && !wizScript(w).hy2;
@@ -113,6 +129,8 @@ function wizIpHint(w) {
       isCdn ? 'Выбран установщик с хостом через Cloudflare CDN — клиенты подключатся через ☁️, прямой хост бот скроет.'
         : 'Напрямую к нему не подключиться. Подойдёт «Только XHTTP + VLESS Encryption»: у неё есть хост через Cloudflare CDN, ему блок IP не мешает.'),
     isCdn ? null : btn('Выбрать его', pickCdn, 's primary'));
+  if (blocked === false && C.part && C.manual == null) return h('div', { class: 'notice', style: 'margin:0 0 10px' }, h('span', { class: 'i' }, ic('alert')),
+    h('div', { style: 'min-width:0' }, h('b', null, `${ip} открывается не у всех`), `Из России не открылся у ${C.bad} из ${C.total} чекеров. У части клиентов нода работать не будет.`));
   if (blocked === false) return h('div', { class: 'muted', style: 'font-size:13px;margin-bottom:8px' }, `✓ ${ip} открывается из России` + (C.manual != null ? ' (по вашим словам)' : ''));
   return h('div', { class: 'sheet', style: 'padding:12px;margin-bottom:10px;display:grid;gap:8px' },
     h('div', null, h('b', null, `Открывается ли ${ip} из России?`), h('div', { class: 'muted', style: 'font-size:13px' },
@@ -306,7 +324,7 @@ function wizWhere(w) {
         : !w.own.length ? empty('server', 'Серверов нет', 'В Bobr Cloud у покупателя этой группы нет купленных серверов.')
         : h('div', { class: 'list' }, w.own.map(s => h('label', { class: 'switch', style: s.ready ? '' : 'opacity:.55;cursor:default' },
           h('input', { type: 'checkbox', class: 'cb', disabled: !s.ready, checked: w.sel.has(s.id), onchange: e => { e.target.checked ? w.sel.add(s.id) : w.sel.delete(s.id); render(); } }),
-          h('span', { class: 'grow' }, h('b', null, `${s.flag || ''} ${s.name || s.ip}`), h('span', null, `${s.loc_name} · ${s.cpu} vCPU, ${s.ram} ГБ, ${s.disk} ГБ · ${s.ip}` + (s.ready ? (s.rebuild ? ' · прежняя нода уйдёт с сервера и из панели' : '') + (s.gone ? ` · ноды ${s.gone} в панели нет — сервер свободен` : '') + (s.stale ? ` · система переустановлена — прежняя нода ${s.stale.domain || s.stale.ip} уйдёт из панели` : '') : ` · ${s.why}`))))))) : null,
+          h('span', { class: 'grow' }, h('b', null, `${s.flag || ''} ${s.name || s.ip}`), h('span', null, `${s.loc_name} · ${s.cpu} vCPU, ${s.ram} ГБ, ${s.disk} ГБ · ${s.ip}` + (s.ready ? (s.rebuild ? ' · прежняя нода уйдёт с сервера и из панели' : '') + (s.gone ? ` · ноды ${s.gone} в панели нет — сервер свободен` : '') + (s.stale ? wizStale(s.stale) : '') : ` · ${s.why}`))))))) : null,
     w.src === 'buy' ? h('div', { class: 'block' }, h('h4', null, 'Страны'), !w.cat.locations.length ? h('div', { class: 'muted' }, 'В Bobr Cloud сейчас нет доступных локаций.')
       : h('div', { class: 'chips' + (signalOn() ? ' sg-locs' : '') }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
         onclick: () => { w.locs = w.locs.includes(l.code) ? w.locs.filter(x => x !== l.code) : [...w.locs, l.code]; render(); } },

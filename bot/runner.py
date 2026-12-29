@@ -571,6 +571,8 @@ class Runner:
         except Exception:  # noqa: BLE001 — проверка вспомогательная, установку не роняет
             log.exception('ip_check %s', ip)
             return None
+        if res and res.get('bad') and res.get('good'):
+            self._pre_note(jid, f'IP {ip} открывается не у всех: не открылся у {", ".join(res["bad"])}.')
         return res if res and res.get('blocked') else None
 
     # сверх переделки в мост: своя приманка, прыжки портов, проброс моста и nginx целиком — установщик Nuvrion
@@ -778,6 +780,18 @@ class Runner:
             raise Fail(f'Сервер {d["ip"]} открывается, но из России доходят только первые {res["kb"]} КБ, дальше данные пропадают. Это режут сеть хостера: '
                        'маскировка и смена протокола не помогут, VPN будет «подключён», а сайты не загрузятся. Возьмите сервер у другого хостера или в другой локации. '
                        'Поставить всё равно — выключите в мониторинге группы проверку нового IP и нажмите «Повторить»')
+        if res and res['state'] == 'part':  # у части операторов не заработает — ставим, но не молчим
+            from . import cut16
+            self._pre_note(jid, cut16.words(res))
+
+    def _pre_note(self, jid: int, text: str) -> None:
+        """Что показала проверка из России перед установкой — остаётся в карточке задачи и в журнале."""
+        d = (self.store.job(jid) or {}).get('data') or {}
+        old = d.get('pre_note') or ''
+        if text not in old:
+            self.store.patch_job_data(jid, pre_note=f'{old} {text}'.strip())
+            with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
+                lf.write(f'\n### проверка из России: {text}\n')
 
     async def _precheck(self, jid: int, d: dict, prof: dict, bc) -> dict:
         """Новый сервер: IP не заблокирован ли уже в России. По настройке группы — остановиться или один раз сменить IP."""
