@@ -895,6 +895,7 @@ function drawerTask(id) {
             j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)) : null,
       j.status === 'failed' && j.access ? jobAccess(j) : null,
       j.status === 'failed' ? jobAi(j) : null,
+      j.pre_note ? h('div', { class: 'notice', style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic('alert')), h('div', { style: 'min-width:0;overflow-wrap:anywhere' }, h('b', null, 'Работать будет не у всех'), j.pre_note)) : null,
       h('div', { class: 'list', style: 'margin-bottom:16px' }, j.stages.map((s, i) => {
         const x = j.status === 'done' || i < cur ? 'done' : i === cur ? (j.status === 'failed' ? 'fail' : 'now') : 'wait';
         return h('div', { class: 'li' }, h('span', { class: 'step-dot ' + x }, x === 'done' ? ic('check') : x === 'fail' ? ic('x') : i + 1),

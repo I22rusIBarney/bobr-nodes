@@ -1098,8 +1098,8 @@ class Monitor:
         return (rows[-1].get('how') or '') if rows else ''
 
     async def ip_check(self, ip: str, tries: int = 6, wait: float = 10) -> dict | None:
-        """Открывается ли IP из России: порты, живые с сервера бота, проверяют до двух чекеров.
-        {'blocked': bool, 'ports': [...]} или None — сказать нельзя (нет чекеров или из-за рубежа порты закрыты)."""
+        """Открывается ли IP из России: порты, живые с сервера бота, проверяют все работающие чекеры сразу — у разных
+        операторов бывает по-разному. {'blocked': bool, 'ports': [...], 'bad': [имена], 'good': [имена]} или None — сказать нельзя (нет чекеров или из-за рубежа порты закрыты)."""
         from . import banlab
         from . import diagnose as dg
         cks = [c for c in self.store.checkers() if c.get('status') == 'running']
@@ -1116,20 +1116,18 @@ class Monitor:
             return None
         path, _, kh = self.keyfiles()
         cmd = banlab.ru_probe_cmd(abroad)
-        votes = []
-        for ch in cks:
+
+        def ask(ch: dict) -> bool | None:
             try:
-                _, out = await asyncio.to_thread(lambda: ck.remote(ch, path, kh).run(cmd, 60))
+                return banlab.parse_probe(engine.strip_ansi(ck.remote(ch, path, kh).run(cmd, 60)[1])).get(ip)
             except (engine.StepError, OSError):
-                continue
-            ru = banlab.parse_probe(engine.strip_ansi(out))
-            if ip in ru:
-                votes.append(ru[ip])
-                if ru[ip] or len(votes) >= 2:  # открылся хоть у одного — не заблокирован; два «нет» — заблокирован
-                    break
-        if not votes:
+                return None
+        votes = await asyncio.gather(*(asyncio.to_thread(ask, ch) for ch in cks[:8]))
+        names = {v: [c.get('name') or c['ip'] for c, got in zip(cks, votes) if got is v] for v in (True, False)}
+        if not names[True] and not names[False]:
             return None
-        return {'blocked': not any(votes), 'ports': abroad[ip], 'checkers': len(votes)}
+        return {'blocked': not names[True], 'ports': abroad[ip], 'checkers': len(names[True]) + len(names[False]),
+                'good': names[True], 'bad': names[False]}
 
     async def cut_check(self, node: dict) -> dict | None:
         """Замораживают ли соединение с сервером после первых 16 КБ (см. cut16). node — ip и вход по SSH; None — не проверить."""

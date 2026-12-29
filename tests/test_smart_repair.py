@@ -112,10 +112,11 @@ def test_ip_check_votes(tmp_path, monkeypatch):
             return 0, ('OK' if self.ch['name'] == ok_on else 'NO') + ' 5.9.1.2 22\n'
     monkeypatch.setattr(ck, 'remote', lambda ch, *a: R(ch))
     ok_on = 'none'
-    assert asyncio.run(mon.ip_check('5.9.1.2'))['blocked'] is True and answers == ['c1', 'c2']
+    assert asyncio.run(mon.ip_check('5.9.1.2'))['blocked'] is True and sorted(answers) == ['c1', 'c2']
     answers.clear()
     ok_on = 'c1'
-    assert asyncio.run(mon.ip_check('5.9.1.2'))['blocked'] is False and answers == ['c1']
+    r = asyncio.run(mon.ip_check('5.9.1.2'))                                # у одного открылся, у другого нет — видно обоих
+    assert r['blocked'] is False and r['good'] == ['c1'] and r['bad'] == ['c2'] and sorted(answers) == ['c1', 'c2']
 
 
 class BC:

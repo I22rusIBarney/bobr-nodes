@@ -2224,6 +2224,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError(f'Панель: {e}') from None
         if not any(x['address'] == n['address'] and x['uuid'] != uuid for x in PC.peek(p, 'nodes') or []):   # на том же адресе другой ноды нет
             svc.free_own(store, svc.own_node_jobs(store, p['id'], addrs={n['address']}, uuid=uuid))
+            svc.node_gone(store, p['id'], {n['address']}, uuid)
         logging.getLogger(__name__).info('node %s removed from panel of profile %s by %s: %s', uuid, p['id'], uid_of(request), removed)
         return J({'ok': True, 'removed': removed, 'log': lines,
                   'message': f'Нода «{n["name"]}» убрана: хостов {removed["hosts"]}, DNS-записей {removed["dns"]}'})
@@ -4454,12 +4455,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Сервер числится нодой по задаче бота, а самой ноды в панели нет (установка заново не встала, ноду убрали
         руками) — сервер снова можно занять. Панель смотрим по кэшу; не ответила — оставляем как есть."""
         panels: dict[int, list | None] = {}
-        for x in servers:
-            nd = x.get('node')
-            if not x.get('used') or x.get('relay') or not nd or x.get('status') != 'active':
-                continue
-            if (store.job(int(nd['job'])) or {}).get('status') != 'done':
-                continue  # установка ещё идёт — ноды в панели пока и не должно быть
+
+        async def in_panel(nd: dict) -> bool | None:
             pid = int(nd['pid'])
             if pid not in panels:
                 prof = store.profile(pid)
@@ -4467,12 +4464,20 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     panels[pid] = (await cached(prof, 'nodes', stale_ok=False))[0][0] if prof else None
                 except ApiError:
                     panels[pid] = None
-            nodes = panels[pid]
-            if nodes is None:
+            if panels[pid] is None:
+                return None
+            return any((nd.get('node_uuid') and n['uuid'] == nd['node_uuid']) or n['address'] in {nd.get('domain'), nd.get('ip')} - {''}
+                       for n in panels[pid])
+        for x in servers:
+            if x.get('stale'):  # систему переустановили: говорим только о тех нодах, которые и правда ещё в панели
+                every = [x['stale'], *(x['stale'].get('others') or [])]
+                x['stale']['left'] = [nd.get('domain') or nd.get('ip') for nd in every if await in_panel(nd) is not False]
+            nd = x.get('node')
+            if not x.get('used') or x.get('relay') or not nd or x.get('status') != 'active':
                 continue
-            here = any((nd.get('node_uuid') and n['uuid'] == nd['node_uuid']) or n['address'] in {nd.get('domain'), nd.get('ip')} - {''}
-                       for n in nodes)
-            if here:
+            if (store.job(int(nd['job'])) or {}).get('status') != 'done':
+                continue  # установка ещё идёт — ноды в панели пока и не должно быть
+            if await in_panel(nd) is not False:
                 continue
             os_ok = any(str(x.get('os') or '').lower().startswith(o) for o in svc.OS_OK)
             x.update(used=False, ready=os_ok, why='' if os_ok else 'нужна Ubuntu или Debian', node=None,
@@ -4658,19 +4663,23 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ip = str(b.get('ip') or '').strip()
         if not engine.is_ip(ip) or ':' in ip or not banlab.is_public(ip):
             raise ApiError('Нужен публичный IPv4')
+        past = svc.ip_history(store, [x['id'] for x in my_profiles(request)], ip)   # своё у каждого — в общий кэш не кладём
+        for x in past['bad']:
+            x['how'] = banlab.HOW_TEXT.get(x['how'], '')
         c = ipcheck_cache.get(ip)
         if c and time.time() - c[0] < 600:
-            return J(c[1])
+            return J({**c[1], 'past': past})
         if runner.ip_check is None:
-            return J({'blocked': None, 'why': 'проверка из России выключена'})
+            return J({'blocked': None, 'why': 'проверка из России выключена', 'past': past})
         try:
             res = await asyncio.wait_for(runner.ip_check(ip, tries=1, wait=0), 90)
         except (asyncio.TimeoutError, Exception):  # noqa: BLE001 — подсказка, не обязательная
             res = None
-        out = {'blocked': None if res is None else bool(res.get('blocked')),
+        out = {'blocked': None if res is None else bool(res.get('blocked')), 'part': bool(res and res.get('bad') and res.get('good')),
+               'bad': len((res or {}).get('bad') or []), 'total': (res or {}).get('checkers') or 0,
                'why': '' if res is not None else 'нет чекеров в России или сервер не отвечает'}
         ipcheck_cache[ip] = (time.time(), out)
-        return J(out)
+        return J({**out, 'past': past})
 
     def entries_ok(b: dict, entries: dict | None, other_installer: bool) -> None:
         """Несколько входов — только встроенным установщиком и только в балансировщик: клиенту нужен один пункт."""
@@ -5218,6 +5227,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out['password'] = d.get('password', '') if j['status'] == 'done' else ''
             out['server_id'] = d.get('server_id')
             out['location'] = d.get('location')
+            out['pre_note'] = d.get('pre_note') or ''
             out['ru_check'], out['ru_note'] = d.get('ru_check') or '', d.get('ru_note') or ''
             out['create_failed'] = bool(d.get('create_failed')) and j['status'] == 'failed'
             out['report'] = d.get('report') if j['status'] == 'failed' else None

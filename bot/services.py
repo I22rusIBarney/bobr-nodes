@@ -55,6 +55,41 @@ def free_own(store: Store, jobs: list[dict]) -> None:
         store.patch_job_data(j['id'], removed=True, removed_at=int(time.time()))
 
 
+def node_gone(store: Store, pid: int, addrs, uuid: str) -> None:
+    """Ноду на сервере Bobr Cloud убрали из панели: сервер остаётся (за ним следят как раньше), но нода на нём больше не числится."""
+    addrs = set(addrs) - {''}
+    for j in store.done_jobs(pid):
+        d = j['data']
+        if d.get('kind') not in SERVICE_KINDS and d.get('server_id') and not d.get('removed') and (
+                uuid and d.get('node_uuid') == uuid or addrs & {d.get('ip'), d.get('domain')}):
+            store.patch_job_data(j['id'], node_gone=int(time.time()))
+
+
+def ip_history(store: Store, pids: list[int], ip: str) -> dict:
+    """Что было с нодами, которые бот уже ставил на этот IP: {'nodes': сколько, 'bad': [{domain, at, after, how, partial}]}.
+    Проверка перед установкой видит только сам адрес, а VPN могли закрыть и по поведению — это видно лишь по прошлым нодам."""
+    from . import blockstats as bs
+    now, nodes, seen, bad = time.time(), 0, set(), []
+    blocks = store.blocks(0, pids)
+    for pid in pids:
+        for j in reversed(store.done_jobs(pid)):  # новые сначала: блокировка относится к последней установке до неё
+            d = j['data']
+            if d.get('kind') in SERVICE_KINDS or d.get('ip') != ip:
+                continue
+            nodes += 1
+            till = float(d.get('removed_at') or d.get('node_gone') or now)
+            own = [b for b in blocks if b['pid'] == pid and b['id'] not in seen and b['cause'] not in bs.OUTAGE
+                   and b['addr'] in {d.get('domain'), ip} and b.get('ip') in (None, '', ip)
+                   and j['created_at'] <= b['start'] <= till + bs.SLACK
+                   and not bs.is_blip(b) and (b.get('end') or now) - b['start'] >= bs.BLIP]
+            seen |= {b['id'] for b in own}
+            if own:
+                b = next((b for b in own if b['cause'] != bs.PARTIAL), own[0])
+                bad.append({'domain': d.get('domain') or ip, 'at': int(b['start']), 'after': int(max(0, b['start'] - j['created_at'])),
+                            'how': b.get('how') or '', 'partial': b['cause'] == bs.PARTIAL})
+    return {'nodes': nodes, 'bad': sorted(bad, key=lambda x: -x['at'])}
+
+
 def _bot_jobs_by_ip(store: Store, pid: int) -> dict[str, dict]:
     out = {}
     for j in store.done_jobs(pid):
@@ -356,7 +391,8 @@ async def own_servers(store: Store, prof: dict) -> list[dict]:
     wiped_ip = {x['ip']: wiped[int(x['id'])] for x in servers if x.get('ip') and int(x['id']) in wiped}
     used_ids, used_ips = set(), set()
     node_of: dict = {}  # сервер → нода на нём (для переделки в мост)
-    stale_of: dict = {}  # сервер → нода, которой нет после переустановки системы (её хвосты в панели и DNS)
+    stale_of: dict = {}  # сервер → ноды, которых нет после переустановки системы (их хвосты в панели и DNS), новые сначала
+    gone_of: dict = {}   # сервер → домен ноды, которую убрали из панели; система на сервере прежняя
     for j in store.jobs(5000):
         d = j['data']
         if d.get('kind') in SERVICE_KINDS or d.get('removed') or j['status'] == 'failed':  # с ошибкой — сервер свободен
@@ -366,7 +402,11 @@ async def own_servers(store: Store, prof: dict) -> list[dict]:
         t = wiped.get(int(d['server_id'])) if d.get('server_id') else wiped_ip.get(d.get('ip') or '')
         if t and j['created_at'] < t:
             for k in ([('id', int(d['server_id']))] if d.get('server_id') else []) + ([('ip', d['ip'])] if d.get('ip') else []):
-                stale_of[k] = info
+                stale_of.setdefault(k, []).append(info)
+            continue
+        if d.get('node_gone'):
+            if d.get('server_id'):
+                gone_of.setdefault(int(d['server_id']), info['domain'] or info['ip'])
             continue
         if d.get('server_id'):
             used_ids.add(int(d['server_id']))
@@ -385,11 +425,13 @@ async def own_servers(store: Store, prof: dict) -> list[dict]:
                else 'уже нода BobrNet' if used else 'сервер ещё создаётся' if x.get('status') == 'provisioning'
                else f'сервер {x.get("status")}' if x.get('status') != 'active' else '' if os_ok
                else 'нужна Ubuntu или Debian')
+        old = [] if used else stale_of.get(('id', int(x['id']))) or stale_of.get(('ip', x.get('ip') or '')) or []
         out.append({**{k: x.get(k) for k in ('id', 'name', 'status', 'ip', 'location', 'loc_name', 'flag', 'cpu', 'ram', 'disk',
                                               'os', 'expires_at', 'root_password')},
                     'os_label': naming_os_label(x.get('os') or ''), 'used': used, 'relay': relay, 'ready': not why, 'why': why,
                     'node': None if relay else node_of.get(('id', int(x['id']))) or node_of.get(('ip', x.get('ip') or '')),
-                    'stale': None if used else stale_of.get(('id', int(x['id']))) or stale_of.get(('ip', x.get('ip') or ''))})
+                    'stale': {**old[0], 'others': old[1:]} if old else None,
+                    **({'gone': gone_of[int(x['id'])]} if int(x['id']) in gone_of and not used and not old else {})})
     return out
 
 
@@ -413,7 +455,9 @@ def bridge_entries(store: Store, pid: int) -> set[str]:
 
 async def drop_stale(store: Store, stale: dict, log) -> None:
     """Нода, которой нет после переустановки системы: убрать её из панели и DNS и пометить задачу удалённой.
-    На сервер не заходим — там уже чистая система."""
+    На сервер не заходим — там уже чистая система. others — ноды, которые стояли на нём ещё раньше."""
+    for x in stale.get('others') or []:
+        await drop_stale(store, x, log)
     prof = store.profile(int(stale['pid']))
     if prof:
         pconf = {**prof, 'cf_token': cf_token_of(store, prof)}

@@ -63,8 +63,10 @@ def test_install_stops(env, tmp_path):  # noqa: F811
     asyncio.run(r._frozen(jid, d, {**prof, 'mon_precheck': 'off'}))
     asyncio.run(r._frozen(jid, {**d, 'installer': 'xenc'}, prof))           # вход через CDN сеть хостера не касается
     assert len(seen) == 1
-    res['state'] = 'part'
+    res.update(state='part', bad=['МТС'], good=['Мегафон'])
     asyncio.run(r._frozen(jid, d, prof))
+    asyncio.run(r._frozen(jid, d, prof))
+    assert store.job(jid)['data']['pre_note'].count('МТС') == 1              # не молчим, но и не повторяемся
 
 
 def test_repair_goes_to_new_node(env, monkeypatch):  # noqa: F811

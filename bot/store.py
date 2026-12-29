@@ -343,7 +343,7 @@ class Store:
         out = set()
         for r in self._q("SELECT data FROM jobs WHERE status != 'failed' OR json_extract(data, '$.server_id') IS NOT NULL"):
             data = json.loads(r['data'])
-            if data.get('removed'):  # сервер удалён, A-запись снята — имя снова свободно
+            if data.get('removed') or data.get('node_gone'):  # сервер удалён или ноду убрали, A-запись снята — имя снова свободно
                 continue
             if data.get('kind') in ('node', 'reip', 'upgrade'):  # задачи по готовой ноде: домен считается по её покупке
                 continue
