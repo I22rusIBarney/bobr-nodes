@@ -34,7 +34,7 @@ function emojiPack() {
   if (!D.emo) { D.emo = { loading: true }; emLoad(true); }
   const E = D.emo; if (E.loading) return null;
   if (!E.packs.length) return E.error ? empty('alert', 'Эмодзи не загрузились', E.error, btn('Повторить', () => { D.emo = null; render(); }, 'primary')) : null;
-  return [h('div', { class: 'section-h' }, h('h2', null, 'Эмодзи и стикеры')), E.packs.map(emojiCard)];
+  return E.packs.map(emojiCard);
 }
 function emojiCard(P) {
   const full = P.ready === P.total, busy = P.running ? ' busy' : '';
@@ -61,7 +61,7 @@ function emojiCard(P) {
 
 /* ── каталог ── */
 function vEmoji(id) {
-  const back = h('button', { type: 'button', class: 'back', onclick: () => go('settings/look') }, ic('chevL'), 'Интерфейс и тема');
+  const back = h('button', { type: 'button', class: 'back', onclick: () => go('settings/look/emoji') }, ic('chevL'), 'Эмодзи и стикеры');
   if (!isAdmin()) return [back, empty('shieldX', 'Нет доступа', 'Каталог открывает администратор.')];
   if (!D.emo) { D.emo = { loading: true }; emLoad(true); }
   const packs = D.emo.packs || [], cur = packs.find(p => p.id === id) || packs[0], pid = cur && cur.id;

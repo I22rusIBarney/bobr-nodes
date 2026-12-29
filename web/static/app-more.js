@@ -662,7 +662,7 @@ function groupHosts(g) {
     { watch: hostsWatch, upstreams: setUpstreams, balancer: p => [balTest(p), setBalancer(p)], routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
 }
 function vGroup(arg) {
-  const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0 === 'guard' ? 'protect' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'guard' ? 'guard' : (s0 === 'auto' && ASET[p0]) || (s0 === 'protect' && PSET[p0]) || (s0 === 'hosts' && RSET[p0]) ? p0 : s0 === 'hosts' && p0 ? 'host' : '', g = groups().find(p => p.id === pid);
+  const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0 === 'guard' ? 'protect' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'guard' ? 'guard' : (s0 === 'auto' && ASET[p0]) || (s0 === 'protect' && PSET[p0]) || (s0 === 'mon' && MSET[p0]) || (s0 === 'settings' && CSET[p0]) || (s0 === 'hosts' && RSET[p0]) ? p0 : s0 === 'hosts' && p0 ? 'host' : '', g = groups().find(p => p.id === pid);
   if (!g) return [pageH('Группа не найдена'), empty('layers', 'Такой группы нет', 'Возможно, её удалили или у вас нет к ней доступа.', btn('К группам', () => go('groups'), 'primary'))];
   const ns = allNodes().filter(n => n.pid === pid), mobile = innerWidth < 720, secs = GSEC(g, ns);
   const sec = secs.some(x => x.id === (GSEC_OLD[sec0] || sec0)) ? (GSEC_OLD[sec0] || sec0) : (mobile ? '' : 'nodes');
@@ -678,11 +678,11 @@ function vGroup(arg) {
   const nav = h('div', { class: 'list set-nav', style: 'margin-bottom:14px' }, secs.map(item));
   if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, signalOn() && ns.length ? h('div', { class: 'sg-page-mini' }, sgMini(ns)) : null, nav];
   const S_ = secs.find(x => x.id === sec);
-  const content = { nodes: () => groupNodes(g, ns), online: () => groupOnline(g), hosts: () => RSET[page] ? (UI.ghost = 'routing', setRouting(pid, page)) : page ? hostPage(g, p0) : groupHosts(g), mon: () => groupMon(g),
+  const content = { nodes: () => groupNodes(g, ns), online: () => groupOnline(g), hosts: () => RSET[page] ? (UI.ghost = 'routing', setRouting(pid, page)) : page ? hostPage(g, p0) : groupHosts(g), mon: () => groupMon(g, page),
     protect: () => groupProtect(g, page), map: () => groupMap(g),
     auto: () => groupAuto(g, page),
-    settings: () => [groupBg(g), groupConn(g), section('Уборка', groupCleanup(g)), section('Дубли в Cloudflare', groupCfClean(g))] }[sec]();
-  const pageT = page && page !== 'host' ? (ASET[page] || PSET[page] || RSET[page])[0] : '', up = `group/${pid}/${sec}`, upL = RSET[page] ? 'Роутинг' : S_.l;
+    settings: () => groupSet(g, page) }[sec]();
+  const pageT = page && page !== 'host' ? ({ auto: ASET, protect: PSET, mon: MSET, settings: CSET }[sec] || RSET)[page][0] : '', up = `group/${pid}/${sec}`, upL = RSET[page] ? 'Роутинг' : S_.l;
   if (page === 'host') { const b = h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/hosts`) }, ic('chevL'), 'Хосты'); return mobile ? [b, content] : [b, h('div', { style: 'max-width:820px' }, content)]; }
   if (page && mobile) return [h('button', { type: 'button', class: 'back', onclick: () => go(up) }, ic('chevL'), upL), pageH(pageT), content];
   const inner = page ? [h('button', { type: 'button', class: 'back', onclick: () => go(up) }, ic('chevL'), upL), h('h2', { class: 'set-h' }, pageT)] : h('h2', { class: 'set-h' }, S_.l);
@@ -711,36 +711,6 @@ function domainPick(f, val, zones, off) {
 }
 const MAIN_KEYS = ['name', 'panel_url', 'panel_token', 'panel_cookie', 'outgoing_ips', 'email', 'base_domain'];
 const MORE_KEYS = ['more_domains', 'name_pattern', 'squads', 'node_port', 'cf_token', 'owner'];
-function groupConn(g) {
-  const F = loadFields(), st = GD[g.id] || (GD[g.id] = {});
-  if (!st.prof && !st.loading) { st.loading = true; api('profiles/' + g.id).then(r => { st.prof = r; st.val = { ...r }; MAIN_KEYS.concat(MORE_KEYS).forEach(k => { if (F.profile && F.profile[k] && F.profile[k].secret) st.val[k] = ''; }); })
-    .catch(e => { st.err = e.message; }).then(() => { st.loading = false; render(true); }); }
-  if (!st.zones) { st.zones = []; api(`profiles/${g.id}/zones`).then(r => { st.zones = r.zones || []; }).catch(() => {}).then(() => render(true)); }  // не вышло — останется поле ввода
-  if (st.err) return empty('alert', 'Не загрузилось', st.err, btn('Повторить', () => { delete GD[g.id]; render(); }, 'primary'));
-  if (!st.prof || !F.profile) return h('div', { class: 'sk', style: 'height:300px' });
-  const p = st.prof, locked = p.locked || [];
-  const save = e => busyBtn(e, async () => {
-    try { const r = await api('profiles/' + g.id, 'PUT', { ...Object.fromEntries(MAIN_KEYS.concat(MORE_KEYS).filter(k => k in st.val).map(k => [k, st.val[k]])), ...(st.script !== undefined ? { script_id: st.script } : {}), ...(st.tc !== undefined ? { traffic_control: st.tc } : {}),
-      ...(st.pprof !== undefined ? { panel_profile_uuid: st.pprof, panel_inbounds: [...(st.pinb || [])] } : {}) }); st.check = r.check; toast(r.check.ok ? 'Сохранено, панель отвечает' : 'Сохранено, но панель не ответила', r.check.message, r.check.ok ? 'ok' : 'bad'); delete GD[g.id].prof; refreshSoon(); }
-    catch (x) { st.check = { ok: false, message: x.message }; }
-    render();
-  });
-  const check = e => busyBtn(e, async () => { try { st.check = await api(`profiles/${g.id}/check`, 'POST'); } catch (x) { st.check = { ok: false, message: x.message }; } render(); });
-  return h('div', { style: 'max-width:680px' },
-    h('div', { class: 'sheet form', style: 'padding:18px;margin-bottom:16px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MAIN_KEYS),
-      h('details', { class: 'more-opts' }, h('summary', null, 'Ещё настройки', h('span', { class: 'faint', style: 'font-weight:400' }, ' — ещё домены, шаблон имён, сквады, Cloudflare, клиент Bobr Cloud')),
-        h('div', { class: 'form', style: 'margin-top:12px' }, profileForm(F, st.val, locked, p.hints || {}, F.required, MORE_KEYS, st.zones),
-          h('div', { class: 'list' }, switchRow('Traffic Control', 'Фильтрация сканеров на новых нодах группы', st.tc !== undefined ? st.tc : p.traffic_control !== false, v => { st.tc = v; render(); })))),
-      st.check ? h('div', { class: 'notice' + (st.check.ok ? ' ok' : ''), role: 'status', style: 'margin:0' }, h('span', { class: 'i' }, ic(st.check.ok ? 'check' : 'alert')),
-        h('div', { class: 'grow' }, h('b', null, st.check.ok ? 'Панель отвечает' : 'Не получилось'), st.check.message)) : null,
-      h('div', { class: 'chips' }, btn('Проверить подключение', check, '', 'refresh'), btn('Сохранить', save, 'primary'))),
-    groupScript(g, st),
-    p.can_delete ? [h('div', { class: 'section-h' }, h('h2', null, 'Опасные действия')),
-      h('div', { class: 'list' }, dangerRow('trash', 'Удалить группу', 'Бот забудет панель и правила группы. Ноды останутся в панели, серверы — в Bobr Cloud', btn('Удалить', () => confirmTyped({
-        title: `Удалить группу «${g.name}»?`, word: g.name, ok: 'Удалить группу',
-        text: 'Бот перестанет управлять нодами этой группы и следить за ними. Ноды в панели и серверы в Bobr Cloud не удаляются.',
-        fn: async () => { await api('profiles/' + g.id, 'DELETE'); toast(`Группа «${g.name}» удалена`); go('groups'); refreshSoon(); } }), 's danger')))] : null);
-}
 function groupScript(g, st) {  // чем бот ставит ноды в этой группе: встроенный установщик или утверждённый свой скрипт
   if (!D.scrList) { D.scrList = { loading: true }; api('scripts').then(r => { D.scrList = r.scripts || []; }).catch(() => { D.scrList = []; }).then(() => render(true)); }
   const list = Array.isArray(D.scrList) ? D.scrList.filter(s => s.status === 'approved') : [];
@@ -841,7 +811,8 @@ const SETTINGS = () => [
 ].filter(s => (!s.admin || isAdmin()) && (!s.member || !isAdmin()) && (!s.billing || (D.st.billing && D.st.billing.on)));
 // инструменты хостов переехали в группу: старые ссылки ведут туда
 const HOST_SET = { watch: 1, transfer: 1, routing: 1, upstreams: 1, balancer: 1 };
-function vSettings(sec) {
+function vSettings(arg) {
+  let [sec, page] = String(arg || '').split('/');
   if (HOST_SET[sec] && groups().length) { const pid = (UI.up || UI.rt || UI.tx || {}).pid || groups()[0].id; UI.ghost = sec; setTimeout(() => go(`group/${pid}/hosts`)); return skeleton(); }
   const list = SETTINGS(), mobile = innerWidth < 720;
   if (sec && !list.some(s => s.id === sec)) sec = '';
@@ -851,11 +822,12 @@ function vSettings(sec) {
   const nav = h('div', { class: 'set-nav-wrap' }, [...new Set(list.map(s => s.g))].map(g => [h('div', { class: 'set-g' }, g),
     h('div', { class: 'list set-nav', style: 'margin-bottom:14px' }, list.filter(s => s.g === g).map(item))]));
   if (!cur) return [pageH('Настройки'), nav];
-  const S_ = list.find(s => s.id === cur);
+  const S_ = list.find(s => s.id === cur), P_ = page && (SPAGES[cur] || {})[page];
   const content = { health: setHealth, scripts: setScripts, reports: setReports, audit: setAudit, tariff: setTariff, subscription: setSubscription, problem: setProblem,
-    connections: setConnections, names: setNames, web: setWeb, luxhost: () => setLux(HOSTERS[0]), turtle: () => setLux(HOSTERS[1]), notifications: setNotif, shop: setShop, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => vLook().slice(1), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
-  return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('settings') }, ic('chevL'), 'Настройки'), pageH(S_.l), content]
-    : [pageH('Настройки'), h('div', { class: 'set-grid' }, nav, h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
+    connections: () => setConnections(P_ && page), names: setNames, web: setWeb, luxhost: () => setLux(HOSTERS[0]), turtle: () => setLux(HOSTERS[1]), notifications: () => setNotif(P_ && page), shop: setShop, summary: setSummary, checkers: setCheckers, users: setUsers, bot: setBot, look: () => setLook(P_ && page), transfer: setTransfer, routing: setRouting, upstreams: setUpstreams, migrate: setMigrate, backup: setBackup }[cur]();
+  const up = P_ ? h('button', { type: 'button', class: 'back', onclick: () => go('settings/' + cur) }, ic('chevL'), S_.l) : null;
+  return mobile ? [up || h('button', { type: 'button', class: 'back', onclick: () => go('settings') }, ic('chevL'), 'Настройки'), pageH(P_ ? P_[0] : S_.l), content]
+    : [pageH('Настройки'), h('div', { class: 'set-grid' }, nav, h('div', { style: 'min-width:0' }, up, h('h2', { class: 'set-h' }, P_ ? P_[0] : S_.l), content))];
 }
 function setNames() {
   const on = !!D.st.hosts_en;
@@ -864,52 +836,6 @@ function setNames() {
     h('div', { class: 'list', style: 'margin-bottom:12px' }, switchRow('Новые хосты — по-английски', 'Во всех ваших группах', on, save)),
     h('div', { class: 'hint', style: 'margin-bottom:12px' }, '«🇩🇪 Германия II 🔥» станет «🇩🇪 Germany II 🔥». Действует для серверов продавцов, в том числе добавленных автоматически, для новых нод и мостов. Название по-прежнему можно поправить перед добавлением.'),
     h('div', { class: 'hint' }, 'Страны, города и частые слова бот переводит, незнакомые пишет латиницей. Уже созданные хосты не меняются: серверы продавца можно переименовать в карточке его подписки.'));
-}
-function setConnections() {
-  const st = GD.set || (GD.set = { val: {}, res: {} }), S = D.st.settings || {};
-  const groupsOf = [['Bobr Cloud', 'bcloud', ['bcloud_url', 'bcloud_token', 'bcloud_tg_id']], ['LuxHost — серверы и аренда', 'luxhost', ['luxhost_key']], ['TurtleGuard — серверы и аренда', 'turtle', ['turtle_key']], ['Cloudflare', 'cloudflare', ['cf_token']],
-    ['GitHub — обновления бота, версии Xray и панели', 'github', ['github_token']], ['Установка', null, ['parallel', 'ssh_pubkey', 'own_site_only']]];
-  const input = k => { const f = S[k]; if (!f) return null;
-    return fld(f.label, h('input', { class: 'inp' + (k === 'parallel' || k === 'own_site_only' ? '' : ' mono'), 'data-k': 'st-' + k, type: f.secret ? 'password' : 'text', autocomplete: 'off',
-      value: st.val[k] ?? (f.secret ? '' : f.value || ''), placeholder: f.secret && f.set ? `сохранён ${f.hint} · можно заменить` : '', oninput: e => { st.val[k] = e.target.value; } }), rich(f.help)); };
-  const save = e => busyBtn(e, async () => {
-    try { const r = await api('settings', 'POST', { values: st.val }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; D.aiModels = {}; if ('luxhost_key' in st.val || 'turtle_key' in st.val) { D.rent = {}; D.detail = {}; loadAll(); } st.val = {}; toast('Сохранено'); }
-    catch (x) { toast('Не получилось', x.message, 'bad'); }
-    render();
-  });
-  const checkRow = (chk, keys) => h('div', { class: 'chips', style: 'align-items:center' }, btn('Сохранить и проверить', e => busyBtn(e, async () => {
-        try {  // проверяется сохранённое — поэтому сначала сохраняем введённое в этой карточке
-          const mine = Object.fromEntries(keys.filter(k => k in st.val && (st.val[k] || !S[k].secret)).map(k => [k, st.val[k]]));
-          if (Object.keys(mine).length) {
-            const r = await api('settings', 'POST', { values: mine }); D.st.settings = r.settings; D.st.issues = r.issues; D.agent = null; D.aiModels = {};
-            Object.keys(mine).forEach(k => { if (st.val[k] === mine[k]) delete st.val[k]; }); toast('Сохранено');
-          }
-          st.res[chk] = await api('check/' + chk, 'POST');
-          if (chk === 'luxhost' || chk === 'turtle') { D.rent = {}; D.detail = {}; loadAll(); }  // аренда и хостер — сразу, а не через 10 минут
-        } catch (x) { st.res[chk] = { ok: false, message: x.message }; } render(); }), 's', 'refresh'),
-        st.res[chk] ? h('span', { class: st.res[chk].ok ? 'ru ok' : 'ru bad', style: 'font-weight:500' }, ic(st.res[chk].ok ? 'check' : 'alert'), st.res[chk].message) : null);
-  return h('div', { style: 'max-width:680px' }, D.st.issues && D.st.issues.length ? h('div', { class: 'notice', style: 'background:var(--warn-soft)' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('sliders')),
-    h('div', { class: 'grow' }, h('b', null, 'Чтобы начать'), D.st.issues.join(', '))) : null,
-    groupsOf.map(([title, chk, keys]) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, h('b', { style: 'font-size:15px' }, title), keys.map(input), HOSTERS.filter(H => H.chk === chk).map(H => hostLinks(H, hostOn(H))),
-      chk ? checkRow(chk, keys) : null)),
-    S.ai_provider ? aiConn(st, S, input, checkRow) : null,
-    h('div', { class: 'chips' }, btn('Сохранить', save, 'primary')));
-}
-const NMODE = [{ v: 'tg', l: 'Telegram' }, { v: 'bell', l: 'Колокольчик' }, { v: 'off', l: 'Нет' }];
-function setNotif() {
-  if (!D.np) { D.np = { loading: true }; api('notify/prefs?tz=' + -new Date().getTimezoneOffset()).then(r => { D.np = r; }).catch(e => { D.np = { error: e.message }; }).then(() => render(true)); }
-  const P = D.np;
-  if (P.loading) return h('div', { class: 'sk', style: 'height:300px' });
-  if (P.error) return empty('alert', 'Не загрузилось', P.error, btn('Повторить', () => { D.np = null; render(); }, 'primary'));
-  const save = async patch => { try { D.np = await api('notify/prefs', 'POST', patch); toast('Сохранено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
-  return h('div', { style: 'max-width:720px' },
-    h('div', { class: 'list', style: 'margin-bottom:18px' }, switchRow(`Тихие часы ${P.quiet.from}:00–${P.quiet.to}:00`, 'Ночью некритичное — только в колокольчик', P.quiet.on, v => save({ quiet: { on: v } })),
-      switchRow('Спокойный режим', 'Авария — одним сообщением, которое обновляется на месте. Сразу приходят ещё вопросы и критичное, остальное ждёт утренней сводки', P.calm, v => save({ calm: v })),
-      switchRow('Закреплённый статус', 'Сообщение вверху чата с ботом: всё работает или что упало. Обновляется само и без звука, у каждого — по его группам', P.pin, v => save({ pin: v }))),
-    P.categories.map(c => [h('div', { class: 'section-h' }, h('h2', null, c.title)),
-      h('div', { class: 'list', style: 'margin-bottom:18px' }, P.catalog.filter(t => t.cat === c.id).map(t => h('div', { class: 'li', style: 'flex-wrap:wrap' },
-        h('div', { class: 'grow', style: 'min-width:180px' }, h('div', { class: 't', style: 'white-space:normal;font-weight:500' }, t.title)),
-        seg(NMODE, P.types[t.type], v => save({ types: { [t.type]: v } }), t.title))))]));
 }
 function setUsers() {
   if (!D.users) { D.users = { loading: true }; api('users').then(r => { D.users = r; }).catch(e => { D.users = { error: e.message }; }).then(() => render(true)); }

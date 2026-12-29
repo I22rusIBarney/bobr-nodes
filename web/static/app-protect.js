@@ -112,7 +112,7 @@ function ptXray(pid) {
   if (!S.d) return lkWait(S, url);
   const d = S.d, LV = { bad: ['bad', 'исправить'], warn: ['warn', 'риск'], info: ['', 'можно лучше'] };
   if (!d.profiles.length) return empty('code', 'Профилей нет', 'В панели пока нет профилей Xray.');
-  if (!d.ready) return empty('key', 'Нужен ключ нейросети', 'Она ищет в профиле опасные, нерабочие и заметные для блокировок настройки. Ключи, пароли и пользователи ей не уходят.', btn('Подключить', () => go('settings/connections'), 'primary'));
+  if (!d.ready) return empty('key', 'Нужен ключ нейросети', 'Она ищет в профиле опасные, нерабочие и заметные для блокировок настройки. Ключи, пароли и пользователи ей не уходят.', btn('Подключить', () => go('settings/connections/ai'), 'primary'));
   const check = p => e => { e.stopPropagation(); return busyBtn(e, async () => { S.busy = p.uuid; render(); try { S.d = await api(url, 'POST', { uuid: p.uuid }); } catch (x) { toast('Не получилось', x.message, 'bad'); } S.busy = ''; render(); }); };
   const again = p => btn(S.busy === p.uuid ? 'Проверяю…' : p.res ? 'Проверить снова' : 'Проверить', check(p), 's', p.res ? 'refresh' : null, { disabled: !!S.busy || null });
   const done = p => { const r = xrRisk(p), bad = p.res.items.some(x => x.level === 'bad');

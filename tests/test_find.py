@@ -50,8 +50,12 @@ def test_places_point_to_real_sections():
             assert f"['{tab}'" in app, where
             assert not page or re.search(rf"\b{page}: \['", every[every.index('const NSET'):][:700]), where
         elif k.startswith('settings/'):
-            assert f"id: '{k[9:]}'" in more, where
-        elif k != 'guard':
-            assert f"id: '{k}'" in app, where
+            sec, _, page = k[9:].partition('/')
+            assert f"id: '{sec}'" in more, where
+            assert not page or re.search(rf"\b{page}: \['", every), where
+        elif k not in ('guard', 'advice'):
+            base, _, page = k.partition('/')
+            assert f"id: '{base}'" in app, where
+            assert not page or re.search(rf"\b{page}: \['", every), where
         at = m[1] if (m := re.search(r"at: '([^']*)'", o)) else label
         assert not at or at in every, f'на экранах нет заголовка «{at}»'

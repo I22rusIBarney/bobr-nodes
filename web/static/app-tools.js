@@ -522,11 +522,11 @@ function upCard(U, x, hosts) {
   const open = fresh => { U.form = { id: x.id, picks: {}, prev: null, squads: new Set(), fresh: new Set(fresh), inbound: x.inbound && x.inbound.profile ? x.inbound.profile + '|' + x.inbound.inbound : '' }; U.result = null; render();
     setTimeout(() => { const el = document.querySelector(`[data-upform="${x.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50); };
   const NEW = L.new || [], here = U.form && U.form.id === x.id;
-  return h('div', { class: 'sheet', style: 'padding:16px;margin-bottom:12px;min-width:0;overflow-wrap:anywhere' },
-    h('div', { style: 'display:flex;gap:10px;align-items:flex-start' },
-      h('div', { class: 'grow', style: 'min-width:0;flex:1' }, h('b', null, x.name || x.url), h('div', { class: 's faint mono', style: 'font-size:12px;word-break:break-all' }, x.url + ' · HWID ' + x.hwid),
-        h('div', { class: 's', style: 'margin-top:4px' }, [x.paused ? 'на паузе' : x.every === 0 ? 'обновляется, когда сервер не открывается из России' : 'каждые ' + upEvery(x.every) + ' и при недоступности из России', x.last_ok ? 'прочитана ' + ago(x.last_ok * 1000) : 'ещё не читалась', upInfo(x.info)].filter(Boolean).join(' · '))),
-      h('span', { class: 'st ' + (x.error ? 'bad' : x.paused ? 'warn' : 'ok') }, x.error ? 'ошибка' : x.paused ? 'пауза' : pl(x.links.length, 'хост', 'хоста', 'хостов'))),
+  const O = U.fold || (U.fold = {}), one = (U.list.upstreams || []).length === 1, state = x.error ? 'Не читается' : [x.paused ? 'На паузе' : pl(x.links.length, 'хост', 'хоста', 'хостов'), NEW.length ? `новых серверов: ${NEW.length}` : '', x.last_ok ? 'прочитана ' + ago(x.last_ok * 1000) : 'ещё не читалась'].filter(Boolean).join(' · ');
+  return h('details', { class: 'sheet hub-fold up-card', open: here || (O[x.id] ?? one) || null, ontoggle: e => { O[x.id] = e.target.open; } },
+    h('summary', null, h('span', { class: 'ic-tile' + (x.error ? ' ns-bad' : '') }, ic(x.error ? 'alert' : 'server')), h('span', { class: 'grow' }, h('b', null, x.name || x.url), h('small', { class: x.error ? 'ns-badt' : '' }, state)), ic('chevD')),
+    h('div', { class: 's mono', style: 'font-size:12.5px;color:var(--ink-2);word-break:break-all' }, x.url + ' · HWID ' + x.hwid),
+    h('div', { class: 's', style: 'margin-top:4px;color:var(--ink-2)' }, [x.paused ? 'На паузе' : x.every === 0 ? 'Обновляется, когда сервер не открывается из России' : 'Обновляется каждые ' + upEvery(x.every) + ' и когда сервер не открывается', upInfo(x.info)].filter(Boolean).join(' · ')),
     x.error ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не читается'),
       x.error.replace(/[.\s]*$/, '. ') + 'Хосты не тронуты.', x.last_try ? h('div', { class: 's faint', style: 'margin-top:4px' }, 'последняя попытка ' + ago(x.last_try * 1000)) : null)) : null,
     R ? h('div', { class: 'notice' + (R.ok ? ' ok' : ''), style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic(R.ok ? 'check' : 'alert')),
@@ -540,30 +540,27 @@ function upCard(U, x, hosts) {
         btn('Не напоминать', act(`upstreams/${x.id}`, 'PATCH', { ignored: [...(x.ignored || []), ...(L.new_keys || [])] }), 's ghost',
           null, { title: 'Не показывать эти серверы как новые; добавить их можно в «Добавить серверы»' }))) : null,
     (L.missing || []).length ? h('div', { class: 'notice', style: 'margin:10px 0 0' }, h('span', { class: 'i' }, ic('info')), h('div', { style: 'min-width:0' }, h('b', null, 'Пропали у продавца'), L.missing.slice(0, 8).join(', ') + (L.missing.length > 8 ? ` и ещё ${L.missing.length - 8}` : '') + '. Хосты оставлены как есть.')) : null,
-    x.links.length ? h('details', { style: 'margin-top:10px', open: U.openLinks === x.id || null, ontoggle: e => { U.openLinks = e.target.open ? x.id : null; } },
-      h('summary', { class: 'muted' }, 'Какие хосты обновляются'),
-      h('div', { class: 'hint', style: 'margin-top:6px' }, 'Названия хостов бот при обновлениях не трогает — переименуйте как удобно.'),
-      h('div', { class: 'list', style: 'margin-top:8px' }, x.links.map(l => h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:6px' },
-        h('div', { class: 'grow', style: 'min-width:0;flex:1 1 180px' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, H(l.host) || l.remark),
-          h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, 'у продавца: ' + l.remark + (l.created ? ' · создан ботом' : ''))),
-        btn('', () => rename(l), 's ghost', 'edit', { 'aria-label': 'Переименовать', title: 'Переименовать хост' }),
-        btn('Отвязать', () => detach(l), 's ghost')))),
-      h('div', { class: 'chips', style: 'margin:8px 0 0;padding:0' }, btn('Назвать по-английски', namesEn, 's', 'globe'))) : null,
     V ? h('div', { class: 'notice' + (VS.via_error ? '' : (VS.via_skip || []).length || (VS.via_bad || []).length ? ' info' : ' ok'), style: 'margin:10px 0 0;flex-wrap:wrap' }, h('span', { class: 'i' }, ic(VS.via_error ? 'alert' : 'chart')),
       h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, VS.via_error ? 'Трафик не считается' : VH.length > 1 ? 'Трафик считают ваши серверы' : 'Трафик считает ваш сервер'),
         VS.via_error ? `Серверы продавца работают напрямую: ${VS.via_error}` : `Выход: ${VH.map(viaName).join(', ')}. Серверов продавца с учётом: ${(VS.via || []).length}.`,
         !VS.via_error && (VS.via_skip || []).length ? h('div', { class: 's', style: 'margin-top:4px' }, 'Напрямую: ' + VS.via_skip.join(', ')) : null,
         !VS.via_error && (VS.via_bad || []).length ? h('div', { class: 's', style: 'margin-top:4px' }, 'Сейчас не используются: ' + VS.via_bad.join('; ')) : null),
       h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Выбрать серверы', viaPick, 's'), btn('Пустить напрямую', viaOff, 's ghost'))) : null,
-    x.auto && x.auto.on ? h('div', { class: 's', style: 'margin-top:10px' }, (x.auto.section ? `Новые серверы из раздела «${x.auto.name}» добавляются сами` : 'Новые серверы добавляются сами') + (x.auto.title ? ` как «${x.auto.title} N»` : '')) : null,
-    h('div', { class: 'chips', style: 'margin-top:12px' },
-      btn('Обновить сейчас', refresh, 's primary', 'refresh'),
-      here ? null : btn('Добавить серверы', () => open([]), 's', 'plus'),
-      V || !x.links.length ? null : btn('Считать трафик', viaPick, 's', 'chart'),
-      x.links.length ? btn('Автодобавление', autoPick, 's') : null,
-      btn(x.paused ? 'Продолжить' : 'Пауза', act(`upstreams/${x.id}`, 'PATCH', { paused: !x.paused }), 's'),
-      btn('Настройки', settings, 's', 'sliders'), btn('Отключить', remove, 's danger')),
-    here ? upForm(U, U.meta) : null);
+    h('div', { class: 'chips', style: 'margin-top:14px' }, btn('Обновить сейчас', refresh, 'primary', 'refresh'), here ? null : btn('Добавить серверы', () => open([]), '', 'plus')),
+    here ? upForm(U, U.meta) : null,
+    h('div', { class: 'up-more' },
+    x.links.length ? h('details', { class: 'up-links', open: U.openLinks === x.id || null, ontoggle: e => { U.openLinks = e.target.open ? x.id : null; } },
+      h('summary', null, h('span', { class: 'ic-tile' }, ic('route')), h('span', { class: 'grow' }, h('b', null, 'Хосты'), h('small', null, `Обновляются: ${x.links.length}`)), ic('chevD')),
+      h('div', { class: 'hint', style: 'margin-top:6px' }, 'Названия бот при обновлениях не трогает.'),
+      h('div', { class: 'list', style: 'margin-top:8px' }, x.links.map(l => h('div', { class: 'li', style: 'flex-wrap:wrap;row-gap:6px' },
+        h('div', { class: 'grow', style: 'min-width:0;flex:1 1 180px' }, h('div', { class: 't', style: 'white-space:normal;overflow-wrap:anywhere' }, H(l.host) || l.remark),
+          h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, 'у продавца: ' + l.remark + (l.created ? ' · создан ботом' : ''))),
+        btn('', () => rename(l), 's ghost', 'edit', { 'aria-label': 'Переименовать', title: 'Переименовать хост' }),
+        btn('Отвязать', () => detach(l), 's ghost'))))) : null,
+      h('div', null, [x.links.length ? ['plus', 'Новые серверы', x.auto && x.auto.on ? `Добавляются сами${x.auto.section ? ` из «${x.auto.name}»` : ''}${x.auto.title ? ` как «${x.auto.title} N»` : ''}` : 'Добавляете сами', autoPick] : null,
+        V || !x.links.length ? null : ['chart', 'Считать трафик', 'Через ваши ноды', viaPick], x.links.length ? ['globe', 'Назвать по-английски', '', namesEn] : null,
+        ['sliders', 'Настройки подписки', 'Название, расписание, устройство', settings], [x.paused ? 'refresh' : 'clock', x.paused ? 'Продолжить' : 'Пауза', x.paused ? '' : 'Хосты останутся как есть', act(`upstreams/${x.id}`, 'PATCH', { paused: !x.paused })],
+        ['trash', 'Отключить подписку', '', remove]].filter(Boolean).map(hubRow))));
 }
 function setUpstreams(pid) {
   const gs = groups();
@@ -590,12 +587,13 @@ function setUpstreams(pid) {
           : [r.error, ...(r.errors || [])].filter(Boolean).join(' '),
         (r.log || []).length ? h('div', { class: 'log', style: 'margin-top:8px' }, r.log.join('\n')) : null),
       btn('', () => { U.result = null; render(); }, 's ghost', 'x', { 'aria-label': 'Скрыть' })) : null,
-    U.form && !U.form.id ? upForm(U, M) : U.form ? null : btn('Подключить подписку продавца', startForm, 'primary', 'plus'),
+    U.form && !U.form.id ? upForm(U, M) : null,
     upLeft(U),
     h('div', { style: 'margin-top:16px' },
       !L ? sk(120) : L.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, L.error))
         : !L.upstreams.length ? (U.form ? null : h('p', { class: 'faint' }, 'Подписок продавцов в этой группе пока нет.'))
-        : L.upstreams.map(x => upCard(U, x, hosts))));
+        : L.upstreams.map(x => upCard(U, x, hosts))),
+    U.form ? null : btn('Подключить подписку продавца', startForm, L && L.upstreams && L.upstreams.length ? '' : 'primary', 'plus'));
 }
 
 /* ═════════ Переезд бота ═════════ */

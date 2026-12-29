@@ -207,11 +207,14 @@ function detailsState() { const m = {}; detailsKeys().forEach(([k, d]) => { m[k]
 function detailsRestore(m) { detailsKeys().forEach(([k, d]) => { if (k in m && d.open !== m[k]) d.open = m[k]; }); }
 function parentOf(r) {
   const phone = innerWidth < 720;
-  if (r.name === 'group' && /^\d+\/((auto|hosts|protect)\/.|rent|guard)/.test(r.arg)) { const [p, s] = r.arg.split('/'); return `group/${p}/${{ rent: 'auto', guard: 'protect' }[s] || s}`; }
+  if (r.name === 'group' && /^\d+\/((auto|hosts|protect|mon|settings)\/.|rent|guard)/.test(r.arg)) { const [p, s] = r.arg.split('/'); return `group/${p}/${{ rent: 'auto', guard: 'protect' }[s] || s}`; }
   if (r.name === 'group') return r.arg.includes('/') && phone ? 'group/' + r.arg.split('/')[0] : 'groups';
   if (r.name === 'script') return 'settings/scripts';
   if (r.name === 'report') return 'settings/reports';
-  if (r.name === 'emoji') return 'settings/look';
+  if (r.name === 'emoji') return 'settings/look/emoji';
+  if (r.name === 'settings' && r.arg.includes('/')) return 'settings/' + r.arg.split('/')[0];
+  if (r.name === 'stats' && r.arg) return 'stats';
+  if (r.name === 'advice') return 'overview';
   if (r.name === 'guard' && r.arg) return r.arg.includes('/') ? 'guard/' + r.arg.split('/')[0] : 'guard';  // карточка → группа → раздел
   if (r.name === 'settings' && r.arg) return phone ? 'settings' : null;
   if (r.name === 'clients' && r.arg) return 'clients';
@@ -559,9 +562,8 @@ function vOverview() {
           signalOn() ? sgGroups(gs) : h('div', { class: 'list' }, gs.map(groupRow)))),
       h('section', { class: 'section' },
         h('div', { class: 'section-h' }, h('h2', null, 'Недавно'), btn('Все задачи', () => go('activity'), 'ghost s more')),
-        D.jobs.length ? h('div', { class: 'list' }, D.jobs.slice(0, 7).map(taskRow)) : empty('activity', 'Пока тихо', 'Здесь появятся установки, обновления и починки.'))),
-    statsSection(),
-    adviceSection(gs.filter(p => D.nodes[p.id])),
+        D.jobs.length ? h('div', { class: 'list' }, D.jobs.slice(0, innerWidth < 720 ? 3 : 7).map(taskRow)) : empty('activity', 'Пока тихо', 'Здесь появятся установки, обновления и починки.'))),
+    h('section', { class: 'section' }, h('div', { class: 'section-h' }, h('h2', null, 'Блокировки')), h('div', { class: 'list' }, [statsRow(), adviceRow(gs.filter(p => D.nodes[p.id]))].map(hubRow))),
   ];
 }
 function groupRow(p) {
@@ -930,26 +932,14 @@ function heroBanner() {
   return k === 'none' ? null : h('div', { class: 'ov-hero', 'aria-hidden': 'true' }, h('img', { src: `/static/hero-${k}.webp`, alt: '', decoding: 'async', draggable: 'false' }));
 }
 const LOOK_KEYS = ['mode'];
-function vLook() {
-  const sheet = (...k) => h('div', { class: 'sheet form', style: 'padding:16px;max-width:640px;margin-bottom:16px' }, ...k);
-  return [pageH('Интерфейс и тема'),
-    sheet(fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
-      'Только для вас — на всех ваших устройствах. Цвет экрана показывает состояние: зелёный — всё работает, красный — есть проблема.')),
-    isAdmin() && D.st.theme_global ? lookForAll() : null,
-    isAdmin() ? h('div', { style: 'max-width:640px' }, emojiPack(), avatarLive()) : null];
-}
 function lookForAll() {  // администратор: оформление по умолчанию для всех пользователей бота
   const t = { ...(D.st.theme || {}), mode: themePref };
-  const apply = () => confirmAct({ title: 'Применить для всех?', icon: ['contrast', 'run'], ok: 'Применить',
+  confirmAct({ title: 'Применить для всех?', icon: ['contrast', 'run'], ok: 'Применить',
     text: 'Ваша тема станет у всех пользователей бота. Личный выбор у них сбросится на этот; потом каждый сможет поменять у себя. Своя картинка фона у других не появится.',
     fn: async () => {
       const r = await api('theme', 'POST', { scope: 'all', ...Object.fromEntries(LOOK_KEYS.filter(k => t[k] !== undefined && !(k === 'bg' && t.bg === 'image')).map(k => [k, t[k]])) });
       D.st.theme_global = r.global; toast('Оформление для всех обновлено', 'Пользователи увидят его при следующем открытии'); render();
     } });
-  return h('div', { class: 'sheet form', style: 'padding:16px;max-width:640px;margin-bottom:20px' },
-    h('h3', { style: 'margin:0 0 4px' }, 'Для всех пользователей'),
-    h('p', { class: 'muted', style: 'margin:0 0 12px' }, 'Сделать ваше оформление общим. Видно только администраторам.'),
-    h('div', null, btn('Применить моё оформление ко всем', apply, 's')));
 }
 function vMore() {
   const row = (i, t, s, fn) => h('button', { type: 'button', class: 'li', onclick: fn }, h('div', { class: 'ic-tile' }, ic(i)),
@@ -1072,7 +1062,7 @@ function openPalette(only) {   // only — выбор из короткого с
   document.body.append(scrim, pal); layers.push(close); syncBack(); draw(); inp.focus();
 }
 
-const VIEWS = { overview: vOverview, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport, emoji: vEmoji,
+const VIEWS = { overview: vOverview, advice: vAdvice, nodes: vNodes, stats: vStats, guard: vGuard, clients: vClients, decisions: vDecisions, agent: vAgent, groups: vGroups, group: vGroup, activity: vActivity, settings: vSettings, script: vScript, report: vReport, emoji: vEmoji,
   look: () => { setTimeout(() => go('settings/look')); return skeleton(); }, more: () => (innerWidth >= 720 ? (setTimeout(() => go('settings')), skeleton()) : vMore()) };
 // кнопка из сообщения бота открывает приложение сразу на нужном экране: /app?go=guard/1/ключ
 { const to = new URLSearchParams(location.search).get('go');

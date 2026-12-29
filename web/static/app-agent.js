@@ -58,7 +58,7 @@ function vAgent() {
   const send = () => { const t = (UI.agQ || '').trim(); if (t && !A.run) return agAsk({ text: t }); };
   const head = pageH('Помощник', ai.main ? `${ai.main_name} · сегодня ${agUsd(ai.today)} из ${agUsd(ai.limit)}` : 'Сам смотрит ноды, проверки, журналы и аренду — и объясняет, что делать');
   if (!ai.main) return [head, empty('zap', 'Подключите нейросеть', 'Нужен ключ DeepSeek, Kimi, Qwen, Claude или Gemini. Для начала хватит DeepSeek: вопрос стоит несколько центов.',
-    btn('Открыть «Подключения»', () => go('settings/connections'), 'primary', 'key'))];
+    btn('Открыть «Подключения»', () => go('settings/connections/ai'), 'primary', 'key'))];
   return [head, h('div', { class: 'ag' },
     !ms.length && !A.run ? [h('p', { class: 'muted', style: 'margin:0' }, 'Спросите своими словами. Помощник сам посмотрит ноды, проверки из России, журналы, сбои и аренду. Он только читает и советует: ничего не меняет и не покупает. Пароли, ключи и данные клиентов в нейросеть не уходят.'),
       h('div', { class: 'chips' }, AG_ASK.map(q => btn(q, () => agAsk({ text: q }), 's')))] : null,
@@ -94,7 +94,7 @@ function aiConn(st, S, input, checkRow) {
         opts.map(m => h('option', { value: m.id, selected: m.id === cur }, m.id + (m.price ? ` · ${m.price}` : '')))),
       x.loading ? 'Загружаю список моделей…' : x.err ? h('span', null, 'Список не загрузился: ' + x.err + ' ', btn('Повторить', () => { L[p] = null; load(p); render(); }, 's ghost'))
         : (x.live === false ? 'Провайдер не отдал список, здесь известные боту модели. ' : '') + 'Цена — за 1 млн токенов, вопрос / ответ. Без цены — бот её не знает и считает расход с запасом. ' + (S[k].help || '')); };
-  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, h('b', { style: 'font-size:15px' }, 'Нейросети'),
+  return h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, 
     h('p', { class: 'muted', style: 'margin:0' }, 'Для «Помощника», разбора блокировок, Стража, «Моих скриптов» и новостей панели. Хватит одного ключа, второй нужен для второго мнения.'),
     AI_NAMES.map(([p, l, note]) => h('details', { class: 'more-opts', ontoggle: e => { if (e.target.open) load(p); } }, h('summary', null, l, has(p) ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'ключ есть') : note ? h('span', { class: 'faint', style: 'margin-left:8px;font-weight:400' }, note) : null),
       h('div', { class: 'form', style: 'margin-top:12px' }, input(p + '_key'), model(p), input(p + '_proxy'), checkRow('ai/' + p, [p + '_key', p + '_model', p + '_proxy'].filter(k => S[k]))))),

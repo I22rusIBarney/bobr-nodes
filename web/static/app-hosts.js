@@ -55,20 +55,21 @@ function hostsWatch(pid) {
   if (!X.hosts) return hostErr(pid, X);
   const all = X.hosts.map((x, i) => ({ x, i, s: hostState(pid, x), n: hostName(x) })), q = (UI.hq || '').trim().toLowerCase(), f = UI.hf || '', t = UI.ht || '', sel = UI.hsel;
   const bad = all.filter(r => r.s.k === 'bad' || r.s.k === 'warn'), on = all.filter(r => r.s.k !== 'off'), dis = all.filter(r => r.x.kind === 'disabled').length;
-  const fits = r => (!q || [r.x.remark, hostAddr(r.x), HKIND[r.x.kind], ...(r.x.tags || [])].join(' ').toLowerCase().includes(q)) && (!t || (t[0] === '#' ? (r.x.tags || []).includes(t.slice(1)) : t === 'lost' ? hostLost(r.x) : r.x.kind === t))
-    && (!f || (f === 'bad' ? bad.includes(r) : r.s.k === 'off'));
+  const match = r => (!q || [r.x.remark, hostAddr(r.x), HKIND[r.x.kind], ...(r.x.tags || [])].join(' ').toLowerCase().includes(q)) && (!t || (t[0] === '#' ? (r.x.tags || []).includes(t.slice(1)) : t === 'lost' ? hostLost(r.x) : r.x.kind === t));
+  const fits = r => match(r) && (f === 'bad' ? bad.includes(r) : f === 'off' ? r.s.k === 'off' : r.s.k !== 'off');
   const list = all.filter(fits).sort((a, b) => HS_RANK[a.s.k] - HS_RANK[b.s.k] || (a.x.kind === 'disabled') - (b.x.kind === 'disabled') || a.i - b.i);
+  const rest = f || (!q && !t) ? 0 : all.filter(r => r.s.k === 'off' && match(r)).length, long = !sel && !q && !t && f !== 'bad' && list.length > 20 && !UI.hAll;
   const flt = (v, l, n, cls) => h('button', { type: 'button', class: cls || '', 'aria-pressed': String(f === v), onclick: () => { UI.hf = v; render(); } }, l + (n ? ' ' + n : ''));
   const row = r => { const { x, s, n } = r, lost = hostLost(x), can = x.kind !== 'disabled';
     return h('button', { type: 'button', class: 'hs-row' + (s.k === 'off' ? ' off' : ''), 'data-host': x.uuid, disabled: sel && !can || null, 'aria-pressed': sel ? String(sel.has(x.uuid)) : null,
       onclick: () => { if (!sel) return go(`group/${pid}/hosts/${x.uuid}`); sel.has(x.uuid) ? sel.delete(x.uuid) : sel.add(x.uuid); render(); } },
       sel ? h('input', { type: 'checkbox', class: 'ns-ck', checked: sel.has(x.uuid) || null, disabled: !can || null, tabindex: '-1', style: 'pointer-events:none', 'aria-hidden': 'true' }) : h('span', { class: 'fl' }, n.flag || ic(x.kind === 'balancer' ? 'layers' : 'globe')),
       h('span', { style: 'min-width:0' }, h('span', { class: 'nm', style: 'display:block' }, n.name), h('span', { class: 'ad' + (lost ? ' warn' : ''), style: lost ? 'display:block' : null }, lost ? 'Скрыт, клиенты его не получают' : [h('span', null, x.address), x.port ? h('span', null, ':' + x.port) : null]), s.k === 'off' ? null : hostBar(s)),
-      hostPill(s), h('span', { class: 'ms' }, s.ms ? `${s.ms} мс` : x.kind === 'disabled' ? '' : '—')); };
+      s.k === 'off' ? null : [hostPill(s), h('span', { class: 'ms' }, s.ms ? `${s.ms} мс` : '—')]); };
   const sum = h(bad.length ? 'button' : 'div', { type: bad.length ? 'button' : null, class: 'sheet hs-sum ' + (bad.some(r => r.s.k === 'bad') ? 'sg-t-hot' : bad.length ? 'sg-t-near' : 'sg-t-ok'), onclick: bad.length ? () => { UI.hf = f === 'bad' ? '' : 'bad'; UI.hq = UI.ht = ''; render(); } : null },
     h('span', null, h('small', null, 'Под наблюдением'), h('b', null, `${on.length} из ${all.length}`), dis ? h('small', null, `${dis} ${dis === 1 ? 'выключен' : 'выключены'} в панели`) : null),
     h('span', { class: 'st2' }, h('span', null, h('b', null, !X.enabled ? 'Проверка не идёт' : !on.length ? 'Ничего не выбрано' : bad.length ? 'Есть сбои' : on.every(r => r.s.k === 'wait') ? 'Ждём проверку' : 'Сбоев нет'),
-      h('small', null, !X.enabled ? 'У группы не включён мониторинг' : !on.length ? 'Нажмите «Выбрать» и отметьте хосты' : bad.length ? `${pl(bad.length, 'хост', 'хоста', 'хостов')}, показать` : on.every(r => r.s.k === 'wait') ? 'До 5 минут' : 'Проходят все проверенные')), bad.length ? ic('chevR') : null));
+      h('small', null, !X.enabled ? 'У группы не включён мониторинг' : !on.length ? 'Выберите хосты ниже' : bad.length ? `${pl(bad.length, 'хост', 'хоста', 'хостов')}, показать` : on.every(r => r.s.k === 'wait') ? 'До 5 минут' : 'Проходят все проверенные')), bad.length ? ic('chevR') : null));
   const free = list.filter(r => r.x.kind !== 'disabled'), pick = sel ? all.filter(r => sel.has(r.x.uuid)) : [], toOn = pick.filter(r => r.s.k === 'off'), toOff = pick.filter(r => r.s.k !== 'off');
   const bulk = (rs, v) => { hwSet(pid, rs.map(r => r.x), v); UI.hsel = null; toast(v ? `Включил проверку: ${rs.length}` : `Выключил проверку: ${rs.length}`, v ? 'Первые результаты — в течение 5 минут' : ''); render(); };
   return h('div', { class: 'hs' }, sum,
@@ -76,16 +77,19 @@ function hostsWatch(pid) {
       h('input', { 'data-k': 'hq', type: 'search', placeholder: 'Название, адрес или тег', value: UI.hq || '', oninput: e => { UI.hq = e.target.value; render(); } })),
       h('button', { type: 'button', class: 'icon-btn' + (t ? ' on' : ''), 'aria-label': 'Фильтр по типу и тегу', onclick: () => hostFilter(all) }, ic('sliders'))),
     h('div', { class: 'hs-flt' }, sel ? [h('b', null, `Отмечено: ${pick.length}`), h('button', { type: 'button', class: 'pick', onclick: () => { free.every(r => sel.has(r.x.uuid)) ? sel.clear() : free.forEach(r => sel.add(r.x.uuid)); render(); } }, free.length && free.every(r => sel.has(r.x.uuid)) ? 'Снять все' : `Отметить все (${free.length})`)]
-      : [flt('', 'Все'), flt('bad', 'Сбои', bad.length, bad.length ? 'warn' : ''), flt('off', 'Без проверки', all.length - on.length), h('button', { type: 'button', class: 'pick', onclick: () => { UI.hsel = new Set(); render(); } }, 'Выбрать')]),
+      : [flt('', 'Все', on.length), flt('bad', 'Сбои', bad.length, bad.length ? 'warn' : ''), flt('off', 'Без проверки', all.length - on.length), h('button', { type: 'button', class: 'pick', onclick: () => { UI.hsel = new Set(); render(); } }, 'Выбрать')]),
     t ? h('div', { class: 'chips', style: 'margin-bottom:10px' }, h('button', { type: 'button', class: 'chip', 'aria-pressed': 'true', onclick: () => { UI.ht = ''; render(); } }, t[0] === '#' ? t.slice(1) : t === 'lost' ? 'Не в подписке' : HKIND[t], ' ', ic('x'))) : null,
-    list.length ? [h('div', { class: 'hs-hd', 'aria-hidden': 'true' }, h('span', { style: 'grid-column:1/3' }, 'Хост'), h('span', null, 'Проходит'), h('span', null, 'Отклик')), h('div', { class: 'sheet hs-list sg-t-ok' }, list.map(row))]
-      : f === 'bad' && !q && !t ? empty('check', 'Сбоев нет', 'Все проверенные хосты открываются из России.') : empty('search', 'Таких хостов нет', all.length ? 'Измените поиск или фильтр.' : 'В панели пока нет хостов.'),
-    sel ? h('div', { class: 'bulk', role: 'toolbar', 'aria-label': 'Проверка отмеченных' }, btn(`Включить${toOn.length ? ` (${toOn.length})` : ''}`, () => bulk(toOn, true), 's primary', null, { disabled: !toOn.length || null }), btn(`Выключить${toOff.length ? ` (${toOff.length})` : ''}`, () => bulk(toOff, false), 's', null, { disabled: !toOff.length || null }),
+    list.length ? [f === 'off' ? null : h('div', { class: 'hs-hd', 'aria-hidden': 'true' }, h('span', { style: 'grid-column:1/3' }, 'Хост'), h('span', null, 'Проходит'), h('span', null, 'Отклик')), h('div', { class: 'sheet hs-list sg-t-ok' }, list.slice(0, long ? 15 : list.length).map(row)), long ? h('div', { class: 'chips', style: 'margin-top:10px' }, btn(`Показать все (${list.length})`, () => { UI.hAll = true; render(); }, 's ghost')) : null]
+      : f === 'bad' && !q && !t ? empty('check', 'Сбоев нет', 'Все проверенные хосты открываются из России.')
+      : !all.length ? empty('search', 'Хостов нет', 'В панели пока нет хостов.') : !q && !t && f === 'off' ? empty('check', 'Проверяются все хосты', '') : !q && !t ? empty('radar', 'Ничего не проверяется', 'Выберите хосты, которые бот будет открывать из России.', btn('Выбрать хосты', () => { UI.hf = 'off'; UI.hsel = new Set(); render(); }, 'primary'))
+      : empty('search', 'Таких хостов нет', rest ? '' : 'Измените поиск или фильтр.'),
+    rest ? h('button', { type: 'button', class: 'btn s ghost', style: 'margin-top:10px', onclick: () => { UI.hf = 'off'; render(); } }, `Без проверки нашлось: ${rest}`) : null,
+    sel ? h('div', { class: 'bulk', role: 'toolbar', 'aria-label': 'Проверка отмеченных' }, f === '' ? null : btn(`Включить${toOn.length ? ` (${toOn.length})` : ''}`, () => bulk(toOn, true), 's primary', null, { disabled: !toOn.length || null }), f === 'off' ? null : btn(`Выключить${toOff.length ? ` (${toOff.length})` : ''}`, () => bulk(toOff, false), 's', null, { disabled: !toOff.length || null }),
       h('span', { class: 'sp' }), btn('Готово', () => { UI.hsel = null; render(); }, 's')) : null);
 }
 function hostFilter(all) {
   const count = fn => all.filter(r => fn(r.x)).length, tags = [...new Set(all.flatMap(r => r.x.tags || []))].sort((a, b) => count(x => (x.tags || []).includes(b)) - count(x => (x.tags || []).includes(a)));
-  let close; const chip = (v, l) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String((UI.ht || '') === v), onclick: () => { UI.ht = UI.ht === v ? '' : v; close(); render(); } }, l);
+  let close; const chip = (v, l) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String((UI.ht || '') === v), onclick: () => { UI.ht = UI.ht === v ? '' : v; if (UI.ht === 'disabled') UI.hf = 'off'; close(); render(); } }, l);
   const lost = count(hostLost);
   close = modal({ title: 'Показать хосты', low: true, body: h('div', { class: 'form' },
     fld('Тип', h('div', { class: 'chips' }, chip('', 'Любой'), ['node', 'loose', 'balancer', 'disabled'].filter(k => count(x => x.kind === k)).map(k => chip(k, `${HKIND[k]} ${count(x => x.kind === k)}`)), lost ? chip('lost', `Не в подписке ${lost}`) : null)),

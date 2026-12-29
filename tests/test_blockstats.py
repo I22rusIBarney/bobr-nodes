@@ -166,3 +166,13 @@ def test_collect_lifetime_watch_and_lost(tmp_path):
     loc = {r['key']: r for r in s['locations']}
     assert loc['de']['months'] == 1.0 and loc['fi']['nodes'] == 1 and loc['fi']['months'] == 0.0
     assert blocks[0]['lost'] and abs(blocks[0]['end'] - (now - 14 * DAY)) < 2 and s['overall']['hours'] is None
+
+
+def test_timeline_sums_to_total():
+    now = 100 * DAY
+    blocks = [{'addr': f'n{i}', 'name': f'n{i}', 'start': now - d * DAY, 'end': now - d * DAY + 9 * 3600, 'cause': 'ru_block', 'fix': 'mask'} for i, d in enumerate((1, 2, 40, 89))]
+    for days in (30, 90, 180, 365):
+        s = bs.summarize([b for b in blocks if b['start'] >= now - days * DAY], [], now, days)
+        line = s['timeline']
+        assert sum(x['n'] for x in line) == s['total_episodes'] and line[0]['t'] == now - days * DAY and line[-1]['end'] == now
+        assert all(a['end'] == b['t'] for a, b in zip(line, line[1:])) and len(line) <= 14 and 'n0' in line[-1]['who']
