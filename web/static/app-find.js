@@ -28,15 +28,15 @@ const PLACES = [
   ['g:map', 'Хранение данных', 'сколько хранить история ip журнал подключений', { i: 'globe' }],
   ['g:online', 'Онлайн группы', 'средний онлайн обычный пик по дням недели часам график упал вырос отклонение сигнал', { i: 'chart', at: '' }],
   ['g:auto', 'Минимум участия', 'сам автопилот автоматически без вопросов', { i: 'zap' }],
-  ['g:auto', 'Обновление нод', 'автообновление версия remnawave node', { i: 'up' }],
-  ['g:auto', 'Обновление серверов', 'обновлять систему ubuntu перезагружать если нужно пакеты vps', { i: 'up' }],
-  ['g:auto', 'Вход по SSH', 'только для бота закрыть порт 22 кого ещё пускать', { i: 'key' }],
-  ['g:auto', 'Нагрузка и онлайн', 'следить за нагрузкой процессор cpu перегрузка', { i: 'chart' }],
-  ['g:auto', 'Автоматический перезапуск серверов', 'зависла перезагрузить', { i: 'refresh', at: 'Автоматический перезапуск', none: 'Перезапуск есть у групп с серверами из Bobr Cloud.' }],
-  ['g:auto', 'Перезапускать Xray, когда кончается память', 'память оперативная ram автоматически ночью', { i: 'refresh', at: 'Память' }],
-  ['g:auto', 'Деньги: автопродление и запас', 'автопродление предупредить баланс оплата', { i: 'wallet', at: 'Деньги' }],
-  ['g:auto', 'Автомасштабирование', 'докупить ноды лимит перегружена купить сам', { i: 'plus' }],
-  ['g:auto', 'Аренда серверов', 'продлить срок оплата сервер luxhost turtleguard', { i: 'wallet' }],
+  ['g:auto/nodes', 'Обновление нод', 'автообновление версия remnawave node', { i: 'up', at: '' }],
+  ['g:auto/os', 'Обновление серверов', 'обновлять систему ubuntu перезагружать если нужно пакеты vps', { i: 'up', at: '' }],
+  ['g:auto/ssh', 'Вход по SSH', 'только для бота закрыть порт 22 кого ещё пускать', { i: 'key', at: '' }],
+  ['g:auto/load', 'Нагрузка и онлайн', 'следить за нагрузкой процессор cpu перегрузка предел людей', { i: 'chart', at: '' }],
+  ['g:auto/fix', 'Автоматический перезапуск серверов', 'зависла перезагрузить перезапускать зависший сервер', { i: 'refresh', at: 'Перезапускать зависший сервер', none: 'Перезапуск есть у групп с серверами LuxHost или TurtleGuard.' }],
+  ['g:auto/fix', 'Перезапускать Xray, когда кончается память', 'память оперативная ram автоматически ночью', { i: 'refresh' }],
+  ['g:auto/rent', 'Деньги: автопродление и запас', 'автопродление предупредить баланс оплата', { i: 'wallet', at: '' }],
+  ['g:auto/scale', 'Автомасштабирование: докупка нод', 'докупить ноды лимит перегружена купить сам', { i: 'plus', at: '' }],
+  ['g:auto/rent', 'Аренда серверов', 'продлить срок оплата сервер luxhost turtleguard', { i: 'wallet', at: '' }],
   ['g:protect', 'Блокировка торрентов', 'torrent blocker торрент бан вебхук webhook', { i: 'shield' }],
   ['g:protect', 'Фильтр входящих', 'ingress filter сканеры', { i: 'shield' }],
   ['g:protect', 'Фильтр исходящих', 'egress filter порты спам', { i: 'shield' }],
@@ -140,7 +140,7 @@ function placeCmds() {
     const askGroup = () => gs.length === 1 ? inGroup(gs[0].id) : openPalette({ ph: 'В какой группе?', cmds: gs.map(p => ({ g: 'Группы', once: 1, l: p.name, s: inBg(p.id) ? 'в фоне' : '', i: 'layers', fn: () => inGroup(p.id) })) });
     const askNode = () => openPalette({ ph: 'У какой ноды?', cmds: ns.map(n => ({ g: 'Ноды', once: 1, l: n.name, s: (n.domain || n.address) + ' · ' + n.group, flag: n.country,
       fn: () => { const [tab, page] = sub.split('/'); UI.tabs.node = tab; UI.relay = null; UI.nset = page ? { id: n.id, page, jump: true } : null; if (parse().name === 'node') UI.ovKey = ''; run('node/' + n.id); }, q: [n.name, n.address, n.domain, n.country, n.group].join(' ') })) });
-    const S = k === 'g' ? GSEC(gs[0], []).find(x => x.id === sub).l : '', set = w.startsWith('settings/') && SETTINGS().find(x => 'settings/' + x.id === w), nav = NAV.find(x => x.id === w);
+    const S = k === 'g' ? GSEC(gs[0], []).find(x => x.id === sub.split('/')[0]).l : '', set = w.startsWith('settings/') && SETTINGS().find(x => 'settings/' + x.id === w), nav = NAV.find(x => x.id === w);
     const where = k === 'g' ? 'Группа → ' + S : k === 'h' ? 'Группа → Хосты' : k === 'n' ? NW[sub.split('/')[0]] : k === 'guard' ? 'Страж' : set ? 'Настройки → ' + set.l : nav ? nav.l : '';
     if (w.startsWith('settings/') && !set) return null;
     return { g: 'Внутри разделов', l, s: where, i: o.i, k: 'place/' + w + '/' + l, q: [l, kw, where].join(' '), fn: k === 'n' ? askNode : /^(g|h|guard)$/.test(k) ? askGroup : () => run(w) };

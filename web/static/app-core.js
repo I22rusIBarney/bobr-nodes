@@ -104,7 +104,13 @@ function tgLayout() {
   let ctop = ca.top || 0;
   // старые клиенты не сообщают высоту полосы с кнопками Telegram — берём её стандартную высоту
   if (tg.isFullscreen && !ctop && ['ios', 'android'].includes(tg.platform)) ctop = 48;
-  st.setProperty('--tg-safe-area-inset-top', (sa.top || 0) + 'px');
+  // iPhone: кнопки Telegram уже поверх страницы, а высоту строки состояния он не сообщил — шапка заезжала под них. Просим ещё раз, пока берём обычную
+  let stop = sa.top || 0;
+  if (!stop && ctop && tg.platform === 'ios' && innerHeight > innerWidth) {
+    stop = screen.height >= 852 ? 59 : screen.height >= 812 ? 47 : 20;
+    if (!tgLayout.asked) { tgLayout.asked = true; try { window.Telegram.WebView.postEvent('web_app_request_safe_area'); } catch (e) { /* старый клиент */ } }
+  }
+  st.setProperty('--tg-safe-area-inset-top', stop + 'px');
   st.setProperty('--tg-safe-area-inset-bottom', (sa.bottom || 0) + 'px');
   st.setProperty('--tg-content-safe-area-inset-top', ctop + 'px');
   st.setProperty('--tg-content-safe-area-inset-bottom', (ca.bottom || 0) + 'px');

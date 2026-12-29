@@ -635,7 +635,7 @@ function vGroups() {
 }
 const GD = {};  // подробности группы: профиль, автоматизация
 // разделы группы — по задачам, а не по механизмам; старые названия вкладок ведут в новые разделы
-const GSEC_OLD = { conn: 'settings', clean: 'settings', guard: 'protect', plugins: 'protect', rent: 'auto' };
+const GSEC_OLD = { conn: 'settings', clean: 'settings', guard: 'protect', plugins: 'protect' };
 const GSEC = (g, ns) => {
   const bad = ns.filter(ill).length, on = ns.reduce((s, n) => s + (n.online || 0), 0), rs = D.rent[g.id] || [];
   return [
@@ -661,7 +661,7 @@ function groupHosts(g) {
     { watch: hostsWatch, upstreams: setUpstreams, balancer: p => [balTest(p), setBalancer(p)], routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
 }
 function vGroup(arg) {
-  const [pidS, sec0] = String(arg).split('/'), pid = +pidS, g = groups().find(p => p.id === pid);
+  const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'auto' && ASET[p0] ? p0 : '', g = groups().find(p => p.id === pid);
   if (!g) return [pageH('Группа не найдена'), empty('layers', 'Такой группы нет', 'Возможно, её удалили или у вас нет к ней доступа.', btn('К группам', () => go('groups'), 'primary'))];
   const ns = allNodes().filter(n => n.pid === pid), mobile = innerWidth < 720, secs = GSEC(g, ns);
   const sec = secs.some(x => x.id === (GSEC_OLD[sec0] || sec0)) ? (GSEC_OLD[sec0] || sec0) : (mobile ? '' : 'nodes');
@@ -679,11 +679,13 @@ function vGroup(arg) {
   const S_ = secs.find(x => x.id === sec);
   const content = { nodes: () => groupNodes(g, ns), online: () => groupOnline(g), hosts: () => groupHosts(g), mon: () => groupMon(g),
     protect: () => [groupPlugins(g), groupGuard(g), configCard(g.id)], map: () => groupMap(g),
-    auto: () => [groupAuto(g), section('Аренда серверов', groupRent(g))],
+    auto: () => groupAuto(g, page),
     settings: () => [groupBg(g), groupConn(g), section('Уборка', groupCleanup(g)), section('Дубли в Cloudflare', groupCfClean(g))] }[sec]();
+  if (page && mobile) return [h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/auto`) }, ic('chevL'), S_.l), pageH(ASET[page][0]), content];
+  const inner = page ? [h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/auto`) }, ic('chevL'), S_.l), h('h2', { class: 'set-h' }, ASET[page][0])] : h('h2', { class: 'set-h' }, S_.l);
   return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]
     : [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head,
-      h('div', { class: 'set-grid' }, h('div', { class: 'set-nav-wrap' }, nav), h('div', { style: 'min-width:0' }, h('h2', { class: 'set-h' }, S_.l), content))];
+      h('div', { class: 'set-grid' }, h('div', { class: 'set-nav-wrap' }, nav), h('div', { style: 'min-width:0' }, inner, content))];
 }
 function loadFields() { if (!D.fields) { D.fields = { loading: true }; api('fields').then(r => { D.fields = r; }).catch(e => { D.fields = { error: e.message }; }).then(() => render(true)); } return D.fields; }
 /* форма группы: поля и подсказки — с сервера (/api/fields), как в классическом интерфейсе */

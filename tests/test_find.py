@@ -40,7 +40,9 @@ def test_places_point_to_real_sections():
     for where, label, _, o in rows:
         k, _, sub = where.partition(':')
         if k == 'g':
-            assert f"{{ id: '{sub}'" in more, where
+            sec, _, page = sub.partition('/')
+            assert f"{{ id: '{sec}'" in more, where
+            assert not page or re.search(rf"\b{page}: \['", every[every.index('const ASET'):][:700]), where
         elif k == 'h':
             assert f"['{sub}'" in more, where
         elif k == 'n':
