@@ -34,8 +34,8 @@ function sshSection(g, a, save) {
     confirmAct({ title: 'Закрыть SSH для всех, кроме бота?', icon: ['shield', 'run'], ok: 'Закрыть', text: ['Вы сами по SSH на ноды тоже не войдёте: сначала нажмите «Открыть на час» или добавьте свой адрес.',
       'Каждый сервер закрывается на пробу: бот не смог войти заново — вход откроется сам через четыре минуты. Бот не появлялся трое суток — тоже откроется.'], fn: go }); };
   const t = x => new Date(x * 1000).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
-  return section('Вход по SSH',
-    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Только для бота', 'Остальных отсекает фаервол, и подборщики паролей больше не грузят серверы и fail2ban. VPN и панель это не затрагивает', a.ssh_lock, toggle)),
+  return [
+    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Только для бота', 'Подборщики паролей до серверов не достучатся. VPN и панель это не затрагивает', a.ssh_lock, toggle)),
     a.ssh_lock || rows.some(x => x.state === 'closed' || x.state === 'hour') ? sheet2(
       h('div', null, h('b', null, s.busy ? 'Обхожу серверы…' : closed.length ? `Закрыт: ${pl(closed.length, 'сервер', 'сервера', 'серверов')}` : hour.length ? 'Открыт на время' : 'Пока не закрыт'),
         hour.length ? h('div', { class: 'muted', style: 'margin-top:4px' }, hour.map(x => `${x.name} — открыт до ${t(x.until)}`).join(', ')) : null,
@@ -45,65 +45,91 @@ function sshSection(g, a, save) {
       closed.length && !s.busy ? h('div', { class: 'chips' }, h('select', { class: 'sel', 'aria-label': 'Какую ноду открыть', onchange: e => { sshSection.pick = e.target.value; } },
           h('option', { value: '' }, 'все ноды'), closed.map(x => h('option', { value: x.uuid, selected: sshSection.pick === x.uuid || null }, x.name))),
         btn('Открыть на час', () => act('hour', closed.some(x => x.uuid === sshSection.pick) ? sshSection.pick : '', 'Открываю на час'), 's', 'clock')) : null,
-      a.ssh_lock && bad.length && !s.busy ? h('div', null, btn('Попробовать ещё раз', () => act('retry', '', 'Пробую'), 's', 'retry')) : null) : null);
+      a.ssh_lock && bad.length && !s.busy ? h('div', null, btn('Попробовать ещё раз', () => act('retry', '', 'Пробую'), 's', 'retry')) : null) : null];
 }
 const sheet2 = (...kids) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, ...kids);
-function groupAuto(g) {
+/* короткий список: что сейчас включено — видно сразу, сами настройки на отдельных страницах (адрес group/<группа>/auto/<страница>) */
+const ASET = { nodes: ['Обновление нод', 'up'], os: ['Обновление серверов', 'server'], ssh: ['Вход по SSH', 'key'], load: ['Нагрузка и онлайн', 'chart'], fix: ['Автоматический перезапуск', 'refresh'],
+  rent: ['Аренда серверов', 'wallet'], scale: ['Докупка нод', 'plus'] };
+const WDAYS = ['по понедельникам', 'по вторникам', 'по средам', 'по четвергам', 'по пятницам', 'по субботам', 'по воскресеньям'];
+const whenText = (day, hour) => { const t = `${day == null ? 'каждый день' : WDAYS[day]} в ${hour}:00`; return t[0].toUpperCase() + t.slice(1); };
+const dayText = d => new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+function groupAuto(g, page) {
   const key = 'a' + g.id, st = GD[key];
   if (!st) { GD[key] = { loading: true }; api(`profiles/${g.id}/auto`).then(r => { GD[key] = { a: r }; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); }
   if (!st || st.loading) return h('div', { class: 'sk', style: 'height:300px' });
   if (st.err) return empty('alert', 'Не загрузилось', st.err, btn('Повторить', () => { delete GD[key]; render(); }, 'primary'));
   const a = st.a;
   const save = async patch => { try { Object.assign(a, await api(`profiles/${g.id}/auto`, 'POST', { ...patch, tz: tzNow() })); toast('Сохранено'); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
-  const last = a.last || {};
-  const lastText = last.date ? `Последний запуск ${last.date}` + (last.tag ? ` → ${last.tag}: обновлено ${(last.done || []).length}` + ((last.failed || []).length ? `, ошибок ${last.failed.length}` : '') : ': всё уже было свежим') : '';
-  const sheet = (...kids) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, ...kids);
-  return h('div', { style: 'max-width:760px' },
-    calmSection(g, st),
-    section('Обновление нод',
-      h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Автообновление', 'По одной, с проверкой. Новая версия не вышла на связь — бот вернёт прежнюю и остановится', a.update, v => save({ update: v }))),
-      a.update ? sheet(fld('Когда', h('div', { class: 'chips' },
-        h('select', { class: 'sel', 'aria-label': 'День', value: a.weekday == null ? '' : String(a.weekday), onchange: e => save({ weekday: e.target.value === '' ? null : +e.target.value }) },
-          h('option', { value: '' }, 'каждый день'), (a.weekdays || WD).map((d, i) => h('option', { value: String(i) }, d))),
-        hourSel(a.hour, x => save({ hour: x }))), lastText || 'Время — по часовому поясу этого устройства.')) : h('div', { style: 'margin-bottom:22px' })),
-    section('Обновление серверов',
-      h('div', { class: 'list', style: 'margin-bottom:10px' },
-        switchRow('Обновлять систему', 'Раз в неделю бот ставит свежие пакеты Ubuntu и Debian, в том числе безопасность: по одному серверу, с проверкой ноды. Docker и настройки не трогает', a.os, v => save({ os: v })),
-        switchRow('Перезагружать, если нужно', 'Новое ядро начинает работать только после перезагрузки. Нода пропадает на минуту-две, следующая — когда эта вернулась. Сервер с ботом или панелью бот не перезагружает', a.os_reboot, v => save({ os_reboot: v }))),
-      sheet(a.os ? fld('Когда', h('div', { class: 'chips' },
-        h('select', { class: 'sel', 'aria-label': 'День', value: String(a.os_day), onchange: e => save({ os_day: +e.target.value }) }, (a.weekdays || WD).map((d, i) => h('option', { value: String(i) }, d))),
-        hourSel(a.os_hour, x => save({ os_hour: x }))), 'Время — по часовому поясу этого устройства.') : null,
-        osLast(a.os_last || {}),
-        h('div', null, (a.os_last || {}).running ? btn('Обновить состояние', () => { delete GD[key]; render(); }, 's', 'refresh')
-          : btn('Обновить сейчас', () => confirmAct({ title: 'Обновить систему на серверах?', icon: ['up', 'run'], ok: 'Обновить', text: ['Все ноды группы на связи, по одному серверу. Займёт от нескольких минут до часа и больше, итог придёт в Telegram.',
-            a.os_reboot ? 'Если серверу нужна перезагрузка, бот её сделает: нода пропадёт на минуту-две.' : 'Перезагружать серверы бот не будет.'],
-            fn: async () => { await api(`profiles/${g.id}/os`, 'POST', {}); a.os_last = { ...(a.os_last || {}), running: true, now: '', done: [] }; render(); toast('Обновление началось'); } }), 's', 'up')))),
-    sshSection(g, a, save),
-    section('Нагрузка и онлайн',
-      h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Следить за нагрузкой', 'Процессор, память, диск, трафик раз в 15 минут. Нода упирается ~45 минут — бот напишет и посоветует тариф или ещё ноду', a.load, v => save({ load: v }))),
-      sheet(fld('Онлайн на ноду', numIn(a.online_max, x => save({ online_max: x }), { placeholder: '0' }),
-        a.online_max ? `Слежу за всеми включёнными нодами группы, их ${(a.online || []).filter(x => !x.off).length}. Онлайн держится от 90% предела ~15 минут — бот напишет заранее.` : '0 — не следить. Поставьте чуть выше обычного пика ноды.'),
-        (a.online || []).length ? h('div', { class: 'list', style: 'background:var(--sheet-2)' }, (st.all ? a.online : a.online.slice(0, 6)).map(x => h('div', { class: 'li' },
-          flag(x.country) ? h('span', { class: 'flag' }, flag(x.country)) : null, h('div', { class: 'grow' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, x.off ? 'выключена' : `сейчас ${x.now ?? '—'} · пик за сутки ${x.peak}`)),
-          a.online_max && x.peak >= a.online_max * 0.9 ? h('span', { class: 'st ' + (x.peak >= a.online_max ? 'bad' : 'warn') }, x.peak >= a.online_max ? 'полна' : 'почти полна') : null))) : null,
-        (a.online || []).length > 6 ? btn(st.all ? 'Свернуть' : `Показать все ноды (${a.online.length})`, () => { st.all = !st.all; render(); }, 's') : null)),
-    section('Память',
-      h('div', { class: 'list', style: 'margin-bottom:22px' }, switchRow('Перезапускать Xray, когда кончается память', 'Если память держится выше 90% и занимает её Xray, бот перезапустит его с 3 до 6 утра, а от 96% — сразу. Связь прервётся на несколько секунд. Не чаще раза в 12 часов на ноду; не помогло — неделю не трогает', a.mem_restart, v => save({ mem_restart: v })))),
-    luxOn() ? section('Серверы ' + luxNames(),
-      h('div', { class: 'list', style: 'margin-bottom:22px' }, switchRow('Автоматический перезапуск', 'Нода пропала, а сервер не отвечает или выключен — бот перезапустит его через хостера и напишет вам. Не чаще раза в 6 часов. Серверы, которые вы выключили в боте, не трогает', a.lux_restart, v => save({ lux_restart: v })))) : null,
-    section('Деньги',
-      sheet(fld('Автопродление серверов', seg([{ v: null, l: 'Не трогать' }, { v: true, l: 'Включать всем' }], a.renew === true ? true : null, x => save({ renew: x }), 'Автопродление'),
-          'Раз в 6 часов бот проверяет аренду и пишет, если сервер кончится через 3 дня и сам не продлится.'),
-        fld('Предупредить, если денег хватит меньше чем на', seg([{ v: 0, l: 'никогда' }, { v: 3, l: '3 дня' }, { v: 7, l: 'неделю' }, { v: 14, l: '2 недели' }], a.bal_days, x => save({ bal_days: x }), 'Прогноз баланса')))),
-    section('Автомасштабирование',
-      sheet(fld('Когда нода перегружена', seg([{ v: 'off', l: 'Только сообщить' }, { v: 'ask', l: 'Предлагать докупить' }], a.scale, x => save({ scale: x }), 'Автомасштабирование'),
-          a.scale === 'off' ? 'Бот может предложить соседа в той же локации — нагрузка разделится.'
-            : 'Только для нод, купленных ботом, не чаще раза в сутки на ноду. Предложение появится на главной: домен, тариф и сквады выбираете вы, без подтверждения бот ничего не покупает.'),
-        a.scale !== 'off' ? h('div', { class: 'row2' },
-          fld('Лимит докупленных нод', numIn(a.scale_max, x => save({ scale_max: Math.max(1, x) }))),
-          fld('Не тратить ниже, ₽', numIn(a.scale_floor, x => save({ scale_floor: x })), 'останется на балансе')) : null)),
-    h('div', { class: 'list' }, dangerRow('clock', 'Утренняя сводка', 'Итог по всем группам раз в день', btn('Настроить', () => go('settings/summary'), 's'))));
+  return h('div', { style: 'max-width:760px' }, page ? AUTO_PAGE[page](g, a, save, st) : autoHub(g, a, st));
 }
+function autoHub(g, a, st) {
+  const os = a.os_last || {}, need = (os.done || []).filter(x => x.need).length, osBad = (os.done || []).filter(x => x.error).length;
+  const ssh = a.ssh || {}, rows = ssh.rows || [], closed = rows.filter(x => x.state === 'closed').length, hour = rows.filter(x => x.state === 'hour').length, sshBad = rows.filter(x => x.state === 'err' || (x.err && x.state !== 'skip')).length;
+  const full = a.online_max ? (a.online || []).filter(x => !x.off && x.peak >= a.online_max).length : 0;
+  const rs = D.rent[g.id], risk = (rs || []).filter(x => x.risk || (x.days_left <= 3 && !x.auto_renew)), next = rs && rs.length ? Math.max(0, Math.round(Math.min(...rs.map(x => x.days_left)))) : null;
+  const srv = n => pl(n, 'сервер', 'сервера', 'серверов'), days = n => pl(n, 'день', 'дня', 'дней');
+  // [что сейчас, требует внимания]
+  const now = {
+    nodes: [a.update ? whenText(a.weekday, a.hour) : 'Выключено', a.update && ((a.last || {}).failed || []).length],
+    os: os.running ? ['Идёт сейчас'] : osBad ? [`Не обновились: ${srv(osBad)}`, 1] : need ? [`Ждут перезагрузки: ${srv(need)}`, 1] : [a.os ? whenText(a.os_day, a.os_hour) : 'Выключено'],
+    ssh: ssh.busy ? ['Обхожу серверы…'] : a.ssh_lock && sshBad ? [`Не закрылся: ${srv(sshBad)}`, 1] : hour ? [`Открыт на время: ${srv(hour)}`] : [a.ssh_lock ? 'Только для бота' + (closed ? ` · ${srv(closed)}` : '') : 'Открыт для всех'],
+    load: full ? [`Заполнены: ${pl(full, 'нода', 'ноды', 'нод')}`, 1] : [[a.load ? 'Бот следит' : 'Не следит', a.online_max ? `до ${a.online_max} онлайн на ноду` : ''].filter(Boolean).join(' · ')],
+    fix: [luxOn() && a.lux_restart ? (a.mem_restart ? 'Xray и зависший сервер' : 'Зависший сервер') : a.mem_restart ? 'Xray, когда кончается память' : 'Выключен'],
+    rent: rs == null ? ['Смотрю…'] : (D.rentErr || {})[g.id] ? ['Хостер не ответил', 1] : !rs.length ? ['Арендованных серверов нет'] : risk.length ? [`Скоро кончится аренда: ${srv(risk.length)}`, 1] : [`${srv(rs.length)} · ближайшая оплата ${next ? 'через ' + days(next) : 'сегодня'}`],
+    scale: [a.scale === 'off' ? 'Не предлагать' : `Предлагать, не больше ${a.scale_max}`],
+  };
+  if (now.nodes[1]) now.nodes[0] = `Не обновились: ${pl(a.last.failed.length, 'нода', 'ноды', 'нод')}`;
+  const row = k => { const [text, bad] = now[k];
+    return h('button', { type: 'button', class: 'li', 'data-as': k, onclick: () => go(`group/${g.id}/auto/${k}`) }, h('div', { class: 'ic-tile' + (bad ? ' ns-bad' : '') }, ic(bad ? 'alert' : ASET[k][1])),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, ASET[k][0]), h('div', { class: 's' + (bad ? ' ns-badt' : '') }, text)), h('span', { class: 'chev' }, ic('chevR'))); };
+  const group = (t, ks) => [h('div', { class: 'ns-g' }, t), h('div', { class: 'list', style: 'margin-bottom:18px' }, ks.map(row))];
+  return [calmSection(g, st), group('Обслуживание', ['nodes', 'os', 'ssh']), group('Если нода не справляется', ['load', 'fix', 'scale']), group('Деньги', ['rent']),
+    h('div', { class: 'list' }, h('button', { type: 'button', class: 'li', onclick: () => go('settings/summary') }, h('div', { class: 'ic-tile' }, ic('clock')),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, 'Утренняя сводка'), h('div', { class: 's' }, 'Одна на все группы')), h('span', { class: 'chev' }, ic('chevR'))))];
+}
+const daySel = (a, val, on, every) => h('select', { class: 'sel', 'aria-label': 'День', value: val == null ? '' : String(val), onchange: e => on(e.target.value === '' ? null : +e.target.value) },
+  every ? h('option', { value: '' }, 'каждый день') : null, (a.weekdays || WD).map((d, i) => h('option', { value: String(i) }, d)));
+const AUTO_PAGE = {
+  nodes(g, a, save) {
+    const last = a.last || {}, bad = last.failed || [];
+    return [h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Автообновление', 'По одной ноде. Новая версия не вышла на связь — бот вернёт прежнюю и остановится', a.update, v => save({ update: v }))),
+      a.update ? sheet2(fld('Когда', h('div', { class: 'chips' }, daySel(a, a.weekday, x => save({ weekday: x }), true), hourSel(a.hour, x => save({ hour: x }))), 'По часам этого устройства.'),
+        last.date ? h('div', null, h('b', null, `Последний раз ${dayText(last.date)}`), h('div', { class: 'muted' }, last.tag ? `Версия ${last.tag}, обновлено нод: ${(last.done || []).length}` : 'Обновлять было нечего'),
+          bad.map(x => h('div', { style: 'color:var(--warn);margin-top:4px;overflow-wrap:anywhere' }, `${x.name}: ${x.result || 'не обновилась'}`))) : null) : null];
+  },
+  os(g, a, save) {
+    const run = () => confirmAct({ title: 'Обновить систему на серверах?', icon: ['up', 'run'], ok: 'Обновить', text: ['Все ноды группы на связи, по одному серверу. Займёт от нескольких минут до часа и больше, итог придёт в Telegram.',
+      a.os_reboot ? 'Если серверу нужна перезагрузка, бот её сделает: нода пропадёт на минуту-две.' : 'Перезагружать серверы бот не будет.'],
+      fn: async () => { await api(`profiles/${g.id}/os`, 'POST', {}); a.os_last = { ...(a.os_last || {}), running: true, now: '', done: [] }; render(); toast('Обновление началось'); } });
+    return [h('div', { class: 'list', style: 'margin-bottom:10px' },
+      switchRow('Обновлять систему', 'Раз в неделю свежие пакеты Ubuntu и Debian, по одному серверу. Docker и настройки бот не трогает', a.os, v => save({ os: v })),
+      switchRow('Перезагружать, если нужно', 'Для нового ядра. Нода пропадает на минуту-две, следующая — когда эта вернулась. Сервер с ботом или панелью бот не перезагружает', a.os_reboot, v => save({ os_reboot: v }))),
+    sheet2(a.os ? fld('Когда', h('div', { class: 'chips' }, daySel(a, a.os_day, x => save({ os_day: x })), hourSel(a.os_hour, x => save({ os_hour: x }))), 'По часам этого устройства.') : null, osLast(a.os_last || {}),
+      h('div', null, (a.os_last || {}).running ? btn('Обновить состояние', () => { delete GD['a' + g.id]; render(); }, 's', 'refresh') : btn('Обновить сейчас', run, 's', 'up')))];
+  },
+  ssh: (g, a, save) => sshSection(g, a, save),
+  load(g, a, save, st) {
+    const on = a.online || [];
+    return [h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Следить за нагрузкой', 'Процессор, память, диск и трафик раз в 15 минут. Нода на пределе 45 минут — бот напишет', a.load, v => save({ load: v }))),
+      sheet2(fld('Онлайн на ноду, не больше', numIn(a.online_max, x => save({ online_max: x }), { placeholder: '0' }),
+        a.online_max ? 'Бот напишет, когда онлайн 15 минут держится у предела.' : '0 — не следить. Поставьте чуть выше обычного пика ноды.'),
+      on.length ? h('div', { class: 'list', style: 'background:var(--sheet-2)' }, (st.all ? on : on.slice(0, 6)).map(x => h('div', { class: 'li' },
+        flag(x.country) ? h('span', { class: 'flag' }, flag(x.country)) : null, h('div', { class: 'grow' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, x.off ? 'выключена' : `сейчас ${x.now ?? '—'} · пик за сутки ${x.peak}`)),
+        a.online_max && x.peak >= a.online_max * 0.9 ? h('span', { class: 'st ' + (x.peak >= a.online_max ? 'bad' : 'warn') }, x.peak >= a.online_max ? 'полна' : 'почти полна') : null))) : null,
+      on.length > 6 ? btn(st.all ? 'Свернуть' : `Показать все ноды (${on.length})`, () => { st.all = !st.all; render(); }, 's') : null)];
+  },
+  fix: (g, a, save) => h('div', { class: 'list' },
+    switchRow('Перезапускать Xray, когда кончается память', 'Память занята на 90% и больше, и держит её Xray: перезапуск с 3 до 6 утра, а от 96% сразу. Связь прервётся на несколько секунд. Не чаще раза в 12 часов', a.mem_restart, v => save({ mem_restart: v })),
+    luxOn() ? switchRow('Перезапускать зависший сервер', `Нода пропала, а сервер не отвечает: бот перезапустит его через ${luxNames()} и напишет. Не чаще раза в 6 часов. Выключенные вами серверы не трогает`, a.lux_restart, v => save({ lux_restart: v })) : null),
+  scale: (g, a, save) => sheet2(fld('Когда нода перегружена', seg([{ v: 'off', l: 'Только сообщить' }, { v: 'ask', l: 'Предлагать докупить' }], a.scale, x => save({ scale: x }), 'Докупка нод'),
+      a.scale === 'off' ? 'Бот может предложить вторую ноду в той же стране.' : 'Раз в сутки на ноду и только для нод, купленных ботом. Без вашего подтверждения бот ничего не покупает.'),
+    a.scale !== 'off' ? h('div', { class: 'row2' }, fld('Докупить не больше, нод', numIn(a.scale_max, x => save({ scale_max: Math.max(1, x) }))),
+      fld('Оставлять на балансе, ₽', numIn(a.scale_floor, x => save({ scale_floor: x })))) : null),
+  rent: (g, a, save) => [sheet2(fld('Автопродление серверов', seg([{ v: null, l: 'Не трогать' }, { v: true, l: 'Включать всем' }], a.renew === true ? true : null, x => save({ renew: x }), 'Автопродление'),
+      'Если сервер кончится через 3 дня и сам не продлится, бот напишет в любом случае.'),
+    fld('Предупредить, если денег хватит меньше чем на', seg([{ v: 0, l: 'никогда' }, { v: 3, l: '3 дня' }, { v: 7, l: 'неделю' }, { v: 14, l: '2 недели' }], a.bal_days, x => save({ bal_days: x }), 'Прогноз баланса'))), groupRent(g)],
+};
 
 /* ═════════ Страж подписок: раздача и перепродажа ═════════ */
 function groupGuard(g) {
