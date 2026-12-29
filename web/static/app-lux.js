@@ -2,7 +2,13 @@
 /* LuxHost и TurtleGuard в мастере установки: выбрать уже купленный сервер или купить новый — дальше обычная установка по SSH. */
 
 /* хостеры со своим API: код, имя, ключ в настройках администратора, поле состояния, раздел настроек пользователя, проверка */
-const HOSTERS = [{ h: 'lux', n: 'LuxHost', key: 'luxhost_key', st: 'lux', set: 'luxhost', chk: 'luxhost' }, { h: 'tg', n: 'TurtleGuard', key: 'turtle_key', st: 'turtle', set: 'turtle', chk: 'turtle' }];
+const HOSTERS = [{ h: 'lux', n: 'LuxHost', key: 'luxhost_key', st: 'lux', set: 'luxhost', chk: 'luxhost',
+  cab: 'https://app.luxhost.net', reg: 'https://app.luxhost.net/auth/invite/6ac3c624a24080a1b794cbbe' },
+{ h: 'tg', n: 'TurtleGuard', key: 'turtle_key', st: 'turtle', set: 'turtle', chk: 'turtle',
+  cab: 'https://turtleguard.cloud/panel', reg: 'https://turtleguard.cloud/register?ref=BK6JFQ9S' }];
+const extA = (url, text) => h('a', { href: url, target: '_blank', rel: 'noopener', style: 'text-decoration:underline;text-underline-offset:3px', onclick: e => { e.preventDefault(); openExternal(url); } }, text);
+/* куда идти за ключом: кабинет — всем, регистрация — пока ключа нет */
+const hostLinks = (H, set) => h('p', { class: 'muted', style: 'margin:0' }, extA(H.cab, 'Открыть кабинет ' + H.n), set ? null : h('span', { style: 'display:block;margin-top:6px' }, 'Нет аккаунта? ', extA(H.reg, 'Зарегистрироваться')));
 const LXA = {};
 const lxOf = H => LXA[H.h] || (LXA[H.h] = { d: null, err: '', loading: false, buy: null });
 /* у каждого свой ключ: у администратора — в «Подключениях», у пользователя — в «Настройки → имя хостера» */
@@ -153,6 +159,7 @@ function setLux(H) {
     h('div', { class: 'sheet form', style: 'padding:16px' },
       fld(`Ключ API ${H.n}`, h('input', { class: 'inp mono', type: 'password', 'data-k': H.h + '-key', autocomplete: 'off', value: st.val, placeholder: L.set ? `сохранён ${L.hint} · введите новый, чтобы заменить` : H.h === 'tg' ? 'crp_…' : 'lux_…', oninput: e => { st.val = e.target.value.trim(); } }),
         H.h === 'tg' ? 'Кабинет TurtleGuard → Настройки → API-токены, право «Управление VPS». Токен хранится на сервере бота, с ним можно тратить ваш баланс.' : 'Создаётся в кабинете LuxHost. Если там включён список разрешённых IP, добавьте адрес сервера бота — его подскажет администратор. Ключ хранится на сервере бота, с ним можно тратить ваш баланс.'),
+      hostLinks(H, L.set),
       h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить и проверить', go_, 'primary', 'refresh'), L.set ? btn('Отключить', off, 'ghost') : null),
       st.res ? h('div', { class: st.res.ok ? 'ru ok' : 'ru bad', role: 'status', style: 'font-weight:500' }, ic(st.res.ok ? 'check' : 'alert'), h('span', null, st.res.message)) : null));
 }
