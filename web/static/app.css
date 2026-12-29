@@ -710,3 +710,27 @@ label.hw-row:active { background: var(--rule); }
 .hw-q { display: flex; margin-bottom: 12px; }
 .hw-bar { margin: 12px 0; padding: 12px 14px; border-radius: var(--r-l); background: var(--sheet); }
 .hw-bar .hint { margin-top: 8px; }
+
+/* настройки ноды: список и страницы */
+.ns-g { margin: 0 0 8px; color: var(--ink-2); font-weight: 600; font-size: 14px; }
+.ic-tile.ns-bad { color: var(--warn); background: var(--warn-soft); }
+.li .s.ns-badt { color: var(--warn) !important; }
+.drawer-h.ns-h h2 { display: block; font-size: 26px; line-height: 1.15; }
+.ns-page.one > .section-h:first-child { justify-content: flex-end; margin: 0 0 8px; }
+.ns-page.one > .section-h:first-child > h2, .ns-page.one > .section-h:first-child > h2 + .faint { display: none; }
+.ns-page.one > .section-h:first-child:not(:has(> .btn)) { display: none; }
+.ns-sum { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.ns-all { min-height: 44px; padding: 0 4px; border: 0; background: none; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.ns-sq { cursor: pointer; min-height: 52px; gap: 14px; }
+.ns-ck { appearance: none; flex: none; width: 24px; height: 24px; margin: 0; border: 2px solid var(--ink-3); border-radius: 8px; display: grid; place-items: center; cursor: pointer; }
+.ns-ck::before { content: ''; width: 12px; height: 6px; margin-top: -3px; border: solid currentColor; border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); opacity: 0; }
+.ns-ck:checked { background: var(--air-blue); border-color: var(--air-blue); color: #fff; } .ns-ck:checked::before { opacity: 1; }
+.signal .ns-ck:checked { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.signal[data-theme="dark"] .ns-ck:checked { background: var(--sg); border-color: var(--sg); color: #0D0F0A; }
+.ns-ck:disabled { opacity: .5; }
+.ns-page { margin-top: -10px; }
+.drawer-h.ns-h { padding-bottom: 12px; }
+.ns-page.one > .section-h:first-child:has(> .btn) { margin-top: -6px; }
+.ns-page .apply-bar { margin: 16px 0 0; box-shadow: 0 0 0 1px var(--rule), 0 12px 0 14px var(--paper); }
+.ns-bar { justify-content: space-between; gap: 14px; }
+.ns-diff { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.35; }
