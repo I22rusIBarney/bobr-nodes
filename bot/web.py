@@ -5239,14 +5239,18 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     # ── задачи ──
     # на сервере осталось чужое (прежняя нода, nginx, занятый порт): простой повтор не поможет — нужна чистая система
     LEFTOVER = re.compile(r'уже установлен nginx|сторонней конфигурации|address already in use|порт 443 (так и не освободился|всё ещё занят)'
-                          r'|nginx не удалился|already installed|is already in use', re.I)
+                          r'|nginx не удалился|already installed|is already in use|уже существует; (данные|его содержимое) не перезапис'
+                          r'|требуется разбор прежней|разбор предыдущей установки|порт (80|443) уже занят|правила (NAT|nftables) DNAT'
+                          r'|уже есть (Nuvrion Traffic Control|контейнер ноды)|не управляемая установка', re.I)
 
     def retry_kind(j: dict) -> str:
-        """Что предложить у упавшей задачи: reinstall — переустановить систему (на сервере мешает старое), retry — просто
-        повторить (сеть, apt, Bobr Cloud, DNS — пройдёт само). Переустановка возможна только у серверов Bobr Cloud."""
+        """Что предложить у упавшей задачи: wipe — почистить сервер (мешает старое), reinstall — чистить уже пробовали, нужна
+        новая система (бот умеет у Bobr Cloud и хостеров с ключом), retry — просто повторить (сеть, apt, DNS — пройдёт само)."""
         d = j['data']
-        if j['status'] != 'failed' or not d.get('server_id') or d.get('kind') in SERVICE_KINDS:
+        if j['status'] != 'failed' or d.get('kind') in SERVICE_KINDS or not d.get('ip'):
             return 'retry'
+        swept = bool((d.get('rebuild') or {}).get('swept'))
+        old = ('reinstall' if d.get('server_id') or d.get('lux') or (d.get('rebuild') or {}).get('lux') else 'retry') if swept else 'wipe'
         tail = ''
         path = runner.log_path(j['id'])
         if path.exists():
@@ -5254,7 +5258,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 f.seek(max(0, path.stat().st_size - 6000))
                 tail = engine.strip_ansi(f.read().decode('utf-8', 'replace'))
         last = tail.rsplit('===== ', 1)[-1]  # только последний запуск задачи
-        return 'reinstall' if LEFTOVER.search(last) or LEFTOVER.search(j['error'] or '') else 'retry'
+        return old if LEFTOVER.search(last) or LEFTOVER.search(j['error'] or '') or (d.get('ai') or {}).get('retry') == 'clean' else 'retry'
 
     SSH_FAIL = re.compile(r'SSH|ssh|Permission denied|войти|пароль|ключ|Connection (refused|timed out|reset)|No route to host|timed out|Host key|хост-ключ', re.I)
 
@@ -5382,6 +5386,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if b.get('force') and d.get('ip'):  # IP заблокирован в России, а ставить всё равно (например, ради CDN)
             store.patch_job_data(j['id'], ip_checked=d['ip'], ip_blocked=True)
             msg = 'Ставлю, хотя IP заблокирован в России'
+        elif b.get('wipe'):  # пользователь сам выбрал «почистить сервер и повторить»
+            if d.get('kind') in SERVICE_KINDS or not d.get('ip'):
+                raise ApiError('Почистить можно только сервер, на который ставится нода')
+            rb = d.get('rebuild') or {'uuid': '', 'ip': ''}
+            store.patch_job_data(j['id'], ai=None, rebuild={k: v for k, v in rb.items() if k not in ('reinstall_at', 'old_pw', 'fresh', 'left', 'reinstall')}
+                                 | {'wiped': False, 'done': False, 'swept': True})
+            msg = 'Бот уберёт с сервера прежнюю ноду и поставит новую'
         elif b.get('reinstall'):  # пользователь сам выбрал «переустановить систему и повторить»
             rb = d.get('rebuild') or {'uuid': '', 'ip': ''}
             lux = rb.get('lux') or d.get('lux')

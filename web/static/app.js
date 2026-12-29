@@ -371,15 +371,17 @@ async function setAutoRenew(n, v, input) {
   try { await api(`profiles/${n.pid}/rent/${n.rent.id}/autorenew`, 'POST', { value: v }); n.rent.auto_renew = v; toast(v ? 'Автопродление включено' : 'Автопродление выключено', n.name); }
   catch (e) { input.checked = !v; toast('Не получилось', e.message, 'bad'); }
 }
-async function retryJob(j, reinstall, force) {
+async function retryJob(j, reinstall, force, wipe) {
   let full;
   try { full = await api('jobs/' + j.id); } catch (e) { return toast('Не получилось', e.message, 'bad'); }
   const rebuy = !full.server_id && (full.stages || []).some(s => s.code === 'buy');
-  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST', { reinstall: !!reinstall, force: !!force }); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : r.message || null); D.job[j.id] = null; refreshSoon(); };
+  const run = async () => { const r = await api(`jobs/${j.id}/retry`, 'POST', { reinstall: !!reinstall, force: !!force, wipe: !!wipe }); toast('Задача запущена снова', r.rebuy ? 'Сервер покупается заново' : r.message || null); D.job[j.id] = null; refreshSoon(); };
   if (rebuy) confirmAct({ title: 'Купить сервер заново?', icon: ['wallet', 'warn'], ok: 'Повторить с покупкой', cls: 'danger solid',
     text: 'В прошлый раз сервер так и не был создан, поэтому повтор купит его снова и спишет оплату с баланса Bobr Cloud. Bobr Cloud сам возвращает деньги за несозданный сервер.', fn: run });
   else if (reinstall) confirmAct({ title: 'Переустановить систему?', icon: ['refresh', 'warn'], ok: 'Переустановить и повторить', cls: 'danger solid',
     text: (full.lux ? full.lux_name || 'LuxHost' : 'Bobr Cloud') + ' сотрёт всё на сервере и поставит чистую систему (3–15 минут), потом бот поставит ноду заново. Нужно, только если установке мешает то, что осталось на сервере.', fn: run });
+  else if (wipe) confirmAct({ title: 'Почистить сервер?', icon: ['trash', 'warn'], ok: 'Почистить и повторить', cls: 'danger solid',
+    text: `Бот остановит на ${full.ip || 'сервере'} прежнюю ноду, уберёт её остатки, nginx и сайт на нём, потом поставит новую ноду. Файлы ноды останутся в папке /opt. Если на сервере есть ваш сайт или другая работающая программа с nginx, не чистите.`, fn: run });
   else if (force) confirmAct({ title: 'Ставить на заблокированный IP?', icon: ['alert', 'warn'], ok: 'Ставить всё равно',
     text: 'Из России напрямую к этому IP не подключиться. Имеет смысл, если у ноды будет хост через Cloudflare CDN (установщик «XHTTP + VLESS Encryption») или вы скоро смените IP у хостера.', fn: run });
   else run().catch(e => toast('Не получилось', e.message, 'bad'));
@@ -892,6 +894,9 @@ function drawerTask(id) {
         j.access ? null : j.ip_blocked
           ? h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'),
               btn('Ставить всё равно', () => retryJob(j, false, true), 's ghost'), j.hoster_url ? btn('Кабинет хостера', () => openExternal(j.hoster_url), 's ghost', 'globe') : null)
+          : j.retry_kind === 'wipe'
+          ? h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Почистить сервер и повторить', () => retryJob(j, false, false, true), 's primary', 'refresh'), btn('Просто повторить', () => retryJob(j), 's ghost'),
+              j.can_reinstall && (!j.lux || luxJobMine(j)) ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null)
           : j.retry_kind === 'reinstall'
           ? h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Переустановить систему и повторить', () => retryJob(j, true), 's primary', 'refresh'), btn('Просто повторить', () => retryJob(j), 's ghost'))
           : h('div', { class: 'chips', style: 'margin:0;padding:0;flex-basis:100%' }, btn('Повторить', () => retryJob(j), 's primary', 'retry'), j.can_reinstall && (!j.lux || luxJobMine(j)) ? btn('Переустановить систему', () => retryJob(j, true), 's ghost') : null,

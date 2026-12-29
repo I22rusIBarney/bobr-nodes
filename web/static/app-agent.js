@@ -103,7 +103,7 @@ function aiConn(st, S, input, checkRow) {
 }
 
 /* ── помощь нейросети в других местах: упавшая задача, куда ставить ноду, проверка конфига ── */
-const AI_RETRY = { yes: 'Можно просто повторить.', no: 'Просто повторить не поможет.', clean: 'Нужна чистая система: «Переустановить систему и повторить».' };
+const AI_RETRY = { yes: 'Можно просто повторить.', no: 'Просто повторить не поможет.', clean: 'Мешают следы прежней установки: сервер надо почистить, кнопка выше.' };
 function aiJob(a) {
   return h('div', { class: 'notice info', style: 'margin-bottom:16px' }, h('span', { class: 'i' }, ic('zap')), h('div', { class: 'grow', style: 'min-width:0' }, h('b', null, a.what), a.why || '',
     AI_RETRY[a.retry] ? h('div', { style: 'margin-top:6px' }, AI_RETRY[a.retry]) : null,
