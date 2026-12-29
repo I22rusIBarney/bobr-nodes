@@ -29,7 +29,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-emoji.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-hosts.js': 'application/javascript', 'app-emoji.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -5545,6 +5545,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             except engine.StepError:
                 reach = {}
         mon_st = store.mon_all(f'{p["id"]}:host:')
+        from . import hosthist
+        hist, owners, now = json.loads(store.get(f'host_hist:{p["id"]}') or '{}'), json.loads(store.get(f'host_nodes:{p["id"]}') or '{}'), time.time()
         keep = ('status', 'data', 'fail', 'up', 'total', 'by', 'checked_at', 'since')
         out = []
         for h in hosts:
@@ -5554,8 +5556,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         'kind': kind, 'hidden': bool(h.get('isHidden')), 'tags': h.get('tags') or [],
                         **({'reach': reach[h['uuid']]} if h['uuid'] in reach else {}),
                         'watched': kind != 'disabled' and watch.get(h['uuid'], kind == 'loose'),
+                        'node': owners.get(h['uuid'], ''), 'hist': hosthist.view(hist.get(h['uuid']), now),
                         'mon': {k: st.get(k) for k in keep} if st else None})
-        return J({'hosts': out, 'enabled': bool(p.get('mon_sub')), 'known': bool(kinds)})
+        return J({'hosts': out, 'enabled': bool(p.get('mon_sub')), 'known': bool(kinds), 'checkers': {str(c['id']): c.get('name') or 'Чекер' for c in store.checkers()}})
 
     @r.post('/api/profiles/{pid}/hosts/watch')
     async def hosts_watch_set(request):

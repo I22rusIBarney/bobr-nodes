@@ -20,7 +20,7 @@ import time
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from . import checker as ck
+from . import checker as ck, hosthist
 from . import engine
 from . import services as svc
 from . import sshaccess
@@ -587,13 +587,24 @@ class Monitor:
                      and ((t['templateJson'].get('remnawave') or {}).get('injectHosts'))}
         dns = await asyncio.to_thread(resolve_all, {n['address'] for n in nodes} | {h.get('address') or '' for h in hosts})
         votes = self.votes(prof, results, nodes, hosts, dns, injectors, chains)
-        _, loose = self.assign(nodes, hosts, dns, svc.bot_jobs_by_ip(self.store, prof['id']), injectors)
+        owned, loose = self.assign(nodes, hosts, dns, svc.bot_jobs_by_ip(self.store, prof['id']), injectors)
         # в базе, а не в кэше панели: кэш сбрасывается при любой правке в панели, и раздел «Хосты» терял разбор
         kinds = host_kinds(hosts, {h['uuid'] for h in loose}, injectors)
         if json.loads(self.store.get(f'host_kinds:{prof["id"]}') or '{}') != kinds:
             self.store.set(f'host_kinds:{prof["id"]}', json.dumps(kinds))
+        # чей это вход — для перехода к ноде со страницы хоста
+        owners = {h['uuid']: n['uuid'] for n in nodes for h, _ in owned.get(n['address']) or []}
+        if json.loads(self.store.get(f'host_nodes:{prof["id"]}') or '{}') != owners:
+            self.store.set(f'host_nodes:{prof["id"]}', json.dumps(owners))
         cfg = settings_of(prof)
         now = time.time()
+        if count:
+            hist = json.loads(self.store.get(f'host_hist:{prof["id"]}') or '{}')
+            mine = {v['uuid']: v for v in votes.values() if v['kind'] == 'host'}
+            for u, v in mine.items():
+                hosthist.add(hist, u, v, now)
+            live = {h['uuid'] for h in hosts}
+            self.store.set(f'host_hist:{prof["id"]}', json.dumps({u: x for u, x in hist.items() if u in live}, separators=(',', ':')))
         # для статистики: за какими нодами следим (выключенные и те, о ком чекеры молчат, — не наблюдение)
         self.store.watch(prof['id'], [(v.get('address') or a, ip, v.get('country') or '') for a, v in votes.items()
                                       if v['kind'] == 'node' and v['data'] > 0 and not v.get('disabled')

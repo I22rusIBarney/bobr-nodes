@@ -655,13 +655,14 @@ function groupNodes(g, ns) {
     : D.nodes[pid] ? empty('server', 'В группе нет нод', 'Добавьте первые — выберите страны и тариф.', btn('Добавить ноды', () => openDeploy(pid), 'primary', 'plus')) : skeleton()];
 }
 const HOST_TOOLS = [['watch', 'Проверка из России'], ['upstreams', 'Подписки продавцов'], ['balancer', 'Балансировщик'], ['routing', 'Роутинг'], ['transfer', 'Перенос'], ['mihomo', 'Для mihomo']];
+const hostTool = () => h('select', { class: 'sel', 'aria-label': 'Раздел хостов', onchange: e => { UI.ghost = e.target.value; render(); } }, HOST_TOOLS.map(([v, l]) => h('option', { value: v, selected: (UI.ghost || 'watch') === v || null }, l)));
 function groupHosts(g) {
   const t = UI.ghost || 'watch';
-  return [h('div', { style: 'margin-bottom:14px;max-width:820px' }, seg(HOST_TOOLS.map(([v, l]) => ({ v, l })), t, v => { UI.ghost = v; render(); }, 'Инструмент')),
+  return [innerWidth < 720 ? null : h('div', { class: 'hs-top' }, hostTool()),
     { watch: hostsWatch, upstreams: setUpstreams, balancer: p => [balTest(p), setBalancer(p)], routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
 }
 function vGroup(arg) {
-  const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'auto' && ASET[p0] ? p0 : '', g = groups().find(p => p.id === pid);
+  const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'auto' && ASET[p0] ? p0 : s0 === 'hosts' && p0 ? 'host' : '', g = groups().find(p => p.id === pid);
   if (!g) return [pageH('Группа не найдена'), empty('layers', 'Такой группы нет', 'Возможно, её удалили или у вас нет к ней доступа.', btn('К группам', () => go('groups'), 'primary'))];
   const ns = allNodes().filter(n => n.pid === pid), mobile = innerWidth < 720, secs = GSEC(g, ns);
   const sec = secs.some(x => x.id === (GSEC_OLD[sec0] || sec0)) ? (GSEC_OLD[sec0] || sec0) : (mobile ? '' : 'nodes');
@@ -677,13 +678,14 @@ function vGroup(arg) {
   const nav = h('div', { class: 'list set-nav', style: 'margin-bottom:14px' }, secs.map(item));
   if (!sec) return [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head, signalOn() && ns.length ? h('div', { class: 'sg-page-mini' }, sgMini(ns)) : null, nav];
   const S_ = secs.find(x => x.id === sec);
-  const content = { nodes: () => groupNodes(g, ns), online: () => groupOnline(g), hosts: () => groupHosts(g), mon: () => groupMon(g),
+  const content = { nodes: () => groupNodes(g, ns), online: () => groupOnline(g), hosts: () => page ? hostPage(g, p0) : groupHosts(g), mon: () => groupMon(g),
     protect: () => [groupPlugins(g), groupGuard(g), configCard(g.id)], map: () => groupMap(g),
     auto: () => groupAuto(g, page),
     settings: () => [groupBg(g), groupConn(g), section('Уборка', groupCleanup(g)), section('Дубли в Cloudflare', groupCfClean(g))] }[sec]();
+  if (page === 'host') { const b = h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/hosts`) }, ic('chevL'), 'Хосты'); return mobile ? [b, content] : [b, h('div', { style: 'max-width:820px' }, content)]; }
   if (page && mobile) return [h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/auto`) }, ic('chevL'), S_.l), pageH(ASET[page][0]), content];
   const inner = page ? [h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/auto`) }, ic('chevL'), S_.l), h('h2', { class: 'set-h' }, ASET[page][0])] : h('h2', { class: 'set-h' }, S_.l);
-  return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), pageH(S_.l), content]
+  return mobile ? [h('button', { type: 'button', class: 'back', onclick: () => go('group/' + pid) }, ic('chevL'), g.name), sec === 'hosts' ? h('div', { class: 'hs-top' }, pageH(S_.l), hostTool()) : pageH(S_.l), content]
     : [h('button', { type: 'button', class: 'back', onclick: () => go('groups') }, ic('chevL'), 'Группы'), head,
       h('div', { class: 'set-grid' }, h('div', { class: 'set-nav-wrap' }, nav), h('div', { style: 'min-width:0' }, inner, content))];
 }
