@@ -397,6 +397,8 @@ def make_fake_remote(engine, mock_sh: str, behaviour: dict):
                 return 0, 'APT_FREE 0\n'
             if 'authorized_keys' in cmd:
                 return 0, ''
+            if 'BN_SWEEP' in cmd:  # остатки прежней ноды: чистый сервер
+                return 0, ''
             if 'NV_DONE' in cmd:
                 return 0, 'NV_DONE\n' if ip in installed else ''
             if cmd.startswith('ln -sfn live/'):

@@ -644,7 +644,7 @@ class Runner:
         """Нода заново на том же сервере: убрать с сервера прежнюю (как при переделке в мост — каталог ноды
         уезжает в /opt/remnanode.bridge-<время>); не вышло — переустановить систему через Bobr Cloud.
         Потом прежняя нода уходит из панели — её место займёт новая с доменом."""
-        from . import relay as rl
+        from . import leftovers, relay as rl
         from .services import bridge_entries
         rb = d['rebuild']
         sid = d.get('server_id')
@@ -675,8 +675,8 @@ class Runner:
                 else:
                     login = {'ssh_user': 'root', 'ssh_password': d['password']}
                 r = engine.Remote({'ip': d['ip'], **login, 'known_hosts': self.known_hosts()}, None)
-                cmd = rl.convert_cmd('').replace('set +e; ', 'set +e; ' + self.WIPE_EXTRA, 1)
-                if rb.get('left'):   # следов нет — ничего на сервере не трогаем
+                cmd = rl.convert_cmd('').replace('set +e; ', 'set +e; ' + self.WIPE_EXTRA + leftovers.SWEEP + 'bn_sweep; ', 1)
+                if rb.get('left'):   # самой ноды нет — чужое на сервере не трогаем, остатки установщика уберёт установка
                     cmd = 'if [ ! -d /opt/remnanode ] && ! docker inspect remnanode >/dev/null 2>&1; then echo CONVERT_OK; exit 0; fi; ' + cmd
                 try:
                     _, out = await asyncio.to_thread(r.run, cmd, 300)

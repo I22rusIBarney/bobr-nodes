@@ -1936,6 +1936,9 @@ def drive_installer(child, a: dict, log) -> int:
     while True:
         i = child.expect(patterns)
         if i == len(rules):
+            why = re.findall(r'ОШИБКА: ([^\r\n]+)', strip_ansi(str(child.before or '')))
+            if why:
+                a['why'] = why[-1].strip()[:300]
             child.close()
             return child.exitstatus if child.exitstatus is not None else 128 + (child.signalstatus or 0)
         if i == len(rules) + 1:
@@ -2384,6 +2387,12 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
         if exists and not managed:
             raise StepError('/opt/remnanode уже есть, но это не управляемая установка — нужен ручной разбор')
         resume = exists and managed
+        if not exists:  # ноду убрали, а сайт-приманка и защита установщика остались — он на них остановится
+            from . import leftovers
+            _, out = r.run(leftovers.BEFORE_INSTALL, 300)
+            old = leftovers.found(strip_ansi(out))
+            if old:
+                log('на сервере остались следы прежней ноды — убрал их в /opt/bobr-old-<время>: ' + ', '.join(old))
         log('продолжаю прерванную установку (--resume)' if resume else 'запускаю установщик')
         a = dict(domain=node['domain'], node_port=prof.get('node_port') or 2222, panel_ips=prof['outgoing_ips'],
                  email=prof['email'], secret=secret, autoremove=prof.get('autoremove', True),
@@ -2395,7 +2404,7 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
                         True, int(prof.get('silence_timeout') or 2400))
         rc = drive_installer(child, a, log)
         if rc not in (0, 2):
-            raise StepError(f'установщик завершился с кодом {rc}')
+            raise StepError(f'установщик остановился: {a["why"]}' if a.get('why') else f'установщик завершился с кодом {rc}')
         log(f'установщик завершён, код {rc}' + (' (ждёт профиль из панели)' if rc == 2 else ''))
         if node.get('decoy', prof.get('decoy', True)):  # своя страница-приманка вместо общей у всех нод установщика
             from . import decoy
