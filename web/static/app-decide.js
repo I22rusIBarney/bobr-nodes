@@ -60,8 +60,8 @@ function avatarLive() {
     return h('div', { style: 'display:flex;gap:14px;align-items:center;flex-wrap:wrap' }, v, h('div', { style: 'flex:1 1 180px;min-width:0' }, h('b', null, c.title), A.now === kind ? h('span', { class: 'st ok', style: 'margin-left:8px' }, 'стоит сейчас') : null,
       c.has ? fld('Неподвижный кадр', h('input', { type: 'range', min: '0', max: String(c.sec), step: '0.1', value: String(c.frame || 0), 'aria-label': 'Кадр: ' + c.title, style: 'width:100%;accent-color:var(--btn)', oninput: e => { v.currentTime = +e.target.value; }, onchange: e => save({ frame: { [kind]: +e.target.value } }, 'Кадр выбран') })) : null,
       h('div', { class: 'chips', style: 'margin-top:8px' }, btn(c.has ? 'Заменить' : 'Загрузить MP4', () => pick(kind), c.has ? 's' : 'primary s'), c.has ? btn('Поставить', e => busyBtn(e, () => save({ show: kind }, 'Аватарка сменилась')), 's') : null))); };
-  return [h('div', { class: 'section-h' }, h('h2', null, 'Живая аватарка')),
-    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Показывать состояние', 'Упала нода или замолчала панель — аватарка бота меняется на «Аварию», через 10 спокойных минут возвращается. Она одна на всех, кто пользуется ботом, поэтому смотрит на группы администраторов', A.on, v => { render(); save({ on: v }); })),
+  return [
+    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Показывать состояние', 'При сбое в группах администраторов аватарка бота меняется на «Аварию» и возвращается через 10 спокойных минут', A.on, v => { render(); save({ on: v }); })),
     h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, clip('ok'), clip('alert'),
       A.on && A.why.length ? h('div', { class: 'muted' }, 'Сейчас авария: ' + A.why.join(', ')) : A.back ? h('div', { class: 'muted' }, `Аварии нет. «Всё работает» вернётся примерно через ${pl(A.back, 'минуту', 'минуты', 'минут')}.`) : null, A.err ? h('div', { class: 'err' }, 'Telegram не принял: ' + A.err + (A.retry ? `. Повторю в ${clock(A.retry * 1000)}` : '')) : null,
       h('div', { class: 'hint' }, 'Квадратный MP4 до 10 секунд и 2 МБ. Неподвижный кадр виден там, где Telegram не проигрывает ролик.'))];
@@ -70,7 +70,7 @@ function avatarLive() {
 /* группа «в фоне»: у каждого человека своя отметка */
 function groupBg(g) {
   const turn = v => api(`profiles/${g.id}/background`, 'POST', { on: v }).then(r => { D.st.bg = r.bg; D.av = null; api('decisions').then(q => { D.dec = q.items || []; render(true); }).catch(() => {}); toast(v ? 'Группа в фоне' : 'Группа снова на виду'); }).catch(x => toast('Не получилось', x.message, 'bad')).then(() => render());
-  return h('div', { class: 'list', style: 'max-width:760px;margin-bottom:22px' }, switchRow('Держать в фоне', 'Сообщения о группе не приходят в Telegram, даже об аварии и конце аренды: они остаются в колокольчике, а вопросы — в «Решениях». На цвет панели, аватарку, кнопку в чате и сводку она не влияет. Починка и обновления работают как прежде', inBg(g.id), turn));
+  return h('div', { class: 'list', style: 'max-width:760px;margin-bottom:22px' }, switchRow('Держать в фоне', 'Не писать о ней в Telegram, даже об аварии и аренде: всё останется в колокольчике и «Решениях». Починка работает как прежде', inBg(g.id), turn));
 }
 
 /* бот продаж: аватарки по временам года */

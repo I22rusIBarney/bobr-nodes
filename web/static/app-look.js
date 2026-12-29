@@ -10,7 +10,7 @@ const lkWait = (box, url) => box.err ? empty('alert', 'Не загрузилос
 
 function lookCard(pid) {
   const S = LK[pid] || (LK[pid] = {}), url = `profiles/${pid}/look`;
-  if (!S.d) return section('Глазами клиента', lkWait(S, url));
+  if (!S.d) return bare( lkWait(S, url));
   const d = S.d;
   if (!d.sub) return null;
   const put = (b, msg) => async e => busyBtn(e, async () => { try { S.d = await api(url, 'POST', b); if (msg) toast(msg); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(true); });
@@ -18,7 +18,7 @@ function lookCard(pid) {
   const KIND = { json: 'конфиг Xray', links: 'ссылки', mihomo: 'конфиг Mihomo' };
   const st = r => r.never ? ['', 'не отдаётся'] : r.err || r.why ? ['bad', 'проблема'] : ['ok', 'в порядке'];
   const links = d.rows.some(r => r.type === 'links' && r.id !== 'mihomo');
-  return section('Глазами клиента',
+  return bare(
     h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13px' }, 'Раз в час бот скачивает эту подписку как приложения и пишет, если серверов стало меньше или конфиг сломан.'),
     h('div', { class: 'list', style: 'margin-bottom:10px' },
       d.rows.map(r => { const [c, t] = st(r); return h('div', { class: 'li' },
@@ -36,7 +36,7 @@ function lookCard(pid) {
 
 function compareCard(pid) {
   const S = AB[pid] || (AB[pid] = {}), url = `profiles/${pid}/compare`;
-  if (!S.d) return section('Сравнение настроек', lkWait(S, url));
+  if (!S.d) return bare( lkWait(S, url));
   const d = S.d, t = d.test;
   if (t) {
     const r = t.res, col = (k, c) => h('div', { class: 'sheet', style: 'padding:14px 16px;min-width:0' + (r.better === k ? ';box-shadow:inset 0 0 0 2px var(--ok)' : '') },
@@ -47,21 +47,21 @@ function compareCard(pid) {
       r[k].rate != null ? h('div', { class: 'muted', style: 'font-size:13px' }, `${dec(r[k].rate)} в месяц на ноду`) : null);
     const stop = () => confirmAct({ title: 'Убрать сравнение?', icon: ['trash', 'warn'], ok: 'Убрать', text: ['Подсчёт пропадёт. Ноды и их настройки не меняются.'],
       fn: async () => { S.d = await api(url, 'POST', { stop: 1 }); S.f = null; render(true); } });
-    return section('Сравнение настроек',
+    return bare(
       h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px' }, col('a'), col('b')),
       h('p', { style: 'margin:0 0 4px' }, r.text),
       h('p', { class: 'muted', style: 'margin:0 0 12px;font-size:13px' }, t.told ? 'Срок вышел, подсчёт остановлен.' : r.left ? `Итог пришлю через ${pl(r.left, 'день', 'дня', 'дней')}.` : 'Итог пришлю сегодня.'),
       h('div', { class: 'chips', style: 'margin-bottom:22px' }, btn(t.told ? 'Новое сравнение' : 'Убрать', stop, 's')));
   }
   const intro = h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13px' }, 'Что помогает от блокировок: например, половине нод поставьте один сайт-донор, половине — другой. Бот посчитает, какие блокируют реже.');
-  if (!S.f) return section('Сравнение настроек', intro, h('div', { class: 'chips', style: 'margin-bottom:22px' }, d.nodes.length < 2 ? h('span', { class: 'faint' }, 'Нужно хотя бы две ноды.')
+  if (!S.f) return bare( intro, h('div', { class: 'chips', style: 'margin-bottom:22px' }, d.nodes.length < 2 ? h('span', { class: 'faint' }, 'Нужно хотя бы две ноды.')
     : btn('Сравнить две группы нод', () => { S.f = { a: '', b: '', of: {}, days: 14 }; render(); }, 's', 'plus')));
   const f = S.f, n = k => d.nodes.filter(x => f.of[x.addr] === k), cc = k => new Set(n(k).map(x => x.cc));
   const start = async e => busyBtn(e, async () => { try {
     S.d = await api(url, 'POST', { a: { name: f.a, addrs: n('a').map(x => x.addr) }, b: { name: f.b, addrs: n('b').map(x => x.addr) }, days: f.days }); S.f = null; toast('Начал считать', 'Меняйте на этих нодах только то, что сравниваете');
   } catch (x) { toast('Не получилось', x.message, 'bad'); } render(true); });
   const na = n('a').length, nb = n('b').length, mix = na && nb && [...cc('a')].sort().join() !== [...cc('b')].sort().join();
-  return section('Сравнение настроек', intro, h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' },
+  return bare( intro, h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' },
     fld('Группа А', h('input', { class: 'inp', maxlength: '40', 'data-k': 'aba', value: f.a, placeholder: 'Донор Microsoft', oninput: e => { f.a = e.target.value; } })),
     fld('Группа Б', h('input', { class: 'inp', maxlength: '40', 'data-k': 'abb', value: f.b, placeholder: 'Донор по стране', oninput: e => { f.b = e.target.value; } })),
     h('div', { class: 'fld' }, h('label', null, 'Ноды'), h('div', null, d.nodes.map(x => h('div', { style: 'display:flex;align-items:center;gap:12px;padding:6px 0' },
@@ -78,7 +78,7 @@ function compareCard(pid) {
 const SP = {};
 function spareCard(pid) {
   const S = SP[pid] || (SP[pid] = {}), url = `profiles/${pid}/spares`;
-  if (!S.d) return section('Запасные ноды', lkWait(S, url));
+  if (!S.d) return bare( lkWait(S, url));
   const on = S.d.nodes.filter(n => n.on), off = S.d.nodes.filter(n => !n.on);
   const put = async (n, v) => { S.d = await api(url, 'POST', { uuid: n.uuid, on: v }); refreshSoon(); render(true); };
   const add = n => confirmAct({ title: 'Убрать в запас?', icon: ['shield', 'run'], ok: 'В запас',
@@ -86,7 +86,7 @@ function spareCard(pid) {
   const del = n => confirmAct({ title: 'Вернуть в обычные?', icon: ['shield', 'run'], ok: 'Вернуть',
     text: n.for ? [`Сейчас она работает вместо «${n.for}» и останется в строю.`] : ['Её хосты снова включатся, клиенты увидят ноду после обновления подписки.'], fn: () => put(n, false) });
   const st = n => n.for ? ['run', 'в работе'] : !n.up ? ['bad', 'нет связи'] : n.ok === false ? ['bad', 'заблокирована'] : n.ok ? ['ok', 'готова'] : ['', 'проверю'];
-  return section('Запасные ноды',
+  return bare(
     h('p', { class: 'muted', style: 'margin:0 0 10px;font-size:13px' }, 'Готовая нода ждёт в резерве, клиентам не видна. Заблокируют другую — бот проверит запасную из России и поставит рядом, а когда та час проработает без сбоев, уберёт обратно. Ничего не покупает.'),
     on.length ? h('div', { class: 'list', style: 'margin-bottom:10px' }, on.map(n => { const [c, t] = st(n); return h('div', { class: 'li' },
       h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, n.name),

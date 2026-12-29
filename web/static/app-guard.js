@@ -68,17 +68,19 @@ const actBtns = (pid, f, after) => h('div', { class: 'chips' },
   btn('Перевыпустить', () => guardAct(pid, f, 'revoke', after), 's', 'refresh'), btn('Отключить', () => guardAct(pid, f, 'disable', after), 's danger'),
   f.ok ? null : btn('Всё в порядке', () => guardAct(pid, f, 'ok', after), 's'));
 
-/* столбики по дням: подозрительные (критично + внимание) */
-function dailyBars(daily) {
+/* столбики по дням: сколько подозрительных было в проверках. big — с подписями и чтением по нажатию */
+function dailyBars(daily, big) {
   const days = Object.keys(daily || {}).sort().slice(-14);
   if (days.length < 2) return null;
-  const max = Math.max(1, ...days.map(d => (daily[d].crit || 0) + (daily[d].warn || 0)));
-  return h('div', { style: 'display:flex;align-items:flex-end;gap:3px;height:54px;margin-top:10px', 'aria-label': 'Подозрительные по дням' },
-    days.map(d => { const x = daily[d], c = x.crit || 0, w = x.warn || 0;
-      return h('div', { title: `${d}: критично ${c}, внимание ${w}` + (x.revoke ? `, перевыпущено ${x.revoke}` : '') + (x.disable ? `, отключено ${x.disable}` : ''),
-        style: 'flex:1;display:flex;flex-direction:column-reverse;min-width:6px;height:100%' },
-        h('div', { style: `height:${c / max * 100}%;background:var(--air-red);border-radius:2px 2px 0 0` }),
-        h('div', { style: `height:${w / max * 100}%;background:var(--warn);opacity:.8` })); }));
+  const of = d => ({ c: daily[d].crit || 0, w: daily[d].warn || 0 }), max = Math.max(1, ...days.map(d => of(d).c + of(d).w)), nm = d => new Date(d + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+  const H = big ? 96 : 40, bar = d => { const { c, w } = of(d); return [w ? h('u', { class: 'w', style: `height:${Math.max(3, w / max * H)}px` }) : null, c ? h('u', { class: 'c', style: `height:${Math.max(3, c / max * H)}px` }) : null, c + w ? null : h('u', { class: 'z' })]; };
+  if (!big) return h('div', { class: 'gd-bars', 'aria-hidden': 'true' }, days.map(d => h('i', null, bar(d))));
+  const out = h('div', { class: 'go-read st-read', 'aria-live': 'polite' }), cells = days.map((d, i) => h('button', { type: 'button', 'aria-label': `${nm(d)}: критично ${of(d).c}, на заметку ${of(d).w}`, onclick: () => show(i) }, bar(d)));
+  const show = i => { const d = days[i], { c, w } = of(d), x = daily[d]; cells.forEach((b, k) => b.classList.toggle('on', k === i));
+    out.replaceChildren(h('span', null, nm(d)), h('span', null, [c ? `критично ${c}` : '', w ? `на заметку ${w}` : '', x.revoke ? `перевыпущено ${x.revoke}` : '', x.disable ? `отключено ${x.disable}` : ''].filter(Boolean).join(', ') || 'никого')); };
+  show(days.length - 1);
+  return h('div', { class: 'sheet go-card sg-t-ok' }, h('div', { class: 'go-h' }, h('h3', null, 'Подозрительные по дням')), h('div', { class: 'gd-leg' }, h('span', null, h('i', { class: 'c' }), 'Критично'), h('span', null, h('i', { class: 'w' }), 'На заметку')),
+    h('div', { class: 'gd-bars big' }, cells), h('div', { class: 'st-ax', 'aria-hidden': 'true' }, h('span', null, nm(days[0])), h('span', null, nm(days[days.length - 1]))), out);
 }
 
 function vGuard(arg) {
@@ -103,6 +105,7 @@ function vGuard(arg) {
     h('span', { class: 'chev' }, ic('chevR')))))];
 }
 
+const guardFold = (k, title, now, ...kids) => { const O = GU.open || (GU.open = {}); return h('details', { class: 'sheet hub-fold', open: O[k] || null, ontoggle: e => { O[k] = e.target.open; } }, h('summary', null, h('span', { class: 'grow' }, h('b', null, title), h('small', null, now)), ic('chevD')), ...kids); };
 /* итог дня от нейросети: последний разбор — сверху, раньшие — свёрнуто */
 const ACT_ICON = { disable: '🔴', revoke: '🟠', message: '🟠', watch: '🟡', none: '⚪' };
 function nightBlock(pid, a) {
@@ -113,9 +116,8 @@ function nightBlock(pid, a) {
     catch (x) { toast('Не получилось', x.message, 'bad'); } render(); });
   const n = nights[0], day = d => d.split('-').slice(1).reverse().join('.');
   const users = n ? n.users : [];
-  return h('section', { class: 'section', style: 'margin-bottom:18px' },
-    h('div', { class: 'section-h' }, h('h2', null, 'Итог дня от нейросети'), n ? h('span', { class: 'faint' }, `за ${day(n.day)} · ${ago(n.at * 1000)}`) : null),
-    h('div', { class: 'sheet', style: 'padding:14px 16px' },
+  return guardFold(pid + 'n', 'Итог дня от нейросети', n ? `За ${day(n.day)}: ` + (users.length ? pl(users.length, 'клиент', 'клиента', 'клиентов') + ' на разбор' : 'подозрительных не было') : a.night ? 'Первый придёт в полночь' : 'Выключен',
+    h('div', null,
       !n ? h('p', { style: 'margin:0 0 10px' }, a.night ? 'Первый итог придёт в ближайшую полночь по времени группы.' : 'Включите «Итог дня от нейросети» в настройках стража группы — или сделайте разбор сейчас.') : null,
       n && n.summary ? h('p', { style: 'margin:0 0 10px' }, n.summary) : null,
       n && !users.length ? h('p', { class: 'faint', style: 'margin:0 0 10px' }, 'За сутки подозрительных не было.') : null,
@@ -137,9 +139,8 @@ function extBlock(pid, a) {
   const off = () => confirmAct({ title: 'Отключить магазин?', text: 'Ключ перестанет работать, магазин больше не увидит выводы стража.', ok: 'Отключить', cls: 'danger', icon: ['shield', 'bad'],
     fn: async () => { await put('DELETE'); GU.ext = null; render(); } });
   const x = GU.ext && GU.ext.pid === pid ? GU.ext : null;
-  return h('section', { class: 'section', style: 'margin-top:18px' },
-    h('div', { class: 'section-h' }, h('h2', null, 'Для магазина')),
-    h('div', { class: 'sheet', style: 'padding:14px 16px' },
+  return guardFold(pid + 'x', 'Для магазина', a.ext ? (a.ext.used ? `Подключён, заходил ${ago(a.ext.used * 1000)}` : 'Код создан, магазин не подключался') : 'Показывать выводы в карточке клиента',
+    h('div', null,
       h('p', { style: 'margin:0 0 10px' }, 'Магазин покажет выводы стража в карточке клиента. Ключ даёт только чтение и только этой группы.'),
       x ? h('div', null,
         h('p', { style: 'margin:0 0 8px' }, 'В коде сразу и адрес, и ключ. Скопируйте его сейчас, второй раз не покажем, и вставьте в магазине: «Безопасность» → «Страж подписок».'),
@@ -163,7 +164,6 @@ function guardGroupView(pid) {
   const found = lvl === 'calm' ? calm : odd.filter(f => lvl === 'all' || f.level === lvl);
   const search = async v => { GU.q[pid] = v; if (v.trim().length < 2) { GU.found[pid] = null; return render(); }
     try { GU.found[pid] = (await api(`profiles/${pid}/guard/users?q=${encodeURIComponent(v.trim())}`)).users; } catch (x) { GU.found[pid] = []; } render(); };
-  const stat = (k, l, cls) => h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k ' + (cls || '') }, k), h('span', { class: 'l' }, l));
   const crit = odd.filter(f => f.level === 'crit').length, warn = odd.filter(f => f.level === 'warn').length;
   return [back,
     pageH(g.name, last.at ? `Последняя проверка ${tsAgo(last.at)}` : 'Ещё не проверяли', [a.running ? guardRunning(a.running) : btn('Проверить сейчас', check, '', 'radar'), btn('Настройки', () => { go('group/' + pid + '/protect/guard'); }, '', 'sliders')]),
@@ -188,11 +188,9 @@ function guardGroupView(pid) {
     (a.limited || []).length ? section('Сейчас ограничены', h('div', { class: 'list', style: 'margin-bottom:18px' }, a.limited.map(x => h('div', { class: 'li' },
       h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, `${ago(x.at * 1000)} · чистых проверок ${x.clean} из 24`)),
       btn('Снять', () => guardAct(pid, x, 'free', () => guardGroup(pid, true)), 's'))))) : null,
+    dailyBars((GU.list && (GU.list.groups || []).find(x => x.pid === pid) || {}).daily, true),
+    last.users != null ? h('div', { class: 'sheet go-card' }, h('div', { class: 'st-facts four' }, [[last.users, 'подписчиков'], [last.online, 'сейчас в сети'], [last.devices, 'устройств'], [last.ips, 'IP сейчас']].map(([v, l]) => h('div', null, h('b', null, v == null ? '—' : v.toLocaleString('ru-RU')), h('span', null, l))))) : null,
     nightBlock(pid, a),
-    h('div', { class: 'sheet', style: 'padding:14px 16px;margin:18px 0' },
-      h('div', { class: 'stats' }, stat(last.users ?? '—', 'подписчиков'), stat(last.devices ?? '—', 'устройств'), stat(last.online ?? '—', 'подключены сейчас'),
-        stat(last.ips ?? '—', 'IP подключений'), stat(crit, 'критично', crit ? 'bad' : ''), stat(warn, 'внимание', warn ? 'warn' : '')),
-      dailyBars((GU.list && (GU.list.groups || []).find(x => x.pid === pid) || {}).daily)),
     extBlock(pid, a)];
 }
 
@@ -341,6 +339,8 @@ function guardCard(pid, key) {
   if (!S.d) return [back, S.err ? empty('alert', 'Не загрузилось', S.err) : h('div', { class: 'sk', style: 'height:420px' })];
   const d = S.d, refresh = () => { delete GU.card[ck]; GU.grp[pid] = null; GU.list = null; };
   const sec = (title, sub, ...kids) => h('section', { class: 'section', style: 'margin-top:18px' }, h('div', { class: 'section-h' }, h('h2', null, title), sub ? h('span', { class: 'faint' }, sub) : null), ...kids);
+  /* подробности — свёрнуты, в строке главное */
+  const fold = (title, now, ...kids) => guardFold(ck + title, title, now, h('div', { style: 'padding-bottom:16px' }, ...kids));
   const row = (main, sub, right, extra) => h('div', { class: 'li', style: 'align-items:flex-start' + (extra || '') },
     h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'overflow-wrap:anywhere' }, main), sub), right || null);
   const at = ip => { const w = (d.where || {})[ip]; return w && w.text ? ' · ' + w.text : ''; };
@@ -358,9 +358,10 @@ function guardCard(pid, key) {
     d.month ? sec('Трафик', '', guardTraffic(ck, d.month)) : null,
     sec('Характер трафика', '', guardFlow(pid, key, ck)),
     d.places ? sec('Откуда подключался', d.places.length ? pl(d.places.length, 'город', 'города', 'городов') : '', guardPlaces({ id: pid }, ck, d)) : null,
-    isAdmin() ? sec('Разбор нейросетью', d.ai ? `${ago(d.ai.at * 1000)}` : '', aiBlock(pid, key, d)) : null,
-    sec('Цифры', '', h('div', { class: 'sheet', style: 'padding:14px 16px' },
-      h('div', { class: 'stats' },
+    h('div', { style: 'height:18px' }),
+    isAdmin() ? fold('Разбор нейросетью', d.ai ? `Сделан ${ago(d.ai.at * 1000)}` : 'Семья, раздача или перепродажа', aiBlock(pid, key, d)) : null,
+    fold('Цифры', `Риск ${d.score}, трафик за вчера ${gbs(d.yesterday)}`,
+      h('div', { class: 'hs-kv' },
         ...[[d.score, 'баллов риска', d.level === 'crit' ? 'bad' : d.level === 'warn' ? 'warn' : ''], [d.devices + (d.limit ? ` / ${d.limit}` : ''), 'устройств / лимит'],
           [d.nets ?? '—', 'сетей одновременно', d.limit && d.nets > d.limit ? 'warn' : ''], [d.addrs ?? d.ips, 'активных IP сейчас', d.limit && d.addrs > d.limit ? 'warn' : ''],
           ...(d.nets_checks ? [[d.nets_checks, 'проверок за сутки сверх лимита', d.nets_checks >= 3 ? 'bad' : 'warn']] : []), [gbs(d.yesterday), 'трафик за вчера'], [gbs(d.usual), 'обычно в сутки'], [gbs(d.used), 'всего'],
@@ -369,33 +370,33 @@ function guardCard(pid, key) {
           [`${d.sub_nets ?? '—'} / ${(d.sub_ips || []).length}`, 'сетей / IP ссылки за сутки'],
           [d.active_hours ?? '—', 'часов с трафиком из 24', d.active_hours >= 22 ? 'warn' : ''],
           ...(d.torrents ? [[d.torrents, 'торренты за неделю', 'warn']] : [])]
-          .map(([k, l, c]) => h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k ' + (c || '') }, String(k)), h('span', { class: 'l' }, l)))))),
-    sec('Устройства', `${d.device_list.length}`,
+          .map(([k, l, c]) => h('div', null, h('span', null, l[0].toUpperCase() + l.slice(1)), h('b', { class: c ? 'gd-' + c : '' }, String(k)))))),
+    fold('Устройства', d.device_list.length ? `${d.device_list.length}${d.limit ? ` из ${d.limit}` : ''}` : 'Нет',
       d.device_list.length ? h('div', { class: 'list' }, d.device_list.map(x => row(
         [x.platform, x.os, x.model].filter(Boolean).join(' · ') || 'платформа неизвестна',
         h('div', null, h('div', { class: 's mono', style: 'overflow-wrap:anywhere' }, (x.ua || 'без User-Agent') + ' · ' + x.hwid),
           h('div', { class: 's' }, (x.ip ? `IP ${x.ip}` + at(x.ip) : 'IP неизвестен') + (x.created ? ` · добавлено ${ago(x.created * 1000)}` : '')), x.net ? netTag(x.net) : null),
         x.server ? h('span', { class: 'st bad' }, 'сервер') : null))) : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Устройств нет — подписку ещё не добавляли или HWID не присылают.')),
-    sec('IP подключений на нодах', d.conn_err ? 'ноды не отдали' : `${d.conn_list.length}`,
+    fold('IP подключений на нодах', d.conn_err ? 'Ноды не отдали' : d.conn_list.length ? `${d.conn_list.length}, сейчас ${d.conn_list.filter(c => c.live).length}` : 'Сейчас не подключён',
       h('div', { class: 'hint', style: 'margin-bottom:8px' }, 'Важно, больше ли активных IP одновременно, чем устройств в подписке, и повторяется ли это. Соседние адреса одного оператора считаются за один: телефон меняет их сам.'),
       d.conn_list.length ? h('div', { class: 'list' }, d.conn_list.map(c => row(c.ip + at(c.ip),
         h('div', null, netTag(c.net), h('div', { class: 's' }, (c.nodes.length ? 'ноды: ' + c.nodes.join(', ') : '') + (c.last ? ` · виден ${ago(c.last * 1000)}` : ''))),
         h('span', { class: 'st ' + (c.live ? 'ok' : '') }, c.live ? 'сейчас' : 'раньше'))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, d.conn_err ? 'Ноды не отдали IP подключений (нужна панель 2.7+): ' + d.conn_err : 'Сейчас не подключён.')),
-    (d.device_history || []).some(x => !x.current) ? sec('История устройств', `за 30 дней · ${d.device_history.length}`,
+    (d.device_history || []).some(x => !x.current) ? fold('История устройств', `За 30 дней: ${d.device_history.length}`,
       h('div', { class: 'list' }, d.device_history.map(x => row(h('span', { class: 'mono' }, x.hwid),
         h('div', { class: 's' }, `впервые ${ago(x.first * 1000)}` + (x.current ? '' : ` · пропало ${ago(x.last * 1000)}`)),
         h('span', { class: 'st ' + (x.current ? 'ok' : '') }, x.current ? 'сейчас' : 'удалено'))))) : null,
-    (d.sub_ips || []).length ? sec('С каких IP забирали ссылку подписки', `за сутки · ${d.sub_ips.length}`,
+    (d.sub_ips || []).length ? fold('С каких IP забирали ссылку подписки', `За сутки: ${d.sub_ips.length}`,
       h('div', { class: 'list' }, d.sub_ips.map(x => row(x.ip + at(x.ip), h('div', null, netTag(x.net), h('div', { class: 's' }, ago(x.at * 1000))))))) : null,
-    (d.torrent_list || []).length ? sec('Торренты', `за неделю · ${d.torrent_list.length}`,
+    (d.torrent_list || []).length ? fold('Торренты', `За неделю: ${d.torrent_list.length}`,
       h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Torrent Blocker срабатывал: ' + d.torrent_list.slice(0, 8).map(t => ago(t * 1000)).join(', '))) : null,
-    sec('Запросы подписки', d.subs.length ? 'последние' : '',
+    fold('Запросы подписки', d.subs.length ? `Последние: ${d.subs.length}` : 'Истории нет',
       d.subs.length ? h('div', { class: 'list' }, d.subs.map(r => row(r.ua || 'без User-Agent',
         h('div', null, h('div', { class: 's' }, `${r.at ? ago(r.at * 1000) : ''}` + (r.ip ? ` · IP ${r.ip}` : '') + (r.rule ? ` · правило «${r.rule}»` : '')), r.net ? netTag(r.net) : null),
         h('span', { class: 'st ' + (r.blocked ? 'bad' : 'ok') }, r.blocked ? 'отказано' : (r.type || 'выдано').toLowerCase()))))
         : h('div', { class: 'sheet', style: 'padding:14px 16px' }, 'Панель не отдала историю запросов или их не было.')),
-    sec('Связанные аккаунты', d.links.length ? `${d.links.length}` : '',
+    fold('Связанные аккаунты', d.links.length ? `Найдено: ${d.links.length}` : 'Нет',
       d.links.length ? h('div', { class: 'list' }, d.links.map(l => h('button', { type: 'button', class: 'li', onclick: () => go(`guard/${pid}/${encodeURIComponent(l.key)}`) },
         h('div', { class: 'grow' }, h('div', { class: 't' }, l.name), h('div', { class: 's' }, 'общее: ' + l.via.join(', ') + (l.newer ? ' · этот аккаунт создан после отключения того' : l.off_expired ? ' · у того вышел срок' : ''))),
         h('span', { class: 'st ' + (l.status === 'DISABLED' ? 'bad' : '') }, STATUS_RU[l.status] || l.status), h('span', { class: 'chev' }, ic('chevR')))))

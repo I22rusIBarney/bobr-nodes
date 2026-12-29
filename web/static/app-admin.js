@@ -190,10 +190,10 @@ function setHealth() {
         h('span', { class: 'faint', style: 'margin-left:auto;font-size:12.5px' }, 'шкала 0–100 %')),
         h('div', { html: `<svg viewBox="0 0 ${w} ${ht}" preserveAspectRatio="none" aria-hidden="true"><g class="grid">${[0.5, 60, 119.5].map(y => `<line x1="0" x2="${w}" y1="${y}" y2="${y}" vector-effect="non-scaling-stroke"/>`).join('')}</g>
           <path d="${path('cpu')}" fill="none" stroke="var(--air-blue)" stroke-width="1.6" vector-effect="non-scaling-stroke"/><path d="${path('mem')}" fill="none" stroke="var(--ink-3)" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>` })) : null,
-      kvRows([['Процессор', `${n.cpu ?? '—'}% · ядер ${n.cores || '—'}` + (n.load ? ' · очередь ' + n.load.map(x => x.toFixed(2)).join(' / ') : '')],
-        ['Память', `${n.mem ?? '—'}% · свободно ${gb(n.mem_avail)} из ${gb(n.mem_total)}` + (n.swap ? ` · подкачка ${gb(n.swap)}` : '')],
-        ['Диск', `${n.disk ?? '—'}% · свободно ${gb(n.disk_free)} из ${gb(n.disk_total)}`],
-        ['Бот', `память ${gb(n.bot_rss)} · процессор ${n.bot_cpu != null ? n.bot_cpu + '%' : '—'} · база ${gb(n.db)}, журналы ${gb(n.logs)}`],
+      h('div', { class: 'sheet st-list', style: 'margin-bottom:10px' }, [['Процессор', n.cpu, pl(n.cores || 0, 'ядро', 'ядра', 'ядер') + (n.load ? ', очередь ' + n.load.map(x => dec(x.toFixed(2))).join(' / ') : ''), 85],
+        ['Память', n.mem, `Свободно ${gb(n.mem_avail)} из ${gb(n.mem_total)}` + (n.swap ? `, подкачка ${gb(n.swap)}` : ''), 90], ['Диск', n.disk, `Свободно ${gb(n.disk_free)} из ${gb(n.disk_total)}`, 90]]
+        .map(([t, v, s, lim]) => h('div', { class: 'st-row ' + (v >= lim ? 'sg-t-hot' : v >= lim - 15 ? 'sg-t-near' : 'sg-t-ok') }, h('span', { class: 'nm' }, t), h('b', null, v == null ? '—' : dec(Math.round(v)) + '%'), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${v || 0}%` })), h('small', null, s)))),
+      kvRows([['Бот', `память ${gb(n.bot_rss)} · процессор ${n.bot_cpu != null ? n.bot_cpu + '%' : '—'} · база ${gb(n.db)}, журналы ${gb(n.logs)}`],
         ['Работает', durH(Hs.bot_uptime) + (n.uptime ? ` · сервер ${durH(n.uptime)}` : '')]])];
   })();
   return h('div', { style: 'max-width:760px' }, ...section('Нагрузка сервера'), host,

@@ -296,6 +296,13 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
         res.sort(key=lambda r: (-r['nodes'], -r['blocks'], r['label']))
         return res
     from .banlab import clusters
+    step = {30: 3, 90: 7, 180: 14, 365: 30}.get(days, max(1, round(days / 12))) * 86400
+    line = [{'t': int(max(since, now - (i + 1) * step)), 'end': int(now - i * step), 'n': 0, 'who': []} for i in range(math.ceil(days * 86400 / step))][::-1]
+    for e in bans:   # когда начались: столбики на первом экране «Статистики», их сумма — число блокировок
+        x = next((x for x in line if e['start'] < x['end']), line[-1])
+        x['n'] += 1
+        if (w := e.get('who') or e.get('name') or e.get('addr') or '') and w not in x['who']:
+            x['who'].append(w)
     neigh: dict[str, int] = {}  # проверки соседей — по эпизоду: мигания одной ноды не множат «single»
     for e in bans:
         if e.get('neigh'):
@@ -304,7 +311,7 @@ def summarize(blocks: list[dict], nodes: list[dict], now: float, days: int) -> d
     for e in bans:
         if e.get('how'):
             how[e['how']] = how.get(e['how'], 0) + 1
-    return {'days': days, 'how': how, 'locations': group('location'), 'configs': group('config'),
+    return {'days': days, 'timeline': line, 'how': how, 'locations': group('location'), 'configs': group('config'),
             'hosters': group('hoster', True), 'asns': group('asn', True), 'nets': group('net24', True),
             'ports': group('port', True), 'fps': group('fp', True), 'stealth': group('stealth', True), 'hy2': group('hy2', True),
             'clusters': clusters(bans, 'net24') + clusters(bans, 'asn'), 'mass': mass, 'neighbors': neigh,

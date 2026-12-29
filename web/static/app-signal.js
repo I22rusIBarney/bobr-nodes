@@ -60,14 +60,30 @@ const sgMetrics = l => h('span', { class: 'sg-met' }, Object.keys(SG_MET).map(k 
   return h('span', { class: t, role: 'img', 'aria-label': `${SG_MET[k][0]} ${v == null ? 'нет данных' : v + '%'}` + (t === 'hot' ? ', на пределе' : t === 'near' ? ', близко к пределу' : '') },
     h('i', { html: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SG_MET[k][1]}</svg>` }), v == null ? '—' : v + '%'); }));
 const sgCountry = cc => { if (cc === 'US') return 'США'; if (cc === 'GB') return 'Британия'; try { const x = new Intl.DisplayNames(['ru'], { type: 'region' }).of(cc); return x && x !== cc ? x : ''; } catch (e) { return ''; } };
+/* много нод — складываем по странам: с бедой и одиночные видны сразу, остальное раскрывается. Поиск, фильтр и выбор показывают всё подряд */
 function sgCards(list) {
-  return h('div', { class: 'cards sg-cards' }, list.map(n => { const c = conn(n), exit = bridgeExit(n);
-    return h('button', { type: 'button', class: 'node-card' + (UI.sel.has(n.id) ? ' sel' : ''), onclick: () => UI.selMode ? toggleSel(n.id) : go('node/' + n.id) },
+  const f = UI.nf, flat = list.length <= 12 || UI.selMode || f.cc || (parse().name === 'nodes' && (f.q.trim() || f.status !== 'all')) || f.sort !== 'attn';
+  if (flat) return h('div', { class: 'cards sg-cards' }, list.map(sgCard));
+  const by = new Map(), top = [], off = [], open = UI.nOpen || (UI.nOpen = {}), key = parse().arg || '';
+  for (const n of list) { if (n.disabled) off.push(n); else if (ill(n)) top.push(n); else { const c = n.country || '—'; by.has(c) ? by.get(c).push(n) : by.set(c, [n]); } }
+  const fold = (id, head, sub, ns, on) => h('details', { class: 'sheet nd-fold', open: open[key + id] || null, ontoggle: e => { if (!!open[key + id] !== e.target.open) { open[key + id] = e.target.open; render(); } } },
+    h('summary', null, h('span', { class: 'sg-cc ' + (id === 'off' ? 'off' : 'on') }, id === 'off' ? ic('unplug') : id), h('span', { class: 'grow' }, h('b', null, head), h('small', null, sub)), on ? h('b', { class: 'sg-on', 'aria-label': `${on} онлайн` }, on.toLocaleString('ru-RU')) : null, ic('chevD')),
+    open[key + id] ? h('div', { class: 'cards sg-cards' }, ns.map(sgCard)) : null);
+  const one = [], many = []; for (const [c, ns] of by) (ns.length > 1 ? many : one).push([c, ns]);
+  const sum = ns => ns.reduce((s, n) => s + (n.online || 0), 0), hot = ns => ns.filter(n => loadHot(n.load).length).length, old = ns => ns.filter(outdated).length;
+  return h('div', { class: 'nd-all' }, top.length || one.length ? h('div', { class: 'cards sg-cards' }, top.map(sgCard)) : null,
+    many.sort((a, b) => b[1].length - a[1].length).map(([c, ns]) => fold(c, sgCountry(c.toUpperCase()) || c, [pl(ns.length, 'нода', 'ноды', 'нод'), hot(ns) ? `под нагрузкой ${hot(ns)}` : '', old(ns) ? `старая версия у ${old(ns)}` : ''].filter(Boolean).join(' · '), ns, sum(ns))),
+    one.length ? h('div', { class: 'cards sg-cards' }, one.map(x => sgCard(x[1][0]))) : null,
+    off.length ? fold('off', 'Выключены', pl(off.length, 'нода', 'ноды', 'нод'), off) : null);
+}
+function sgCard(n) {
+  const c = conn(n), exit = bridgeExit(n);
+  return h('button', { type: 'button', class: 'node-card' + (UI.sel.has(n.id) ? ' sel' : ''), onclick: () => UI.selMode ? toggleSel(n.id) : go('node/' + n.id) },
       UI.selMode ? h('span', { class: 'cb-m' + (UI.sel.has(n.id) ? ' on' : '') }, UI.sel.has(n.id) ? ic('check') : null) : h('span', { class: 'sg-cc ' + sgCell(n) }, n.country || '—'),
       h('div', { class: 'grow' }, h('div', { class: 't' }, h('span', { class: 'nm' }, n.name)),
         sgFresh(n) ? sgMetrics(n.load) : null,
         (t => t ? h('div', { class: 's' + (['bad', 'warn'].includes(c.cls) ? ' alert' : '') }, t) : null)([sgFresh(n) ? '' : c.word, outdated(n) ? 'старая версия' : '', rentSoon(n) ? 'аренда кончается' : '', exit ? `вход моста → ${exit.name}` : ''].filter(Boolean).join(' · '))),
-      n.connected && !n.disabled && n.online != null ? h('b', { class: 'sg-on', 'aria-label': `${n.online} онлайн` }, n.online) : null); }));
+      n.connected && !n.disabled && n.online != null ? h('b', { class: 'sg-on', 'aria-label': `${n.online} онлайн` }, n.online) : null);
 }
 
 /* шапка карточки ноды; цвет карточки — состояние этой ноды */
