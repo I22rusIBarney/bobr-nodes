@@ -1457,7 +1457,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Онлайн группы: сейчас, обычно в этот день и час, графики, средний по дням недели."""
         from . import online
         p = profile_or_404(request.match_info['pid'], request)
-        return J(online.view(pilot().get(f'ap:gonl:{p["id"]}'), p))
+        try:
+            (nodes,), _ = await cached(p, 'nodes')
+        except ApiError:      # панель молчит — остальное из своей истории
+            nodes = []
+        return J(online.view(pilot().get(f'ap:gonl:{p["id"]}'), p, None, nodes, pilot().get(f'ap:onl:{p["id"]}')))
 
     @r.get('/api/profiles/{pid}/nodes/{uuid}/load')
     async def node_load(request):

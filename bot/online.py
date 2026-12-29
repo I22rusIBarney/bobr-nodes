@@ -124,6 +124,7 @@ async def watch(pilot, prof: dict, nodes: list, now: float, uniq: int | None) ->
         st['q'] = add(st.get('q'), uniq, now)
     last = [x for x in st.get('last') or [] if now - x[0] < 1800] + [[int(now), sum(vals), uniq]]
     st['last'] = last[-20:]
+    remember(st)
     pilot.put(key, st)
     v = now_view(st, prof, now)
     if not v or not sens(prof) or v['usual'] < MIN_USUAL:
@@ -182,19 +183,76 @@ def brief(st: dict, prof: dict, now: float | None = None) -> dict | None:
     return {'usual': round(v['usual']) if v and v['usual'] >= MIN_USUAL else None, 'state': st.get('told') or ''} if v or st.get('told') else None
 
 
-def view(st: dict, prof: dict, now: float | None = None) -> dict:
-    """Экран «Онлайн» группы: сутки против обычного, неделя, средний и пик по дням недели."""
+def remember(st: dict) -> None:
+    """Рекорд и начало наблюдений: сама почасовая история живёт только KEEP часов."""
+    rec = st.setdefault('rec', {})
+    for k in ('s', 'q'):
+        if hs := st.get(k):
+            top = max(hs, key=lambda x: x[3])
+            if top[3] > (rec.get(k) or [0])[0]:
+                rec[k] = [top[3], top[0]]
+            rec.setdefault(k + '0', hs[0][0])
+
+
+def ahead(got: dict, h0: int, ratio: float, tz: int, n: int = 24) -> list[tuple[int, int]]:
+    """Чего ждать: обычное для этих часов, сдвинутое на сегодняшнее отклонение, — чем дальше, тем ближе к обычному."""
+    r, out = max(.2, min(3, ratio)) - 1, []
+    for k in range(1, n + 1):
+        if a := _at(got, h0 + k, tz):
+            out.append((h0 + k, round(a[0] * (1 + r * .9 ** k))))
+    return out
+
+
+def movers(nodes: list, mem: dict, now: float) -> list[dict]:
+    """Где людей стало больше или меньше обычного для этого часа. usual None — нода новая."""
+    from .autopilot import usual_online
+    out = []
+    for n in nodes or []:
+        if not isinstance(n, dict) or n.get('isDisabled') or not n.get('uuid'):
+            continue
+        u, off = usual_online(((mem or {}).get(n['uuid']) or {}).get('h') or [], now), not n.get('isConnected')
+        cur = 0 if off else n.get('usersOnline') if isinstance(n.get('usersOnline'), int) else 0
+        d = cur - round(u or 0)
+        if d or off:
+            out.append({'uuid': n['uuid'], 'name': n.get('name') or n.get('address') or '', 'country': n.get('countryCode') or '', 'cur': cur, 'usual': None if u is None else round(u), 'diff': d, 'off': off})
+    return sorted(out, key=lambda x: -abs(x['diff']))
+
+
+def view(st: dict, prof: dict, now: float | None = None, nodes: list | None = None, mem: dict | None = None) -> dict:
+    """Экран «Онлайн» группы: сегодня против обычного и прогноз, неделя, дни недели, карта часов, рекорды, вклад нод."""
     now = now or time.time()
     src, tz = pick(st), tz_for(prof)
     hours = st.get(src) or []
     got = {x[0]: x[1] / x[2] for x in hours if x[2]}
     h0, v = int(now // 3600), now_view(st, prof, now)
-    line = lambda n: [{'t': h * 3600 + 1800, 'v': round(got[h]) if h in got else None, 'u': round(a[0]) if (a := _at(got, h, tz)) else None} for h in range(h0 - n + 1, h0 + 1)]  # noqa: E731
-    week: dict[int, list] = {}
+    hour = lambda h: (h * 60 + tz) // 60 % 24  # noqa: E731
+    fut = ahead(got, h0, v['cur'] / v['usual'], tz) if v and v['usual'] >= MIN_USUAL else []
+    fc, mid = dict(fut), h0 - hour(h0)
+
+    def pt(h: int) -> dict:
+        a = _at(got, h, tz)
+        val = v['cur'] if v and h == h0 else round(got[h]) if h in got and h <= h0 else None
+        return {'t': h * 3600, 'v': val, 'u': round(v['usual']) if v and h == h0 else round(a[0]) if a else None, 'f': fc.get(h)}
+    week, cells = {}, {}
     for h, tot, n, top in hours:
         if n and h > h0 - 28 * 24:
             week.setdefault(day_of(h, tz), []).append((tot / n, top, h))
-    return {'cur': v and v['cur'], 'usual': v and round(v['usual']), 'when': v and when(v['how'], now, tz), 'src': src, 'sens': sens(prof), 'state': st.get('told') or '',
+            cells.setdefault((day_of(h, tz), hour(h)), []).append(tot / n)
+
+    def best(since: int) -> dict | None:
+        r = [x for x in hours if x[0] >= since and x[2]]
+        top = max(r, key=lambda x: x[3]) if r else None
+        return top and {'v': top[3], 't': top[0] * 3600}
+    rec, ever = st.get('rec') or {}, best(0)
+    if ever and (rec.get(src) or [0])[0] > ever['v']:
+        ever = {'v': rec[src][0], 't': rec[src][1] * 3600}
+    since = min([rec[src + '0']] if src + '0' in rec else [], default=hours[0][0] if hours else None)
+    lim = limits(prof, v['u'] if v else (0, 0, ''))
+    return {'cur': v and v['cur'], 'usual': v and round(v['usual']), 'when': v and when(v['how'], now, tz), 'src': src, 'sens': sens(prof), 'state': st.get('told') or '', 'tz': tz, 'now': h0 * 3600,
+            'lim': [round(lim[0] * 100), round(lim[1] * 100)],
             'days': round((hours[-1][0] - hours[0][0]) / 24) if hours else 0, 'left': max(0, 7 - (round((st['q'][-1][0] - st['q'][0][0]) / 24) if st.get('q') else 0)), 'uniq': bool(st.get('q')),
-            'day': line(24), 'week': line(168),
-            'dow': [{'d': d, 'avg': round(sum(x[0] for x in r) / len(r)), 'peak': max(x[1] for x in r), 'hour': (max(r, key=lambda x: x[1])[2] * 60 + tz) // 60 % 24} for d, r in sorted(week.items()) if len(r) >= 12]}
+            'today': [pt(h) for h in range(mid, mid + 24)], 'week': [pt(h) for h in range(h0 - 167, h0 + 1)],
+            'dow': [{'d': d, 'avg': round(sum(x[0] for x in r) / len(r)), 'peak': max(x[1] for x in r), 'hour': hour(max(r, key=lambda x: x[1])[2])} for d, r in sorted(week.items()) if len(r) >= 12],
+            'heat': [[round(statistics.mean(c)) if (c := cells.get((d, h))) else None for h in range(24)] for d in range(7)],
+            'next': [{'t': h * 3600, 'v': x} for h, x in fut[:6]], 'peak': (lambda x: {'t': x[0] * 3600, 'v': x[1]})(max(fut, key=lambda x: x[1])) if len(fut) >= 20 else None,
+            'rec': {'day': best(mid), 'week': best(h0 - 167), 'ever': ever, 'since': since and since * 3600}, 'nodes': movers(nodes or [], mem or {}, now)}
