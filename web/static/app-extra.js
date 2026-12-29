@@ -95,7 +95,7 @@ function nsHub(n, d) {
       : info.mode === 'installer' ? 'Общий сайт установщика' : info.mode === 'other' ? 'Не от нашего установщика' : info.donor && !info.own ? info.donor : 'Свой сайт', (info.mode !== 'other' && info.up === false) || (info.mode === 'masq' && info.masq_up === false)]
       : Y.st && Y.st.error ? ['Не удалось проверить', 1] : [Y.st ? 'Ещё не проверял' : 'Смотрю…'],
     xray: [old ? 'Старая: в новых есть исправления для России' : '', old, d.xray || '?'],
-    ssh: d.ssh.bad ? ['Вход не удаётся', 1] : !d.ssh.source ? ['Не указан, бот не сможет зайти на сервер', 1] : [d.ssh.summary.replace(/ — с тех пор.*/, '')],
+    ssh: d.ssh.bad ? ['Вход не удаётся', 1] : d.ssh.closed ? ['Порт не отвечает', 1] : !d.ssh.source ? ['Не указан, бот не сможет зайти на сервер', 1] : [d.ssh.summary.replace(/ — с тех пор.*/, '')],
   };
   const row = k => { const [text, bad, side] = now[k];
     return h('button', { type: 'button', class: 'li', 'data-ns': k, onclick: () => nsOpen(n, k) }, h('div', { class: 'ic-tile' + (bad ? ' ns-bad' : '') }, ic(bad ? 'alert' : NSET[k][1])),
@@ -386,6 +386,7 @@ function nodeSsh(n, d, s) {
     d.ssh.source === 'bot' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, 'Сервер купил бот — он заходит паролем из покупки. Менять доступ нужно, только если вы сменили пароль сами.') : null,
     d.ssh.source === 'bcloud' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, 'Сервер из Bobr Cloud — бот сам взял оттуда пароль root по IP ноды. Менять нужно, только если вы сменили пароль или вход.') : null,
     d.ssh.source === 'luxhost' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, `Сервер в ${d.ssh.hoster || 'LuxHost'} — бот сам взял оттуда пароль.`) : null,
+    d.ssh.closed ? h('p', { style: 'margin:-4px 0 12px;color:var(--warn)' }, `Порт ${d.ssh.port || 22} не отвечает боту. Меняли порт SSH на сервере — впишите новый ниже` + (d.ssh.has_password ? ', пароль вводить не нужно.' : '.')) : null,
     luxAccessNote(n, d) || luxAccessBtn(n),
     d.ssh.source === 'history' ? h('p', { class: 'muted', style: 'margin:-4px 0 12px' }, 'Бот заходит с доступом, с которым ставил этот сервер раньше (мостом или нодой).') : null,
     !d.ssh.source && d.ssh.why ? h('p', { class: 'muted', style: 'margin:-4px 0 12px;color:var(--warn)' }, 'Из Bobr Cloud доступ не взял: ' + d.ssh.why) : null,

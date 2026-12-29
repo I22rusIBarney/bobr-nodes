@@ -284,3 +284,21 @@ def test_match_installed_before(env, fake):
     assert {x['id']: x['addrs'] for x in r} == {'lux-a': ['45.0.0.1'], 'lux-b': ['45.0.0.2']}
     assert store.get(f'hoster:{pid}:45.0.0.1') == 'LuxHost' and store.get(f'hoster:{pid}:45.0.0.2') == 'Моё'
     assert lx.ips_of({'ipv4': None}) == [] and lx.ips_of({'ipv4': [{'ip': '1.2.3.4'}], 'credentials': {'host': 'не-ip'}}) == ['1.2.3.4']
+
+
+def test_new_port_keeps_password_from_purchase(env, fake, tmp_path, monkeypatch):
+    """Сменили только порт: пароль из покупки бот знает и уходит он только на сервер этой ноды."""
+    from bot import engine, services as svc
+    store, pid, ap, _ = env
+    runner, seen = Runner(store, None, tmp_path / 'logs'), []
+    node = {'uuid': 'n1', 'name': 'n1', 'address': '45.0.0.1', 'isConnected': True}
+    monkeypatch.setattr(engine.Panel, 'call', lambda self, m, path, *a, **k: [node] if path == '/api/nodes' else [])
+    monkeypatch.setattr(svc, 'node_ssh', lambda *a: runner.ssh_of(pid, 'n1') or {'user': 'root', 'port': 22, 'password': 'S3cret', 'key': ''})
+    monkeypatch.setattr(engine.Remote, 'run', lambda self, *a, **k: (seen.append(self.n), (0, '0\n'))[1])
+
+    async def fn(call):
+        s, d = await call('POST', f'/api/profiles/{pid}/nodes/n1/ssh', {'user': 'root', 'port': '20000', 'key': '', 'password': '', 'ip': '203.0.113.9'})
+        assert s == 200 and d['ok'], d
+    web(store, runner, ap, tmp_path, fn)
+    assert (seen[-1]['ip'], seen[-1]['ssh_port'], seen[-1]['ssh_password']) == ('45.0.0.1', 20000, 'S3cret')
+    assert runner.ssh_of(pid, 'n1')['port'] == 20000 and runner.ssh_of(pid, 'n1')['password'] == 'S3cret'

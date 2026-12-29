@@ -13,13 +13,15 @@ const area = (val, rows, oninput, ph) => h('textarea', { class: 'inp mono', rows
 const section = (title, ...kids) => [h('div', { class: 'section-h' }, h('h2', null, title)), ...kids];
 
 /* ═════════ Автоматизация ═════════ */
+const osWhy = e => /Connection refused|timed out|No route to host/i.test(e) ? `Порт ${(/port (\d+)/.exec(e) || [0, 22])[1]} не отвечает боту` : e.replace(/^(SSH|apt): /, '');
 function osLast(s) {   // чем кончилось последнее обновление серверов
   if (s.running) return h('div', null, h('b', null, 'Идёт обновление'), h('div', { class: 'muted' }, [s.now ? `сейчас ${s.now}` : 'готовлюсь', `готово ${(s.done || []).length}`, s.left ? `осталось ${s.left}` : ''].filter(Boolean).join(' · ')));
   if (!(s.done || []).length) return h('div', { class: 'muted' }, 'Ещё не запускали.');
   const bad = s.done.filter(x => x.error), need = s.done.filter(x => x.need), ok = s.done.filter(x => !x.error && !x.skip);
   return h('div', null, h('b', null, `Последний раз ${ago(s.at * 1000)}: ${pl(ok.length, 'сервер', 'сервера', 'серверов')}, пакетов ${ok.reduce((n, x) => n + (x.n || 0), 0)}`),
     need.length ? h('div', { style: 'color:var(--warn);margin-top:4px' }, 'Ждут перезагрузки: ' + need.map(x => x.name).join(', ')) : null,
-    bad.map(x => h('div', { class: 'muted', style: 'margin-top:4px;overflow-wrap:anywhere' }, `${x.name}: ${x.error}`)),
+    bad.length ? h('div', { style: 'margin-top:12px' }, h('b', null, `Не обновились: ${bad.length}`), bad.map(x => h('div', { style: 'margin-top:8px;overflow-wrap:anywhere' }, x.name,
+      h('div', { class: 'muted' }, osWhy(x.error))))) : null,
     (s.noway || []).length ? h('div', { class: 'muted', style: 'margin-top:4px' }, 'Нет входа по SSH: ' + s.noway.join(', ')) : null);
 }
 /* SSH на нодах — только для бота */

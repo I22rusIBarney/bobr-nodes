@@ -1247,6 +1247,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from .luxhost import BAD_LOGIN
         return bool(autopilot is not None and BAD_LOGIN.search(str(autopilot.get(f'ap:load:{pid}:{uuid}').get('error') or '')))
 
+    def ssh_closed(pid: int, uuid: str) -> bool:
+        """В последний плановый заход порт SSH не ответил."""
+        from .sshaccess import NO_PORT
+        return bool(autopilot is not None and NO_PORT.search(str(autopilot.get(f'ap:load:{pid}:{uuid}').get('error') or '')))
+
     def ssh_view(pid: int, uuid: str, ip: str, why: str = '') -> dict:
         from . import sshaccess
         saved = runner.ssh_of(pid, uuid)
@@ -1635,7 +1640,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                             for h in hosts],
                   'entries': store.entry_ips(p['id'], uuid),
                   'ip': ip, 'domain': dom, 'address_is_ip': engine.is_ip(n['address']), 'bcloud': bc,
-                  'ssh': {**ssh_view(p['id'], uuid, n['address'], ssh_why), 'bad': ssh_bad(p['id'], uuid)}, 'bot_key': runner.bot_key()[1],
+                  'ssh': {**ssh_view(p['id'], uuid, n['address'], ssh_why), 'bad': ssh_bad(p['id'], uuid), 'closed': ssh_closed(p['id'], uuid)}, 'bot_key': runner.bot_key()[1],
                   'relays': [relay_view(x) for x in store.relays() if x['pid'] == p['id'] and x['node_uuid'] == uuid],
                   'version': up.node_version(n), 'xray': up.xray_version(n),
                   'relay_port': rl.target_port_of(hosts),
@@ -1810,6 +1815,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             await ssh_auto(p, n)
 
             def work():
+                from . import sshaccess
                 a = n['address']
                 bd = svc.bot_jobs_by_ip(store, p['id']).get(a) or {}
                 ip = bd.get('ip') or (a if engine.is_ip(a) else resolve(a))
@@ -3332,8 +3338,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         from . import sshaccess
         p = profile_or_404(request.match_info['pid'], request)
         uuid, b = request.match_info['uuid'], await body(request)
+        cur = runner.ssh_of(p['id'], uuid)
+        if not cur:      # пароль известен из покупки или прежней установки: сменили только порт — вводить его заново не нужно
+            n = await asyncio.to_thread(node_of, p, uuid)
+            cur = node_ssh(p['id'], uuid, n['address'])
+            if cur and not b.get('password'):      # этот пароль — только на сам сервер ноды
+                b['ip'] = (bot_jobs_by_ip(p['id']).get(n['address']) or {}).get('ip') or n['address']
         try:
-            new = sshaccess.clean(b, runner.ssh_of(p['id'], uuid), runner.keydir)
+            new = sshaccess.clean(b, cur, runner.keydir)
         except ValueError as e:
             raise ApiError(str(e)) from None
         ip = str(b.get('ip') or '')
@@ -3341,6 +3353,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             no_foreign_bot_key(request, {'key': 'bot'}, p, (bot_jobs_by_ip(p['id']).get(ip) or {}).get('ip') or ip)
         result = await ssh_check(ip, new) if ip else {'ok': True, 'message': 'Сохранено'}
         store.set(f'node_ssh:{p["id"]}:{uuid}', json.dumps(new))
+        if result['ok'] and autopilot is not None:
+            lk = f'ap:load:{p["id"]}:{uuid}'
+            autopilot.put(lk, {k: v for k, v in autopilot.get(lk).items() if k not in ('error', 'error_at')})
         return J(result)
 
     def resolve(host: str) -> str:
@@ -7183,6 +7198,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             c, raw = lux_client(lux_me(request), lid)
             srv = await c.server(raw)   # TurtleGuard пароля может и не знать: тогда сразу к смене
             acc = {**lx.access(srv), 'key': ''} if c.PRE == 'lux-' or srv['credentials']['password'] else {}
+            if acc and cur.get('port'):      # порт меняют на самом сервере, хостер о нём не знает
+                acc['port'] = cur['port']
         except lx.LuxError as e:
             raise ApiError(str(e), 502) from None
         if not acc and not cur:   # войти нечем — смотрим, отвечает ли сервер вообще
@@ -7198,7 +7215,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 return down(res['message'])
         if not b.get('change'):
             return J({'ok': False, 'state': 'bad', 'message': f'Сервер отвечает, но не принимает ни сохранённый пароль, ни пароль из {c.NAME}'})
-        acc = keep({**await lux_do(request, lid, lambda c, i: c.set_password(i)), 'key': ''})  # сохраняем сразу: пароль уже новый
+        acc = keep({**await lux_do(request, lid, lambda c, i: c.set_password(i)), 'key': '', **({'port': cur['port']} if cur.get('port') else {})})  # сохраняем сразу: пароль уже новый
         for i in range(5):  # хостер применяет пароль не мгновенно
             await asyncio.sleep(0 if i == 0 else lux_wait)
             res = await ssh_check(ip, acc)

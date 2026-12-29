@@ -647,6 +647,21 @@ class Autopilot:
             log.info('доступ к %s у хостера: %s', n.get('name'), e)
             return {}
 
+    async def other_port(self, prof: dict, n: dict, ssh: dict, node: dict, nodes) -> str:
+        """Порт SSH не отвечает — может быть, его сменили, как у других нод группы. Вошли с тем же доступом — запоминаем порт."""
+        saved = [self.runner.ssh_of(prof['id'], x['uuid']) or {} for x in nodes if x['uuid'] != n['uuid']]
+        ports = [int(x['port']) for x in saved if x.get('port')]
+        for port in sorted(set(ports) - {node['ssh_port']}, key=lambda p: -ports.count(p))[:3]:
+            try:
+                _, out = await asyncio.to_thread(engine.Remote({**node, 'ssh_port': port}, None).run, LOAD_CMD, 40)
+            except Exception:  # noqa: BLE001 — и этот не подошёл
+                continue
+            if MARK in out or 'CPU1' in out:
+                self.store.set(f'node_ssh:{prof["id"]}:{n["uuid"]}', json.dumps({**ssh, 'port': port}))
+                log.info('%s: порт SSH сменился на %s', n.get('name'), port)
+                return out
+        return ''
+
     async def sample(self, prof: dict, n: dict, ssh: dict, sem: asyncio.Semaphore, nodes: list[dict] = ()) -> None:
         key = f'ap:load:{prof["id"]}:{n["uuid"]}'
         prev = self.get(key)
@@ -657,8 +672,10 @@ class Autopilot:
             try:
                 _, out = await asyncio.to_thread(engine.Remote(node, None).run, LOAD_CMD, 40)
             except Exception as e:  # noqa: BLE001 — нет входа: просто пропускаем замер
-                self.put(key, {**prev, 'error': str(e)[:160], 'error_at': time.time()})
-                return
+                out = await self.other_port(prof, n, ssh, node, nodes) if sshaccess.NO_PORT.search(str(e)) else ''
+                if not out:
+                    self.put(key, {**prev, 'error': str(e)[:160], 'error_at': time.time()})
+                    return
         now = time.time()
         s = parse_load(engine.strip_ansi(out), prev, now)
         h = hot(s)

@@ -12,6 +12,8 @@ import subprocess
 from pathlib import Path
 
 KEY_MODES = ('', 'bot', 'own')
+# порт SSH не отвечает: пароль и ключ тут ни при чём
+NO_PORT = re.compile(r'Connection refused|timed out|No route to host|нет ответа при входе', re.I)
 
 
 def legacy(acc: dict | None) -> dict:
