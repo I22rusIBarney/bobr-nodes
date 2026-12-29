@@ -389,6 +389,8 @@ class Autopilot:
         self._bg: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
         self.hostload = None  # нагрузка сервера бота (задаётся в main)
+        self.find_ssh = None  # доступ к ноде из аккаунта хостера (задаётся в build_web)
+        self._ssh_seen: dict = {}            # (группа, нода) → когда искали доступ у хостера
         self.notify = Notifier(store, bot, access)
         from .guard import Guard
         self.guard = Guard(store, self.notify)  # страж подписок: раздача и перепродажа (сам решает, кого пора проверить)
@@ -627,10 +629,23 @@ class Autopilot:
             for n in nodes:
                 if n.get('isDisabled'):
                     continue
-                ssh = svc.node_ssh(self.store, self.runner, prof['id'], n['uuid'], n['address'])
+                ssh = svc.node_ssh(self.store, self.runner, prof['id'], n['uuid'], n['address']) or await self.hoster_ssh(prof, n)
                 if ssh:
                     tasks.append(self.sample(prof, n, ssh, sem, nodes))
         await asyncio.gather(*tasks)
+
+    async def hoster_ssh(self, prof: dict, n: dict) -> dict:
+        """Доступа к ноде нет — взять пароль у хостера (Bobr Cloud, LuxHost, TurtleGuard), не дожидаясь, пока кто-то откроет
+        её страницу. Не нашёлся — спрашиваем снова через час. Нашёлся — он сохраняется у ноды."""
+        key = (prof['id'], n['uuid'])
+        if self.find_ssh is None or time.time() - self._ssh_seen.get(key, 0) < 3600:
+            return {}
+        self._ssh_seen[key] = time.time()
+        try:
+            return (await self.find_ssh(prof, n))[0] or {}
+        except Exception as e:  # noqa: BLE001 — хостер не ответил: остальные ноды проверяем как обычно
+            log.info('доступ к %s у хостера: %s', n.get('name'), e)
+            return {}
 
     async def sample(self, prof: dict, n: dict, ssh: dict, sem: asyncio.Semaphore, nodes: list[dict] = ()) -> None:
         key = f'ap:load:{prof["id"]}:{n["uuid"]}'

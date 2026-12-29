@@ -57,7 +57,7 @@ function sgLoadPage(n) {
       h('div', { class: 'faint', style: 'font-size:13px' }, 'Среднее за часы с таким числом людей, до двух недель. Онлайн — по данным панели.'))] : null,
     h('div', { class: 'chips' }, btn('Перезагрузить', () => nodeRestart(n), 's', 'refresh', { disabled: n.busy || n.rebooting || null })),
     h('p', { class: 'faint', style: 'font-size:13px' }, [l.rx != null ? `Трафик ↓ ${dec(l.rx)} ↑ ${dec(l.tx)} Мбит/с` : '', l.at ? 'замер ' + ago(l.at * 1000) : '',
-      l.disk == null ? 'диск бот видит, только когда может войти по SSH и включено «Следить за нагрузкой»' : l.disk_at && l.at - l.disk_at > 1800 ? 'диск — ' + ago(l.disk_at * 1000) : ''].filter(Boolean).join(' · '))];
+      l.disk == null && l.error ? 'диск не узнал, не вышло зайти по SSH: ' + l.error : l.disk == null ? 'диск бот видит, только когда может войти по SSH и включено «Следить за нагрузкой»' : l.disk_at && l.at - l.disk_at > 1800 ? 'диск — ' + ago(l.disk_at * 1000) : ''].filter(Boolean).join(' · '))];
 }
 /* из-за чего занята память: выводы, кто держит, что сделать, сравнение с другими нодами */
 const ldNote = x => h('div', { class: 'sg-nt sg-t-' + ({ bad: 'hot', warn: 'near' }[x.tone] || x.tone || 'none') }, h('i', { 'aria-hidden': 'true' }), h('div', null, h('b', null, x.t), h('span', null, x.s)));
