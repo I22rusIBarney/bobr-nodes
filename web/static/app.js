@@ -207,7 +207,7 @@ function detailsState() { const m = {}; detailsKeys().forEach(([k, d]) => { m[k]
 function detailsRestore(m) { detailsKeys().forEach(([k, d]) => { if (k in m && d.open !== m[k]) d.open = m[k]; }); }
 function parentOf(r) {
   const phone = innerWidth < 720;
-  if (r.name === 'group' && /^\d+\/(auto\/.|rent|hosts\/.)/.test(r.arg)) return `group/${r.arg.split('/')[0]}/${r.arg.includes('/hosts/') ? 'hosts' : 'auto'}`;
+  if (r.name === 'group' && /^\d+\/((auto|hosts|protect)\/.|rent|guard)/.test(r.arg)) { const [p, s] = r.arg.split('/'); return `group/${p}/${{ rent: 'auto', guard: 'protect' }[s] || s}`; }
   if (r.name === 'group') return r.arg.includes('/') && phone ? 'group/' + r.arg.split('/')[0] : 'groups';
   if (r.name === 'script') return 'settings/scripts';
   if (r.name === 'report') return 'settings/reports';

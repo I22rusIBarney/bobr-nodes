@@ -90,7 +90,8 @@ function rtAssign(R, hosts) {  // файлам без ручного выбор�
   R.files.forEach(f => { if (!R.manual[f.id] && f.suggest && !taken.has(f.suggest)) { R.map[f.id] = f.suggest; taken.add(f.suggest); } });
   R.files.forEach(f => { if (R.manual[f.id] || R.map[f.id]) return; const h0 = free.find(x => !taken.has(x.uuid)); if (h0) { R.map[f.id] = h0.uuid; taken.add(h0.uuid); } });
 }
-function setRouting(pid) {
+const setRouting = (pid, page) => page === 'rt-import' ? routingImport(pid) : h('div', { style: 'max-width:820px' }, routingSet(pid, page));
+function routingImport(pid) {
   const gs = groups();
   if (!gs.length) return empty('layers', 'Групп нет', 'Роутинг обновляется у хостов в панелях ваших групп.');
   if (pid && UI.rt && UI.rt.pid !== pid) UI.rt = null;
@@ -126,8 +127,7 @@ function setRouting(pid) {
     fn: async () => { const r = await api('hosts/templates/undo', 'POST', { pid: R.pid }); R.result = { ...r, undone: true }; R.undoPid = null; render(); } });
   const q = R.filter.trim().toLowerCase(), shown = hosts.filter(x => !q || [x.remark, x.address, x.profile, x.template].join(' ').toLowerCase().includes(q));
   const r = R.result;
-  return h('div', { style: 'max-width:820px' }, routingSet(R.pid),
-    h('details', { class: 'more-opts', style: 'margin-top:22px', open: R.files.length || R.openFiles || null, ontoggle: e => { R.openFiles = e.target.open; } }, h('summary', null, 'Загрузить готовые конфиги файлами'), h('div', { style: 'margin-top:12px' },
+  return h('div', { style: 'max-width:820px' }, h('div', null,
     intro('Прислали новые Xray JSON — отметьте хосты и загрузите файлы или архив.',
       'Бот разложит файлы по хостам: сначала по совпадению главного сервера, остальные — по порядку. Заменится только содержимое шаблонов; хост, профиль и адрес остаются как есть. Прежний роутинг можно вернуть одной кнопкой.'),
     gs.length > 1 && !pid ? fld('Группа', h('div', { class: 'chips', style: 'margin-bottom:12px' }, gs.map(p => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(R.pid === p.id),
@@ -168,7 +168,7 @@ function setRouting(pid) {
         h('div', null, h('b', null, r.undone ? (r.ok ? 'Прежний роутинг возвращён' : 'Не вернулось') : r.ok ? 'Роутинг обновлён' : 'Не обновлено'),
           r.ok ? (r.undone ? `Шаблонов: ${r.restored}.` : `Шаблонов обновлено: ${r.updated}` + (r.same ? `, уже такие же: ${r.same}` : '') + '. Клиенты получат новый роутинг при следующем обновлении подписки.')
             : r.error + (r.log.length ? ' Ниже — что успело выполниться.' : ' В панели ничего не изменилось.'))),
-      r.log.length ? h('div', { class: 'log' }, r.log.join('\n')) : null) : null)));
+      r.log.length ? h('div', { class: 'log' }, r.log.join('\n')) : null) : null));
 }
 
 /* ═════════ Подписки продавцов ═════════ */

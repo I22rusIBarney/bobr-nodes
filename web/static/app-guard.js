@@ -166,20 +166,12 @@ function guardGroupView(pid) {
   const stat = (k, l, cls) => h('div', { class: 'stat', style: 'cursor:default' }, h('span', { class: 'k ' + (cls || '') }, k), h('span', { class: 'l' }, l));
   const crit = odd.filter(f => f.level === 'crit').length, warn = odd.filter(f => f.level === 'warn').length;
   return [back,
-    pageH(g.name, last.at ? `Последняя проверка ${tsAgo(last.at)}` : 'Ещё не проверяли', [a.running ? guardRunning(a.running) : btn('Проверить сейчас', check, '', 'radar'), btn('Настройки', () => { go('group/' + pid + '/protect'); }, '', 'sliders')]),
+    pageH(g.name, last.at ? `Последняя проверка ${tsAgo(last.at)}` : 'Ещё не проверяли', [a.running ? guardRunning(a.running) : btn('Проверить сейчас', check, '', 'radar'), btn('Настройки', () => { go('group/' + pid + '/protect/guard'); }, '', 'sliders')]),
     !a.on ? h('div', { class: 'notice', style: 'background:var(--warn-soft);margin-bottom:14px' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
       h('div', null, h('b', null, 'Страж в этой группе выключен'), 'Сам по расписанию не проверяет и не пишет. Включите в настройках группы — или проверьте разово кнопкой выше.')) : null,
     last.error ? h('div', { class: 'err', role: 'alert', style: 'margin-bottom:10px' }, 'Панель не ответила: ' + last.error) : null,
     last.conn_err ? h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'IP подключений ноды не отдали (нужна панель 2.7+): ' + last.conn_err) : null,
     last.dev_err ? h('div', { class: 'hint', style: 'margin-bottom:10px' }, 'Список устройств панель не отдала: ' + last.dev_err) : null,
-    h('div', { class: 'sheet', style: 'padding:14px 16px;margin-bottom:18px' },
-      h('div', { class: 'stats' }, stat(last.users ?? '—', 'подписчиков'), stat(last.devices ?? '—', 'устройств'), stat(last.online ?? '—', 'подключены сейчас'),
-        stat(last.ips ?? '—', 'IP подключений'), stat(crit, 'критично', crit ? 'bad' : ''), stat(warn, 'внимание', warn ? 'warn' : '')),
-      dailyBars((GU.list && (GU.list.groups || []).find(x => x.pid === pid) || {}).daily)),
-    (a.limited || []).length ? section('Сейчас ограничены', h('div', { class: 'list', style: 'margin-bottom:18px' }, a.limited.map(x => h('div', { class: 'li' },
-      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, `${ago(x.at * 1000)} · чистых проверок ${x.clean} из 24`)),
-      btn('Снять', () => guardAct(pid, x, 'free', () => guardGroup(pid, true)), 's'))))) : null,
-    nightBlock(pid, a),
     h('div', { class: 'chips', style: 'margin-bottom:10px;align-items:center' },
       seg([{ v: 'all', l: 'Все' }, { v: 'crit', l: 'Критично' }, { v: 'warn', l: 'Внимание' }, ...(calm.length ? [{ v: 'calm', l: `В норме по ИИ · ${calm.length}` }] : [])], lvl, v => { GU.lvl[pid] = v; render(); }, 'Уровень'),
       h('input', { class: 'inp', type: 'search', 'data-k': 'guard-q' + pid, placeholder: 'Найти подписчика: имя или TG ID', value: q, style: 'flex:1;min-width:180px', oninput: e => search(e.target.value) })),
@@ -187,14 +179,20 @@ function guardGroupView(pid) {
       h('div', { class: 'grow' }, h('div', { class: 't' }, u.name), h('div', { class: 's' }, (STATUS_RU[u.status] || u.status || '') + (u.handle ? ` · ${u.handle}` : '') + (u.tg ? ` · TG ${u.tg}` : '') + (u.checked === false ? ' · не проверяется: системная или не по шаблону' : ''))), h('span', { class: 'chev' }, ic('chevR'))))
       : h('div', { class: 'li' }, h('span', { class: 'faint' }, 'Никого не нашлось в последней проверке'))) : null,
     found.length ? h('div', { class: 'list' }, found.map(f => h('button', { type: 'button', class: 'li', style: 'align-items:flex-start', onclick: () => go(`guard/${pid}/${encodeURIComponent(f.key)}`) },
-      lvlChip(f.level),
-      h('div', { class: 'grow', style: 'min-width:0' },
-        h('div', { class: 't' }, f.name + (f.ok ? ' · «всё в порядке»' : '')),
-        h('div', { class: 's' }, `баллов ${f.score} · устройств ${f.devices}` + (f.limit ? ` из ${f.limit}` : '') + (f.ips ? ` · IP сейчас ${f.ips}` : '') + (TRUST_RU[f.trust] ? ` · ${TRUST_RU[f.trust]}` : '') + (f.handle ? ` · ${f.handle}` : '')),
-        f.ai ? h('div', { class: 's' }, 'Нейросеть: ' + f.ai) : null,
-        f.reasons.slice(0, 3).map(r => h('div', { class: 's' }, '• ' + r))),
-      h('span', { class: 'chev' }, ic('chevR')))))
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, f.name + (f.ok ? ' · «всё в порядке»' : '')),
+        h('div', { style: 'overflow-wrap:anywhere;margin-top:2px' }, (f.reasons[0] || '') + (f.reasons.length > 1 ? ` и ещё ${f.reasons.length - 1}` : '')),
+        h('div', { class: 's' }, [f.limit ? `${f.devices} из ${pl(f.limit, 'устройства', 'устройств', 'устройств')}` : pl(f.devices, 'устройство', 'устройства', 'устройств'), f.ips ? `${f.ips} IP сейчас` : '', TRUST_RU[f.trust] || ''].filter(Boolean).join(' · '))),
+      lvlChip(f.level))))
       : last.at ? empty('shield', lvl === 'all' ? 'Подозрительных нет' : 'Таких нет', 'Бот напишет, если кто-то начнёт раздавать или перепродавать подписку.') : null,
+    h('div', { style: 'height:18px' }),
+    (a.limited || []).length ? section('Сейчас ограничены', h('div', { class: 'list', style: 'margin-bottom:18px' }, a.limited.map(x => h('div', { class: 'li' },
+      h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't' }, x.name), h('div', { class: 's' }, `${ago(x.at * 1000)} · чистых проверок ${x.clean} из 24`)),
+      btn('Снять', () => guardAct(pid, x, 'free', () => guardGroup(pid, true)), 's'))))) : null,
+    nightBlock(pid, a),
+    h('div', { class: 'sheet', style: 'padding:14px 16px;margin:18px 0' },
+      h('div', { class: 'stats' }, stat(last.users ?? '—', 'подписчиков'), stat(last.devices ?? '—', 'устройств'), stat(last.online ?? '—', 'подключены сейчас'),
+        stat(last.ips ?? '—', 'IP подключений'), stat(crit, 'критично', crit ? 'bad' : ''), stat(warn, 'внимание', warn ? 'warn' : '')),
+      dailyBars((GU.list && (GU.list.groups || []).find(x => x.pid === pid) || {}).daily)),
     extBlock(pid, a)];
 }
 

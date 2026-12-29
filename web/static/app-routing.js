@@ -9,7 +9,7 @@ const rsText = l => l.map(x => x.replace(/^domain:/, '')).join('\n');
 const rsBody = f => ({ tpls: [...f.tpls], sellers: f.sellers, mihomo: f.mihomo, apple: f.apple, direct: f.direct, proxy: f.proxy, block: f.block });
 const rsKey = f => JSON.stringify({ ...rsBody(f), tpls: [...f.tpls].sort() });
 
-function routingSet(pid) {
+function routingSet(pid, page) {
   const S = RS[pid] || (RS[pid] = {});
   // свежий ответ не стирает то, что человек уже успел поменять в форме
   const put = d => { const mine = S.d && S.f && rsKey(S.f) !== rsKey(rsForm(S.d)); S.d = d; if (!mine) S.f = rsForm(d); S.err = ''; render(true); };
@@ -32,25 +32,29 @@ function routingSet(pid) {
     try { S.ans = await api(`profiles/${pid}/routing/where`, 'POST', { site, direct: f.direct, proxy: f.proxy, block: f.block, apple: f.apple }); } catch (e) { S.ans = { err: e.message }; } render(); };
   const A = S.ans, T = A && RS_TO[A.to];
   const area = k => fld(RS_L[k][0], h('textarea', { class: 'inp mono', 'data-k': 'rs' + k, rows: 3, spellcheck: 'false', autocapitalize: 'none', placeholder: 'example.com', oninput: e => { f[k] = e.target.value; S.ans = null; }, onchange: () => render() }, f[k]), RS_L[k][1]);
-  return [h('div', { class: 'section-h' }, h('h2', null, 'Россия напрямую'), h('span', { class: 'st ' + (on ? 'ok' : '') }, on ? 'включён' : 'выключен')),
-    h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' },
-      h('div', null, 'Российские сайты и проверки IP идут мимо VPN, остальное — через ноду. Российские сервисы не видят IP ноды, и её реже блокируют.'),
-      h('div', { class: 'hint', style: 'margin:0' }, 'Меняются только правила и DNS. Работает в приложениях, которые получают конфиг Xray: Happ, Incy, UxWay. Для остальных есть защита на самой ноде — ниже.'),
-      fit.length ? h('div', { class: 'fld' }, h('label', null, 'Ваши шаблоны'), h('div', { class: 'list', style: 'max-height:280px;overflow:auto' }, fit.map(t => h('label', { class: 'li', style: 'cursor:pointer' },
-        h('input', { type: 'checkbox', class: 'cb', checked: f.tpls.has(t.uuid), 'aria-label': t.name, onchange: e => { e.target.checked ? f.tpls.add(t.uuid) : f.tpls.delete(t.uuid); render(); } }),
-        h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'overflow-wrap:anywhere' }, t.name), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, hostsOf(t))))))) : h('div', { class: 'muted' }, 'В панели нет подходящих Xray JSON-шаблонов.'),
-      off.length ? h('details', null, h('summary', { class: 'muted' }, 'Не подходят: ' + off.length), h('div', { class: 'hint' }, off.map(t => h('div', null, `${t.name} — ${t.why}`)))) : null,
-      switchRow('Серверы продавцов', d.seller_hosts ? `Накладывать набор при каждом обновлении подписки. Сейчас хостов: ${d.seller_hosts}` : 'Подписок продавцов в группе нет', f.sellers, v => { f.sellers = v; render(); }),
-      switchRow('Ссылка для Mihomo', d.mihomo_links ? 'Добавить правила набора перед правилами вашего шаблона' : 'Сделайте ссылку в разделе «Для mihomo»', f.mihomo, v => { f.mihomo = v; render(); }),
-      switchRow('Apple напрямую', 'App Store, iCloud и Apple Music — без VPN', f.apple, v => { f.apple = v; S.ans = null; render(); }),
-      h('details', { open: S.own || null, ontoggle: e => { S.own = e.target.open; } }, h('summary', null, 'Свои сайты' + (own ? `: ${own}` : '')),
-        h('div', { class: 'form', style: 'margin-top:12px' }, h('div', { class: 'hint', style: 'margin:0' }, 'По одному в строке: сайт со всеми поддоменами, IP или подсеть. Они важнее правил набора.'), area('direct'), area('proxy'), area('block'))),
-      h('div', { class: 'fld' }, h('label', null, 'Куда пойдёт сайт'), h('div', { style: 'display:flex;gap:8px' },
-        h('input', { class: 'inp', 'data-k': 'rssite', style: 'flex:1;min-width:0', placeholder: 'gosuslugi.ru', 'aria-label': 'Куда пойдёт сайт', autocapitalize: 'none', spellcheck: 'false', value: S.site || '', oninput: e => { S.site = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') where(); } }),
-        btn('Проверить', e => busyBtn(e, where), '')),
-        A ? h('div', { class: 'hint', role: 'status', style: 'overflow-wrap:anywhere' }, A.err ? A.err : [h('span', { class: 'st ' + T[1] }, T[0]), ` ${A.site} · ` + (A.own ? 'ваш список' : 'набор') + `: ${A.why}` + (A.sure ? '' : '. Не всё удалось проверить, на клиенте может быть иначе')]) : null),
-      h('div', { class: 'chips' }, btn('Применить', save, 'primary', 'check', { disabled: !changed && !on }), changed ? btn('Сбросить', () => { S.f = rsForm(d); S.ans = null; render(); }, 's ghost') : null)),
-    rsShield(pid, S)];
+  const to = p => () => go(`group/${pid}/hosts/${p}`), P = d.profiles.filter(p => p.nodes.length && !p.why), nodes = P.reduce((n, p) => n + p.nodes.length, 0), stale = d.shield && P.some(p => !p.now);
+  const bar = changed ? h('div', { class: 'bulk', role: 'toolbar', 'aria-label': 'Изменения не применены' }, h('b', { style: 'flex:1' }, 'Не применено'), btn('Сбросить', () => { S.f = rsForm(d); S.ans = null; render(); }, 's'), btn('Применить', save, 's primary')) : null;
+  if (page === 'rt-tpls') return [h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Отметьте шаблоны, в которых российские сайты пойдут мимо VPN.'),
+    fit.length ? [h('div', { class: 'hs-flt' }, h('b', null, `Отмечено ${f.tpls.size} из ${fit.length}`), h('button', { type: 'button', class: 'pick', onclick: () => { f.tpls.size === fit.length ? f.tpls.clear() : fit.forEach(t => f.tpls.add(t.uuid)); render(); } }, f.tpls.size === fit.length ? 'Снять все' : 'Отметить все')),
+      h('div', { class: 'list', style: 'margin-bottom:14px' }, fit.map(t => h('label', { class: 'li ns-sq' }, h('input', { type: 'checkbox', class: 'ns-ck', checked: f.tpls.has(t.uuid) || null, 'aria-label': t.name, onchange: e => { e.target.checked ? f.tpls.add(t.uuid) : f.tpls.delete(t.uuid); render(); } }),
+        h('div', { class: 'grow', style: 'min-width:0' }, h('div', { class: 't', style: 'overflow-wrap:anywhere' }, t.name), h('div', { class: 's', style: 'white-space:normal;overflow-wrap:anywhere' }, hostsOf(t))))))] : empty('layers', 'Подходящих шаблонов нет', 'Нужны Xray JSON-шаблоны в панели.'),
+    off.length ? h('details', { class: 'more-opts' }, h('summary', null, 'Не подходят: ' + off.length), h('div', { class: 'hint' }, off.map(t => h('div', null, `${t.name} — ${t.why}`)))) : null, bar];
+  if (page === 'rt-sites') return [h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'По одному в строке: сайт со всеми поддоменами, IP или подсеть. Ваши списки важнее набора.'), h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:14px' }, area('direct'), area('proxy'), area('block')), bar];
+  if (page === 'rt-shield') return rsShield(pid, S);
+  if (page === 'rt-where') return h('div', { class: 'sheet form', style: 'padding:16px' }, h('div', { class: 'fld' }, h('label', null, 'Адрес сайта'), h('div', { style: 'display:flex;gap:8px' },
+      h('input', { class: 'inp', 'data-k': 'rssite', style: 'flex:1;min-width:0', placeholder: 'gosuslugi.ru', 'aria-label': 'Адрес сайта', autocapitalize: 'none', spellcheck: 'false', value: S.site || '', oninput: e => { S.site = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') where(); } }),
+      btn('Проверить', e => busyBtn(e, where), 'primary'))),
+    A ? A.err ? h('div', { class: 'err' }, A.err) : h('div', { role: 'status', style: 'display:grid;gap:6px;overflow-wrap:anywhere' }, h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, h('b', { style: 'font-size:18px' }, A.site), h('span', { class: 'st ' + T[1] }, T[0])),
+      h('div', { class: 'muted' }, `Правило из ${A.own ? 'вашего списка' : 'набора'}: ${A.why}` + (A.sure ? '' : '. Не всё удалось проверить, на клиенте может быть иначе'))) : h('div', { class: 'muted' }, 'Покажет, откроется ли сайт напрямую, через VPN или не откроется.'));
+  const row = (icon, title, text, v, on) => h('label', { class: 'li', style: 'cursor:pointer' }, h('div', { class: 'ic-tile' }, ic(icon)), h('div', { class: 'grow' }, h('div', { class: 't' }, title), text ? h('div', { class: 's' }, text) : null), toggle(v, on, title));
+  return [h('div', { class: 'rs-top' }, h('h2', null, 'Россия напрямую'), h('span', { class: 'st ' + (on ? 'ok' : '') }, on ? 'включено' : 'выключено'), h('p', null, 'Российские сайты открываются мимо VPN и не видят IP ноды. Работает в Happ, Incy и UxWay.')),
+    h('div', { class: 'list', style: 'margin-bottom:18px' }, hubRow(['layers', 'Шаблоны', fit.length ? `${f.tpls.size} из ${fit.length}` : 'Подходящих нет', to('rt-tpls')]),
+      row('server', 'Серверы продавцов', d.seller_hosts ? pl(d.seller_hosts, 'хост', 'хоста', 'хостов') : 'Подписок продавцов нет', f.sellers, v => { f.sellers = v; render(); }),
+      row('route', 'Ссылка для mihomo', d.mihomo_links ? '' : 'Сначала сделайте её в разделе «Для mihomo»', f.mihomo, v => { f.mihomo = v; render(); }),
+      row('box', 'Apple напрямую', 'App Store, iCloud, Apple Music', f.apple, v => { f.apple = v; S.ans = null; render(); }),
+      hubRow(['globe', 'Свои сайты', own ? pl(own, 'сайт', 'сайта', 'сайтов') : 'Не заданы', to('rt-sites')])),
+    hubGroup('На самих нодах', [['shield', 'Защита нод', { '': 'Российские сайты пускают', block: 'Российские сайты закрыты', warp: 'Российские сайты через WARP' }[d.shield] + (nodes && d.shield ? ` · ${pl(nodes, 'нода', 'ноды', 'нод')}` : ''), to('rt-shield'), { bad: stale }]]),
+    hubGroup('Инструменты', [['search', 'Куда пойдёт сайт', 'Напрямую, через VPN или закрыт', to('rt-where')], ['box', 'Загрузить конфиги', 'Готовые Xray JSON файлами или архивом', to('rt-import')]]), bar];
 }
 function rsShield(pid, S) {
   const d = S.d, P = d.profiles.filter(p => p.nodes.length), can = P.filter(p => !p.why), skip = P.filter(p => p.why), warp = can.some(p => p.warp);
@@ -63,10 +67,8 @@ function rsShield(pid, S) {
         + `Xray перезапустится на ${pl(nodes, 'ноде', 'нодах', 'нодах')}: соединения прервутся на несколько секунд.`,
       fn: async () => { const r = await api(`profiles/${pid}/shield`, 'POST', { mode: v }); S.d = null; render(); toast(v ? 'Защита включена' : 'Защита снята', r.profiles.length ? 'Профили: ' + r.profiles.join(', ') : 'Профили уже такие'); } }); };
   const stale = d.shield && can.filter(p => !p.now);
-  return [h('div', { class: 'section-h' }, h('h2', null, 'Защита нод')), h('div', { class: 'sheet form', style: 'padding:16px' },
-    h('div', null, 'Что делать, если клиент всё же открывает российский сайт через ноду: роутинг в приложении выключен или приложение получает от панели ссылки, а не конфиг Xray.'),
-    seg(M.map(([v, l]) => ({ v, l })), d.shield, set, 'Российские сайты на нодах'),
-    h('div', { class: 'hint', style: 'margin:0' }, 'Сервисы проверки IP нода пускает: по ним чекеры видят, что она жива. Сайты из вашего списка «Через VPN» тоже откроются.'),
+  return [h('div', { class: 'sheet form', style: 'padding:16px' },
+    fld('Российские сайты через ноду', seg(M.map(([v, l]) => ({ v, l })), d.shield, set, 'Российские сайты на нодах'), 'Для тех, у кого роутинг в приложении выключен. Проверки IP и сайты из списка «Через VPN» нода пустит в любом случае.'),
     can.length ? h('div', { class: 's', style: 'overflow-wrap:anywhere' }, `Профили: ${can.map(p => p.name).join(', ')} · ${pl(nodes, 'нода', 'ноды', 'нод')}`) : h('div', { class: 'muted' }, 'Подходящих профилей нет.'),
     stale && stale.length ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не на всех профилях'), `Без правила: ${stale.map(p => p.name).join(', ')}. Бот добавит его сам в течение часа.`)) : null,
     skip.length ? h('details', null, h('summary', { class: 'muted' }, 'Не трогаю: ' + skip.length), h('div', { class: 'hint' }, skip.map(p => h('div', null, `${p.name} — ${p.why}`)))) : null)];
