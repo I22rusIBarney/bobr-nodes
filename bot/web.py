@@ -1336,6 +1336,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         bc_ssh_seen[key] = (time.time(), why)
         return {}, why
 
+    if autopilot is not None:
+        autopilot.find_ssh = ssh_auto
+
     async def cached(p: dict, *what: str, stale_ok: bool = True) -> tuple[list, bool]:
         """Данные панели из кэша (см. pcache): [данные по каждому what], устарело ли хоть что-то."""
         try:
