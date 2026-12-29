@@ -35,7 +35,18 @@ SEC=$(echo "$SIM" | grep -ci 'security')
 # только уже стоящие пакеты (новые придут зависимостями) и без Docker
 LIST=$(echo "$SIM" | awk '$3 ~ /^\[/{print $2}' | grep -Ev '^(docker|containerd|runc|moby)' )
 if [ -n "$LIST" ]; then
-  apt-get $L install -y -q --only-upgrade --no-remove $LIST >/var/lib/bnodes-os/err 2>&1 || { echo "OS_FAIL $(grep -m1 '^E:' /var/lib/bnodes-os/err | cut -c1-200)"; exit 0; }
+  if ! apt-get $L install -y -q --only-upgrade --no-remove $LIST >/var/lib/bnodes-os/err 2>&1; then
+    # пакет встал наполовину (часто мешал другой) — донастроить и попробовать ещё раз
+    dpkg --configure -a --force-confdef --force-confold >/dev/null 2>&1
+    apt-get $L -f install -y -q --no-remove >/dev/null 2>&1
+    if ! apt-get $L install -y -q --only-upgrade --no-remove $LIST >/var/lib/bnodes-os/err 2>&1; then
+      E=/var/lib/bnodes-os/err
+      BAD=$(sed -n '/^Errors were encountered while processing/,$p' $E | sed -n 's/^ \+//p' | head -3 | paste -sd' ')
+      [ -z "$BAD" ] || echo "OS_PKG $BAD"
+      grep -iE 'no space left|grub-install: error|GRUB install devices|cannot find|failed|error' $E | grep -vE '^(E:|Errors were|dpkg: error processing)|script subprocess returned' | head -1 | cut -c1-160 | sed 's/^/OS_WHY /'
+      echo "OS_FAIL $(grep -m1 '^E:' $E | cut -c1-200)"; exit 0
+    fi
+  fi
   apt-get clean
 fi
 echo "OS_DONE $(echo $LIST | wc -w) $SEC"
@@ -65,6 +76,9 @@ def parse(out: str) -> dict:
         return {'error': f'мало места на диске: свободно {m[1]} МБ, нужно 1,5 ГБ'}
     if m := re.search(r'^OS_BOOT (\d+)', out, re.M):
         return {'error': f'мало места в /boot: свободно {m[1]} МБ — уберите старые ядра'}
+    if p := re.search(r'^OS_PKG (.+)', out, re.M):
+        why = re.search(r'^OS_WHY +(.+)', out, re.M)
+        return {'error': f'не встал пакет {p[1].strip()}' + (f': {why[1].strip()}' if why else '')}
     m = re.search(r'^OS_FAIL ?(.*)', out, re.M)
     return {'error': 'apt: ' + ((m[1].strip() if m else '') or 'не ответил')}
 

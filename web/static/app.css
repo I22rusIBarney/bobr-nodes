@@ -734,3 +734,5 @@ label.hw-row:active { background: var(--rule); }
 .ns-page .apply-bar { margin: 16px 0 0; box-shadow: 0 0 0 1px var(--rule), 0 12px 0 14px var(--paper); }
 .ns-bar { justify-content: space-between; gap: 14px; }
 .ns-diff { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.35; }
+/* во весь экран Telegram рисует время и свои кнопки поверх страницы: прокрученный текст под ними не должен просвечивать */
+@media (max-width: 719px) { html.tg-fullscreen body::before { content: ''; position: fixed; z-index: 21; inset: 0 0 auto; height: calc(var(--sa-top) + 8px); pointer-events: none; background: linear-gradient(var(--paper) calc(100% - 8px), transparent); } }

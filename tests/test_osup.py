@@ -17,6 +17,7 @@ def script(tmp_path, sim, fail='', free=9000):
     (b / 'df').write_text(f'#!/bin/sh\necho h; echo "x 1 1 {free} 1 /"\n')
     (b / 'apt-get').write_text('#!/bin/sh\necho "$@" >> %s/calls\ncase "$*" in\n *"-s "*) cat <<X\n%s\nX\n ;;\n *install*) %s ;;\nesac\n'
                                % (tmp_path, sim, f'echo "E: {fail}"; exit 100' if fail else 'exit 0'))
+    (b / 'dpkg').write_text('#!/bin/sh\nexit 0\n')
     for f in b.iterdir():
         f.chmod(0o755)
     text = osup.SCRIPT.replace('/var/lib/bnodes-os', str(tmp_path)).replace('PATH=/usr/sbin', f'PATH={b}:/usr/sbin')
@@ -190,3 +191,11 @@ def test_reboot_button(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(osup.asyncio, 'sleep', lambda x: slept(min(x, .02)))
     err, said = press(Hung(), power)                       # завис — перезапускает хостер
     assert not err and powered == [1] and 'снова на связи' in said[0]
+
+
+def test_broken_package_is_named(tmp_path):
+    out = '\n'.join(('Setting up grub-pc ...', 'grub-install: error: cannot find a device for /boot/grub.', 'dpkg: error processing package grub-pc (--configure):',
+                     ' installed grub-pc package post-installation script subprocess returned error exit status 1', 'Errors were encountered while processing:', ' grub-pc'))
+    res, calls = script(tmp_path, SIM, fail=f'x"; printf "%s\\n" "{out}'.replace('\n', '" "') + '"; echo "E: Sub-process /usr/bin/dpkg returned an error code (1)')
+    assert res == {'error': 'не встал пакет grub-pc: grub-install: error: cannot find a device for /boot/grub.'}
+    assert '-f install' in calls and calls.count('--only-upgrade') == 2      # донастроили и попробовали ещё раз
