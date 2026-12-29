@@ -90,7 +90,7 @@ def test_view_and_settings(env, monkeypatch):  # noqa: F811
     now, tick, pilot, prof = run(env, monkeypatch)
     tick(now)
     v = on.view(pilot.get(f'ap:gonl:{prof["id"]}'), prof, now)
-    assert abs(v['cur'] - v['usual']) < 20 and len(v['day']) == 24 and len(v['week']) == 168 and [x['d'] for x in v['dow']] == list(range(7)) and v['src'] == 's'
+    assert abs(v['cur'] - v['usual']) < 20 and len(v['today']) == 24 and len(v['week']) == 168 and [x['d'] for x in v['dow']] == list(range(7)) and v['src'] == 's'
     assert v['dow'][5]['avg'] > v['dow'][0]['avg'] and v['dow'][0]['hour'] in (19, 20, 21)
     assert on.view({}, prof, now)['cur'] is None and on.brief({}, prof, now) is None
     q = {'s': [], 'q': fill(8), 'last': [[now, 900, 300]]}
@@ -102,3 +102,24 @@ def test_view_and_settings(env, monkeypatch):  # noqa: F811
             raise AssertionError(bad)
         except ValueError:
             pass
+
+
+def test_analytics(env, monkeypatch):  # noqa: F811
+    now, tick, pilot, prof = run(env, monkeypatch)
+    tick(now, dict.fromkeys('abcde', 1.4))
+    st, mem = pilot.get(f'ap:gonl:{prof["id"]}'), pilot.get(f'ap:onl:{prof["id"]}')
+    ns = [{**node(u, connected=u != 'e'), 'usersOnline': {'a': 300}.get(u, round(people(now) / 5))} for u in 'abcde'] + [{**node('new'), 'usersOnline': 9}]
+    v = on.view(st, prof, now, ns, mem)
+    t = v['today']                                                    # 20:00 по Москве
+    assert [on.day_of(x['t'] // 3600, 180) for x in t] == [0] * 24 and t[20]['t'] == v['now'] and t[20]['v'] == v['cur'] and t[21]['v'] is None
+    assert t[21]['f'] > t[21]['u'] * 1.25 and t[19]['f'] is None                        # рост продолжится, но затухает
+    f = on.ahead({x[0]: x[1] / x[2] for x in st['s']}, int(now // 3600), 1.4, 180)
+    assert len(f) == 24 and abs(f[-1][1] / people(now + 86400) - 1) < .1 and len(v['next']) == 6 and abs(v['peak']['v'] - max(x[1] for x in f)) < 10
+    assert all(x is not None for r in v['heat'] for x in r) and max(v['heat'][5]) > max(v['heat'][0])
+    assert v['nodes'][0]['diff'] == max((x['diff'] for x in v['nodes']), key=abs) and {x['uuid']: (x['usual'], x['off']) for x in v['nodes']}['new'] == (None, False)
+    assert next(x for x in v['nodes'] if x['uuid'] == 'e')['off'] and v['lim'] == [35, 49]
+    assert v['rec']['ever']['v'] >= v['rec']['week']['v'] >= v['rec']['day']['v'] >= v['cur']
+    st['rec']['s'] = [5000, 10]                                       # рекорд старше истории не теряется
+    assert on.view(st, prof, now)['rec']['ever'] == {'v': 5000, 't': 36000}
+    e = on.view({}, prof, now)
+    assert e['next'] == [] and e['peak'] is None and e['rec']['ever'] is None and e['nodes'] == []

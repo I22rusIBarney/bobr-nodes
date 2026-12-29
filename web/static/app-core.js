@@ -206,7 +206,7 @@ function toast(title, text, kind = 'ok', action) {
 
 /* ── окна ── */
 const layers = [];
-function modal({ title, body, actions = [], icon }) {
+function modal({ title, body, actions = [], icon, low }) {   // low — на телефоне выезжает снизу
   const prev = document.activeElement;
   const close = () => { wrap.remove(); const i = layers.indexOf(close); if (i >= 0) layers.splice(i, 1); syncBack(); prev && prev.focus && prev.focus(); };
   const box = h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
@@ -217,7 +217,7 @@ function modal({ title, body, actions = [], icon }) {
       const b = h('button', { type: 'button', class: 'btn ' + (a.cls || ''), disabled: a.disabled, onclick: () => a.fn ? a.fn(close, b) : close() }, a.l);
       a.ref && a.ref(b); return b;
     })) : null);
-  const wrap = h('div', { class: 'modal-wrap', onmousedown: e => { if (e.target === wrap) close(); } }, box);
+  const wrap = h('div', { class: 'modal-wrap' + (low ? ' low' : ''), onmousedown: e => { if (e.target === wrap) close(); } }, box);
   document.body.append(wrap); layers.push(close); syncBack();
   requestAnimationFrame(() => { box.classList.add('show'); const f = box.querySelector('input, select, textarea, .modal-f .btn.primary, .modal-f .btn.solid'); f && f.focus(); });
   return close;

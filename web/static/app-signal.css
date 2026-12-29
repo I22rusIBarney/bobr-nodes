@@ -197,7 +197,5 @@ button.sg-c { cursor: pointer; }
 .signal[data-theme="dark"] .sg-mini .sg-c.bad { background: #FFFFFF; border-color: #FFFFFF; }
 .signal .wiz-in .li > .num { max-width: 68%; white-space: normal; overflow-wrap: anywhere; text-align: right; }
 @media (max-width: 720px) { .signal .wiz-foot .sp { display: none; } .signal .wiz-foot { gap: 10px; } .signal .wiz-foot .sum { margin-bottom: 4px; } }
-.sg-go-now { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; } .sg-go-now > div { min-width: 0; } .sg-go-now b { display: block; font-size: 17px; } .sg-go-now b.big { font-size: 34px; line-height: 1.1; color: var(--ltx); font-variant-numeric: tabular-nums; } .sg-go-now > div span { color: var(--ink-2); font-size: 14px; line-height: 1.4; } .sg-go-now .st { flex: none; }
-.sg-lv .sg-lr.sg-go-dow { grid-template-columns: 34px minmax(0, 1fr) 52px; } .sg-go-dow small { grid-column: 2 / -1; font-size: 12.5px; color: var(--ink-2); margin-top: -8px; }
 .signal .form > .err:not(:empty) { color: var(--air-red); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .signal .form > .err:empty { display: none; }
