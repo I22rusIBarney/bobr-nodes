@@ -27,12 +27,13 @@ def state(x: list) -> str:
 
 
 def view(rows: list | None, now: float) -> dict | None:
-    """{day: 24 знака от давних к свежим (o — проходил, w — у части чекеров, b — нет, - — не проверяли), ms: задержка по часам, week: % за неделю}."""
+    """{day: 24 знака от давних к свежим (o — проходил, w — у части чекеров, b — нет, - — не проверяли), pct: сколько процентов проверок прошло за час, ms: задержка по часам, week: % за неделю}."""
     if not rows:
         return None
     h, got = int(now // 3600), {x[0]: x for x in rows}
     day = [got.get(k) for k in range(h - 23, h + 1)]
     week = [x for x in rows if h - KEEP < x[0] <= h]
     total = sum(x[1] for x in week)
-    return {'day': ''.join(state(x) if x else '-' for x in day), 'ms': [round(x[3] / x[4]) if x and x[4] else None for x in day],
+    return {'day': ''.join(state(x) if x else '-' for x in day), 'pct': [round(100 * (x[1] - x[2]) / x[1]) if x and x[1] else None for x in day],
+            'ms': [round(x[3] / x[4]) if x and x[4] else None for x in day],
             'week': round(100 * (total - sum(x[2] for x in week)) / total, 1) if total else None, 'hours': len(week)}

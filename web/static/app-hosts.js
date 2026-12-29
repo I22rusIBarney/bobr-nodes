@@ -44,7 +44,10 @@ function hostName(x) {
 }
 const hostAddr = x => x.address + (x.port ? ':' + x.port : '');
 const hostPill = s => h('span', { class: 'hs-p ' + (s.all ? s.k : ''), 'aria-label': HS_WORD[s.k] }, s.all ? `${s.ok}/${s.all}` : s.k === 'wait' ? '…' : '—');
-const hostStrip = x => (x.hist ? h('div', { class: 'hs-up', 'aria-hidden': 'true' }, [...x.hist.day].map(c => h('i', { class: c === '-' ? '' : c }))) : null);
+/* деление шкалы — час: зелёного столько, сколько проверок прошло (два чекера, один не открыл — половина на половину).
+   Редкий промах виден тоже: красного не меньше одной пятой */
+const hostCells = H => (H.pct || []).map(p => h('i', p == null ? null : { class: 'v', style: `--ok:${p === 100 ? 100 : Math.min(80, p)}%` }));
+const hostStrip = x => (x.hist ? h('div', { class: 'hs-up', 'aria-hidden': 'true' }, hostCells(x.hist)) : null);
 const hostErr = (pid, x) => h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Список хостов не загрузился'), x.err), btn('Повторить', () => loadHosts(pid, true), 's'));
 function hostsWatch(pid) {
   if (UI.hg !== pid) Object.assign(UI, { hg: pid, hq: '', hf: '', ht: '', hsel: null });   // поиск и фильтры — свои у каждой группы
@@ -118,9 +121,9 @@ function hostPage(g, uuid) {
     node ? h('div', { class: 'list go-list' }, h('button', { type: 'button', class: 'li', onclick: () => go('node/' + node.id) }, h('div', { class: 'ic-tile' }, ic('server')), h('div', { class: 'grow' }, h('div', { class: 't' }, node.name), h('div', { class: 's' }, 'Нода этого хоста')), h('span', { class: 'chev' }, ic('chevR')))) : null);
 }
 function hostHistory(H, card, head) {
-  const t0 = Math.floor(Date.now() / 3600e3) - 23, hh = i => new Date((t0 + i) * 3600e3).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), W = { o: 'проходил у всех', w: 'не у всех чекеров', b: 'не открывался', '-': 'не проверяли' };
-  const out = h('div', { class: 'go-read', 'aria-live': 'polite' }), cs = [...H.day].map(c => h('i', { class: c === '-' ? '' : c }));
-  const show = i => { cs.forEach((c, k) => c.classList.toggle('on', k === i)); out.replaceChildren(h('span', null, `${hh(i)} – ${hh(i + 1)}`), h('span', null, W[H.day[i]] + (H.ms[i] ? ` · ${H.ms[i]} мс` : ''))); };
+  const t0 = Math.floor(Date.now() / 3600e3) - 23, hh = i => new Date((t0 + i) * 3600e3).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), word = p => p == null ? 'не проверяли' : p === 100 ? 'всё прошло' : p ? `прошло ${p}% проверок` : 'не открывался';
+  const out = h('div', { class: 'go-read', 'aria-live': 'polite' }), cs = hostCells(H);
+  const show = i => { cs.forEach((c, k) => c.classList.toggle('on', k === i)); out.replaceChildren(h('span', null, `${hh(i)} – ${hh(i + 1)}`), h('span', null, word(H.pct[i]) + (H.ms[i] ? ` · ${H.ms[i]} мс` : ''))); };
   const pick = e => { const b = box.getBoundingClientRect(); show(Math.max(0, Math.min(23, Math.floor((e.clientX - b.left) / b.width * 24)))); };
   const box = h('div', { class: 'hs-up big', role: 'img', 'aria-label': 'Доступность за сутки по часам', onpointerdown: pick, onpointermove: pick }, cs); show(23);
   return card(head('За сутки', H.week == null ? '' : `${H.hours >= 160 ? 'за неделю' : H.hours >= 24 ? `за ${pl(Math.round(H.hours / 24), 'день', 'дня', 'дней')}` : `за ${pl(H.hours, 'час', 'часа', 'часов')}`} ${String(H.week).replace('.', ',')}%`), box, h('div', { class: 'hs-ax', 'aria-hidden': 'true' }, h('span', null, 'сутки назад'), h('span', null, 'сейчас')), out);
