@@ -1109,22 +1109,26 @@ class Monitor:
         rows = [b for b in self.store.blocks(float(st.get('since') or 0) - 3600, [prof['id']]) if b['addr'] == st.get('addr') and not b.get('end')]
         return (rows[-1].get('how') or '') if rows else ''
 
-    async def ip_check(self, ip: str, tries: int = 6, wait: float = 10) -> dict | None:
+    async def ip_check(self, ip: str, tries: int = 6, wait: float = 10, ports: tuple = (), why: list | None = None) -> dict | None:
         """Открывается ли IP из России: порты, живые с сервера бота, проверяют все работающие чекеры сразу — у разных
         операторов бывает по-разному. {'blocked': bool, 'ports': [...], 'bad': [имена], 'good': [имена]} или None — сказать нельзя (нет чекеров или из-за рубежа порты закрыты)."""
         from . import banlab
         from . import diagnose as dg
         cks = [c for c in self.store.checkers() if c.get('status') == 'running']
         if not cks or not banlab.is_public(ip):
+            if why is not None:
+                why.append('none')
             return None
         abroad = {}
         for i in range(tries):  # новый сервер принимает SSH не сразу
-            abroad = await banlab.alive_abroad([ip], dg.tcp_open, keep=1)
+            abroad = await banlab.alive_abroad([ip], dg.tcp_open, tuple(dict.fromkeys((*ports, *banlab.PROBE_PORTS))), keep=1)
             if abroad:
                 break
             if i + 1 < tries:
                 await asyncio.sleep(wait)
         if not abroad:
+            if why is not None:
+                why.append('dead')
             return None
         path, _, kh = self.keyfiles()
         cmd = banlab.ru_probe_cmd(abroad)

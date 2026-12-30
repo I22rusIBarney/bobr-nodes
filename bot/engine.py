@@ -739,11 +739,18 @@ HY2_QUIC = {'congestion': 'bbr', 'maxIdleTimeout': 30, 'keepAlivePeriod': 10, 'm
             'initConnectionReceiveWindow': 20971520, 'maxConnectionReceiveWindow': 20971520, 'disablePathMTUDiscovery': False}
 
 
-def add_hy2(config: dict, port: int = HY2_PORT, obfs: str = '') -> dict:
+def add_hy2(config: dict, port: int = HY2_PORT, obfs: str = '', cert: str = '') -> dict:
     """Копия профиля с Hysteria2 на UDP port: сертификат — как у основного inbound (TLS), ALPN h3.
-    obfs — пароль Salamander: пакеты QUIC перемешиваются в случайные байты, DPI не видит в них QUIC/HTTP3."""
+    obfs — пароль Salamander: пакеты QUIC перемешиваются в случайные байты, DPI не видит в них QUIC/HTTP3.
+    cert — домен, сертификат Let's Encrypt которого лежит на ноде: у ноды на REALITY своего в профиле нет."""
     cfg = json.loads(json.dumps(config))
     main = _cert_src(cfg)  # у ноды «только Hysteria2» — её же inbound: тег и сертификат прежние
+    if cert and not main:
+        main = next((i for i in cfg.get('inbounds') or [] if not str(i.get('tag', '')).startswith(EXTRA_PREFIXES)), None)
+        if main:
+            live = f'/etc/letsencrypt/live/{cert}'
+            main = {'tag': main['tag'], 'sniffing': main.get('sniffing'), 'streamSettings': {'tlsSettings': {'certificates': [
+                {'certificateFile': f'{live}/fullchain.pem', 'keyFile': f'{live}/privkey.pem'}]}}}
     if not main:
         raise StepError('Hysteria2: в профиле нет inbound с TLS-сертификатом (у Reality своего сертификата нет). '
                         f'Входы профиля: {inbounds_brief(cfg)}')
@@ -776,7 +783,9 @@ def apply_extras(config: dict, extras: dict) -> dict:
     if 'xhttp' in extras:
         config = add_xhttp(config, int(extras['xhttp'].get('port') or XHTTP_PORT), 'xenc' in extras)
     if 'hy2' in extras:
-        config = add_hy2(config, int(extras['hy2'].get('port') or HY2_PORT), extras['hy2'].get('obfs') or '')
+        now = hy2_of(config)   # Hysteria2 уже есть — пароль прежний, иначе клиенты отвалятся до обновления подписки
+        config = add_hy2(config, int(extras['hy2'].get('port') or HY2_PORT), (now or {}).get('obfs') or extras['hy2'].get('obfs') or '',
+                         extras['hy2'].get('cert') or '')
     return config
 
 
@@ -1862,15 +1871,28 @@ def wait_ssh(r: Remote, log, timeout=600):
 # apt — установщик тогда минутами пишет «Waiting for cache lock». Просим автообновление остановиться штатно (SIGTERM:
 # оно доделывает текущий пакет и выходит, dpkg не ломается) и ждём освобождения. Таймеры не трогаем — обновления
 # безопасности дальше идут по расписанию.
-FREE_APT = (
-    'busy() { pgrep -x unattended-upgr >/dev/null || pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev/null; }; '
-    'busy || { echo APT_FREE 0; exit 0; }; '
-    'pgrep -x unattended-upgr >/dev/null && echo APT_UU; '
-    'systemctl stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; pkill -TERM -x unattended-upgr 2>/dev/null; '
-    # на слабом свежем сервере первые обновления идут и 15–20 минут: ждём до 20, раз в минуту снова просим остановиться
-    'i=0; while [ $i -lt 1200 ]; do busy || { echo APT_FREE $i; exit 0; }; sleep 5; i=$((i+5)); '
-    '[ $((i % 60)) -eq 0 ] && pkill -TERM -x unattended-upgr 2>/dev/null; done; echo APT_BUSY'
+# Занятость смотрим по самим блокировкам (номер файла в /proc/locks) и по процессам. По одному имени процесса нельзя: в Ubuntu
+# постоянно висит служба unattended-upgrade-shutdown с тем же коротким именем, она ничего не ставит — раньше бот ждал и её.
+# «[u]nattended» в кавычках — чтобы не найти в списке процессов саму эту команду.
+APT_BUSY = (
+    'uu() { ps -eo pid=,args= 2>/dev/null | grep "[u]nattended-upgrade" | grep -v -- -shutdown | awk \'{print $1}\'; }; '
+    'busy() { for f in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do '
+    'n=$(stat -c %i "$f" 2>/dev/null) && grep -q ":$n " /proc/locks 2>/dev/null && return 0; done; '
+    '[ -n "$(uu)" ] || pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev/null; }; '
 )
+# первый заход: занято ли; автообновление просим остановиться
+FREE_APT = (
+    APT_BUSY + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
+    'systemctl stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; '
+    'for p in $(uu); do kill -TERM $p 2>/dev/null; done; sleep 2; busy && echo APT_BUSY || echo APT_FREE'
+)
+# дальше — минутами: раз в минуту снова просим остановиться и смотрим, какой пакет ставится
+WAIT_APT = (
+    APT_BUSY + 'for p in $(uu); do kill -TERM $p 2>/dev/null; done; '
+    'i=0; while [ $i -lt 55 ]; do busy || { echo APT_FREE; exit 0; }; sleep 5; i=$((i+5)); done; echo APT_BUSY; '
+    'echo "APT_PKG $(tail -n 40 /var/log/dpkg.log 2>/dev/null | awk \'$3=="unpack"||$3=="configure"||$3=="upgrade"||$3=="install"{p=$4} END{print p}\')"'
+)
+APT_MINUTES = 20   # на слабом свежем сервере первые обновления идут и 15–20 минут
 
 
 # Сеть сервера под VPN — как у установщика Nuvrion (он делает это сам): BBR + fq, буферы TCP/UDP по объёму памяти,
@@ -1894,18 +1916,28 @@ NET_TUNE = (
 
 
 def free_apt(r, log) -> None:
-    """Перед установкой: дождаться, пока система не занята apt/dpkg (не дольше 20 минут, дальше — как есть)."""
+    """Перед установкой: дождаться, пока система не занята apt/dpkg (не дольше 20 минут, дальше — как есть).
+    Пока ждём, раз в минуту пишем, что происходит: молчание выглядит как зависание."""
+    start = time.time()
     try:
-        _, out = r.run(FREE_APT, 1300)
+        _, out = r.run(FREE_APT, 120)
+        if 'APT_FREE' in out:
+            if 'APT_UU' in out:
+                log('на сервере шли автообновления системы — остановил их')
+            return
+        log('вход прошёл. Сервер ставит обновления системы — жду, пока закончит: обычно 3–10 минут')
+        for _ in range(APT_MINUTES):
+            _, out = r.run(WAIT_APT, 150)
+            spent = max(1, round((time.time() - start) / 60))
+            if 'APT_FREE' in out:
+                log(f'обновления системы закончились (ждал {spent} мин) — продолжаю')
+                return
+            m = re.search(r'APT_PKG ([\w.+:-]+)', strip_ansi(out))
+            log(f'сервер ставит обновления системы, жду {spent} мин' + (f': сейчас {m.group(1).split(":")[0]}' if m else ''))
     except StepError as e:
-        log(f'не проверил занятость apt: {e}')
+        log(f'не проверил, занята ли система обновлениями: {e}')
         return
-    m = re.search(r'APT_FREE (\d+)', out)
-    if 'APT_UU' in out or (m and int(m.group(1))):
-        log('на сервере шли автообновления системы — попросил их остановиться'
-            + (f', apt свободен через {m.group(1)} с' if m else ''))
-    if 'APT_BUSY' in out:
-        log('apt всё ещё занят другим процессом — установка подождёт сама (до 10 минут)')
+    log('обновления идут дольше 20 минут — установка подождёт их сама (до 10 минут)')
 
 
 def remote_install_cmd(ref, sha, resume, long_key):
@@ -2296,9 +2328,11 @@ def install_extras(r: 'Remote', node: dict, log) -> dict:
             extras['xenc'] = {}
     if node.get('hy2'):
         hy = node['hy2'] if isinstance(node['hy2'], dict) else {}
+        from . import xenc
+        cert = xenc.ensure_cert(r, next(iter(node.get('domains') or []), '') or node.get('domain') or '', log)
         port = open_udp_port(r, HY2_PORT, log)
         # пароль Salamander — для нового профиля; у готового профиля хост берёт пароль из него самого
-        extras['hy2'] = {'port': port, 'obfs': secrets.token_hex(16), 'hop': HY2_HOP if hy.get('hop') else ''}
+        extras['hy2'] = {'port': port, 'obfs': secrets.token_hex(16), 'hop': HY2_HOP if hy.get('hop') else '', **({'cert': cert} if cert else {})}
         if extras['hy2']['hop']:
             setup_hop(r, extras['hy2']['hop'], port, log)
     return extras
@@ -2337,7 +2371,7 @@ def setup_hop(r: 'Remote', hop: str, target: int, log) -> None:
 def open_udp_port(r: 'Remote', port: int, log) -> int:
     """UDP-порт Hysteria2: свободен (или его уже слушает Xray) и открыт в ufw, если тот включён."""
     rc, out = r.run(f'L=$(ss -lunpH "sport = :{port}" 2>/dev/null); '
-                    f'if [ -n "$L" ] && ! echo "$L" | grep -q xray; then echo HY_BUSY; exit 0; fi; '
+                    f'if [ -n "$L" ] && ! echo "$L" | grep -qE "xray|rw-core"; then echo HY_BUSY; exit 0; fi; '
                     f'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow {port}/udp >/dev/null && echo HY_UFW; fi; '
                     'echo HY_OK')
     if 'HY_BUSY' in out:
@@ -2704,9 +2738,10 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
             was = next((p for p in panel.call('GET', '/api/config-profiles')['configProfiles']
                         if p['uuid'] == (pnode.get('configProfile') or {}).get('activeConfigProfileUuid')), None)
             base = panel.downgrade_node(pnode, hosts, log)
-            if was and xhttp_of(was.get('config')):
+            # у нод «только XHTTP» и «только Hysteria2» эти входы — сама нода, а не дополнение: в исходном профиле они тоже есть
+            if was and xhttp_of(was.get('config')) and not xhttp_of(base.get('config')):
                 panel.xhttp_unpublish(was, domain, ipv4(), cf, log)
-            if was and hy2_of(was.get('config')):
+            if was and hy2_of(was.get('config')) and not hy2_of(base.get('config')):
                 panel.hy2_unpublish(was, domain, ipv4(), log)
         stage('check')
         for attempt in range(check_tries):
@@ -2823,6 +2858,8 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
         stage('check')
         main_ib = next((i for i in (cur or {}).get('inbounds', []) if i['uuid'] in active_inbounds(pnode) and i.get('port')
                         and not i['tag'].startswith(EXTRA_PREFIXES)), None)
+        # нода «только Hysteria2»: TCP-входа нет, живость видно по её UDP-порту
+        main_ib = main_ib or next((i for i in (cur or {}).get('inbounds', []) if i['tag'].startswith(HY2_PREFIX)), None)
         port = int((main_ib or {}).get('port') or 443)
         raw = next((i for i in ((cur or {}).get('config') or {}).get('inbounds', []) if main_ib and i.get('tag') == main_ib['tag']), {})
         udp = bool(main_ib) and (is_hy2_inbound(main_ib) or is_hy2_inbound(raw))  # Hysteria2 слушает UDP

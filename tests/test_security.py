@@ -96,24 +96,27 @@ def test_installer_stops_if_hostkey_changes_again(monkeypatch):
         raise AssertionError('повторная смена ключа не остановила установку')
 
 
-def test_install_waits_for_unattended_upgrades():
+def test_install_waits_for_unattended_upgrades(monkeypatch):
     class R:
-        def __init__(self, out):
-            self.out, self.cmds = out, []
+        def __init__(self, *out):
+            self.out, self.cmds = list(out), []
 
         def run(self, cmd, timeout=120):
             self.cmds.append(cmd)
-            return 0, self.out
+            return 0, self.out.pop(0) if len(self.out) > 1 else self.out[0]
     logs = []
-    r = R('APT_UU\nAPT_FREE 45\n')
+    r = R('APT_FREE\n')
     engine.free_apt(r, logs.append)
-    assert 'pkill -TERM -x unattended-upgr' in r.cmds[0] and 'apt-daily-upgrade.timer' not in r.cmds[0]
-    assert any('автообновления' in x and '45' in x for x in logs)
+    assert logs == [] and len(r.cmds) == 1 and 'apt-daily-upgrade.timer' not in r.cmds[0]
+    engine.free_apt(R('APT_UU\nAPT_FREE\n'), logs.append)
+    assert logs == ['на сервере шли автообновления системы — остановил их']
     logs.clear()
-    engine.free_apt(R('APT_FREE 0\n'), logs.append)
-    assert logs == []
-    engine.free_apt(R('APT_BUSY\n'), logs.append)
-    assert any('подождёт' in x for x in logs)
+    engine.free_apt(R('APT_UU\nAPT_BUSY\n', 'APT_BUSY\nAPT_PKG linux-firmware:all\n', 'APT_FREE\n'), logs.append)
+    assert 'обновления системы' in logs[0] and 'linux-firmware' in logs[1] and ':all' not in logs[1] and 'закончились' in logs[2]
+    logs.clear()
+    r = R('APT_BUSY\n')
+    engine.free_apt(r, logs.append)
+    assert len(r.cmds) == 1 + engine.APT_MINUTES and 'подождёт' in logs[-1]
 
 
 def test_xray_check_hy2_over_udp_and_survives_ssh_reset(monkeypatch):

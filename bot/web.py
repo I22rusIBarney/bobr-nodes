@@ -4751,20 +4751,40 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         past = svc.ip_history(store, [x['id'] for x in my_profiles(request)], ip)   # своё у каждого — в общий кэш не кладём
         for x in past['bad']:
             x['how'] = banlab.HOW_TEXT.get(x['how'], '')
+        try:
+            ssh_port = int(b.get('port') or 22)
+        except (TypeError, ValueError):
+            ssh_port = 22
         c = ipcheck_cache.get(ip)
         if c and time.time() - c[0] < 600:
             return J({**c[1], 'past': past})
         if runner.ip_check is None:
             return J({'blocked': None, 'why': 'проверка из России выключена', 'past': past})
+        why: list[str] = []
         try:
-            res = await asyncio.wait_for(runner.ip_check(ip, tries=1, wait=0), 90)
+            res = await asyncio.wait_for(runner.ip_check(ip, tries=2, wait=3, **({'ports': (ssh_port,)} if ssh_port != 22 else {}), why=why), 90)
         except (asyncio.TimeoutError, Exception):  # noqa: BLE001 — подсказка, не обязательная
             res = None
         out = {'blocked': None if res is None else bool(res.get('blocked')), 'part': bool(res and res.get('bad') and res.get('good')),
                'bad': len((res or {}).get('bad') or []), 'total': (res or {}).get('checkers') or 0,
-               'why': '' if res is not None else 'нет чекеров в России или сервер не отвечает'}
+               'why': '' if res is not None else 'чекеры в России не ответили'}
+        if res is None:   # не вышло — не запоминаем: «Проверить снова» должно проверять, а не повторять прежний ответ
+            if 'none' in why:
+                out['why'] = 'нет работающего чекера в России'
+            if 'dead' in why:
+                out.update(dead=True, why='сервер пока не отвечает даже из-за рубежа')
+            return J({**out, 'past': past})
         ipcheck_cache[ip] = (time.time(), out)
         return J({**out, 'past': past})
+
+    def own_installer_extras(script: str, extras: dict, b: dict) -> None:
+        """Что нельзя добавить к нодам «только XHTTP» и «только Hysteria2»: то, что в них уже есть."""
+        if b.get('stealth'):
+            raise ApiError('Уникальные настройки есть только у встроенного установщика')
+        if script == 'xenc' and extras.get('xhttp'):
+            raise ApiError('XHTTP у этого установщика уже есть: напрямую и через CDN')
+        if script == 'hy2' and extras.get('hy2') and not extras['hy2'].get('hop'):
+            extras.pop('hy2')   # сам протокол и так ставится
 
     def entries_ok(b: dict, entries: dict | None, other_installer: bool) -> None:
         """Несколько входов — только встроенным установщиком и только в балансировщик: клиенту нужен один пункт."""
@@ -4876,8 +4896,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         entries_ok(b, entries, script_eff or script in ('xenc', 'hy2'))
         xenc_note = {}
         if script in ('xenc', 'hy2'):
-            if any(extras.values()) or b.get('stealth'):
-                raise ApiError('Этот установщик ставит ноду без дополнений — выключите их в «Дополнительно»')
+            own_installer_extras(script, extras, b)
             script, xenc_note = None, {'installer': script}
         squads = b.get('squads')
         if squads is not None and (not isinstance(squads, list) or not squads or not all(isinstance(x, str) for x in squads)):
@@ -4939,8 +4958,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         entries_ok(b, entries, script_eff or script in ('xenc', 'hy2'))
         xenc_note = {}
         if script in ('xenc', 'hy2'):
-            if any(extras.values()) or b.get('stealth'):
-                raise ApiError('Этот установщик ставит ноду без дополнений — выключите их в «Дополнительно»')
+            own_installer_extras(script, extras, b)
             script, xenc_note = None, {'installer': script}
         if extras.get('xhttp') and port == engine.XHTTP_PORT and not b.get('stealth'):
             raise ApiError(f'Порт {engine.XHTTP_PORT} занят запасным XHTTP — выберите другой порт для клиентов')

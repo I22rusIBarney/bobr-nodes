@@ -112,6 +112,36 @@ services:
 '''
 
 
+def le_cmd(domain: str, email: str = '') -> str:
+    """Сертификат Let's Encrypt на домен ноды (порт 80 — на время выпуска), после продления нода перезапускается."""
+    d = shlex.quote(domain)
+    hook = base64.b64encode(b'#!/bin/sh\ndocker restart remnanode >/dev/null 2>&1 || true\n').decode()
+    return ('command -v certbot >/dev/null || apt-get install -y -qq certbot >/dev/null 2>&1; '
+            'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow 80/tcp comment bobr-xenc >/dev/null; fi; '
+            f'if [ ! -s /etc/letsencrypt/live/{d}/fullchain.pem ]; then '
+            f'certbot certonly --standalone --non-interactive --agree-tos '
+            + (f'-m {shlex.quote(email)} ' if email else '--register-unsafely-without-email ') +
+            f'-d {d} --preferred-challenges http >/tmp/xe-certbot.log 2>&1 || {{ echo XE_LEFAIL; tail -5 /tmp/xe-certbot.log; exit 0; }}; fi; '
+            f'mkdir -p /etc/letsencrypt/renewal-hooks/deploy && echo {hook} | base64 -d > /etc/letsencrypt/renewal-hooks/deploy/bobr-xenc.sh '
+            '&& chmod +x /etc/letsencrypt/renewal-hooks/deploy/bobr-xenc.sh; ')
+
+
+def ensure_cert(r: engine.Remote, domain: str, log) -> str:
+    """Нода этого установщика: у неё нет настоящего сертификата на домен (REALITY и CDN обходятся без него), а Hysteria2 он нужен.
+    Выпускает его и возвращает домен; '' — ноду ставили иначе, сертификат возьмём из её профиля."""
+    _, out = r.run(f'grep -q {MARK} {NODE_DIR}/docker-compose.yml 2>/dev/null && echo XE_MINE; true', 60)
+    if 'XE_MINE' not in out:
+        return ''
+    if not domain:
+        raise engine.StepError('для Hysteria2 нужен домен ноды: сертификат выпускается на домен, а не на IP')
+    log(f"сертификат Let's Encrypt на {domain} для Hysteria2")
+    out = engine.strip_ansi(r.run('export DEBIAN_FRONTEND=noninteractive; (apt-get update -qq) >/dev/null 2>&1; ' + le_cmd(domain) + 'echo XE_CERT', 600)[1])
+    if 'XE_LEFAIL' in out or 'XE_CERT' not in out:
+        raise engine.StepError("Let's Encrypt не выдал сертификат для Hysteria2 (нужен открытый порт 80 и A-запись домена на этот сервер): "
+                               + out.split('XE_LEFAIL', 1)[-1].strip()[-300:])
+    return domain
+
+
 def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], cdn: bool,
                 image: str = 'remnawave/node:latest', hy2: bool = False, email: str = '') -> str:
     """Docker и remnawave/node; для CDN — самоподписанный сертификат, для Hysteria2 — Let's Encrypt на домен ноды
@@ -120,16 +150,7 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
     b64 = lambda t: base64.b64encode(t.encode()).decode()  # noqa: E731
     ips = ' '.join(shlex.quote(i) for i in panel_ips if engine.is_ip(i))
     ports = [] if hy2 else [443] + ([CDN_PORT] if cdn else [])
-    d = shlex.quote(domain)
-    hook = '#!/bin/sh\ndocker restart remnanode >/dev/null 2>&1 || true\n'
-    le = ('apt-get install -y -qq certbot >/dev/null 2>&1; '
-          'if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow 80/tcp comment bobr-xenc >/dev/null; fi; '
-          f'if [ ! -s /etc/letsencrypt/live/{d}/fullchain.pem ]; then '
-          f'certbot certonly --standalone --non-interactive --agree-tos '
-          + (f'-m {shlex.quote(email)} ' if email else '--register-unsafely-without-email ') +
-          f'-d {d} --preferred-challenges http >/tmp/xe-certbot.log 2>&1 || {{ echo XE_LEFAIL; tail -5 /tmp/xe-certbot.log; exit 0; }}; fi; '
-          f'mkdir -p /etc/letsencrypt/renewal-hooks/deploy && echo {b64(hook)} | base64 -d > /etc/letsencrypt/renewal-hooks/deploy/bobr-xenc.sh '
-          '&& chmod +x /etc/letsencrypt/renewal-hooks/deploy/bobr-xenc.sh; ') if hy2 else ''
+    le = le_cmd(domain, email) if hy2 else ''
     cn = shlex.quote('/CN=' + (domain or 'localhost'))
     return (
         f': {MARK}; set +e; export DEBIAN_FRONTEND=noninteractive; '
