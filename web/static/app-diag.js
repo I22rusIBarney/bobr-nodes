@@ -6,8 +6,9 @@ const DIAG_TTL = 120e3;  // результат свежий 2 минуты; пр
 function loadDiag(n, force) {
   const cur = D.diag[n.id];
   if (!force && cur && (cur.loading || Date.now() - cur.at < DIAG_TTL)) return;
-  D.diag[n.id] = { ...(cur || {}), loading: true, at: Date.now() };
-  api(`profiles/${n.pid}/nodes/${n.uuid}/diagnose`).then(r => { D.diag[n.id] = { r, at: Date.now() }; })
+  const busy = n.busy_job;
+  D.diag[n.id] = { ...(cur || {}), loading: true, busy, at: Date.now() };
+  api(`profiles/${n.pid}/nodes/${n.uuid}/diagnose`).then(r => { D.diag[n.id] = { r, busy, at: Date.now() }; })
     .catch(e => { D.diag[n.id] = { err: e.message, at: Date.now() }; }).then(() => render(true));
 }
 function recheckLater(n) {  // после исправления — проверить снова, когда изменения успеют примениться
@@ -41,6 +42,7 @@ function nodeDiag(n, det) {
   const problem = offline(n) || ruState(n) === 'bad' || waitsMe(n);
   const S = D.diag[n.id];
   if (problem && !S) loadDiag(n);
+  else if (S && !S.loading && (S.busy && !n.busy_job || problem && Date.now() - S.at > DIAG_TTL)) loadDiag(n, true);   // задача закончилась или проверка устарела
   const head = h('div', { class: 'section-h' }, h('h2', null, 'Диагностика'),
     S && S.r ? h('span', { class: 'faint', style: 'font-size:13px' }, 'проверено ' + ago(S.r.at * 1000)) : null,
     btn(S && S.loading ? 'Проверяю…' : S ? 'Проверить снова' : 'Проверить', () => loadDiag(n, true), 's ghost more', null, { disabled: S && S.loading }),

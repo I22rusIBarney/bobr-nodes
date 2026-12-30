@@ -71,17 +71,21 @@ def verdict(out: str) -> dict | None:
     return {'kb': round(size / 1024), 'state': 'frozen' if size < FROZEN_MAX and t >= WAIT - 1 else 'slow'}
 
 
-def check(run, ip: str, checkers: list, fetch, sleep=time.sleep) -> dict | None:
+def check(run, ip: str, checkers: list, fetch, sleep=time.sleep, why: list | None = None) -> dict | None:
     """run — команда на сервере; checkers — [(имя, команда на чекере)]; fetch(url) → сколько байт дошло до самого бота.
     {'state': frozen|part|ok, 'kb', 'bad': [имена], 'good': [имена]} или None — проверить не вышло."""
     if not re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', ip) or not checkers:
         return None
+    why = why if why is not None else []
     port, path = 20000 + secrets.randbelow(30000), secrets.token_hex(12)
-    if 'CUT_UP' not in run(start_cmd(port, path), 60):
+    up = run(start_cmd(port, path), 60)
+    if 'CUT_UP' not in up:
+        why.append('на сервере нет Python — проверочную раздачу не запустить' if 'CUT_NOPY' in up else 'проверочная раздача на сервере не запустилась')
         return None
     sleep(1)
     url = f'http://{ip}:{port}/{path}'
     if fetch(url) != SIZE:       # закрыто файрволом хостера или раздача не поднялась — вывода нет
+        why.append('хостер закрывает лишние порты: проверочный порт не открылся даже из-за рубежа')
         return None
     end, res = time.monotonic() + LIVE - 25, {}
     for name, ask in checkers:
@@ -100,7 +104,11 @@ def check(run, ip: str, checkers: list, fetch, sleep=time.sleep) -> dict | None:
     bad = [n for n, v in res.items() if v['state'] == 'frozen']
     good = [n for n, v in res.items() if v['state'] in ('ok', 'slow')]
     if not bad and not good:
-        return None
+        if not res:
+            why.append('чекеры в России не ответили')
+            return None
+        # из-за рубежа раздача открылась, а из России не открылся ни один адрес: закрыт весь IP
+        return {'state': 'closed', 'kb': 0, 'bad': sorted(res), 'good': [], 'at': int(time.time())}
     return {'state': 'frozen' if bad and not good else 'part' if bad else 'ok', 'kb': max((res[n]['kb'] for n in bad), default=0), 'bad': bad, 'good': good, 'at': int(time.time())}
 
 
@@ -116,6 +124,8 @@ def fetch(url: str) -> int:
 def words(r: dict) -> str:
     if r['state'] == 'ok':
         return 'Данные из России доходят целиком: заморозки нет.'
+    if r['state'] == 'closed':
+        return 'Сервер работает, но из России его адрес закрыт целиком: не открылся даже новый порт без VPN. Поможет смена IP, а до неё — вход через CDN.'
     if r['state'] == 'part':
         return f'Часть операторов замораживает соединение после {r["kb"]} КБ: {", ".join(r["bad"])}. У остальных всё доходит: {", ".join(r["good"])}.'
     return f'Из России доходят только первые {r["kb"]} КБ, дальше тишина. Режут сеть хостера, а не протокол: маскировка и другой порт не помогут, нужен сервер у другого хостера.'

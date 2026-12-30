@@ -143,6 +143,9 @@ def _one(name: str, zid: str, rs: list[dict], exp: dict[str, str], live: set[str
         good = [r for r in rs if r['content'] == ip]
         bad = [r for r in rs if r['content'] != ip]
         if not bad:
+            if name.startswith(engine.CDN_PREFIX) and not good[0].get('proxied') and _bot(good[0]):
+                return item('fix', [], [_view(good[0])], 'вход через CDN остался без облака Cloudflare — клиенты через него не подключатся', True,
+                            set=ip, proxied=True, cloud=True)
             return twins_only()
         if not all(drop_ok(r) for r in bad):
             return item('unclear', [r['content'] for r in rs], [],
@@ -150,7 +153,7 @@ def _one(name: str, zid: str, rs: list[dict], exp: dict[str, str], live: set[str
         if good:
             return item('dupe', [ip], tw + [_view(r) for r in bad], f'домен ноды: сервер {ip}, остальные записи лишние', True)
         return item('fix', [], tw + [_view(r) for r in bad], f'домен ноды смотрит не туда — направить на {ip}', True,
-                    set=ip, proxied=any(r.get('proxied') for r in rs))
+                    set=ip, proxied=name.startswith(engine.CDN_PREFIX) or any(r.get('proxied') for r in rs))
     if len(rs) > 1:
         dead = [r for r in rs if r['content'] not in live and alive.get(r['content']) is False]
         drop = [r for r in dead if drop_ok(r)]
@@ -384,6 +387,16 @@ class Watch:
                 continue
             rows += gone_rows(items, {n}, 'bot')
             seen.pop(n, None)
+        clouds = [x['name'] for x in items if x.get('cloud')]
+        for n in clouds:   # облако с cdn-имени снял сам бот при смене IP (до 4.4.3) — возвращаем без ожидания
+            try:
+                await asyncio.to_thread(apply, c['cf'], items, {n}, lambda t: None)
+            except engine.StepError as e:
+                note = str(e)[:200]
+                clouds = [x for x in clouds if x != n]
+        if clouds:
+            await self.notify.emit('node.dns', '☁️ <b>Вернул облако Cloudflare</b>\n\n' + '\n'.join('• ' + n for n in clouds)
+                                   + '\n\nБез него вход через CDN не работал.', prof)
         fresh = load(self.store, pid)   # пока ходили в Cloudflare, настройку могли поменять
         save(self.store, pid, seen=seen, at=now, note=note, log=rows + fresh['log'])
         if rows:

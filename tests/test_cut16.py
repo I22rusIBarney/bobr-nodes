@@ -38,7 +38,8 @@ def test_votes():
     r, said = go(ice, ice)
     assert r['state'] == 'frozen' and r['kb'] == 16 and len(said) == 4    # каждую заморозку — дважды
     assert go(ice, ok)[0]['state'] == 'part' and go(ok, ok)[0]['state'] == 'ok'
-    assert go('CUT 000 0 15.0')[0] is None                                 # порт закрыт — не вывод о заморозке
+    assert go('CUT 000 0 15.0')[0]['state'] == 'closed'                    # из-за рубежа открыто, из России нет — закрыт адрес
+    assert go('нет ответа')[0] is None
     assert go(ice, got=0)[0] is None and go(ice, up='CUT_NOPY')[0] is None
     assert 'другого хостера' in c.words(go(ice)[0]) and 'Часть' in c.words(go(ice, ok)[0])
 
@@ -83,3 +84,10 @@ def test_repair_goes_to_new_node(env, monkeypatch):  # noqa: F811
     assert st['status'] == 'confirm' and st['step'] == 'replace' and '🥶' in said[0] and 'другого хостера' in said[0]
     mem = {'u': {'h': [[1, .1, 1]], 'cut': True, 'ice': True}}
     assert 'Режут сеть хостера' in speed.text(prof, {'u': 'de1'}, mem, ['u'], [], 1)
+
+
+def test_reason_when_check_fails():
+    why = []
+    c.check(lambda cmd, t: 'CUT_NOPY', '1.2.3.4', [('мск', lambda cmd, t: '')], lambda u: 0, lambda s: None, why=why)
+    assert 'Python' in why[0]
+    assert 'закрыт целиком' in c.words({'state': 'closed', 'kb': 0, 'bad': ['мск'], 'good': []})
