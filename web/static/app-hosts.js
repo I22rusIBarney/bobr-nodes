@@ -75,6 +75,7 @@ function hostsWatch(pid) {
   const setAuto = async v => { X.auto = v; render(); try { await api(`profiles/${pid}/monitor`, 'POST', { mon_auto: v }); if (v) { await api('monitor/check', 'POST').catch(() => {}); setTimeout(() => loadHosts(pid, true), 30e3); } toast(v ? 'Новые хосты бот добавит сам' : 'Проверяются только выбранные', v ? 'Нынешние появятся в течение 5 минут' : ''); loadHosts(pid, true); } catch (e) { X.auto = !v; toast('Не сохранилось', e.message, 'bad'); render(); } };
   return h('div', { class: 'hs' }, sum,
     sel || !X.enabled ? null : h('div', { class: 'list go-list', style: 'margin-bottom:14px' }, switchRow('Добавлять хосты самому', 'Новые попадут в проверку сразу. Выключенные вручную бот не трогает', X.auto !== false, setAuto)),
+    (y => X.enabled && !sel && on.length && on.every(r => r.s.k === 'wait') && y && (y.text || (y.by || []).length) ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Почему ещё нет проверок'), y.text || y.by.map(b => h('div', null, `${b[0]}: ${b[1]}`)))) : null)(X.why),
     X.cover_err && !sel ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не проверил сквады пользователя чекеров'), X.cover_err + '. Если новые хосты долго ждут первую проверку, добавьте ему их сквад в панели.')) : null,
     h('div', { class: 'hs-find' }, h('label', { class: 'field-s hw-q', style: 'margin:0' }, ic('search'), h('span', { class: 'sr' }, 'Поиск'),
       h('input', { 'data-k': 'hq', type: 'search', placeholder: 'Название, адрес или тег', value: UI.hq || '', oninput: e => { UI.hq = e.target.value; render(); } })),
@@ -98,6 +99,14 @@ function hostFilter(all) {
     fld('Тип', h('div', { class: 'chips' }, chip('', 'Любой'), ['node', 'loose', 'balancer', 'disabled'].filter(k => count(x => x.kind === k)).map(k => chip(k, `${HKIND[k]} ${count(x => x.kind === k)}`)), lost ? chip('lost', `Не в подписке ${lost}`) : null)),
     tags.length ? fld('Тег', h('div', { class: 'chips' }, tags.slice(0, 40).map(g => chip('#' + g, `${g} ${count(x => (x.tags || []).includes(g))}`)))) : null) });
 }
+/* хост ещё ни разу не проверен — причина с сервера, один запрос на заход */
+function hostWhy(pid, uuid) {
+  const W = D.hwhy || (D.hwhy = {}), x = W[uuid];
+  if (!x || (!x.loading && Date.now() - x.at > 120e3)) { W[uuid] = { ...(x || {}), loading: true, at: Date.now() };
+    api(`profiles/${pid}/hosts/${uuid}/why`).then(r => r.text, e => 'Не вышло выяснить: ' + e.message).then(t => { W[uuid] = { text: t, at: Date.now() }; render(true); }); }
+  const t = W[uuid].text;
+  return h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('radar')), h('div', { class: 'grow', style: 'overflow-wrap:anywhere' }, h('b', null, 'Почему ещё нет результата'), t || 'Смотрю подписку чекеров…'));
+}
 /* страница одного хоста */
 function hostPage(g, uuid) {
   const pid = g.id; loadHosts(pid);
@@ -118,6 +127,7 @@ function hostPage(g, uuid) {
       s.all ? h('div', { class: 'hs-2' }, h('div', null, h('b', null, `${s.ok} из ${s.all}`), h('span', null, 'Чекеров проходят')), h('div', null, h('b', null, s.ms ? `${s.ms} мс` : '—'), h('span', null, 'Лучший отклик'))) : null),
     hostLost(x) ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Клиенты его не получают'), 'Хост скрыт и не входит ни в один балансировщик. Добавьте ему тег, который подхватывает балансировщик, например NORMAL или тег страны.')) : null,
     x.kind === 'disabled' ? null : h('div', { class: 'list go-list' }, switchRow('Проверять из России', s.k === 'off' ? '' : 'Перестанет открываться — бот напишет', s.k !== 'off', v => hwSet(pid, [x], v))),
+    s.k === 'wait' ? hostWhy(pid, uuid) : null,
     by.length && s.k !== 'off' ? hostLanes(by, H, names, okCard, head) : null,
     s.k === 'off' ? null : h('div', { class: 'chips', style: 'margin-bottom:14px' }, btn('Проверить сейчас', check, '', 'refresh')),
     h('div', { class: 'sheet go-card' }, head('Параметры'), h('div', { class: 'hs-kv' }, [['Тип', HKIND[x.kind]], ['Видимость', x.hidden ? 'Скрыт' : 'Виден клиентам'], (x.tags || []).length ? ['Теги', x.tags.join(' · ')] : null].filter(Boolean).map(([k, v]) => h('div', null, h('span', null, k), h('b', null, v))))),

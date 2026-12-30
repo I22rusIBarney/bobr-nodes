@@ -6,6 +6,7 @@ API чекера открыт только на 127.0.0.1 сервера: бот
 from __future__ import annotations
 
 import base64
+import gzip
 import io
 import json
 import re
@@ -42,6 +43,11 @@ def check_sub_url(v: str) -> str:
     return v
 
 
+def feed_url(pid: int) -> str:
+    """Подписка, которую чекер берёт не по ссылке, а из файла: его кладёт бот (см. subfeed)."""
+    return f'file:///subs/{sub_name(pid)}.json'
+
+
 def subs_mark(subs: list[tuple[int, str]]) -> str:
     """Отпечаток набора подписок: по нему видно, что на чекере записан не текущий набор."""
     import hashlib
@@ -50,7 +56,7 @@ def subs_mark(subs: list[tuple[int, str]]) -> str:
 
 def env_text(subs: list[tuple[int, str]], password: str, interval: int = INTERVAL) -> str:
     """.env xray-checker: подписки групп через запятую, у каждой — имя группы после #."""
-    urls = ','.join(f'{url}#{sub_name(pid)}' for pid, url in subs)
+    urls = ','.join((url if url.startswith('file://') else f'{url}#{sub_name(pid)}') for pid, url in subs)
     lines = {
         'SUBSCRIPTION_URL': urls,
         'SUBSCRIPTION_JSON_FORMAT': 'true',  # Remnawave отдаёт JSON: ноды за балансировщиками проверяются по отдельности
@@ -73,6 +79,8 @@ COMPOSE = f"""services:
     container_name: bnodes-checker
     restart: unless-stopped
     env_file: .env
+    volumes:
+      - ./subs:/subs:ro
     ports:
       - "127.0.0.1:{PORT}:{PORT}"
     logging:
@@ -143,7 +151,7 @@ def install(ch: dict, subs: list[tuple[int, str]], keypath: str, pubkey: str, kn
 
 
 def apply_subs(ch: dict, subs: list[tuple[int, str]], keypath: str, known_hosts: str, log, logfile=None,
-               r: engine.Remote | None = None) -> str:
+               r: engine.Remote | None = None, files: dict[int, str] | None = None) -> str:
     """Записать подписки групп и перезапустить чекер. Без подписок чекер остановлен (ему нужна хотя бы одна)."""
     r = r or remote(ch, keypath, known_hosts, logfile)
     image = ch.get('image') or IMAGE
@@ -151,12 +159,39 @@ def apply_subs(ch: dict, subs: list[tuple[int, str]], keypath: str, known_hosts:
         r.run(f'cd {DIR} 2>/dev/null && docker compose down >/dev/null 2>&1; true')
         log('подписок для проверки нет — чекер остановлен')
         return 'idle'
+    r.run(f'mkdir -p {DIR}/subs && chmod 755 {DIR}/subs')
+    _put(r, f'{DIR}/docker-compose.yml', COMPOSE, '644')
+    for pid, text in (files or {}).items():
+        put_file(r, pid, text)
     _put(r, f'{DIR}/.env', env_text(subs, ch['api_password']))
     rc, out = r.run(f'cd {DIR} && CHECKER_IMAGE={shlex.quote(image)} docker compose up -d --force-recreate >/dev/null 2>&1 && echo UP_OK', 300)
     if 'UP_OK' not in out:
         raise StepError('чекер не запустился: ' + engine.strip_ansi(out).strip()[-200:])
     log(f'чекер запущен, подписок: {len(subs)}')
     return 'running'
+
+
+def put_file(r: engine.Remote, pid: int, text: str) -> None:
+    """Подписка группы файлом. Частями: длинная команда целиком в ssh не пролезет."""
+    path = f'{DIR}/subs/{sub_name(pid)}.json'
+    b64 = base64.b64encode(gzip.compress(text.encode())).decode()
+    for i in range(0, len(b64), 60000):
+        r.run(f"printf %s {b64[i:i + 60000]} {'>>' if i else '>'} {path}.b64", 60)
+    _, out = r.run(f'base64 -d {path}.b64 | gunzip > {path}.new && chmod 644 {path}.new && mv {path}.new {path} && rm -f {path}.b64 && echo PUT_OK', 60)
+    if 'PUT_OK' not in out:
+        raise StepError('не удалось передать подписку на чекер: ' + engine.strip_ansi(out).strip()[-160:])
+
+
+def unmark(p: dict) -> dict:
+    """Сервер из файла бота: группа записана в названии («bnodes-g7¦…») — вернуть её на место."""
+    if p.get('subName') and pid_of(p['subName']) is not None:
+        return p
+    for k in ('groupName', 'name'):
+        m = re.match('(' + SUB_PREFIX + r'\d+)¦', p.get(k) or '')
+        if m:
+            cut = lambda v, pre=m[0]: v.replace(pre, '', 1) if isinstance(v, str) else v  # noqa: E731
+            return {**p, 'subName': m[1], 'groupName': cut(p.get('groupName')), 'name': cut(p.get('name'))}
+    return p
 
 
 def poll(ch: dict, keypath: str, known_hosts: str) -> list[dict]:
@@ -175,4 +210,4 @@ def poll(ch: dict, keypath: str, known_hosts: str) -> list[dict]:
     if not data.get('success'):
         raise StepError('чекер: ' + str(data.get('error') or 'ошибка'))
     keep = ('subName', 'groupName', 'server', 'port', 'name', 'online', 'latencyMs', 'lastCheck', 'proxyPort')
-    return [{k: p.get(k) for k in keep} for p in data.get('data') or []]
+    return [unmark({k: p.get(k) for k in keep}) for p in data.get('data') or []]
