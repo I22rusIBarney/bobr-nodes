@@ -106,3 +106,70 @@ def test_bad_subscription_is_not_blamed_on_russia(tmp_path, monkeypatch):
     answer(monkeypatch, b'', 404)
     asyncio.run(mon.heal_subs({cid: []}))
     assert not asyncio.run(mon.heal_subs({cid: []})) and 'ошибкой 404' in mon.why_of(b)['by'][str(cid)]['text'] and not st.checker(cid).get('fed')
+
+
+class Panel:
+    """Панель с пользователями: чужой с тем же именем, свой просроченный или никого."""
+    def __init__(self, users=()):
+        self.users = {u['username']: u for u in users}
+
+    def call(self, m, path, body=None):
+        if path == '/api/internal-squads':
+            return {'internalSquads': [{'uuid': 's1', 'name': 'A', 'inbounds': [{'uuid': 'i'}]}, {'uuid': 's2', 'name': 'B', 'inbounds': [{'uuid': 'j'}]},
+                                       {'uuid': 's3', 'name': 'Пустой', 'inbounds': []}, {'uuid': 's4', 'name': 'Bobr Test NL', 'inbounds': [{'uuid': 'i'}]}]}
+        if path.startswith('/api/users/by-username/'):
+            u = self.users.get(path.rsplit('/', 1)[1])
+            if not u:
+                raise engine.StepError('404')
+            return u
+        if m == 'POST':
+            self.users[body['username']] = {**body, 'uuid': 'new', 'subscriptionUrl': 'https://sub.ex.com/New1'}
+            return self.users[body['username']]
+        if m == 'PATCH':
+            u = next(x for x in self.users.values() if x['uuid'] == body['uuid'])
+            u.update(body)
+            return u
+        raise engine.StepError('404')
+
+
+def test_make_user():
+    p = Panel()
+    u, new = F.make_user(p)
+    assert new and u['username'] == 'bobr_checker' and u['activeInternalSquads'] == ['s1', 's2'] and u['trafficLimitBytes'] == 0 and u['hwidDeviceLimit'] == 0
+    # уже заводили, но истёк и без нового сквада — чиним его, второго не создаём
+    p = Panel([{'username': 'bobr_checker', 'uuid': 'u1', 'description': F.NOTE, 'status': 'EXPIRED', 'activeInternalSquads': [{'uuid': 's9'}], 'subscriptionUrl': 'https://sub.ex.com/Old1'}])
+    u, new = F.make_user(p)
+    assert not new and u['status'] == 'ACTIVE' and set(u['activeInternalSquads']) == {'s1', 's2', 's9'} and len(p.users) == 1
+    # чужой с таким именем не тронут
+    p = Panel([{'username': 'bobr_checker', 'uuid': 'u1', 'description': 'клиент', 'activeInternalSquads': []}])
+    u, new = F.make_user(p)
+    assert new and u['username'] == 'bobr_checker_2' and p.users['bobr_checker']['activeInternalSquads'] == []
+
+
+def test_button_connects_group(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot.access import Access
+    from bot.runner import Runner
+    from bot.web import build_web
+    from tests.test_tenant_guard import ADMIN, init_data
+    headers = lambda u: {'X-Init-Data': init_data(u)}  # noqa: E731
+    st = Store(tmp_path / 'db')
+    pid = st.save_profile({'name': 'gisem', 'panel_url': 'https://p', 'panel_token': 't'})
+    runner = Runner(st, None, tmp_path / 'logs')
+    mon = M.Monitor(st, runner, None, {1})
+    monkeypatch.setattr(engine, 'Panel', lambda *a: Panel())
+    answer(monkeypatch, CFGS)
+
+    async def go():
+        c = TestClient(TestServer(build_web(st, runner, '42:TEST', {1}, access=Access(st, {1}), data_dir=tmp_path, monitor=mon)))
+        await c.start_server()
+        try:
+            r = await c.post(f'/api/profiles/{pid}/monitor/make-sub', json={}, headers=headers(1))
+            d = await r.json()
+            assert r.status == 200 and d['user'] == 'bobr_checker' and 'добавьте чекер' in d['warn'], d
+            assert st.profile(pid)['mon_sub'] == 'https://sub.ex.com/New1'
+            assert (await c.post(f'/api/profiles/{pid}/monitor/make-sub', json={}, headers=headers(1))).status == 400
+        finally:
+            await c.close()
+    asyncio.run(go())

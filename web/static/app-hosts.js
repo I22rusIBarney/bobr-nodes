@@ -31,11 +31,12 @@ async function hwSave(pid) {
 /* {k: ok | warn | bad | wait | off, ok, all, ms} */
 function hostState(pid, x) {
   if (!hwOn(pid, x)) return { k: 'off' };
+  if (((D.hw || {})[pid] || {}).enabled === false) return { k: 'nosub' };
   const m = x.mon; if (!m || !m.data) return { k: 'wait' };
   const ms = Object.values(m.by || {}).map(v => v[2]).filter(Boolean);
   return { k: m.status === 'down' || m.fail * 2 > m.data ? 'bad' : m.fail ? 'warn' : 'ok', ok: m.data - m.fail, all: m.data, ms: ms.length ? Math.min(...ms) : null };
 }
-const HS_RANK = { bad: 0, warn: 1, wait: 2, ok: 3, off: 4 }, HS_WORD = { ok: 'Доступен', warn: 'Доступен не всем', bad: 'Недоступен', wait: 'Ждём первую проверку', off: 'Проверка выключена' };
+const HS_RANK = { bad: 0, warn: 1, wait: 2, nosub: 2, ok: 3, off: 4 }, HS_WORD = { nosub: 'Проверка не подключена', ok: 'Доступен', warn: 'Доступен не всем', bad: 'Недоступен', wait: 'Ждём первую проверку', off: 'Проверка выключена' };
 const hostLost = x => x.hidden && Array.isArray(x.reach) && !x.reach.length;     // скрыт и не входит ни в один балансировщик
 /* флаг стоит в самом названии — вынимаем его в свою колонку */
 function hostName(x) {
@@ -74,6 +75,7 @@ function hostsWatch(pid) {
   const bulk = (rs, v) => { hwSet(pid, rs.map(r => r.x), v); UI.hsel = null; toast(v ? `Включил проверку: ${rs.length}` : `Выключил проверку: ${rs.length}`, v ? 'Первые результаты — в течение 5 минут' : ''); render(); };
   const setAuto = async v => { X.auto = v; render(); try { await api(`profiles/${pid}/monitor`, 'POST', { mon_auto: v }); if (v) { await api('monitor/check', 'POST').catch(() => {}); setTimeout(() => loadHosts(pid, true), 30e3); } toast(v ? 'Новые хосты бот добавит сам' : 'Проверяются только выбранные', v ? 'Нынешние появятся в течение 5 минут' : ''); loadHosts(pid, true); } catch (e) { X.auto = !v; toast('Не сохранилось', e.message, 'bad'); render(); } };
   return h('div', { class: 'hs' }, sum,
+    X.enabled || sel ? null : hostNoSub(pid),
     sel || !X.enabled ? null : h('div', { class: 'list go-list', style: 'margin-bottom:14px' }, switchRow('Добавлять хосты самому', 'Новые попадут в проверку сразу. Выключенные вручную бот не трогает', X.auto !== false, setAuto)),
     (y => X.enabled && !sel && on.length && on.every(r => r.s.k === 'wait') && y && (y.text || (y.by || []).length) ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Почему ещё нет проверок'), y.text || y.by.map(b => h('div', null, `${b[0]}: ${b[1]}`)))) : null)(X.why),
     X.cover_err && !sel ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не проверил сквады пользователя чекеров'), X.cover_err + '. Если новые хосты долго ждут первую проверку, добавьте ему их сквад в панели.')) : null,
@@ -99,6 +101,8 @@ function hostFilter(all) {
     fld('Тип', h('div', { class: 'chips' }, chip('', 'Любой'), ['node', 'loose', 'balancer', 'disabled'].filter(k => count(x => x.kind === k)).map(k => chip(k, `${HKIND[k]} ${count(x => x.kind === k)}`)), lost ? chip('lost', `Не в подписке ${lost}`) : null)),
     tags.length ? fld('Тег', h('div', { class: 'chips' }, tags.slice(0, 40).map(g => chip('#' + g, `${g} ${count(x => (x.tags || []).includes(g))}`)))) : null) });
 }
+const hostNoSub = pid => h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Проверка из России не подключена'), 'Чекерам нужна подписка этой группы, без неё хосты не проверяются.',
+  h('div', { class: 'chips', style: 'margin-top:10px' }, makeSub(pid, 's primary'), btn('Указать свою', () => go(`group/${pid}/mon/sub`), 's'))));
 /* хост ещё ни разу не проверен — причина с сервера, один запрос на заход */
 function hostWhy(pid, uuid) {
   const W = D.hwhy || (D.hwhy = {}), x = W[uuid];
@@ -129,7 +133,7 @@ function hostPage(g, uuid) {
     x.kind === 'disabled' ? null : h('div', { class: 'list go-list' }, switchRow('Проверять из России', s.k === 'off' ? '' : 'Перестанет открываться — бот напишет', s.k !== 'off', v => hwSet(pid, [x], v))),
     s.k === 'wait' ? hostWhy(pid, uuid) : null,
     by.length && s.k !== 'off' ? hostLanes(by, H, names, okCard, head) : null,
-    s.k === 'off' ? null : h('div', { class: 'chips', style: 'margin-bottom:14px' }, btn('Проверить сейчас', check, '', 'refresh')),
+    s.k === 'nosub' ? hostNoSub(pid) : s.k === 'off' ? null : h('div', { class: 'chips', style: 'margin-bottom:14px' }, btn('Проверить сейчас', check, '', 'refresh')),
     h('div', { class: 'sheet go-card' }, head('Параметры'), h('div', { class: 'hs-kv' }, [['Тип', HKIND[x.kind]], ['Видимость', x.hidden ? 'Скрыт' : 'Виден клиентам'], (x.tags || []).length ? ['Теги', x.tags.join(' · ')] : null].filter(Boolean).map(([k, v]) => h('div', null, h('span', null, k), h('b', null, v))))),
     x.hidden && (x.reach || []).length ? h('div', { class: 'sheet go-card' }, head('В подписке через'), h('div', { class: 'hs-kv' }, x.reach.map(r => h('div', null, h('b', { style: 'text-align:left' }, r))))) : null,
     node ? h('div', { class: 'list go-list' }, h('button', { type: 'button', class: 'li', onclick: () => go('node/' + node.id) }, h('div', { class: 'ic-tile' }, ic('server')), h('div', { class: 'grow' }, h('div', { class: 't' }, node.name), h('div', { class: 's' }, 'Нода этого хоста')), h('span', { class: 'chev' }, ic('chevR')))) : null);

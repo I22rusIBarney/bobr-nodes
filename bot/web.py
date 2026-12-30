@@ -5785,6 +5785,38 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             mon().resync()
         return J({'ok': True, 'resync': changed})
 
+    @r.post('/api/profiles/{pid}/monitor/make-sub')
+    async def monitor_make_sub(request):
+        """Завести в панели группы пользователя для проверки из России и подключить его подписку к чекерам."""
+        from . import checker as ck, subfeed
+        p = profile_or_404(request.match_info['pid'], request)
+        if p.get('mon_sub'):
+            raise ApiError('Подписка для проверки уже указана')
+        panel = engine.Panel(p['panel_url'], p['panel_token'], p.get('panel_cookie', ''))
+        try:
+            u, new = await asyncio.to_thread(subfeed.make_user, panel)
+        except engine.StepError as e:
+            raise ApiError(f'Не вышло завести пользователя: {e}') from None
+        name = u.get('username') or subfeed.USER
+        try:
+            url = ck.check_sub_url(u.get('subscriptionUrl') or '')
+        except ValueError:
+            url = ''
+        if not url:
+            raise ApiError(f'Пользователь {name} в панели есть, но ссылку подписки панель не отдала. Скопируйте её в панели и вставьте сюда')
+        p = store.profile(p['id'])
+        store.save_profile({**p, 'mon_sub': url})
+        mon().resync()
+        warn = ''
+        try:
+            await asyncio.to_thread(subfeed.load, url, svc.tenant_group(store, p, admins))
+        except engine.StepError as e:
+            warn = f'Но подписка пока не читается: {e}.'
+        if not any(c.get('status') == 'running' and any(pid == p['id'] for pid, _ in mon().subs(c)) for c in store.checkers()) \
+                and not any(c.get('status') == 'idle' for c in store.checkers()):
+            warn = warn or 'Но проверять некому: добавьте чекер в России.'
+        return J({'ok': True, 'new': new, 'user': name, 'warn': warn})
+
     @r.post('/api/profiles/{pid}/monitor/notify')
     async def monitor_notify(request):
         """Уведомления мониторинга: всей группы (quiet) или одной ноды (addr + mute). Проверка и починка не меняются."""
