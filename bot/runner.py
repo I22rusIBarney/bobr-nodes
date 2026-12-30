@@ -257,6 +257,22 @@ class Runner:
             return
         self.tasks[jid] = asyncio.create_task(self._run(jid))
 
+    def can_stop(self, job: dict) -> bool:
+        """Остановить можно установку новой ноды, пока бот работает на сервере. Покупку, смену IP и обновление живой
+        ноды — нет: оборвать их посередине хуже, чем дождаться."""
+        return job['status'] == 'deploying' and job['data'].get('kind') not in SERVICE_KINDS
+
+    async def stop(self, jid: int, wait: float = 20) -> bool:
+        """Прервать установку. True — уже остановлена; False — закончит текущий шаг и остановится."""
+        await asyncio.to_thread(engine.stop_job, str(self.log_path(jid)))
+        self.last[jid] = 'останавливаю'
+        t = self.tasks.get(jid)
+        if t and not t.done():
+            await asyncio.wait([t], timeout=wait)
+        elif self.store.job(jid)['status'] in ('queued', 'deploying'):
+            self.store.update_job(jid, status='failed', error='остановлено вами')
+        return self.store.job(jid)['status'] == 'failed'
+
     # ── серверы, удалённые в bcloud ──
     async def sync_bcloud(self) -> list[int]:
         """Готовые ноды, чей сервер удалён в Bobr Cloud (вручную или по окончании срока): нода и хосты — из панели,
@@ -956,6 +972,7 @@ class Runner:
             return
         d = job['data']
         loop = asyncio.get_running_loop()
+        engine.STOPPED.discard(str(self.log_path(jid)))
         try:
             prof = self.store.profile(job['profile_id'])
             if not prof:
@@ -1076,12 +1093,14 @@ class Runner:
                     fn = self.deploy_recipe
 
                 def on_log(text: str) -> None:
+                    engine.stop_check(lf)
                     self.last[jid] = text
                     lf.write(f'\n### {time.strftime("%H:%M:%S")} {text}\n')
                     lf.flush()
                     loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.render(jid)))
 
                 def on_stage(name: str) -> None:
+                    engine.stop_check(lf)
                     self.store.update_job(jid, stage=name)
                     loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.render(jid)))
 
@@ -1110,6 +1129,9 @@ class Runner:
                     self.after_deploy(jid)
                 except Exception:  # noqa: BLE001
                     log.exception('after_deploy %s', jid)
+        except engine.Stopped as e:  # остановил человек: отчёт об ошибке и разбор ИИ не нужны
+            self.store.update_job(jid, status='failed', error=str(e))
+            await self.render(jid, force=True)
         except (Fail, engine.StepError, BcloudError) as e:
             await self._set(jid, status='failed', error=str(e))
         except Exception as e:  # noqa: BLE001

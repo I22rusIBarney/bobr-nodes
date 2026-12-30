@@ -186,7 +186,7 @@ def install_cmd(domain: str, email: str, secret: str, node_port: int, panel_ips:
         + ''.join(f'ufw allow {int(pt)} comment bobr-egames >/dev/null; ' for pt in extra_ports) +
         (f'for ip in {ips}; do ufw allow from "$ip" to any port {int(node_port)} proto tcp comment bobr-egames >/dev/null; done; '
          if ips else f'ufw allow {int(node_port)}/tcp comment bobr-egames >/dev/null; ') + 'fi; '
-        'timeout 600 docker compose pull -q >/dev/null 2>&1; docker compose up -d >/dev/null 2>&1 || '
+        'echo "BN_SAY скачиваю remnawave/node"; timeout 600 docker compose pull -q >/dev/null 2>&1; docker compose up -d >/dev/null 2>&1 || '
         '{ echo EG_UPFAIL; docker compose up -d 2>&1 | tail -5; exit 0; }; sleep 4; '
         'U=$(docker ps --format "{{.Names}} {{.Status}}"); '
         'echo "$U" | grep -q "^remnanode Up" && echo "$U" | grep -q "^remnawave-nginx Up" && echo EG_OK || '
@@ -197,7 +197,7 @@ def install(r: engine.Remote, domain: str, email: str, secret: str, node_port: i
             extra_ports: list[int] = (), port: int = 443, image: str = 'remnawave/node:latest') -> None:
     log(f'ставлю ноду как в eGames на {domain}' + (f' (порт {port})' if int(port) != 443 else '') +
         ': Docker, сертификат, NGINX-заглушка, remnawave/node (до 5 минут)')
-    rc, out = r.run(install_cmd(domain, email, secret, node_port, panel_ips, extra_ports, port, image), 3000)
+    rc, out = r.run(install_cmd(domain, email, secret, node_port, panel_ips, extra_ports, port, image), 2700, say=log)
     out = engine.strip_ansi(out)
     if 'NET_BBR' in out:
         log('сеть сервера настроена: BBR + fq, буферы TCP/UDP по памяти, TCP Fast Open')

@@ -273,11 +273,16 @@ def main(argv: list[str]) -> int:
     c = cfg(store)
     busy = bool(store.active_jobs())
     if '--now' in argv or store.get('self_update_pending'):  # «Обновить сейчас» — без расписания, но не посреди установки
+        jobs = store.active_jobs()
+        # «не ждать задачи»: после перезапуска бот сам продолжит их с того же этапа; покупку сервера всё же не обрываем
+        if store.get('self_update_force') and not any(j['status'] == 'buying' for j in jobs):
+            busy = False
         if busy:
             store.set('self_update_pending', '1')  # таймер раз в час попробует снова, когда задачи закончатся
             print('идут задачи — обновлюсь, когда закончатся')
             return 1
         store.set('self_update_pending', '')
+        store.set('self_update_force', '')
         print('ok')
         return 0
     ok, why = due(c, busy)

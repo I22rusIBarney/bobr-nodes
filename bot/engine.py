@@ -99,6 +99,33 @@ class StepError(Exception):
     """Ошибка этапа с понятным текстом."""
 
 
+class AptBroken(StepError):
+    """Установка пакетов на сервере сломана — ждать и повторять вход бесполезно."""
+
+
+class Stopped(Exception):
+    """Человек остановил задачу. Не StepError: шаги, которые переживают свои неудачи, не должны пережить и это."""
+
+
+STOPPED: set[str] = set()             # журналы остановленных задач: по журналу команды узнают, чьи они
+RUNNING: dict[str, set[int]] = {}     # журнал задачи → процессы ssh, которые сейчас работают
+
+
+def stop_check(logfile) -> None:
+    if getattr(logfile, 'name', None) in STOPPED:
+        raise Stopped('остановлено вами')
+
+
+def stop_job(path: str) -> None:
+    """Прервать текущую команду задачи; следующая уже не начнётся."""
+    STOPPED.add(path)
+    for pid in list(RUNNING.get(path, ())):
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+
+
 def strip_ansi(s: str | None) -> str:
     return re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', s or '')
 
@@ -1780,6 +1807,7 @@ class Remote:
         return True
 
     def _spawn(self, cmd, tty, timeout):
+        stop_check(self.logfile)
         # echo=False: пароль sudo без TTY уходит через stdin ssh — локальное эхо отдало бы его в журнал
         child = pexpect.spawn('ssh', self.argv(self.wrap(cmd, tty), tty), encoding='utf-8', codec_errors='replace',
                               timeout=timeout, dimensions=(50, 120), echo=tty)
@@ -1828,14 +1856,31 @@ class Remote:
             tail = [x for x in text.strip().splitlines() if x.strip()]
             raise StepError('SSH: ' + (tail[-1][-200:] if tail else f'соединение закрыто (код {child.exitstatus})'))
 
-    def run(self, cmd, timeout=120):
+    def run(self, cmd, timeout=120, say=None):
+        """say — куда отдавать строки «BN_SAY …», которыми долгая команда рассказывает, что делает (иначе минуты тишины)."""
         child = self.spawn(cmd, False, timeout)
-        i = child.expect([pexpect.EOF, pexpect.TIMEOUT])
-        text = child.before or ''
+        name, end, text = getattr(self.logfile, 'name', None), time.time() + timeout, ''
+        if name:
+            RUNNING.setdefault(name, set()).add(child.pid)
+        try:
+            stop_check(self.logfile)
+            while True:
+                i = child.expect([pexpect.EOF, pexpect.TIMEOUT] + ([r'BN_SAY ([^\r\n]*)\r?\n'] if say else []), timeout=max(1, end - time.time()))
+                text += child.before if isinstance(child.before, str) else ''
+                if i != 2:
+                    break
+                say(child.match.group(1).strip()[:200])
+                if time.time() >= end:   # команда болтает без конца — предел времени всё равно действует
+                    i = 1
+                    break
+        finally:
+            if name:
+                RUNNING.get(name, set()).discard(child.pid)
         if i == 1:
             child.close(force=True)
-            raise StepError(f'таймаут команды: {cmd[:60]}')
+            raise StepError(f'команда на сервере не закончилась за {round(timeout / 60)} мин' if timeout >= 600 else f'таймаут команды: {cmd[:60]}')
         child.close()
+        stop_check(self.logfile)
         return child.exitstatus, text
 
 
@@ -1852,9 +1897,12 @@ def wait_ssh(r: Remote, log, timeout=600):
                 log('SSH доступен, вход под root')
                 free_apt(r, log)
                 return
+            stop_check(r.logfile)
             last = out.strip()[-120:] or f'код {rc}'
             if 'не принял пароль' in last:
                 break
+        except AptBroken:
+            raise
         except StepError as e:
             last = str(e)
             if last == HOSTKEY_CHANGED and r.forget_changed_key():
@@ -1863,6 +1911,7 @@ def wait_ssh(r: Remote, log, timeout=600):
                 continue
             if 'не принял пароль' in last or last == HOSTKEY_CHANGED:
                 raise StepError(last if last == HOSTKEY_CHANGED else f'не удалось войти по SSH под root: {last}') from None
+        stop_check(r.logfile)
         time.sleep(15)
     raise StepError(f'не удалось войти по SSH под root: {last}')
 
@@ -1896,9 +1945,15 @@ PAUSE_APT = (
     'if [ -n "$T" ] && systemd-run -q --collect --unit=bnodes-apt-back --on-active=3600 systemctl start $T >/dev/null 2>&1; then '
     'systemctl stop $T >/dev/null 2>&1; echo APT_PAUSED; fi; '
 )
+# Прошлая попытка оборвалась (остановили, перезапустился бот), а её команда на сервере ещё живёт и ждёт apt: две установки
+# сразу мешали бы друг другу. Снимаем только саму оболочку — начатый apt доделает своё и выйдет.
+OLD_RUN = (
+    'o=$(cat /run/bn-install.pid 2>/dev/null); [ -n "$o" ] && [ "$o" != $$ ] && tr "\\0" " " < /proc/$o/cmdline 2>/dev/null | '
+    'grep -q bn-install.pid && kill -TERM $o 2>/dev/null; '
+)
 # первый заход: занято ли; автообновление просим остановиться
 FREE_APT = (
-    APT_BUSY + APT_WHO + PAUSE_APT + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
+    OLD_RUN + APT_BUSY + APT_WHO + PAUSE_APT + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
     'systemctl stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; '
     'for p in $(uu); do kill -TERM $p 2>/dev/null; done; sleep 2; busy || { echo APT_FREE; exit 0; }; echo APT_BUSY; who'
 )
@@ -1921,7 +1976,7 @@ UNSTICK_APT = (
     'kill -TERM $K 2>/dev/null; i=0; while busy && [ $i -lt 20 ]; do sleep 2; i=$((i+2)); done; kill -KILL $K 2>/dev/null; sleep 1; '
     'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1; timeout -k 10 400 dpkg --force-confdef --force-confold --configure -a </dev/null >/tmp/bn-apt.log 2>&1; '
     'timeout -k 10 400 apt-get -f install -y -qq </dev/null >>/tmp/bn-apt.log 2>&1; '
-    'if busy || [ -n "$(dpkg --audit 2>/dev/null)" ]; then echo APT_STILL; tail -n 5 /tmp/bn-apt.log; else echo APT_FREED; fi'
+    'if busy || [ -n "$(dpkg --audit 2>/dev/null)" ]; then echo APT_STILL; command -v docker >/dev/null || echo "APT_BROKEN $(dpkg --audit 2>/dev/null | awk \'/^ /{print $1; exit}\')"; tail -n 5 /tmp/bn-apt.log; else echo APT_FREED; fi'
 )
 APT_MINUTES = 20   # на слабом свежем сервере первые обновления идут и 15–20 минут
 
@@ -1929,23 +1984,29 @@ APT_MINUTES = 20   # на слабом свежем сервере первые 
 # Перед apt в установщиках бота: дождаться чужой установки пакетов (до 15 минут), самому apt — тоже ждать замок, а не падать,
 # и доделать то, что прервали на полпути («dpkg was interrupted»). Настройка — своя, через APT_CONFIG: сервер не меняем.
 APT_PREP = (
-    APT_BUSY + 'waitapt() { i=0; while busy && [ $i -lt 900 ]; do sleep 5; i=$((i+5)); done; }; '
-    'printf \'DPkg::Lock::Timeout "600";\\n\' > /tmp/bn-apt.conf; export APT_CONFIG=/tmp/bn-apt.conf; waitapt; '
-    'dpkg --force-confdef --force-confold --configure -a </dev/null >/tmp/bn-apt.log 2>&1; '
+    OLD_RUN + 'echo $$ > /run/bn-install.pid 2>/dev/null; say() { echo "BN_SAY $*"; }; '
+    + APT_BUSY + 'waitapt() { i=0; while busy && [ $i -lt 600 ]; do [ $((i%60)) -eq 0 ] && say "сервер ещё занят своими обновлениями, жду $((i/60)) мин"; '
+    'sleep 5; i=$((i+5)); done; }; '
+    'printf \'DPkg::Lock::Timeout "300";\\n\' > /tmp/bn-apt.conf; export APT_CONFIG=/tmp/bn-apt.conf NEEDRESTART_SUSPEND=1; waitapt; '
+    'say "проверяю систему пакетов"; timeout -k 10 400 dpkg --force-confdef --force-confold --configure -a </dev/null >/tmp/bn-apt.log 2>&1; '
 )
 
 
 def docker_cmd(code: str) -> str:
     """Docker с Compose, если его нет: официальный скрипт, не вышло — пакет системы; три попытки. Не поставился — метка code
-    и последние строки ошибки. Скрипт сначала скачиваем: при «curl | sh» неудачная загрузка выглядела бы как успех."""
+    и последние строки ошибки. Скрипт сначала скачиваем: при «curl | sh» неудачная загрузка выглядела бы как успех.
+    У каждого шага свой предел: зависший пакет не должен держать установку часами."""
+    t = 'timeout -k 10 600 apt-get install -y -qq '
     return (
-        'have() { command -v docker >/dev/null && docker compose version >/dev/null 2>&1; }; '
-        'L=/tmp/bn-docker.log; : > $L; for n in 1 2 3; do have && break; [ $n -gt 1 ] && sleep 10; waitapt; echo "== попытка $n" >> $L; '
-        'dpkg --force-confdef --force-confold --configure -a </dev/null >>$L 2>&1; apt-get update -qq >>$L 2>&1; '
-        'if ! command -v docker >/dev/null; then command -v curl >/dev/null || apt-get install -y -qq curl ca-certificates >>$L 2>&1; '
-        'curl -fsSL --max-time 60 -o /tmp/bn-docker.sh https://get.docker.com 2>>$L && [ -s /tmp/bn-docker.sh ] && sh /tmp/bn-docker.sh </dev/null >>$L 2>&1; hash -r; '
-        'command -v docker >/dev/null || apt-get install -y -qq docker.io docker-compose-v2 >>$L 2>&1 || apt-get install -y -qq docker.io >>$L 2>&1; fi; '
-        'have || apt-get install -y -qq docker-compose-plugin >>$L 2>&1 || apt-get install -y -qq docker-compose-v2 >>$L 2>&1; hash -r; done; '
+        'have() { command -v docker >/dev/null && docker compose version >/dev/null 2>&1; }; S0=$(date +%s); '
+        'L=/tmp/bn-docker.log; : > $L; for n in 1 2 3; do have && break; '
+        '[ $n -gt 1 ] && { [ $(( $(date +%s) - S0 )) -gt 1200 ] && break; sleep 10; waitapt; }; echo "== попытка $n" >> $L; '
+        '[ $n -gt 1 ] && echo "BN_SAY Docker не встал, попытка $n из 3" || echo "BN_SAY ставлю Docker"; '
+        'timeout -k 10 400 dpkg --force-confdef --force-confold --configure -a </dev/null >>$L 2>&1; timeout -k 10 300 apt-get update -qq >>$L 2>&1; '
+        f'if ! command -v docker >/dev/null; then command -v curl >/dev/null || {t}curl ca-certificates >>$L 2>&1; '
+        'curl -fsSL --max-time 60 -o /tmp/bn-docker.sh https://get.docker.com 2>>$L && [ -s /tmp/bn-docker.sh ] && timeout -k 10 900 sh /tmp/bn-docker.sh </dev/null >>$L 2>&1; hash -r; '
+        f'command -v docker >/dev/null || {t}docker.io docker-compose-v2 >>$L 2>&1 || {t}docker.io >>$L 2>&1; fi; '
+        f'have || {t}docker-compose-plugin >>$L 2>&1 || {t}docker-compose-v2 >>$L 2>&1; hash -r; done; '
         f'command -v docker >/dev/null || {{ echo {code}; grep -E "^E:|rror|not get lock|curl: |No space|nable to" $L | tail -4; exit 0; }}; '
         'systemctl enable --now docker >/dev/null 2>&1; ')
 
@@ -2004,6 +2065,9 @@ def unstick_apt(r, out: str, log) -> bool:
     if 'APT_FREED' in res:
         log('зависшее обновление остановлено, система пакетов в порядке — продолжаю')
         return True
+    if m := re.search(r'APT_BROKEN ?([\w.+:-]*)', strip_ansi(res)):
+        raise AptBroken('обновление системы на сервере сломалось' + (f' на пакете {m[1]}' if m[1] else '') + ' и не доделывается: '
+                        'программы туда не поставить. Переустановите систему и повторите')
     log('⚠️ ' + ('обновление снова пошло — жду его' if 'APT_MOVES' in res else f'установку пакетов держит не обновление, а «{what}» — сам его не трогаю'
                  if 'APT_FOREIGN' in res else 'остановить зависшее обновление не вышло — поможет перезагрузка сервера у хостера и «Повторить»'))
     return False
@@ -2034,6 +2098,8 @@ def free_apt(r, log) -> None:
                 return
             m = re.search(r'APT_PKG ([\w.+:-]+)', strip_ansi(out))
             log(f'сервер ставит обновления системы, жду {spent} мин' + (f': сейчас {m.group(1).split(":")[0]}' if m else ''))
+    except AptBroken:
+        raise
     except StepError as e:
         log(f'не проверил, занята ли система обновлениями: {e}')
         return

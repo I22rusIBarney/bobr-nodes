@@ -455,7 +455,7 @@ def install_cmd(secret: str, node_port: int, listen: int, panel_ips: list[str], 
 
 def install(r: engine.Remote, secret: str, node_port: int, listen: int, panel_ips: list[str], log, image: str = IMAGE) -> None:
     log('ставлю ноду на вход: Docker и контейнер remnawave/node (первый раз — до пары минут)')
-    rc, out = r.run(install_cmd(secret, node_port, listen, panel_ips, image), 3000)
+    rc, out = r.run(install_cmd(secret, node_port, listen, panel_ips, image), 2700, say=log)
     out = engine.strip_ansi(out)
     if 'XB_BUSY' in out:
         raise engine.StepError(f'порт {listen} на сервере входа занят другой программой: ' + out.split('XB_BUSY', 1)[1].strip()[:200])

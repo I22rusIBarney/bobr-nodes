@@ -174,7 +174,7 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
         + (f'ufw allow {engine.HY2_PORT}/udp comment bobr-xenc >/dev/null; ' if hy2 else '') +
         (f'for ip in {ips}; do ufw allow from "$ip" to any port {int(node_port)} proto tcp comment bobr-xenc >/dev/null; done; '
          if ips else f'ufw allow {int(node_port)}/tcp comment bobr-xenc >/dev/null; ') + 'fi; '
-        'timeout 600 docker compose pull -q >/dev/null 2>&1; docker compose up -d >/dev/null 2>&1 || '
+        'echo "BN_SAY скачиваю remnawave/node"; timeout 600 docker compose pull -q >/dev/null 2>&1; docker compose up -d >/dev/null 2>&1 || '
         '{ echo XE_UPFAIL; docker compose up -d 2>&1 | tail -5; exit 0; }; sleep 4; '
         'docker ps --format "{{.Names}} {{.Status}}" | grep -q "^remnanode Up" && echo XE_OK || '
         '{ echo XE_DOWN; docker logs --tail 8 remnanode 2>&1; }')
@@ -192,7 +192,7 @@ def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ip
             hy2: bool = False, email: str = '') -> None:
     log(('ставлю ноду Hysteria2: Docker, сертификат Let\'s Encrypt' if hy2 else 'ставлю ноду XHTTP + VLESS Encryption: Docker')
         + ' и remnawave/node' + (', сертификат для CDN' if cdn and not hy2 else '') + ' (до 5 минут)')
-    rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn and not hy2, hy2=hy2, email=email), 3000)
+    rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn and not hy2, hy2=hy2, email=email), 2700, say=log)
     out = engine.strip_ansi(out)
     if 'NET_BBR' in out:
         log('сеть сервера настроена: BBR + fq, буферы TCP/UDP по памяти, TCP Fast Open')
