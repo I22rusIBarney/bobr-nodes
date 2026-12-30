@@ -11,7 +11,7 @@ from bot.runner import buys_again
 def go(tmp_path, apt: str, curl: str = 'exit 6'):
     b = tmp_path / 'bin'
     b.mkdir()
-    for n in ('bash', 'sh', 'grep', 'tail', 'cat', 'awk', 'ps', 'stat', 'printf', 'chmod', 'touch', 'ls', 'wc'):
+    for n in ('bash', 'sh', 'grep', 'tail', 'cat', 'awk', 'ps', 'stat', 'printf', 'chmod', 'touch', 'ls', 'wc', 'date', 'timeout'):
         os.symlink(shutil.which(n), b / n)
     docker = '#!/bin/sh\\necho ok\\n'
     for name, body in {'apt-get': f'S={tmp_path}; echo "$*" >> $S/apt.log; mk() {{ printf "{docker}" > $S/bin/docker; chmod +x $S/bin/docker; }}; {apt}',

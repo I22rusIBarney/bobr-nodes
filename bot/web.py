@@ -5331,6 +5331,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if full:
             out['stages'] = [{'code': c, 'label': lbl} for c, lbl in stages_for(d)]
             out['last'] = runner.last.get(j['id'], '')
+            out['can_stop'] = runner.can_stop(j)
             out['password'] = d.get('password', '') if j['status'] == 'done' else ''
             out['server_id'] = d.get('server_id')
             out['location'] = d.get('location')
@@ -5470,6 +5471,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         store.update_job(j['id'], status='queued', error='')
         runner.start(j['id'])
         return J({'ok': True, 'rebuy': buys_again(d), 'message': msg})
+
+    @r.post('/api/jobs/{jid}/stop')
+    async def job_stop(request):
+        """Остановить установку ноды: текущая команда прерывается, дальше — «Повторить» или скрыть."""
+        j = job_or_404(request.match_info['jid'], request)
+        if not runner.can_stop(j):
+            raise ApiError('Остановить можно только установку ноды, пока бот работает на сервере')
+        ok = await runner.stop(j['id'])
+        return J({'ok': True, 'stopped': ok, 'message': 'Сервер остаётся у вас. «Повторить» продолжит установку' if ok else 'Закончу текущий шаг и остановлюсь'})
 
     @r.post('/api/jobs/{jid}/access')
     async def job_access(request):
@@ -6622,7 +6632,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             req = json.loads(store.get('self_update_req') or '{}')
         except ValueError:
             req = {}
-        return J({**c, 'version': su.version(data_dir or 'data'), 'window': su.WINDOW, 'changelog': su.changelog(),
+        return J({**c, 'version': su.version(data_dir or 'data'), 'window': su.WINDOW, 'changelog': su.changelog(), 'busy': len(store.active_jobs()),
                   'request': req, 'pending': bool(store.get('self_update_pending'))})
 
     @r.get('/api/selfupdate/check')
@@ -6640,8 +6650,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         # тесты ещё идут — можно и так: обновление на сервере дождётся их (до 10 минут) и отменится, если они упадут
         if rem['state'] not in ('ready', 'testing'):
             raise ApiError({'failed': 'Новая версия не прошла тесты — обновление недоступно'}.get(rem['state'], 'GitHub не ответил — попробуйте позже'))
+        jobs = store.active_jobs()
+        try:
+            b = await body(request) if request.can_read_body else {}
+        except ApiError:
+            b = {}
+        if b.get('force') and any(j['status'] == 'buying' for j in jobs):
+            raise ApiError('Сейчас покупается сервер — подождите минуту и нажмите ещё раз')
+        store.set('self_update_force', '1' if b.get('force') else '')
         su.request_now(store, data_dir or 'data', rem['sha'])
-        busy = len(store.active_jobs())
+        busy = 0 if b.get('force') else len(jobs)
         msg = ('Как только новая версия пройдёт тесты на GitHub (обычно 2–3 минуты), бот обновится сам' if rem['state'] == 'testing'
                else 'Обновление начнётся в течение минуты')
         return J({'ok': True, 'message': msg + (f' — после того как закончатся задачи ({busy})' if busy else '')})

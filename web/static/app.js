@@ -375,6 +375,9 @@ async function setAutoRenew(n, v, input) {
   try { await api(`profiles/${n.pid}/rent/${n.rent.id}/autorenew`, 'POST', { value: v }); n.rent.auto_renew = v; toast(v ? 'Автопродление включено' : 'Автопродление выключено', n.name); }
   catch (e) { input.checked = !v; toast('Не получилось', e.message, 'bad'); }
 }
+const stopJob = j => confirmAct({ title: 'Остановить установку?', icon: ['x', 'warn'], ok: 'Остановить', cls: 'danger solid',
+  text: 'Бот прервёт то, что делает на сервере. Сервер останется у вас, деньги за него не вернутся. Потом можно нажать «Повторить» или переустановить систему.',
+  fn: async () => { const r = await api(`jobs/${j.id}/stop`, 'POST'); toast(r.stopped ? 'Установка остановлена' : 'Останавливаю', r.message); D.job[j.id] = null; refreshSoon(); } });
 async function retryJob(j, reinstall, force, wipe) {
   let full;
   try { full = await api('jobs/' + j.id); } catch (e) { return toast('Не получилось', e.message, 'bad'); }
@@ -914,6 +917,7 @@ function drawerTask(id) {
             x === 'now' && j.last ? h('div', { class: 's mono', style: 'white-space:normal' }, String(j.last).replace(/^#{2,}\s*/, '')) : null),
           x === 'now' ? h('span', { class: 'st run' }, 'сейчас') : null);
       })),
+      j.can_stop ? h('div', { class: 'chips', style: 'margin-bottom:16px' }, btn('Остановить', () => stopJob(j), 's danger', 'x')) : null,
       j.log ? [h('div', { class: 'section-h' }, h('h2', null, 'Журнал'), btn('Скопировать', () => copy(j.log, 'Журнал'), 'ghost s more')),
         h('div', { class: 'log', tabindex: '0', 'data-keep': 'tasklog' + j.id, 'data-tail': '' }, j.log.slice(-8000).replace(/^#{2,}\s*/gm, ''))] : null,
       h('div', { class: 'chips', style: 'margin-top:16px' },
