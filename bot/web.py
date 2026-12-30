@@ -5586,6 +5586,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         (hosts,), _ = await cached(p, 'hosts')
         kinds = json.loads(store.get(f'host_kinds:{p["id"]}') or '{}')
         watch = watched_hosts(p)
+        on_auto = p.get('mon_auto') is not False
+        auto = set(json.loads(store.get(f'host_auto:{p["id"]}') or '[]')) if on_auto else set()
         reach = {}
         if any(h.get('isHidden') for h in hosts):  # скрытые: через какие балансировщики они попадают в подписку
             try:
@@ -5603,10 +5605,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             out.append({'uuid': h['uuid'], 'remark': h.get('remark') or '', 'address': h.get('address') or '', 'port': h.get('port'),
                         'kind': kind, 'hidden': bool(h.get('isHidden')), 'tags': h.get('tags') or [],
                         **({'reach': reach[h['uuid']]} if h['uuid'] in reach else {}),
-                        'watched': kind != 'disabled' and watch.get(h['uuid'], kind == 'loose'),
+                        'watched': kind != 'disabled' and watch.get(h['uuid'], kind == 'loose' or h['uuid'] in auto),
                         'node': owners.get(h['uuid'], ''), 'hist': hosthist.view(hist.get(h['uuid']), now, (st or {}).get('by') or {}),
                         'mon': {k: st.get(k) for k in keep} if st else None})
-        return J({'hosts': out, 'enabled': bool(p.get('mon_sub')), 'known': bool(kinds), 'checkers': {str(c['id']): c.get('name') or 'Чекер' for c in store.checkers()}})
+        cov = json.loads(store.get(f'mon_cover:{p["id"]}') or '{}') if on_auto and p.get('mon_sub') else {}
+        return J({'hosts': out, 'auto': on_auto, 'cover_err': cov.get('err') or '', 'enabled': bool(p.get('mon_sub')), 'known': bool(kinds), 'checkers': {str(c['id']): c.get('name') or 'Чекер' for c in store.checkers()}})
 
     @r.post('/api/profiles/{pid}/hosts/watch')
     async def hosts_watch_set(request):
