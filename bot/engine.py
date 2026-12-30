@@ -1880,6 +1880,15 @@ APT_BUSY = (
     'n=$(stat -c %i "$f" 2>/dev/null) && grep -q ":$n " /proc/locks 2>/dev/null && return 0; done; '
     '[ -n "$(uu)" ] || pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev/null; }; '
 )
+# кто держит apt и давно ли там ничего не меняется: по журналам dpkg/apt и по скачиваемым файлам
+APT_WHO = (
+    'holders() { { for f in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do '
+    'n=$(stat -c %i "$f" 2>/dev/null) && awk -v n=":$n" \'index($0,n" ") && $2!="->"{print $5}\' /proc/locks; done; '
+    'uu; pgrep -x apt-get; pgrep -x apt; pgrep -x dpkg; } 2>/dev/null | grep -E "^[0-9]+$" | sort -un; }; '
+    'quiet() { t=$(stat -c %Y /var/log/dpkg.log /var/log/apt/term.log /var/lib/dpkg/status /var/lib/apt/lists/partial /var/lib/apt/lists/partial/* '
+    '/var/cache/apt/archives/partial /var/cache/apt/archives/partial/* 2>/dev/null | sort -n | tail -1); echo $(( $(date +%s) - ${t:-0} )); }; '
+    'who() { echo "APT_QUIET $(quiet)"; for p in $(holders); do ps -o etimes=,args= -p $p 2>/dev/null | sed "s/^ */APT_HOLD $p /"; done; }; '
+)
 # Пауза автообновлений на время установки: таймеры останавливаем, и systemd сам вернёт их через час — даже если бот
 # пропадёт посреди установки. Перезагрузка тоже их возвращает (они остаются включёнными). Выключенные не трогаем.
 PAUSE_APT = (
@@ -1889,15 +1898,30 @@ PAUSE_APT = (
 )
 # первый заход: занято ли; автообновление просим остановиться
 FREE_APT = (
-    APT_BUSY + PAUSE_APT + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
+    APT_BUSY + APT_WHO + PAUSE_APT + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
     'systemctl stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; '
-    'for p in $(uu); do kill -TERM $p 2>/dev/null; done; sleep 2; busy && echo APT_BUSY || echo APT_FREE'
+    'for p in $(uu); do kill -TERM $p 2>/dev/null; done; sleep 2; busy || { echo APT_FREE; exit 0; }; echo APT_BUSY; who'
 )
 # дальше — минутами: раз в минуту снова просим остановиться и смотрим, какой пакет ставится
 WAIT_APT = (
-    APT_BUSY + 'for p in $(uu); do kill -TERM $p 2>/dev/null; done; '
+    APT_BUSY + APT_WHO + 'for p in $(uu); do kill -TERM $p 2>/dev/null; done; '
     'i=0; while [ $i -lt 55 ]; do busy || { echo APT_FREE; exit 0; }; sleep 5; i=$((i+5)); done; echo APT_BUSY; '
-    'echo "APT_PKG $(tail -n 40 /var/log/dpkg.log 2>/dev/null | awk \'$3=="unpack"||$3=="configure"||$3=="upgrade"||$3=="install"{p=$4} END{print p}\')"'
+    'echo "APT_PKG $(tail -n 40 /var/log/dpkg.log 2>/dev/null | awk \'$3=="unpack"||$3=="configure"||$3=="upgrade"||$3=="install"{p=$4} END{print p}\')"; who'
+)
+# Зависло: процесс живёт давно, а пакеты и загрузки столько же не меняются. Останавливаем его вместе с дочерними (сначала вежливо),
+# потом dpkg доделывает прерванное — для этого у него и есть --configure -a. Чужие программы, не про пакеты, не трогаем.
+STUCK_AFTER = 600
+UNSTICK_APT = (
+    APT_BUSY + APT_WHO +
+    'tree() { for c in $(ps -o pid= --ppid $1 2>/dev/null); do tree $c; done; echo $1; }; '
+    f'[ "$(quiet)" -ge {STUCK_AFTER} ] || {{ echo APT_MOVES; exit 0; }}; K=""; '
+    f'for p in $(holders); do [ "$(ps -o etimes= -p $p 2>/dev/null | tr -d " ")" -ge {STUCK_AFTER} ] 2>/dev/null || continue; '
+    'ps -o args= -p $p | grep -qE "apt|dpkg|[u]nattended|packagekit|needrestart|debconf" && K="$K $(tree $p)"; done; '
+    '[ -n "$K" ] || { echo APT_FOREIGN; who; exit 0; }; '
+    'kill -TERM $K 2>/dev/null; i=0; while busy && [ $i -lt 20 ]; do sleep 2; i=$((i+2)); done; kill -KILL $K 2>/dev/null; sleep 1; '
+    'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1; timeout -k 10 400 dpkg --force-confdef --force-confold --configure -a </dev/null >/tmp/bn-apt.log 2>&1; '
+    'timeout -k 10 400 apt-get -f install -y -qq </dev/null >>/tmp/bn-apt.log 2>&1; '
+    'if busy || [ -n "$(dpkg --audit 2>/dev/null)" ]; then echo APT_STILL; tail -n 5 /tmp/bn-apt.log; else echo APT_FREED; fi'
 )
 APT_MINUTES = 20   # на слабом свежем сервере первые обновления идут и 15–20 минут
 
@@ -1957,6 +1981,34 @@ NET_TUNE = (
 )
 
 
+def apt_holder(out: str) -> tuple[int, int, str]:
+    """(сколько секунд пакеты не меняются, сколько живёт самый старый держатель, его команда)."""
+    out = strip_ansi(out)
+    q = re.search(r'APT_QUIET (\d+)', out)
+    hold = [(int(m[1]), m[2].strip()) for m in re.finditer(r'APT_HOLD \d+ (\d+) ([^\r\n]*)', out)]
+    age, cmd = max(hold, default=(0, ''))
+    return int(q[1]) if q else 0, age, cmd
+
+
+def apt_stuck(out: str) -> bool:
+    quiet, age, _ = apt_holder(out)
+    return quiet >= STUCK_AFTER and age >= STUCK_AFTER
+
+
+def unstick_apt(r, out: str, log) -> bool:
+    """Зависшую установку пакетов — остановить и доделать; True — apt свободен."""
+    quiet, age, cmd = apt_holder(out)
+    what = ' '.join(cmd.split())[:80]
+    log(f'обновление на сервере зависло: «{what}» работает {age // 60} мин, а пакеты не меняются {quiet // 60} мин. Останавливаю его и доделываю прерванное')
+    _, res = r.run(UNSTICK_APT, 1000)
+    if 'APT_FREED' in res:
+        log('зависшее обновление остановлено, система пакетов в порядке — продолжаю')
+        return True
+    log('⚠️ ' + ('обновление снова пошло — жду его' if 'APT_MOVES' in res else f'установку пакетов держит не обновление, а «{what}» — сам его не трогаю'
+                 if 'APT_FOREIGN' in res else 'остановить зависшее обновление не вышло — поможет перезагрузка сервера у хостера и «Повторить»'))
+    return False
+
+
 def free_apt(r, log) -> None:
     """Перед установкой: дождаться, пока система не занята apt/dpkg (не дольше 20 минут, дальше — как есть).
     Пока ждём, раз в минуту пишем, что происходит: молчание выглядит как зависание."""
@@ -1969,12 +2021,16 @@ def free_apt(r, log) -> None:
             if 'APT_UU' in out:
                 log('на сервере шли автообновления системы — остановил их')
             return
+        if apt_stuck(out) and unstick_apt(r, out, log):
+            return
         log('вход прошёл. Сервер ставит обновления системы — жду, пока закончит: обычно 3–10 минут')
         for _ in range(APT_MINUTES):
             _, out = r.run(WAIT_APT, 150)
             spent = max(1, round((time.time() - start) / 60))
             if 'APT_FREE' in out:
                 log(f'обновления системы закончились (ждал {spent} мин) — продолжаю')
+                return
+            if apt_stuck(out) and unstick_apt(r, out, log):
                 return
             m = re.search(r'APT_PKG ([\w.+:-]+)', strip_ansi(out))
             log(f'сервер ставит обновления системы, жду {spent} мин' + (f': сейчас {m.group(1).split(":")[0]}' if m else ''))
