@@ -30,6 +30,7 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'node.up':          ('nodes', 'Нода снова на связи с панелью', TG, False, False),
     'node.ru_down':     ('nodes', 'Нода недоступна из России', TG, True, False),
     'node.ru_up':       ('nodes', 'Нода снова доступна из России', TG, False, False),
+    'node.checkers':    ('nodes', 'Новые хосты добавлены в проверку из России', BELL, False, False),
     'node.degraded':    ('nodes', 'Связь с нодой из России ухудшается', BELL, False, False),
     'node.repair':      ('nodes', 'Починка: шаги и итог', TG, False, False),
     'node.spare':       ('nodes', 'Запасная нода: встала вместо заблокированной или вернулась', TG, False, False),

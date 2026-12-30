@@ -1,6 +1,6 @@
 'use strict';
 /* «Группа → Хосты → Проверка из России»: сбои сверху, полоска за сутки у каждого, подробности — на странице хоста.
-   По умолчанию бот проверяет только хосты без нод (например обход белых списков), остальные включают сами. */
+   По умолчанию бот проверяет все хосты, которые доходят до клиентов; выключенные вручную не трогает. */
 const HKIND = { loose: 'Без ноды', node: 'Вход ноды', balancer: 'Балансировщик', disabled: 'Выключен в панели', '': '—' };
 function loadHosts(pid, force) {
   D.hw = D.hw || {};
@@ -72,7 +72,10 @@ function hostsWatch(pid) {
       h('small', null, !X.enabled ? 'У группы не включён мониторинг' : !on.length ? 'Выберите хосты ниже' : bad.length ? `${pl(bad.length, 'хост', 'хоста', 'хостов')}, показать` : on.every(r => r.s.k === 'wait') ? 'До 5 минут' : 'Проходят все проверенные')), bad.length ? ic('chevR') : null));
   const free = list.filter(r => r.x.kind !== 'disabled'), pick = sel ? all.filter(r => sel.has(r.x.uuid)) : [], toOn = pick.filter(r => r.s.k === 'off'), toOff = pick.filter(r => r.s.k !== 'off');
   const bulk = (rs, v) => { hwSet(pid, rs.map(r => r.x), v); UI.hsel = null; toast(v ? `Включил проверку: ${rs.length}` : `Выключил проверку: ${rs.length}`, v ? 'Первые результаты — в течение 5 минут' : ''); render(); };
+  const setAuto = async v => { X.auto = v; render(); try { await api(`profiles/${pid}/monitor`, 'POST', { mon_auto: v }); if (v) { await api('monitor/check', 'POST').catch(() => {}); setTimeout(() => loadHosts(pid, true), 30e3); } toast(v ? 'Новые хосты бот добавит сам' : 'Проверяются только выбранные', v ? 'Нынешние появятся в течение 5 минут' : ''); loadHosts(pid, true); } catch (e) { X.auto = !v; toast('Не сохранилось', e.message, 'bad'); render(); } };
   return h('div', { class: 'hs' }, sum,
+    sel || !X.enabled ? null : h('div', { class: 'list go-list', style: 'margin-bottom:14px' }, switchRow('Добавлять хосты самому', 'Новые попадут в проверку сразу. Выключенные вручную бот не трогает', X.auto !== false, setAuto)),
+    X.cover_err && !sel ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не проверил сквады пользователя чекеров'), X.cover_err + '. Если новые хосты долго ждут первую проверку, добавьте ему их сквад в панели.')) : null,
     h('div', { class: 'hs-find' }, h('label', { class: 'field-s hw-q', style: 'margin:0' }, ic('search'), h('span', { class: 'sr' }, 'Поиск'),
       h('input', { 'data-k': 'hq', type: 'search', placeholder: 'Название, адрес или тег', value: UI.hq || '', oninput: e => { UI.hq = e.target.value; render(); } })),
       h('button', { type: 'button', class: 'icon-btn' + (t ? ' on' : ''), 'aria-label': 'Фильтр по типу и тегу', onclick: () => hostFilter(all) }, ic('sliders'))),

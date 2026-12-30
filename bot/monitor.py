@@ -20,7 +20,7 @@ import time
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from . import checker as ck, hosthist
+from . import autowatch, checker as ck, hosthist
 from . import engine
 from . import services as svc
 from . import sshaccess
@@ -46,7 +46,7 @@ BUY_LAST = {'cheapest': 'самый дешёвый тариф в локации'
 SKIP_DEFAULT = 'АВТО-ВЫБОР, АВТОВЫБОР, AUTO-SELECT, NORMAL'  # общий балансировщик: его ноды проверяются и так
 DEFAULTS = {'mon_buy': [{'type': 'same'}], 'mon_buy_last': 'cheapest', 'mon_skip': SKIP_DEFAULT,
             'mon_sub': '', 'mon_mode': 'ask', 'mon_steps': list(STEPS), 'mon_script': None, 'mon_port': 8443,
-            'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop', 'mon_ai': True, 'mon_speed': True}
+            'mon_old': 'panel', 'mon_max_buys': 2, 'mon_quiet': False, 'mon_mute': [], 'mon_precheck': 'stop', 'mon_ai': True, 'mon_speed': True, 'mon_auto': True}
 FAILS_TO_ALERT = 3
 ALIVE_CHECKS = 4  # сервер снова на связи с панелью: столько проверок ждём, прежде чем винить блокировку (чекеры ещё показывают старый замер)
 OK_GAP = 270  # две удачные проверки с таким перерывом — разные замеры чекеров (они обновляются раз в 5 минут)
@@ -102,6 +102,8 @@ def clean_settings(raw: dict, cur: dict, scripts: list[dict]) -> dict:
         out['mon_ai'] = bool(raw['mon_ai'])
     if raw.get('mon_speed') is not None:
         out['mon_speed'] = bool(raw['mon_speed'])
+    if raw.get('mon_auto') is not None:
+        out['mon_auto'] = bool(raw['mon_auto'])
     if raw.get('mon_quiet') is not None:
         out['mon_quiet'] = bool(raw['mon_quiet'])
     if raw.get('mon_skip') is not None:
@@ -188,6 +190,7 @@ class Monitor:
         self.upstreams = None  # подписки продавцов: их хост не открывается — перечитать подписку (ставит main.py)
         self.notify = Notifier(store, bot, access, admins)
         self.every = every
+        self.covered = False
         self.results: dict[int, list[dict] | None] = {}  # последний опрос каждого чекера
         self.polled_at = 0.0
         self._lock = asyncio.Lock()
@@ -289,6 +292,10 @@ class Monitor:
     async def _expect(self, jid: int, pid: int, addr: str) -> None:
         await self.runner.render(jid, force=True)
         try:
+            await self.cover_now(self.store.profile(pid))
+        except Exception:  # noqa: BLE001 — не вышло сейчас, повторит обычная проверка
+            log.exception('ru check cover')
+        try:
             await self._resync(force=True)  # чекеры сразу перечитают подписку с новой нодой и проверят её
         except Exception:  # noqa: BLE001
             log.exception('ru check resync')
@@ -385,7 +392,33 @@ class Monitor:
                         log.info('monitor group %s: %s', prof['id'], e)
                     except Exception:  # noqa: BLE001 — странный ответ одной панели не оставляет без проверки остальные группы
                         log.exception('monitor group %s', prof['id'])
+            if self.covered:   # у пользователя чекеров новые сквады — пусть перечитают подписку сейчас, а не через 5 минут
+                self.covered = False
+                self._bg_task(self._resync(force=True))
         self.ai_watch()
+
+    async def cover(self, prof: dict, panel, hosts: list[dict], watched: set[str], force: bool = False) -> bool:
+        """Пользователь чекеров видит все проверяемые хосты: недостающие сквады добавляем ему сами. True — добавили."""
+        got = await asyncio.to_thread(autowatch.cover, self.store, prof, panel, hosts, watched, force)
+        if not got.get('added'):
+            return False
+        names = ', '.join(f'«{html.escape(x)}»' for x in got['added'])
+        await self.notify.emit('node.checkers', f'📡 <b>{html.escape(prof["name"])}</b>\nпользователь чекеров {html.escape(got["user"])} не видел новые хосты — '
+                               f'добавил ему сквады: {names}. Хосты проверяются из России.', prof, to=self.recipients(prof))
+        return True
+
+    async def cover_now(self, prof: dict) -> None:
+        """Сразу после установки ноды: её хосты — в проверку, сквад — пользователю чекеров, до того как чекеры перечитают подписку."""
+        cfg = settings_of(prof)
+        if not cfg['mon_auto']:
+            return
+        panel = engine.Panel(prof['panel_url'], prof['panel_token'], prof.get('panel_cookie', ''))
+        hosts, tpls = await asyncio.to_thread(lambda: (panel.call('GET', '/api/hosts'), panel.templates()))
+        inj = {t['uuid'] for t in tpls if isinstance(t.get('templateJson'), dict) and not is_chain(t['templateJson'])
+               and (t['templateJson'].get('remnawave') or {}).get('injectHosts')}
+        auto = autowatch.pick(hosts, tpls, inj, lambda name: self.skip_group(name, cfg['mon_skip']))
+        off = {u for u, on in watched_hosts(prof).items() if not on}
+        await self.cover(prof, panel, hosts, auto - off, force=True)
 
     AI_EVERY = 7 * 86400
 
@@ -489,7 +522,7 @@ class Monitor:
 
     def votes(self, prof: dict, results: dict, nodes: list[dict], hosts: list[dict] | None = None,
               dns: dict[str, set[str]] | None = None, injectors: set[str] | None = None,
-              chains: set[str] | None = None) -> dict[str, dict]:
+              chains: set[str] | None = None, auto: set[str] | None = None) -> dict[str, dict]:
         """Ключ → состояние по чекерам. Нода: голосуют её прямые входы, а если их нет в подписке — входы через CDN;
         нода «не проходит» у чекера, если не прошёл ни один. Хост без ноды (свой xray.json): его проверки —
         по названию хоста (группа или имя в подписке) или адресу; «не проходит», если не прошла ни одна.
@@ -500,11 +533,11 @@ class Monitor:
         mine_raw = {cid: [p for p in res if p.get('subName') == sub] for cid, res in results.items() if self.healthy(res)}
         mine_all = {cid: [p for p in ps if not self.skip_group(p.get('groupName'), skip)] for cid, ps in mine_raw.items()}
         assigned, loose = self.assign(nodes, hosts or [], dns or {}, bj, injectors or set())
-        # какие хосты проверять отдельно: по умолчанию — без нод; любой другой (балансировщик, хост ноды) включают вручную
+        # какие хосты проверять отдельно: без нод — всегда, остальные — auto (группа проверяет все) или включённые вручную
         watch = watched_hosts(prof)
         loose_ids = {h['uuid'] for h in loose}
         loose = [h for h in hosts or [] if h.get('address') and not h.get('isDisabled')
-                 and watch.get(h['uuid'], h['uuid'] in loose_ids)]
+                 and watch.get(h['uuid'], h['uuid'] in loose_ids or h['uuid'] in (auto or ()))]
 
         # проверка цепочки видна чекеру как подключение к нашей ноде, но идёт через продавца — о ноде она не говорит ничего
         via = {self._norm(h.get('remark')) for h in hosts or [] if h.get('xrayJsonTemplateUuid') in (chains or set())}
@@ -569,7 +602,7 @@ class Monitor:
             out['host:' + h['uuid']] = {'kind': 'host', **tally(pick, mine_raw if h['uuid'] in watch else None), 'uuid': h['uuid'], 'name': h.get('remark') or h['address'],
                                         'connected': True, 'country': '', 'pos': 10000 + i, 'hosts': [], 'cdn_hosts': [],
                                         'address': h.get('address'), 'nodeless': h['uuid'] in loose_ids,
-                                        'hidden': bool(h.get('isHidden'))}
+                                        'hidden': bool(h.get('isHidden')), 'auto': h['uuid'] not in watch and h['uuid'] not in loose_ids}
         return out
 
     async def check_group(self, prof: dict, results: dict, count: bool = True) -> None:
@@ -587,8 +620,15 @@ class Monitor:
         injectors = {t['uuid'] for t in tpls if isinstance(t.get('templateJson'), dict) and t['uuid'] not in chains
                      and ((t['templateJson'].get('remnawave') or {}).get('injectHosts'))}
         dns = await asyncio.to_thread(resolve_all, {n['address'] for n in nodes} | {h.get('address') or '' for h in hosts})
-        votes = self.votes(prof, results, nodes, hosts, dns, injectors, chains)
+        cfg = settings_of(prof)
         owned, loose = self.assign(nodes, hosts, dns, svc.bot_jobs_by_ip(self.store, prof['id']), injectors)
+        auto = autowatch.pick(hosts, tpls, injectors, lambda name: self.skip_group(name, cfg['mon_skip'])) if cfg['mon_auto'] else set()
+        auto -= {h['uuid'] for n in nodes if n.get('isDisabled') for h, _ in owned.get(n['address']) or []}   # ноду выключили сами
+        if json.loads(self.store.get(f'host_auto:{prof["id"]}') or '[]') != sorted(auto):
+            self.store.set(f'host_auto:{prof["id"]}', json.dumps(sorted(auto)))
+        votes = self.votes(prof, results, nodes, hosts, dns, injectors, chains, auto)
+        if cfg['mon_auto'] and await self.cover(prof, panel, hosts, {v['uuid'] for v in votes.values() if v['kind'] == 'host'}):
+            self.covered = True
         # в базе, а не в кэше панели: кэш сбрасывается при любой правке в панели, и раздел «Хосты» терял разбор
         kinds = host_kinds(hosts, {h['uuid'] for h in loose}, injectors)
         if json.loads(self.store.get(f'host_kinds:{prof["id"]}') or '{}') != kinds:
@@ -597,7 +637,6 @@ class Monitor:
         owners = {h['uuid']: n['uuid'] for n in nodes for h, _ in owned.get(n['address']) or []}
         if json.loads(self.store.get(f'host_nodes:{prof["id"]}') or '{}') != owners:
             self.store.set(f'host_nodes:{prof["id"]}', json.dumps(owners))
-        cfg = settings_of(prof)
         now = time.time()
         if count:
             hist = json.loads(self.store.get(f'host_hist:{prof["id"]}') or '{}')
@@ -619,7 +658,7 @@ class Monitor:
             st.update(uuid=v['uuid'], name=v['name'], addr=v.get('address') or addr, data=v['data'], fail=v['fail'], pos=v['pos'],
                       hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], cdn_ok=v.get('cdn_ok'), kind=v['kind'], up=v['up'], total=v['total'],
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
-                      by=v.get('by') or {}, ports=v.get('ports') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
+                      by=v.get('by') or {}, ports=v.get('ports') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False), auto=v.get('auto', False))
             if v.get('disabled') and st.get('status') != 'repairing' and not st.get('job'):
                 self.switched_off(prof, st)   # выключили в панели сами — это не блокировка и не сбой
                 self.store.set_mon(key, st)
@@ -657,6 +696,7 @@ class Monitor:
                     await self.recovered(prof, st)
                 for k in ('ok_at', 'dead', 'alive', 'parent', 'tried'):
                     st.pop(k, None)
+                st['once'] = True
                 st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[])
                 if st.get('kind', 'node') == 'node':
                     await self.degradation(prof, st, cfg, now)
@@ -767,6 +807,8 @@ class Monitor:
         """Пропадания и возвращения «мигающей» ноды — только в ленту; в Telegram ушло одно, с пометкой.
         Скрытый хост администратор убрал сам — о нём тоже только в ленте."""
         recent = [t for t in st.get('downs') or [] if time.time() - t < FLAP_WINDOW]
+        if st.get('kind') == 'host' and st.get('auto') and not st.get('once'):   # бот сам взял хост в проверку, а он и не открывался — не новость
+            return True
         return len(recent) > FLAP_ALERTS or (st.get('kind') == 'host' and bool(st.get('hidden')))
 
     @staticmethod
