@@ -107,7 +107,12 @@ def test_install_waits_for_unattended_upgrades(monkeypatch):
     logs = []
     r = R('APT_FREE\n')
     engine.free_apt(r, logs.append)
-    assert logs == [] and len(r.cmds) == 1 and 'apt-daily-upgrade.timer' not in r.cmds[0]
+    assert logs == [] and len(r.cmds) == 1
+    # пауза снимается сама: сначала заказан возврат таймеров, и только потом они остановлены; включённость не меняем
+    cmd = r.cmds[0]
+    assert cmd.index('systemd-run') < cmd.index('systemctl stop $T') and '--on-active=3600 systemctl start $T' in cmd and 'disable' not in cmd and 'mask' not in cmd
+    engine.free_apt(R('APT_PAUSED\nAPT_FREE\n'), logs.append)
+    assert len(logs) == 1 and 'на паузе' in logs.pop()
     engine.free_apt(R('APT_UU\nAPT_FREE\n'), logs.append)
     assert logs == ['на сервере шли автообновления системы — остановил их']
     logs.clear()
