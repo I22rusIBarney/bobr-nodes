@@ -22,6 +22,11 @@ STAGE_ORDER = [s for s, _ in STAGES]
 SERVICE_KINDS = ('node', 'reip', 'upgrade')  # задачи по уже работающей ноде: без покупки и сервера в Bobr Cloud
 
 
+def buys_again(d: dict) -> bool:
+    """Повтор этой задачи купит сервер в Bobr Cloud: сервера ещё нет, и он не свой (LuxHost, TurtleGuard и другие хостеры — свои)."""
+    return not d.get('server_id') and not d.get('own') and not d.get('existing') and d.get('kind') not in SERVICE_KINDS
+
+
 def xhttp_label(x) -> str:
     mode = x.get('mode') if isinstance(x, dict) else None
     return {'direct': 'XHTTP напрямую', 'cdn': 'XHTTP через CDN'}.get(mode, 'XHTTP')

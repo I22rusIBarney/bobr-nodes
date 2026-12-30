@@ -17,7 +17,7 @@ from .access import INVITE_PREFIX, Access, uname
 from .bcloud import BcloudError
 from .guard import CONFIRM
 from .pcache import CACHE
-from .runner import SERVICE_KINDS, STATUS_ICON, Runner, job_text
+from .runner import STATUS_ICON, Runner, buys_again, job_text
 from .store import ACTIVE, Store
 
 log = logging.getLogger(__name__)
@@ -1181,7 +1181,7 @@ async def job_retry(c: CallbackQuery, store: Store, runner: Runner, access: Acce
         return await c.answer('Повторить можно только задачу с ошибкой', show_alert=True)
     store.update_job(jid, status='queued', error='')
     runner.start(jid)
-    rebuy = not j['data'].get('server_id') and j['data'].get('kind') not in SERVICE_KINDS
+    rebuy = buys_again(j['data'])
     note = 'Запущено снова' + (' — будет новая покупка' if rebuy else '')
     if c.data.endswith(':m'):
         return await job_card(c, store, runner, store.job(jid), note)

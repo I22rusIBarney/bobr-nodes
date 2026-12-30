@@ -1902,6 +1902,41 @@ WAIT_APT = (
 APT_MINUTES = 20   # на слабом свежем сервере первые обновления идут и 15–20 минут
 
 
+# Перед apt в установщиках бота: дождаться чужой установки пакетов (до 15 минут), самому apt — тоже ждать замок, а не падать,
+# и доделать то, что прервали на полпути («dpkg was interrupted»). Настройка — своя, через APT_CONFIG: сервер не меняем.
+APT_PREP = (
+    APT_BUSY + 'waitapt() { i=0; while busy && [ $i -lt 900 ]; do sleep 5; i=$((i+5)); done; }; '
+    'printf \'DPkg::Lock::Timeout "600";\\n\' > /tmp/bn-apt.conf; export APT_CONFIG=/tmp/bn-apt.conf; waitapt; '
+    'dpkg --force-confdef --force-confold --configure -a </dev/null >/tmp/bn-apt.log 2>&1; '
+)
+
+
+def docker_cmd(code: str) -> str:
+    """Docker с Compose, если его нет: официальный скрипт, не вышло — пакет системы; три попытки. Не поставился — метка code
+    и последние строки ошибки. Скрипт сначала скачиваем: при «curl | sh» неудачная загрузка выглядела бы как успех."""
+    return (
+        'have() { command -v docker >/dev/null && docker compose version >/dev/null 2>&1; }; '
+        'L=/tmp/bn-docker.log; : > $L; for n in 1 2 3; do have && break; [ $n -gt 1 ] && sleep 10; waitapt; echo "== попытка $n" >> $L; '
+        'dpkg --force-confdef --force-confold --configure -a </dev/null >>$L 2>&1; apt-get update -qq >>$L 2>&1; '
+        'if ! command -v docker >/dev/null; then command -v curl >/dev/null || apt-get install -y -qq curl ca-certificates >>$L 2>&1; '
+        'curl -fsSL --max-time 60 -o /tmp/bn-docker.sh https://get.docker.com 2>>$L && [ -s /tmp/bn-docker.sh ] && sh /tmp/bn-docker.sh </dev/null >>$L 2>&1; hash -r; '
+        'command -v docker >/dev/null || apt-get install -y -qq docker.io docker-compose-v2 >>$L 2>&1 || apt-get install -y -qq docker.io >>$L 2>&1; fi; '
+        'have || apt-get install -y -qq docker-compose-plugin >>$L 2>&1 || apt-get install -y -qq docker-compose-v2 >>$L 2>&1; hash -r; done; '
+        f'command -v docker >/dev/null || {{ echo {code}; grep -E "^E:|rror|not get lock|curl: |No space|nable to" $L | tail -4; exit 0; }}; '
+        'systemctl enable --now docker >/dev/null 2>&1; ')
+
+
+def docker_fail(out: str, code: str) -> str:
+    """Почему Docker не поставился — для ошибки задачи."""
+    why = [x.strip()[:200] for x in strip_ansi(out).split(code, 1)[-1].splitlines() if x.strip()]
+    text = 'не удалось поставить Docker, три попытки' + (': ' + ' / '.join(why[-2:]) if why else '')
+    if any('lock' in x.lower() for x in why):
+        text += '. Сервер всё ещё ставит свои обновления — повторите через несколько минут'
+    elif any('No space' in x for x in why):
+        text += '. На диске сервера кончилось место'
+    return text
+
+
 # Сеть сервера под VPN — как у установщика Nuvrion (он делает это сам): BBR + fq, буферы TCP/UDP по объёму памяти,
 # очереди соединений, TCP Fast Open. Для установщиков бота без Nuvrion (XHTTP + VLESS Encryption, eGames).
 # Cake не берём: он хорош на узком канале у пользователя, а на сервере BBR работает в паре с fq (pacing).
