@@ -87,10 +87,10 @@ function groupMon(g, page) {
   return wrap(monHub(g, m, S, { notify, speedSw, muted, BL, up }));
 }
 /* завести в панели группы пользователя для чекеров и сразу подключить его подписку */
-const makeSub = (pid, cls = 'primary') => btn('Создать автоматически', () => confirmAct({ title: 'Создать пользователя для проверки?', icon: ['radar', 'run'], ok: 'Создать',
-  text: 'Бот заведёт в панели группы пользователя bobr_checker: бессрочного, без лимитов, со всеми сквадами. Его подписку поставит на чекеры. Остальных пользователей не тронет.',
-  fn: async () => { const r = await api(`profiles/${pid}/monitor/make-sub`, 'POST'); toast('Проверка подключена', r.warn || `Пользователь ${r.user}. Первые результаты через 5–10 минут`, r.warn ? 'info' : 'ok');
-    delete GD['m' + pid]; delete LK[pid]; D.hwhy = {}; D.mon = await api('monitor').catch(() => D.mon); loadHosts(pid, true); render(); } }), cls, 'plus');
+const makeSub = (pid, cls = 'primary', renew) => btn(renew ? 'Создать новую' : 'Создать автоматически', () => confirmAct({ title: 'Создать пользователя для проверки?', icon: ['radar', 'run'], ok: 'Создать',
+  text: 'Бот заведёт в панели группы пользователя bobr_checker: бессрочного, без лимитов, со всеми сквадами. Его подписку поставит на чекеры. Остальных пользователей не тронет.' + (renew ? ' Прежняя ссылка для проверки будет заменена.' : ''),
+  fn: async () => { const r = await api(`profiles/${pid}/monitor/make-sub`, 'POST', { renew: !!renew }); toast('Проверка подключена', r.warn || `Пользователь ${r.user}. Первые результаты через 5–10 минут`, r.warn ? 'info' : 'ok');
+    delete GD['m' + pid]; delete LK[pid]; D.hwhy = {}; D.gwhy = {}; D.mon = await api('monitor').catch(() => D.mon); loadHosts(pid, true); render(); } }), cls, 'plus');
 const needSub = g => empty('key', 'Нужна подписка для проверки', 'По ней чекеры открывают ноды так же, как клиенты.', h('div', { class: 'chips', style: 'justify-content:center' }, makeSub(g.id), btn('Указать свою', () => go(`group/${g.id}/mon/sub`))));
 function monHub(g, m, S, { notify, speedSw, muted, BL, up }) {
   const to = p => () => go(`group/${g.id}/mon/${p}`), ns = allNodes().filter(n => n.pid === g.id && !n.disabled), seen = ns.filter(n => !['none', 'ign'].includes(ruState(n))), ok = seen.filter(n => ruState(n) === 'ok').length, bad = seen.filter(n => ruState(n) === 'bad');
