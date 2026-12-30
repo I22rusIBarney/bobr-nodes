@@ -1884,7 +1884,7 @@ class Remote:
         return child.exitstatus, text
 
 
-def wait_ssh(r: Remote, log, timeout=600):
+def wait_ssh(r: Remote, log, timeout=600, fresh=False):
     """Ждёт SSH перед установкой. Сменившийся ключ сервера установщик забывает сам (один раз за вход):
     на установку идут только что купленные/переустановленные серверы или серверы, данные пользователем.
     Если ключ сменится ещё раз сразу после этого — это уже не переустановка, останавливаемся."""
@@ -1895,7 +1895,7 @@ def wait_ssh(r: Remote, log, timeout=600):
             rc, out = r.run('id -u', 30)
             if rc == 0 and out.strip().splitlines()[-1:] == ['0']:
                 log('SSH доступен, вход под root')
-                free_apt(r, log)
+                free_apt(r, log, fresh)
                 return
             stop_check(r.logfile)
             last = out.strip()[-120:] or f'код {rc}'
@@ -1918,8 +1918,7 @@ def wait_ssh(r: Remote, log, timeout=600):
 
 # Свежий сервер часто сразу после запуска ставит обновления безопасности (unattended-upgrades) и держит блокировку
 # apt — установщик тогда минутами пишет «Waiting for cache lock». Просим автообновление остановиться штатно (SIGTERM:
-# оно доделывает текущий пакет и выходит, dpkg не ломается) и ждём освобождения. Таймеры не трогаем — обновления
-# безопасности дальше идут по расписанию.
+# оно доделывает текущий пакет и выходит, dpkg не ломается) и ждём освобождения.
 # Занятость смотрим по самим блокировкам (номер файла в /proc/locks) и по процессам. По одному имени процесса нельзя: в Ubuntu
 # постоянно висит служба unattended-upgrade-shutdown с тем же коротким именем, она ничего не ставит — раньше бот ждал и её.
 # «[u]nattended» в кавычках — чтобы не найти в списке процессов саму эту команду.
@@ -1938,13 +1937,25 @@ APT_WHO = (
     '/var/cache/apt/archives/partial /var/cache/apt/archives/partial/* 2>/dev/null | sort -n | tail -1); echo $(( $(date +%s) - ${t:-0} )); }; '
     'who() { echo "APT_QUIET $(quiet)"; for p in $(holders); do ps -o etimes=,args= -p $p 2>/dev/null | sed "s/^ */APT_HOLD $p /"; done; }; '
 )
-# Пауза автообновлений на время установки: таймеры останавливаем, и systemd сам вернёт их через час — даже если бот
-# пропадёт посреди установки. Перезагрузка тоже их возвращает (они остаются включёнными). Выключенные не трогаем.
+# Пауза автообновлений на время установки. Маской, а не остановкой: иначе после перезагрузки сервера они запустились бы
+# снова и опять заняли apt. Возвращает их бот в конце установки (RESUME_APT), а если он пропадёт — таймер на сервере через
+# час, в том числе после перезагрузки. Что было выключено или замаскировано до нас, не трогаем.
+APT_BACK = '/var/lib/bnodes-updates-back.sh'
 PAUSE_APT = (
-    'T=""; for t in apt-daily.timer apt-daily-upgrade.timer; do systemctl is-active -q $t 2>/dev/null && T="$T $t"; done; '
-    'if [ -n "$T" ] && systemd-run -q --collect --unit=bnodes-apt-back --on-active=3600 systemctl start $T >/dev/null 2>&1; then '
-    'systemctl stop $T >/dev/null 2>&1; echo APT_PAUSED; fi; '
+    f'B={APT_BACK}; if [ -d /run/systemd/system ]; then if [ ! -s $B ]; then M=""; T=""; '
+    'for u in apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service unattended-upgrades.service packagekit.service; do '
+    's=$(systemctl is-enabled $u 2>/dev/null); case "$s" in enabled) M="$M $u"; T="$T $u";; static|disabled|indirect) M="$M $u";; esac; done; '
+    'if [ -n "$M" ]; then '
+    'printf "%s\\n" "#!/bin/sh" "systemctl unmask$M" "systemctl daemon-reload" "[ -z \\"$T\\" ] || systemctl --no-block start$T" '
+    '"rm -f /etc/systemd/system/bnodes-updates-back.service /etc/systemd/system/bnodes-updates-back.timer '
+    '/etc/systemd/system/timers.target.wants/bnodes-updates-back.timer $B" "systemctl --no-block stop bnodes-updates-back.timer" "systemctl daemon-reload" > $B; '
+    'printf "%s\\n" "[Service]" "Type=oneshot" "ExecStart=/bin/sh $B" > /etc/systemd/system/bnodes-updates-back.service; '
+    'printf "%s\\n" "[Timer]" "OnActiveSec=1h" "[Install]" "WantedBy=timers.target" > /etc/systemd/system/bnodes-updates-back.timer; '
+    'systemctl daemon-reload; if systemctl enable -q --now bnodes-updates-back.timer >/dev/null 2>&1; then '
+    'systemctl stop apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1; systemctl mask $M >/dev/null 2>&1; systemctl --no-block stop $M >/dev/null 2>&1; echo APT_PAUSED; else sh $B >/dev/null 2>&1; fi; fi; '
+    'else systemctl restart bnodes-updates-back.timer >/dev/null 2>&1; echo APT_PAUSED; fi; fi; '
 )
+RESUME_APT = f'[ -s {APT_BACK} ] && sh {APT_BACK} >/dev/null 2>&1; [ -e {APT_BACK} ] || echo APT_RESUMED'
 # Прошлая попытка оборвалась (остановили, перезапустился бот), а её команда на сервере ещё живёт и ждёт apt: две установки
 # сразу мешали бы друг другу. Снимаем только саму оболочку — начатый apt доделает своё и выйдет.
 OLD_RUN = (
@@ -1954,7 +1965,7 @@ OLD_RUN = (
 # первый заход: занято ли; автообновление просим остановиться
 FREE_APT = (
     OLD_RUN + APT_BUSY + APT_WHO + PAUSE_APT + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
-    'systemctl stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; '
+    'systemctl --no-block stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; '
     'for p in $(uu); do kill -TERM $p 2>/dev/null; done; sleep 2; busy || { echo APT_FREE; exit 0; }; echo APT_BUSY; who'
 )
 # дальше — минутами: раз в минуту снова просим остановиться и смотрим, какой пакет ставится
@@ -1962,6 +1973,12 @@ WAIT_APT = (
     APT_BUSY + APT_WHO + 'for p in $(uu); do kill -TERM $p 2>/dev/null; done; '
     'i=0; while [ $i -lt 55 ]; do busy || { echo APT_FREE; exit 0; }; sleep 5; i=$((i+5)); done; echo APT_BUSY; '
     'echo "APT_PKG $(tail -n 40 /var/log/dpkg.log 2>/dev/null | awk \'$3=="unpack"||$3=="configure"||$3=="upgrade"||$3=="install"{p=$4} END{print p}\')"; who'
+)
+# доделать прерванную установку пакетов и сказать, цела ли система
+APT_FIX = (
+    'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1; timeout -k 10 400 dpkg --force-confdef --force-confold --configure -a </dev/null >/tmp/bn-apt.log 2>&1; '
+    'timeout -k 10 400 apt-get -f install -y -qq </dev/null >>/tmp/bn-apt.log 2>&1; '
+    'if busy || [ -n "$(dpkg --audit 2>/dev/null)" ]; then echo APT_STILL; command -v docker >/dev/null || echo "APT_BROKEN $(dpkg --audit 2>/dev/null | awk \'/^ /{print $1; exit}\')"; tail -n 5 /tmp/bn-apt.log; else echo APT_FREED; fi'
 )
 # Зависло: процесс живёт давно, а пакеты и загрузки столько же не меняются. Останавливаем его вместе с дочерними (сначала вежливо),
 # потом dpkg доделывает прерванное — для этого у него и есть --configure -a. Чужие программы, не про пакеты, не трогаем.
@@ -1974,10 +1991,18 @@ UNSTICK_APT = (
     'ps -o args= -p $p | grep -qE "apt|dpkg|[u]nattended|packagekit|needrestart|debconf" && K="$K $(tree $p)"; done; '
     '[ -n "$K" ] || { echo APT_FOREIGN; who; exit 0; }; '
     'kill -TERM $K 2>/dev/null; i=0; while busy && [ $i -lt 20 ]; do sleep 2; i=$((i+2)); done; kill -KILL $K 2>/dev/null; sleep 1; '
-    'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1; timeout -k 10 400 dpkg --force-confdef --force-confold --configure -a </dev/null >/tmp/bn-apt.log 2>&1; '
-    'timeout -k 10 400 apt-get -f install -y -qq </dev/null >>/tmp/bn-apt.log 2>&1; '
-    'if busy || [ -n "$(dpkg --audit 2>/dev/null)" ]; then echo APT_STILL; command -v docker >/dev/null || echo "APT_BROKEN $(dpkg --audit 2>/dev/null | awk \'/^ /{print $1; exit}\')"; tail -n 5 /tmp/bn-apt.log; else echo APT_FREED; fi'
+    + APT_FIX
 )
+# Перезагрузить можно только пустой сервер: наружу слушает лишь SSH. Мягкая перезагрузка ждала бы зависшую службу обновлений
+# (у неё предел — 30 минут), поэтому --force: диски systemd всё равно отмонтирует. Не вышло за минуту — ядром.
+BOOT_ID = 'echo "BOOT_ID $(cat /proc/sys/kernel/random/boot_id)"'
+REBOOT_APT = (
+    'X=$(ss -Hltnp 2>/dev/null | awk \'$4 !~ /^(127\\.|\\[::1\\])/\' | grep -oE \'\\(\\("[^"]+"\' | tr -d \'("\' | grep -vxE "sshd|sshd-session|systemd|systemd-resolve|init" | sort -u | head -3 | tr "\\n" " "); '
+    '[ -z "$X" ] || { echo "REBOOT_NO $X"; exit 0; }; ' + BOOT_ID + '; '
+    'setsid sh -c \'sleep 2; sync; systemctl reboot --force || reboot -f; sleep 60; sync; echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger\' </dev/null >/dev/null 2>&1 & echo REBOOT_GO'
+)
+REBOOT_AFTER = 5     # столько минут ждём обновления на новом сервере, потом перезагружаем
+REBOOT_MAX = 15      # пакеты ещё ставятся — даём доделать, но не дольше
 APT_MINUTES = 20   # на слабом свежем сервере первые обновления идут и 15–20 минут
 
 
@@ -2067,43 +2092,99 @@ def unstick_apt(r, out: str, log) -> bool:
         return True
     if m := re.search(r'APT_BROKEN ?([\w.+:-]*)', strip_ansi(res)):
         raise AptBroken('обновление системы на сервере сломалось' + (f' на пакете {m[1]}' if m[1] else '') + ' и не доделывается: '
-                        'программы туда не поставить. Переустановите систему и повторите')
+                        'программы туда не поставить. Перезагрузите сервер у хостера и нажмите «Повторить»')
     log('⚠️ ' + ('обновление снова пошло — жду его' if 'APT_MOVES' in res else f'установку пакетов держит не обновление, а «{what}» — сам его не трогаю'
                  if 'APT_FOREIGN' in res else 'остановить зависшее обновление не вышло — поможет перезагрузка сервера у хостера и «Повторить»'))
     return False
 
 
-def free_apt(r, log) -> None:
-    """Перед установкой: дождаться, пока система не занята apt/dpkg (не дольше 20 минут, дальше — как есть).
+def reboot_for_apt(r, log) -> bool:
+    """Обновления на новом сервере не отпускают apt — перезагрузить и доделать прерванное. False — перезагружать нельзя."""
+    _, out = r.run(REBOOT_APT, 60)
+    out = strip_ansi(out)
+    was = re.search(r'BOOT_ID (\S+)', out)
+    if 'REBOOT_GO' not in out or not was:
+        busy = re.search(r'REBOOT_NO ([^\r\n]*)', out)
+        log('сервер не перезагружаю' + (f': на нём работает {busy[1].strip()}' if busy else ''))
+        return False
+    log('обновления системы не отпускают сервер — перезагружаю его, это 1–3 минуты')
+    end = time.time() + 600
+    while time.time() < end:
+        time.sleep(10)
+        stop_check(getattr(r, 'logfile', None))
+        try:
+            _, out = r.run(BOOT_ID, 30)
+        except StepError:
+            continue
+        now = re.search(r'BOOT_ID (\S+)', strip_ansi(out))
+        if now and now[1] != was[1]:
+            break
+    else:
+        raise AptBroken('сервер не вернулся после перезагрузки за 10 минут — проверьте его в кабинете хостера и нажмите «Повторить»')
+    log('сервер перезагрузился — проверяю систему пакетов')
+    _, out = r.run(FREE_APT + '; ' + BOOT_ID, 120)   # пауза пережила перезагрузку; продлеваем её
+    _, out = r.run(APT_BUSY + 'i=0; while busy && [ $i -lt 120 ]; do sleep 5; i=$((i+5)); done; ' + APT_FIX, 1100)
+    if m := re.search(r'APT_BROKEN ?([\w.+:-]*)', strip_ansi(out)):
+        raise AptBroken('система пакетов на сервере сломана' + (f' (пакет {m[1]})' if m[1] else '') + ' и не чинится даже после перезагрузки. '
+                        'Нажмите «Повторить»; если не поможет, останется переустановить систему')
+    log('после перезагрузки сервер свободен — продолжаю установку')
+    return True
+
+
+def free_apt(r, log, fresh: bool = False) -> None:
+    """Перед установкой: поставить обновления системы на паузу и дождаться, пока освободится apt.
+    fresh — ставим новую ноду: через 5 минут ожидания пустой сервер перезагружаем. Иначе ждём до 20 минут, дальше — как есть.
     Пока ждём, раз в минуту пишем, что происходит: молчание выглядит как зависание."""
-    start = time.time()
+    start, reboot = time.time(), fresh
     try:
         _, out = r.run(FREE_APT, 120)
         if 'APT_PAUSED' in out:
-            log('автообновления системы на паузе на время установки, через час включатся сами')
+            log('обновления системы на паузе на время установки')
+            if isinstance(getattr(r, 'n', None), dict):
+                r.n['apt_paused'] = True   # после установки вернуть
         if 'APT_FREE' in out:
             if 'APT_UU' in out:
                 log('на сервере шли автообновления системы — остановил их')
             return
-        if apt_stuck(out) and unstick_apt(r, out, log):
-            return
-        log('вход прошёл. Сервер ставит обновления системы — жду, пока закончит: обычно 3–10 минут')
-        for _ in range(APT_MINUTES):
+        if apt_stuck(out):
+            if reboot and reboot_for_apt(r, log):
+                return
+            reboot = False
+            if unstick_apt(r, out, log):
+                return
+        log('вход прошёл. Сервер ещё ставит обновления, начатые до нас, — жду' + (f' до {REBOOT_AFTER} минут, потом перезагружу его' if reboot else ', пока закончит'))
+        for n in range(1, APT_MINUTES + 1):
             _, out = r.run(WAIT_APT, 150)
-            spent = max(1, round((time.time() - start) / 60))
+            spent = max(n, round((time.time() - start) / 60))
             if 'APT_FREE' in out:
                 log(f'обновления системы закончились (ждал {spent} мин) — продолжаю')
                 return
+            if reboot and spent >= REBOOT_AFTER and (apt_holder(out)[0] >= 120 or spent >= REBOOT_MAX):
+                if reboot_for_apt(r, log):
+                    return
+                reboot = False
             if apt_stuck(out) and unstick_apt(r, out, log):
                 return
             m = re.search(r'APT_PKG ([\w.+:-]+)', strip_ansi(out))
-            log(f'сервер ставит обновления системы, жду {spent} мин' + (f': сейчас {m.group(1).split(":")[0]}' if m else ''))
+            log(f'сервер ставит обновления системы, жду {spent} мин' + (f': последний пакет — {m.group(1).split(":")[0]}' if m else ''))
     except AptBroken:
         raise
     except StepError as e:
         log(f'не проверил, занята ли система обновлениями: {e}')
         return
     log('обновления идут дольше 20 минут — установка подождёт их сама (до 10 минут)')
+
+
+def resume_apt(node: dict, log) -> None:
+    """Нода стоит — вернуть обновления системы. Не вышло — их вернёт таймер на самом сервере."""
+    try:
+        _, out = Remote(node, None).run(RESUME_APT, 60)
+        if 'APT_RESUMED' in out:
+            log('обновления системы на сервере снова включены')
+            return
+    except StepError:
+        pass
+    log('обновления системы на сервере включатся сами в течение часа')
 
 
 def remote_install_cmd(ref, sha, resume, long_key):
@@ -2583,7 +2664,7 @@ def deploy(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: C
 
     stage('ssh')
     r = Remote(node, logfile)
-    wait_ssh(r, log)
+    wait_ssh(r, log, fresh=True)
     add_keys(r, prof.get('ssh_pubkey') or '', log)
     if prof.get('ipv6_guard', True):
         ipv6_guard(r, log)
@@ -2762,7 +2843,7 @@ def deploy_recipe(node: dict, prof: dict, logfile, log: Callable[[str], None], s
 
     stage('ssh')
     r = Remote(node, logfile)
-    wait_ssh(r, log)
+    wait_ssh(r, log, fresh=True)
     add_keys(r, prof.get('ssh_pubkey') or '', log)
     if prof.get('ipv6_guard', True):
         ipv6_guard(r, log)

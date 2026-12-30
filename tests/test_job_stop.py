@@ -79,7 +79,7 @@ def test_broken_packages_stop_the_job():
 
         def run(self, cmd, timeout=0):
             return 0, self.outs.pop(0)
-    with pytest.raises(engine.AptBroken, match='shim-signed.*Переустановите'):
+    with pytest.raises(engine.AptBroken, match='shim-signed.*Повторить'):
         engine.wait_ssh(R(), lambda t: None, 5)
 
 

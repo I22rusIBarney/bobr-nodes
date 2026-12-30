@@ -455,7 +455,7 @@ def deploy(node: dict, prof: dict, logfile, log, stage, check_tries: int = 18, c
 
     stage('ssh')
     r = engine.Remote(node, logfile)
-    engine.wait_ssh(r, log)
+    engine.wait_ssh(r, log, fresh=True)
     engine.add_keys(r, prof.get('ssh_pubkey') or '', log)
 
     stage('install')
@@ -548,7 +548,7 @@ def deploy_hy2(node: dict, prof: dict, logfile, log, stage, check_tries: int = 1
 
     stage('ssh')
     r = engine.Remote(node, logfile)
-    engine.wait_ssh(r, log)
+    engine.wait_ssh(r, log, fresh=True)
     engine.add_keys(r, prof.get('ssh_pubkey') or '', log)
 
     stage('install')
