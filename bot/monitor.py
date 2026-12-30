@@ -553,7 +553,8 @@ class Monitor:
                     if got:
                         return got
                 return []
-            out[n['address']] = {'kind': 'node', **tally(pick), 'uuid': n['uuid'], 'name': n.get('name') or n['address'],
+            cdn = tally(lambda ps, hs_=indirect: by_addr(hs_, ps)) if indirect else {'data': 0, 'fail': 0}
+            out[n['address']] = {'kind': 'node', **tally(pick), 'cdn_ok': cdn['fail'] * 2 <= cdn['data'] if cdn['data'] else None, 'uuid': n['uuid'], 'name': n.get('name') or n['address'],
                                  'connected': bool(n.get('isConnected')), 'disabled': bool(n.get('isDisabled')), 'country': n.get('countryCode') or '', 'pos': pos,
                                  'online_users': n.get('usersOnline'),
                                  'hosts': [h.get('address') for h in direct if h.get('address') != n['address']],
@@ -616,7 +617,7 @@ class Monitor:
             seen.add(key)
             st = self.store.mon(key) or {'status': 'ok', 'fails': 0}
             st.update(uuid=v['uuid'], name=v['name'], addr=v.get('address') or addr, data=v['data'], fail=v['fail'], pos=v['pos'],
-                      hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], kind=v['kind'], up=v['up'], total=v['total'],
+                      hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], cdn_ok=v.get('cdn_ok'), kind=v['kind'], up=v['up'], total=v['total'],
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
                       by=v.get('by') or {}, ports=v.get('ports') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False))
             if v.get('disabled') and st.get('status') != 'repairing' and not st.get('job'):
@@ -1478,9 +1479,13 @@ class Monitor:
                 raise ValueError('нет токена Cloudflare')
             if not doms:
                 raise ValueError('у ноды нет домена')
+            have = [a for a in st.get('cdn_hosts') or [] if a.startswith(engine.CDN_PREFIX)]
+            if have and st.get('cdn_ok'):
+                raise ValueError(f'вход через CDN у ноды уже есть ({have[0]}) и из России открывается — ставить нечего, клиенты могут идти через него')
             data = {**base, 'kind': 'node', 'ip': ip or st['addr'], 'flag': '🛠', 'spec': 'починка: XHTTP через CDN',
-                    'xhttp': {'port': engine.XHTTP_PORT, 'mode': 'cdn'}, 'port': ''}
-            note = 'ставлю запасной вход через Cloudflare CDN'
+                    'xhttp': {'port': engine.XHTTP_PORT, 'mode': 'cdn', 'keep': True}, 'port': ''}
+            note = 'вход через Cloudflare CDN уже есть, но из России не открывается — проверяю и поправляю его' if have and st.get('cdn_ok') is False \
+                else 'вход через Cloudflare CDN уже есть — проверяю его настройки' if have else 'ставлю запасной вход через Cloudflare CDN'
         else:
             raise ValueError('неизвестный шаг')
         jid = self.store.add_job('mon-' + st['uuid'][:8], pid, self.chat(prof), data)
