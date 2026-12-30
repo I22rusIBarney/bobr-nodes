@@ -880,6 +880,21 @@ class Runner:
                 self.store.set_entry_ips(prof['id'], d['node_uuid'], node['entry_ips'])
                 self.store.patch_job_data(jid, entry_ips=node['entry_ips'])
 
+    async def _own_extras(self, jid: int, d: dict, node: dict, pconf: dict, lf, on_log, on_stage) -> None:
+        """Дополнения для установщиков без Nuvrion: тем же путём, что и на странице ноды, когда сама нода уже работает.
+        Xray с ними не поднялся — нода возвращается в свой профиль, и об этом говорит ошибка."""
+        if not node.get('panel_uuid'):
+            raise Fail('нода установлена, но в панели её не нашёл — дополнения поставьте на странице ноды')
+        self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
+        extra = {'node_uuid': node['panel_uuid'], 'name': d['name'], 'ip': d['ip'], 'domains': [d['domain']],
+                 **{k: v for k, v in node.items() if k.startswith('ssh_') or k in ('known_hosts', 'sudo_password')},
+                 **{k: d.get(k) for k in ('psiphon', 'warp', 'xhttp', 'hy2')}}
+        on_stage('extras')
+        try:
+            await asyncio.to_thread(self.update_node, extra, pconf, lf, on_log, lambda s: on_stage(s) if s != 'ssh' else None)
+        except engine.StepError as e:
+            raise Fail(f'нода стоит и работает, но дополнения не встали: {e}. «Повторить» попробует ещё раз, саму ноду заново ставить не будет') from None
+
     async def _run_upgrade(self, jid: int, d: dict, prof: dict) -> None:
         """Новая версия remnawave/node на ноде: образ, перезапуск, проверка связи с панелью, откат при неудаче."""
         loop = asyncio.get_running_loop()
@@ -1077,6 +1092,8 @@ class Runner:
                         await asyncio.to_thread(self.join_country, {**pconf, 'id': prof['id']}, node, d, on_log)
                         await asyncio.to_thread(self.set_provider, {**pconf, 'id': prof['id']}, node, d, on_log)
                         await asyncio.to_thread(self.place_node, pconf, node, on_log)
+                    if d.get('installer') and any(d.get(k) for k in ('psiphon', 'warp', 'xhttp', 'hy2')):
+                        await self._own_extras(jid, d, node, pconf, lf, on_log, on_stage)
             if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)
                 self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
                 if node.get('entry_ips'):  # дополнительные входы ноды: по ним бот найдёт и уберёт их хосты

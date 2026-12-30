@@ -118,11 +118,16 @@ function wizIpState(w) {
   const C = w.ipchk && w.ipchk.ip === ip ? w.ipchk : (w.ipchk = { ip, st: 'wait' });
   if (C.st === 'wait') {
     C.st = 'loading';
-    api('ipcheck', 'POST', { pid: w.pid, ip }).then(r => { C.st = 'done'; C.blocked = r.blocked; C.why = r.why; C.past = r.past; C.part = r.part; C.bad = r.bad; C.total = r.total; })
+    api('ipcheck', 'POST', { pid: w.pid, ip, port: w.src === 'ssh' ? w.ssh.port || 22 : 22 }).then(r => { C.st = 'done'; C.dead = !!r.dead;
+      if (r.dead && (C.tries = (C.tries || 0) + 1) < 13) setTimeout(() => { if (UI.wiz === w && w.ipchk === C && C.st === 'done' && C.manual == null) { C.st = 'wait'; render(true); } }, 15000);   /* новый сервер ещё включается */ C.blocked = r.blocked; C.why = r.why; C.past = r.past; C.part = r.part; C.bad = r.bad; C.total = r.total; })
       .catch(e => { C.st = 'done'; C.blocked = null; C.why = e.message; }).then(() => render(true));
   }
   const blocked = C.manual != null ? C.manual : C.blocked, isCdn = wizScript(w).xenc && !wizScript(w).hy2;
-  const pickCdn = () => { w.script = 'xenc'; Object.assign(w.extras, { psi: false, warp: false, xh: false, xhEnc: false, hy: false, hyHop: false }); w.stealth = false; w.port = ''; render(); };
+  const pickCdn = () => { w.script = 'xenc'; Object.assign(w.extras, { xh: false, xhEnc: false }); w.stealth = false; w.port = ''; render(); };
+  if (C.dead && C.manual == null && blocked == null) return h('div', { class: 'sheet wz-note', style: 'margin-bottom:10px' }, h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, `${ip} пока не отвечает`),
+    h('div', { class: 'muted', style: 'font-size:13px' }, C.tries < 13 ? 'Даже из-за рубежа. Новый сервер включается несколько минут — проверяю сам каждые 15 секунд. Ставить ноду можно, когда он ответит.'
+      : 'Даже из-за рубежа, уже больше трёх минут. Посмотрите у хостера, включён ли сервер и не закрыт ли SSH-порт.')),
+    C.tries < 13 ? null : btn('Проверить снова', () => { C.tries = 0; C.st = 'wait'; render(); }, 's', 'refresh'));
   if (C.st === 'loading') return h('div', { class: 'muted', style: 'font-size:13px;margin-bottom:8px' }, `Проверяю из России, открывается ли ${ip}…`);
   if (blocked === true) return h('div', { class: 'notice', style: 'margin:0 0 10px;flex-wrap:wrap' }, h('span', { class: 'i' }, ic('alert')),
     h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, `${ip} заблокирован в России` + (C.manual != null ? ' (по вашим словам)' : '')),
@@ -146,18 +151,18 @@ function wizScriptField(w) {
   const mark = id => (p.script_id || null) === id ? ' — как в группе' : '';
   const cur = wizScript(w);
   return fld('Установщик', h('select', { class: 'sel', value: v, style: 'max-width:360px', onchange: e => {
-      const x = e.target.value; w.script = x === 'builtin' ? null : x === 'xenc' || x === 'hy2' ? x : +x;
+      const x = e.target.value; if (wizScript(w).hy2) w.extras.hy = w.extras.hyHop = false; w.script = x === 'builtin' ? null : x === 'xenc' || x === 'hy2' ? x : +x;
       if (wizScript(w).id) Object.assign(w.extras, { xh: false, xhEnc: false, hy: false, hyHop: false });
-      if (wizScript(w).xenc) { Object.assign(w.extras, { psi: false, warp: false, xh: false, xhEnc: false, hy: false, hyHop: false }); w.stealth = false; w.port = ''; }
+      if (wizScript(w).xenc) { Object.assign(w.extras, wizScript(w).hy2 ? { hy: false, hyHop: false } : { xh: false, xhEnc: false }); w.stealth = false; w.port = ''; }   // то, что уже внутри
       render(); } },
     h('option', { value: 'builtin' }, 'Встроенный (Nuvrion): REALITY, по желанию XHTTP и Hysteria2' + mark(null)),
     h('option', { value: 'xenc' }, 'Только XHTTP + VLESS Encryption (без Nuvrion)'),
     h('option', { value: 'hy2' }, 'Только Hysteria2 + Salamander (без Nuvrion)'),
     list.map(x => h('option', { value: String(x.id) }, x.title + mark(x.id)))),
     cur.hy2 ? 'На сервере — только Docker, сертификат Let\'s Encrypt и нода. Один хост: Hysteria2 на UDP 443 с обфускацией Salamander — для DPI это случайные байты, а не QUIC. '
-      + 'Быстрый, но на сетях, где режут UDP, не подключится — держите рядом ноду на TCP. Дополнения не ставятся.'
+      + 'Быстрый, но на сетях, где режут UDP, не подключится — держите рядом ноду на TCP.'
       : cur.xenc ? 'На сервере — только Docker и нода. ' + (ownSite(w) ? 'Напрямую: XHTTP через REALITY под свой сайт на домене ноды. ' : 'Напрямую: XHTTP через REALITY под сайт соседа по подсети (без ключа видно его настоящий сайт). ')
-      + 'Через Cloudflare CDN: второй хост, IP ноды скрыт. Оба — с VLESS Encryption: нужны свежие приложения (Happ, v2rayN, v2rayNG на Xray от 25.9). Дополнения не ставятся.'
+      + 'Через Cloudflare CDN: второй хост, IP ноды скрыт. Оба — с VLESS Encryption: нужны свежие приложения (Happ, v2rayN, v2rayNG на Xray от 25.9).'
       : cur.id ? (ownSite(w) ? '⚠️ Какой сайт покажет нода, решает сам скрипт — проверьте, что он не подставляет чужой. ' : '') + 'Свой скрипт: запасной XHTTP, шифрование XHTTP и Hysteria2 недоступны — их ставит только встроенный установщик.'
       : 'Встроенный: VLESS REALITY, страница-приманка, по желанию — запасной XHTTP с шифрованием и Hysteria2 (в «Дополнениях»).');
 }
@@ -450,20 +455,20 @@ function wizSquads(w) {
 }
 function wizExtras(w) {
   const S = wizScript(w);
-  if (S.xenc) return h('div', { class: 'block' }, h('h4', null, 'Дополнения'), h('div', { class: 'sheet wz-note' },
-    h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, 'Этот установщик ставит только сам протокол'), h('div', { class: 'muted' }, 'Psiphon, WARP, запасной XHTTP и Hysteria2 есть у встроенного установщика.')),
-    w.edit === 'script' ? null : btn('Сменить установщик', () => wizEditOpen(w, 'script'), 's')));
+  const xh = !S.id && !(S.xenc && !S.hy2), hy = !S.id && !S.hy2;   // XHTTP и Hysteria2 не предлагаем там, где они и есть сама нода
   return h('div', { class: 'block' }, h('h4', null, 'Дополнения'),
     h('div', { class: 'list' },
         switchRow('Psiphon', 'Запасной выход, когда сайты блокируют IP хостера', w.extras.psi, v => { w.extras.psi = v; render(); }),
         switchRow('WARP', 'Выход через Cloudflare для сервисов, которые не любят IP дата-центров', w.extras.warp, v => { w.extras.warp = v; render(); }),
-        wizScript(w).id ? null : switchRow('Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут', w.extras.xh, v => { w.extras.xh = v; render(); }),
-        !wizScript(w).id && w.extras.xh ? h('div', { style: 'padding:4px 0 8px' }, fld('Как подключаться к запасному XHTTP',
+        !xh ? null : switchRow('Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут', w.extras.xh, v => { w.extras.xh = v; render(); }),
+        xh && w.extras.xh ? h('div', { style: 'padding:4px 0 8px' }, fld('Как подключаться к запасному XHTTP',
           seg(XH_MODES, w.extras.xhMode, v => { w.extras.xhMode = v; render(); }, 'Режим XHTTP'), xhNote(w.extras.xhMode))) : null,
-        !wizScript(w).id && w.extras.xh ? switchRow('Шифрование XHTTP', 'Эксперимент. Запасной XHTTP — с VLESS Encryption и Vision: внутри соединения не видно ни TLS сайта, ни размеров пакетов. Нужны свежие приложения на Xray от 25.9 (Happ, v2rayN, v2rayNG) — старые к этому хосту не подключатся', w.extras.xhEnc, v => { w.extras.xhEnc = v; render(); }) : null,
-        wizScript(w).id ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443 с обфускацией Salamander. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; render(); }),
-        !wizScript(w).id && w.extras.hy ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = v; render(); }) : null),
-    w.extras.psi || w.extras.warp ? h('div', { style: 'margin-top:12px' }, extrasFields({ psi: w.extras.psi, warp: w.extras.warp })) : null);
+        xh && w.extras.xh ? switchRow('Шифрование XHTTP', 'Эксперимент. Запасной XHTTP — с VLESS Encryption и Vision: внутри соединения не видно ни TLS сайта, ни размеров пакетов. Нужны свежие приложения на Xray от 25.9 (Happ, v2rayN, v2rayNG) — старые к этому хосту не подключатся', w.extras.xhEnc, v => { w.extras.xhEnc = v; render(); }) : null,
+        !hy ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443 с обфускацией Salamander. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; render(); }),
+        hy && w.extras.hy ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = v; render(); }) : null,
+        S.hy2 ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = w.extras.hy = v; render(); }) : null),
+    w.extras.psi || w.extras.warp ? h('div', { style: 'margin-top:12px' }, extrasFields({ psi: w.extras.psi, warp: w.extras.warp })) : null,
+    S.xenc ? h('div', { class: 'hint', style: 'margin-top:8px' }, 'Бот сначала поставит и проверит ноду, потом добавит их. Если что-то не встанет, нода останется рабочей.') : null);
 }
 function wizPort(w) {
   if (wizScript(w).xenc) return null;
@@ -607,7 +612,7 @@ function switchRow(title, text, checked, onchange) {
 function wizReview(w, items, cost) {
   const own = w.src !== 'buy', cat = w.cat || { periods: [] }, per = (cat.periods.find(p => p.code === w.period) || { months: 1, pct: 0 }), bal = cat.balance_kop;
   const row = (l, v, cls) => h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, l), h('span', { class: 'num ' + (cls || '') }, v));
-  const ex = [w.extras.psi && 'Psiphon', w.extras.warp && 'WARP', w.extras.xh && (`XHTTP ${XH_LABEL[w.extras.xhMode] || ''}`.trim() + (w.extras.xhEnc ? ' с шифрованием' : '')), w.extras.hy && (w.extras.hyHop ? 'Hysteria2 со сменой портов' : 'Hysteria2')].filter(Boolean);
+  const ex = [w.extras.psi && 'Psiphon', w.extras.warp && 'WARP', w.extras.xh && (`XHTTP ${XH_LABEL[w.extras.xhMode] || ''}`.trim() + (w.extras.xhEnc ? ' с шифрованием' : '')), w.extras.hy && wizScript(w).hy2 ? 'смена портов' : w.extras.hy && (w.extras.hyHop ? 'Hysteria2 со сменой портов' : 'Hysteria2')].filter(Boolean);
   const S = wizScript(w), H = wizHostsState(w), E = wizEntries(w), names = items.flatMap(({ loc }) => w.domains[loc]);
   const li = (l, v, to) => { const kids = [h('span', { class: 'grow' }, h('span', { class: 's' }, l), h('span', { class: 't' }, v)), to ? h('span', { class: 'chev' }, ic('chevR')) : null];
     return to ? h('button', { type: 'button', class: 'li wz-li', 'aria-label': `${l}: изменить`, onclick: to }, kids) : h('div', { class: 'li wz-li' }, kids); };
@@ -623,7 +628,7 @@ function wizReview(w, items, cost) {
       own ? null : row(h('b', null, 'Итого'), h('b', null, rubK(cost)))),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
       li('Установщик', S.title[0].toUpperCase() + S.title.slice(1), ed('script')),
-      li('Дополнения', S.xenc ? 'Этот установщик их не ставит' : ex.join(', ') || 'Не выбраны', ed(S.xenc ? 'script' : 'extras')),
+      li('Дополнения', ex.join(', ') || 'Не выбраны', ed('extras')),
       li(names.length > 1 ? 'Адреса' : 'Адрес', names.join(', '), ed('names')),
       li('Сквады', sq.join(', ') || '—', ed('squads')),
       li('Хосты', H.mode === 'normal' ? 'Видимые, теги ' + tagList(H.tags).join(', ') : H.mode === 'balancer'

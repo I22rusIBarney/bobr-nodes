@@ -86,6 +86,8 @@ def test_hy2_salamander_and_port_hopping():
 
 
 def test_install_extras_hy2_hop(monkeypatch):
+    from bot import xenc
+    monkeypatch.setattr(xenc, 'ensure_cert', lambda r, domain, log: '')   # ноду ставил Nuvrion: сертификат — из профиля
     calls = []
     monkeypatch.setattr(engine, 'open_udp_port', lambda r, port, log: port)
     monkeypatch.setattr(engine, 'setup_hop', lambda r, hop, target, log: calls.append((hop, target)))
