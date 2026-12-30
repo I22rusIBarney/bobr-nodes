@@ -97,6 +97,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/profiles/(?P<pid>\d+)/torrent-hook/test', 'plugins.hook_test', 'Проверил вебхук Torrent Blocker'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/plugins/unblock', 'plugins.unblock', 'Разбанил IP в Torrent Blocker'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/cleanup/servers/(?P<sid>\d+)', 'server.delete', 'Удалил сервер в Bobr Cloud'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/cf-watch', 'cf.watch', 'Настроил слежение за Cloudflare или вернул запись'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/cf-clean', 'cf.clean', 'Почистил A-записи в Cloudflare'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/balancer', 'hosts.balancer', 'Собрал балансировщик из хостов'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/baltest', 'hosts.baltest', 'Проба запасного пути балансировщика'),

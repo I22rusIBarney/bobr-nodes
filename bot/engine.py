@@ -238,6 +238,20 @@ class Cloudflare:
             log(f'Cloudflare: A-запись {domain} → {ip} удалена')
         return n
 
+    def drop_name(self, domain: str, ips, log) -> int:
+        """Имя больше не нужно: удаляет его A-записи — созданные ботом (на любой адрес: после смены IP могла остаться
+        старая) и чужие, но на адреса ips. У cdn-имени убирает и правила зоны. Возвращает, сколько записей удалено."""
+        zid = self.zone_for(domain)
+        n = 0
+        for r in self.records(domain):
+            if r['type'] == 'A' and (r['content'] in ips or r.get('comment') == 'nv-deploy'):
+                self.call('DELETE', f'/zones/{zid}/dns_records/{r["id"]}')
+                n += 1
+                log(f'Cloudflare: A-запись {domain} → {r["content"]} удалена')
+        if n and domain.startswith(CDN_PREFIX):
+            self.xhttp_rules(domain, XHTTP_PORT, log, add=False)
+        return n
+
     def upsert_a(self, domain: str, ip: str, log, proxied: bool = False):
         zid = self.zone_for(domain)
         records = self.records(domain)
@@ -275,6 +289,8 @@ class Cloudflare:
             rules = data['result'].get('rules') or []
         mine = next((r for r in rules if r.get('description') == CF_RULE), None)
         hosts = re.findall(r'"([^"]+)"', (mine or {}).get('expression', ''))
+        if not add and host not in hosts:
+            return
         hosts = sorted((set(hosts) | {host}) if add else (set(hosts) - {host}))
         keep = [{k: r[k] for k in self.RULE_KEYS if k in r} for r in rules if r is not mine]
         if hosts:
@@ -282,8 +298,6 @@ class Cloudflare:
             rule.update({'description': CF_RULE, 'expression': '(http.host in {' + ' '.join(f'"{x}"' for x in hosts) + '})',
                          'action': action, 'action_parameters': params, 'enabled': True})
             keep.append(rule)
-        if mine is None and not add:
-            return
         code, data = http('PUT', f'{self.API}/zones/{zid}/rulesets/phases/{phase}/entrypoint', self.h, {'rules': keep})
         if code >= 300 or not data.get('success'):
             raise StepError(f'{code} {data.get("errors") or data}')
@@ -2967,8 +2981,25 @@ def hosts_to_remove(all_hosts: list[dict], gone: list[dict], all_nodes: list[dic
     return out
 
 
+NAME_RE = re.compile(r'(?<![\w.-])(?:[a-z0-9_](?:[a-z0-9_-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]', re.I)
+
+
+def names_in(*data) -> set[str]:
+    """Все доменные имена, которые встречаются в данных: по ним решаем, что имя ещё нужно."""
+    return {x.lower() for d in data for x in NAME_RE.findall(json.dumps(d, ensure_ascii=False).replace('\\n', ' '))}
+
+
+def spare_names(gone: list[dict], dropped: list[dict], nodes: list[dict], hosts: list[dict], domain: str, keep=()) -> set[str]:
+    """Имена убранной ноды (её домен, адреса её хостов и их cdn-двойники), которых больше нет ни у оставшихся нод,
+    ни у оставшихся хостов. keep — имена, которые вот-вот понадобятся (нода встаёт заново с тем же доменом)."""
+    own = {domain} | {n.get('address') or '' for n in gone} | {h.get('address') or '' for h in dropped}
+    own = {a.strip().lower() for a in own if a and not is_ip(a) and '.' in a}
+    own |= {CDN_PREFIX + a for a in own if not a.startswith(CDN_PREFIX)}
+    return own - names_in(nodes, hosts) - {k.lower() for k in keep if k}
+
+
 def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uuid: str = '', keep=(),
-                extra_ips=()) -> dict:
+                extra_ips=(), keep_names=(), dns_ips=()) -> dict:
     """Сервер удалён (в Bobr Cloud или истёк): нода и её хосты — из панели, A-запись домена — из Cloudflare.
     Профиль, шаблоны и общие хосты-балансировщики остаются: ими пользуются другие ноды.
     uuid — нода в панели, если бот её знает (так убирается ровно она); keep — UUID нод, которые не трогать."""
@@ -2980,8 +3011,9 @@ def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uu
         nodes = nodes_to_remove(all_nodes, ip, domain, uuid, keep)
         if not uuid and not nodes and ip and sum(1 for n in all_nodes if n['address'] == ip) > 1:
             log(f'панель: на {ip} несколько нод — какую убрать, по адресу не понять; ничего не трогаю')
-        hosts = {h['uuid']: h for h in hosts_to_remove(panel.call('GET', '/api/hosts'), nodes, all_nodes, ip, domain,
-                                                                extra_ips if nodes else ())}
+        all_hosts = panel.call('GET', '/api/hosts')
+        hosts = {h['uuid']: h for h in hosts_to_remove(all_hosts, nodes, all_nodes, ip, domain, extra_ips if nodes else ())}
+        dropped = []
         btpl = panel.balancer_templates()
         for h in hosts.values():
             if h.get('xrayJsonTemplateUuid') in btpl:  # хост-балансировщик страны общий — оставляем
@@ -2989,6 +3021,7 @@ def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uu
                 continue
             panel.call('DELETE', f'/api/hosts/{h["uuid"]}')
             removed['hosts'] += 1
+            dropped.append(h)
             log(f'панель: хост «{h.get("remark", "")}» удалён')
             if h.get('address') in set(extra_ips or ()) and h.get('sni') and h['sni'] not in (domain, ''):
                 entry_dns.add((h['sni'], h['address']))  # свой домен входа — убрать и его A-запись
@@ -2996,9 +3029,12 @@ def remove_node(prof: dict, ip: str, domain: str, log: Callable[[str], None], uu
             panel.call('DELETE', f'/api/nodes/{n["uuid"]}')
             removed['nodes'] += 1
             log(f'панель: нода «{n["name"]}» удалена')
-    if domain and prof.get('cf_token'):
+    gone_ids, drop_ids = {n['uuid'] for n in nodes}, {h['uuid'] for h in dropped}
+    names = spare_names(nodes, dropped, [n for n in all_nodes if n['uuid'] not in gone_ids],
+                        [h for h in all_hosts if h['uuid'] not in drop_ids and h.get('xrayJsonTemplateUuid') not in btpl], domain, keep_names)
+    for name in sorted(names) if prof.get('cf_token') and (nodes or domain) else ():
         try:
-            removed['dns'] = Cloudflare(prof['cf_token']).delete_a(domain, ip, log)
+            removed['dns'] += Cloudflare(prof['cf_token']).drop_name(name, {ip, *(dns_ips or ()), *(extra_ips or ())} - {''}, log)
         except StepError as e:
             log(f'Cloudflare: {e}')
     for name, eip in sorted(entry_dns) if prof.get('cf_token') else ():

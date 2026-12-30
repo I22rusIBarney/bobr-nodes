@@ -337,6 +337,12 @@ def test_remove_node_drops_entry_dns(monkeypatch):
         def delete_a(self, name, ip, log):
             deleted.append((name, ip))
             return 1
+
+        def drop_name(self, name, ips, log):
+            if name.startswith('cdn-'):
+                return 0
+            deleted.append((name, '1.1.1.10' if '1.1.1.10' in ips else ''))
+            return 1
     monkeypatch.setattr(engine, 'Panel', lambda *a, **k: p)
     monkeypatch.setattr(engine, 'Cloudflare', CFD)
     res = engine.remove_node({'panel_url': 'x', 'panel_token': 't', 'cf_token': 'c'}, '1.1.1.10', 'de1.example.com',
