@@ -2054,7 +2054,9 @@ def setup_port(r: 'Remote', public: int, target: int, log, proto: str = 'tcp') -
             f"ExecStop=/bin/sh -c 'iptables -t nat -D {rule}; ip6tables -t nat -D {rule}; true'\n"
             '[Install]\nWantedBy=multi-user.target\n')
     rc, out = r.run(
-        f'if ss -{"l" + proto[0]}nH "sport = :{public}" 2>/dev/null | grep -q .; then echo PORT_BUSY; exit 0; fi; '
+        # программа только на 127.0.0.1 (свой сайт ноды) не мешает: переадресуются лишь подключения снаружи
+        f'if ss -{"l" + proto[0]}nH "sport = :{public}" 2>/dev/null | awk \'{{print $4}}\' | grep -vE "^(127[.]|[[]::1[]])" | grep -q .; '
+        'then echo PORT_BUSY; exit 0; fi; '
         'command -v iptables >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iptables >/dev/null; }; '
         f'printf "{body}" > /etc/systemd/system/{unit}.service && systemctl daemon-reload && '
         f'systemctl enable -q {unit} && systemctl restart {unit} && iptables -t nat -C {rule} && echo PORT_OK; true', 300)
@@ -2768,7 +2770,11 @@ def update_node(node: dict, prof: dict, logfile, log: Callable[[str], None], sta
             main_in = {i['uuid'] for i in (cur or {}).get('inbounds', []) if not i['tag'].startswith(XHTTP_PREFIX)}
             remark = next((h['remark'] for h in hosts if (h.get('inbound') or {}).get('configProfileInboundUuid') in main_in
                            and h.get('address') == domain), None) or pnode['name']
-            panel.xhttp_publish(cur, domain, ipv4(), remark, cf, log, extras['xhttp']['mode'])
+            mode = extras['xhttp']['mode']
+            if (node['xhttp'] if isinstance(node.get('xhttp'), dict) else {}).get('keep') and mode == 'cdn' \
+                    and xhttp_mode_now(before, hosts, domain) in ('direct', 'both'):
+                mode = 'both'   # починка добавляет вход через CDN, а прямой хост XHTTP не убирает
+            panel.xhttp_publish(cur, domain, ipv4(), remark, cf, log, mode)
         if 'hy2' in extras:
             main_in = {i['uuid'] for i in (cur or {}).get('inbounds', []) if not i['tag'].startswith(EXTRA_PREFIXES)}
             remark = next((h['remark'] for h in hosts if (h.get('inbound') or {}).get('configProfileInboundUuid') in main_in

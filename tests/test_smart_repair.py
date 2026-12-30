@@ -207,3 +207,58 @@ def test_update_node_stealth_keeps_xhttp_port(monkeypatch):
         by.setdefault(b['uuid'], {}).update({k: v for k, v in b.items() if k != 'uuid'})
     assert by['h1'] == {'port': 31000, 'fingerprint': 'safari', 'finalMask': {'tcp': ['m']}}
     assert 'port' not in by['h2'] and by['h2']['fingerprint'] == 'safari'
+
+
+def test_cdn_step_skipped_when_cdn_already_works(tmp_path, monkeypatch):
+    """У ноды уже есть вход через CDN: открывается — ставить нечего, не открывается — поправить, прямой хост не трогая."""
+    from bot import services as svc
+    store, prof, mon = setup(tmp_path)
+    prof['cf_token'] = 'c'
+    monkeypatch.setattr(svc, 'node_ssh', lambda *a: {'user': 'root'})
+    made = []
+
+    class Rn:
+        async def render(self, jid, force=False):
+            pass
+
+        def start(self, jid):
+            made.append(store.job(jid)['data'])
+    mon.runner = Rn()
+    st = {'addr': 'barn.example.com', 'uuid': 'u', 'name': 'barn', 'cdn_hosts': ['cdn-barn.example.com'], 'cdn_ok': True}
+    with pytest.raises(ValueError, match='уже есть'):
+        asyncio.run(mon.run_step(prof, st, 'xhttp', M.settings_of(prof)))
+    assert not made
+    _, note = asyncio.run(mon.run_step(prof, {**st, 'cdn_ok': False}, 'xhttp', M.settings_of(prof)))
+    assert 'поправляю' in note and made[0]['xhttp']['keep']
+    store.update_job(store.active_jobs()[0]['id'], status='done')
+    _, note = asyncio.run(mon.run_step(prof, {**st, 'cdn_hosts': [], 'cdn_ok': None}, 'xhttp', M.settings_of(prof)))
+    assert note.startswith('ставлю')
+
+
+def test_votes_tell_if_cdn_entry_works(tmp_path):
+    store, prof, mon = setup(tmp_path)
+    sub = ck.sub_name(prof['id'])
+    node = {'uuid': 'n1', 'address': '203.0.113.5', 'name': 'barn', 'isConnected': True, 'configProfile': {'activeInbounds': ['i1', 'i2']}}
+    hosts = [{'uuid': 'h1', 'address': '203.0.113.5', 'port': 443, 'remark': 'S', 'inbound': {'configProfileInboundUuid': 'i1'}},
+             {'uuid': 'h2', 'address': 'cdn-barn.example.com', 'port': 443, 'remark': 'S cdn', 'inbound': {'configProfileInboundUuid': 'i2'}}]
+    res = {1: [{'subName': sub, 'groupName': 'S', 'name': 'S', 'server': h['address'], 'port': 443, 'online': 'cdn' in h['address'], 'lastCheck': 1} for h in hosts]}
+    v = mon.votes(prof, res, [node], hosts, {})['203.0.113.5']
+    assert v['fail'] == 1 and v['cdn_ok'] is True and v['cdn_hosts'] == ['cdn-barn.example.com']
+
+
+def test_port_busy_ignores_loopback_site():
+    """Свой сайт ноды слушает 127.0.0.1:8443 — переадресации порта 8443 снаружи он не мешает."""
+    import re
+    import subprocess
+
+    from bot import engine
+    cmds = []
+
+    class R:
+        def run(self, cmd, timeout=0):
+            cmds.append(cmd)
+            return 0, 'PORT_OK'
+    engine.setup_port(R(), 8443, 443, lambda t: None)
+    flt = re.search(r'2>/dev/null \| (awk .*?) \| grep -q', cmds[0])[1]
+    left = lambda a: subprocess.run(flt, shell=True, input=f'LISTEN 0 511 {a} *:*\n', capture_output=True, text=True).stdout.strip()  # noqa: E731
+    assert not left('127.0.0.1:8443') and not left('[::1]:8443') and left('*:8443') and left('0.0.0.0:8443') and left('[::]:8443')
