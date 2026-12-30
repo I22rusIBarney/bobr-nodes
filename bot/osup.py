@@ -34,6 +34,7 @@ SIM=$(apt-get -s --with-new-pkgs upgrade 2>/dev/null | grep '^Inst ')
 SEC=$(echo "$SIM" | grep -ci 'security')
 # только уже стоящие пакеты (новые придут зависимостями) и без Docker
 LIST=$(echo "$SIM" | awk '$3 ~ /^\[/{print $2}' | grep -Ev '^(docker|containerd|runc|moby)' )
+echo "OS_PKGS $(echo $LIST | wc -w)"
 if [ -n "$LIST" ]; then
   if ! apt-get $L install -y -q --only-upgrade --no-remove $LIST >/var/lib/bnodes-os/err 2>&1; then
     # пакет встал наполовину (часто мешал другой) — донастроить и попробовать ещё раз
@@ -57,7 +58,8 @@ START = (f'mkdir -p {DIR}; chmod 700 {DIR}; if [ -f {PID} ] && kill -0 "$(cat {P
          f'printf %s {{}} | base64 -d > {DIR}/run.sh; rm -f {DIR}/out; '
          f'setsid nohup bash -c "bash {DIR}/run.sh > {DIR}/part 2>&1; mv {DIR}/part {DIR}/out" >/dev/null 2>&1 < /dev/null & '
          f'echo $! > {PID}; echo OS_STARTED')
-POLL = f'if [ -f {DIR}/out ]; then cat {DIR}/out; echo; echo OS_END; else echo OS_WAIT; fi'
+POLL = (f'if [ -f {DIR}/out ]; then cat {DIR}/out; echo; echo OS_END; else echo OS_WAIT; grep -h "^OS_PKGS" {DIR}/part 2>/dev/null; '
+        f'echo "OS_SET $(grep -Ec "^(Unpacking|Setting up)" {DIR}/err 2>/dev/null)"; fi')
 # нужна ли перезагрузка: метка системы или установлено ядро новее работающего (той же разновидности); OS_SELF — тут живёт бот или панель
 STATE = ('echo "OS_BOOTID $(cat /proc/sys/kernel/random/boot_id)"; '
          'F=$(uname -r | sed "s/.*-//"); K=$(ls /boot/vmlinuz-*-"$F" 2>/dev/null | sed "s#.*/vmlinuz-##" | sort -V | tail -1); '
@@ -83,10 +85,20 @@ def parse(out: str) -> dict:
     return {'error': 'apt: ' + ((m[1].strip() if m else '') or 'не ответил')}
 
 
-def update(run, connected, reboot: bool, sleep=time.sleep, clock=time.monotonic) -> dict:
+def progress(out: str) -> tuple[str, int]:
+    """Чем занят сервер по ответу POLL: (check | install, процент — 0, если пока не видно). Каждый пакет распаковывают и настраивают."""
+    m = re.search(r'^OS_PKGS (\d+)', out, re.M)
+    if not m or not int(m[1]):
+        return 'check', 0
+    k = re.search(r'^OS_SET (\d+)', out, re.M)
+    return 'install', min(99, int(int(k[1]) * 50 / int(m[1]))) if k else 0
+
+
+def update(run, connected, reboot: bool, sleep=time.sleep, clock=time.monotonic, tell=lambda step, pct=0: None) -> dict:
     """Один сервер: пакеты → при разрешении перезагрузка → нода на связи. run(cmd, timeout) → вывод; connected() → bool.
-    {n, sec, rebooted, need, self, error, lost}: lost — нода после этого не вышла на связь."""
+    {n, sec, rebooted, need, self, error, lost}: lost — нода после этого не вышла на связь. tell(шаг, процент) — ход для панели."""
     import base64
+    tell('check')
     if 'OS_STARTED' not in run(START.format(shlex.quote(base64.b64encode(SCRIPT.encode()).decode())), 60):
         return {'error': 'не запустил обновление на сервере'}
     end, out = clock() + WAIT, ''
@@ -98,6 +110,7 @@ def update(run, connected, reboot: bool, sleep=time.sleep, clock=time.monotonic)
             continue
         if 'OS_END' in out:
             break
+        tell(*progress(out))
     if 'OS_END' not in out:
         return {'error': 'обновление идёт дольше 45 минут — посмотрите сервер'}
     res = parse(out)
@@ -106,9 +119,11 @@ def update(run, connected, reboot: bool, sleep=time.sleep, clock=time.monotonic)
     st = run(STATE, 40)
     res.update(need='OS_REBOOT' in st, self='OS_SELF' in st)
     if res['need'] and reboot and not res['self'] and not res.get('error'):
+        tell('reboot')
         if not reboot_wait(run, st, sleep, clock):
             return {**res, 'lost': True, 'error': NOT_BACK}
         res.update(rebooted=True, need=False)
+    tell('link')
     return res if node_up(run, connected, sleep, clock) else {**res, 'lost': True, 'error': NO_LINK}
 
 
@@ -175,6 +190,8 @@ def report(prof: dict, st: dict) -> str:
     out += [f'⏭️ {e(x["name"])}: {e(x["skip"])}' for x in rows if x.get('skip')]
     if st.get('stopped'):
         out.append(f'⛔ Остальные ({len(st["stopped"])}) не трогал: сначала разберитесь с этой нодой.')
+    if st.get('halted'):
+        out.append(f'⏹️ Остановлено по вашей просьбе, не тронуто серверов: {st["halted"]}.')
     if st.get('noway'):
         out.append('🔑 Нет входа по SSH: ' + ', '.join(e(x) for x in st['noway'][:20]))
     return '\n'.join(out)
@@ -185,16 +202,41 @@ class OsUpdates:
         self.p, self.lock, self.running = pilot, asyncio.Lock(), set()
         self.reboots: dict[str, float] = {}      # нода → когда нажали «Перезагрузить сервер»
 
-    def state(self, pid: int) -> dict:
-        return {**self.p.get(f'ap:os:{pid}'), 'running': pid in self.running}
+        self.live: dict[int, dict] = {}          # группа → чем занята сейчас: {step, pct, since, why}
+        self.halt: set[int] = set()              # остановиться после текущего сервера
 
-    def start(self, prof: dict, date: str = '', only: list[str] | None = None) -> bool:
-        """only — перезагрузить эти ноды (разрешено человеком), остальные не трогать."""
+    def state(self, pid: int) -> dict:
+        """Ход и итог для панели. cut — обновление оборвал перезапуск бота; avg — сколько в среднем уходит на сервер, секунд."""
+        st, run = self.p.get(f'ap:os:{pid}'), pid in self.running
+        took = [x['took'] for x in st.get('done') or [] if x.get('took') and not x.get('error')]
+        if not took:
+            took = [x['took'] for old in self.runs(pid)[:3] for x in old.get('done') or [] if x.get('took') and not x.get('error')]
+        return {**st, 'running': run, 'live': self.live.get(pid) or {}, 'halting': run and pid in self.halt, 'cut': bool(st.get('on')) and not run,
+                'avg': int(sum(took) / len(took)) if took else 0, 'time': int(time.time())}
+
+    def runs(self, pid: int) -> list[dict]:
+        """Прошлые обновления, свежие сверху."""
+        log_ = self.p.get(f'ap:oslog:{pid}').get('runs')
+        if log_:
+            return log_
+        st = self.p.get(f'ap:os:{pid}')          # до 4.3 журнала не было — есть только последний раз
+        return [st] if st.get('done') and not st.get('on') and pid not in self.running else []
+
+    def stop(self, pid: int) -> bool:
+        if pid not in self.running:
+            return False
+        self.halt.add(pid)
+        return True
+
+    def start(self, prof: dict, date: str = '', only: list[str] | None = None, pick: list[str] | None = None) -> bool:
+        """only — перезагрузить эти ноды (разрешено человеком), pick — обновить только эти; остальные не трогать."""
         pid = prof['id']
         if pid in self.running:
             return False
         self.running.add(pid)
-        self.p._bg_task(self.run(prof, date, only))
+        self.halt.discard(pid)
+        self.live[pid] = {'step': 'wait', 'why': 'Собирает список серверов', 'since': int(time.time())}
+        self.p._bg_task(self.run(prof, date, only, pick))
         return True
 
     def targets(self, prof: dict, nodes: list[dict]) -> tuple[list[dict], list[str]]:
@@ -230,8 +272,10 @@ class OsUpdates:
         return run, connected
 
     def one(self, prof: dict, t: dict, reboot: bool) -> dict:
+        def tell(step: str, pct: int = 0) -> None:
+            self.live[prof['id']] = {**self.live.get(prof['id'], {}), 'step': step, 'pct': pct, 'why': ''}
         try:
-            return update(*self.reach(prof, t), reboot)
+            return update(*self.reach(prof, t), reboot, tell=tell)
         except Exception as e:  # noqa: BLE001 — один сервер не мешает остальным
             return {'error': str(e)[:200]}
 
@@ -281,45 +325,71 @@ class OsUpdates:
                          f'✅ <b>{name}</b> · {html.escape(prof["name"])}\nсервер перезагружен, нода снова на связи. Заняло ~{max(1, round((time.time() - t0) / 60))} мин.',
                          type_='task.reboot')
 
-    async def run(self, prof: dict, date: str = '', only: list[str] | None = None) -> None:
+    async def run(self, prof: dict, date: str = '', only: list[str] | None = None, pick: list[str] | None = None) -> None:
         from .autopilot import auto_cfg
         pid, key = prof['id'], f'ap:os:{prof["id"]}'
-        st = {'date': date or self.p.get(key).get('date', ''), 'at': int(time.time()), 'done': [], 'left': 0}
+        chosen, prev, runs = only if only is not None else pick, self.p.get(key), self.runs(pid)
+        st = {'date': date or prev.get('date', ''), 'at': int(time.time()), 'started': int(time.time()), 'done': [], 'left': 0, 'rest': [], 'on': True}
+        wait = lambda why: self.live.__setitem__(pid, {'step': 'wait', 'why': why, 'since': int(time.time())})  # noqa: E731
         try:
+            if self.lock.locked():
+                wait('Ждёт, пока закончится другая группа')
             async with self.lock:       # группы — по очереди: одновременно лежит не больше одного сервера
+                wait('Собирает список серверов')
                 nodes = await asyncio.to_thread(lambda: self.p.panel(prof).call('GET', '/api/nodes'))
                 todo, st['noway'] = await asyncio.to_thread(self.targets, prof, nodes)
-                if only is not None:
-                    todo, st['noway'] = [t for t in todo if t['uuid'] in only], []
+                if chosen is not None:
+                    got, names = {t['uuid'] for t in todo}, {n['uuid']: n.get('name') or n.get('address') for n in nodes}
+                    st['done'] = [{'uuid': u, 'name': names[u], 'error': 'нет входа по SSH' if names[u] in st['noway'] else 'нода не на связи с панелью'}
+                                  for u in chosen if u in names and u not in got]
+                    todo, st['noway'] = [t for t in todo if t['uuid'] in chosen], []
                 for _ in range(180):    # обновляется сама нода — сначала закончим с ней
                     upd = self.p.get(f'ap:upd:{pid}')
-                    if not (upd.get('job') or upd.get('queue')):
+                    if not (upd.get('job') or upd.get('queue')) or pid in self.halt:
                         break
+                    wait('Ждёт, пока обновятся ноды')
                     await asyncio.sleep(60)
+                short = lambda ts: [{'uuid': t['uuid'], 'name': t['name']} for t in ts]  # noqa: E731
                 while todo:
+                    if pid in self.halt:
+                        st.update(halted=len(todo), rest=short(todo))
+                        break
                     t = todo.pop(0)
-                    st.update(now=t['name'], left=len(todo))
+                    t0 = time.time()
+                    st.update(now=t['name'], left=len(todo), rest=short([t, *todo]))      # с текущим: оборвётся — будет с чего продолжить
+                    self.live[pid] = {'step': 'check', 'pct': 0, 'since': int(t0), 'why': ''}
                     self.p.put(key, st)
                     if self.busy(pid, t['uuid']):
                         res = {'skip': 'по ноде идёт другая задача'}
                     else:
                         res = await asyncio.to_thread(self.one, prof, t, only is not None or auto_cfg(self.p.store.profile(pid) or prof)['os_reboot'])
-                    st['done'].append({'uuid': t['uuid'], 'name': t['name'], **res})
+                    st['done'].append({'uuid': t['uuid'], 'name': t['name'], 'took': max(1, int(time.time() - t0)), **res})
+                    st.update(now='', rest=short(todo))
                     if res.get('lost'):
                         st['stopped'] = [x['name'] for x in todo]
                         break
-                    if res.get('rebooted') and todo:
+                    if res.get('rebooted') and todo and pid not in self.halt:
+                        self.p.put(key, st)
+                        wait('Минута паузы, чтобы люди вернулись на ноду')
                         await asyncio.sleep(60)      # людям — вернуться, прежде чем трогать следующий сервер
         except Exception as e:  # noqa: BLE001
             log.info('os update %s: %s', pid, e)
             st['done'].append({'name': prof['name'], 'error': str(e)[:200]})
         finally:
             self.running.discard(pid)
-            st.update(now='', left=0, at=int(time.time()))
-            self.p.put(key, st)
-        if st['done'] or st.get('noway'):
+            self.halt.discard(pid)
+            self.live.pop(pid, None)
+            st.update(now='', left=0, at=int(time.time()), on=False)
+            whole = dict(st)
+            if chosen is not None:      # трогали часть серверов — про остальные помним прежний итог
+                seen = {x.get('uuid') for x in st['done']} | {x['uuid'] for x in st['rest']}
+                whole['done'] = [x for x in prev.get('done') or [] if x.get('uuid') and x['uuid'] not in seen] + st['done']
+                whole['rest'] = st['rest'] + [x for x in prev.get('rest') or [] if x['uuid'] not in seen]
+            self.p.put(key, whole)
+            if st['done']:
+                self.p.put(f'ap:oslog:{pid}', {'runs': [{**{k: st[k] for k in ('started', 'at', 'done')}, 'left': len(st['rest'])}, *runs][:12]})
+        if st['done'] or st.get('noway') or st.get('halted'):
             await self.p.say(prof, report(prof, st), type_='task.osupdate')
         need = [x for x in st['done'] if x.get('need') and not x.get('self') and not x.get('error') and x.get('uuid')]
         if need and only is None and not st.get('stopped'):
             await self.p.decisions.ask_reboot(prof, need)
-

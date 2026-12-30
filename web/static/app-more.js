@@ -682,7 +682,7 @@ function vGroup(arg) {
     protect: () => groupProtect(g, page), map: () => groupMap(g),
     auto: () => groupAuto(g, page),
     settings: () => groupSet(g, page) }[sec]();
-  const pageT = page && page !== 'host' ? ({ auto: ASET, protect: PSET, mon: MSET, settings: CSET }[sec] || RSET)[page][0] : '', up = `group/${pid}/${sec}`, upL = RSET[page] ? 'Роутинг' : S_.l;
+  const pageT = page && page !== 'host' ? ({ auto: ASET, protect: PSET, mon: MSET, settings: CSET }[sec] || RSET)[page][0] : '', ofOs = /^os-/.test(page || ''), up = `group/${pid}/${sec}` + (ofOs ? '/os' : ''), upL = ofOs ? ASET.os[0] : RSET[page] ? 'Роутинг' : S_.l;
   if (page === 'host') { const b = h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/hosts`) }, ic('chevL'), 'Хосты'); return mobile ? [b, content] : [b, h('div', { style: 'max-width:820px' }, content)]; }
   if (page && mobile) return [h('button', { type: 'button', class: 'back', onclick: () => go(up) }, ic('chevL'), upL), pageH(pageT), content];
   const inner = page ? [h('button', { type: 'button', class: 'back', onclick: () => go(up) }, ic('chevL'), upL), h('h2', { class: 'set-h' }, pageT)] : h('h2', { class: 'set-h' }, S_.l);
