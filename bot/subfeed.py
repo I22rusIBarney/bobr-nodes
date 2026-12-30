@@ -75,3 +75,38 @@ def probe(r: engine.Remote, url: str) -> str:
     if code[:1] != '2':
         return f'серверу в России подписка отвечает ошибкой {code}'
     return '' if head in ('[', '{') else 'серверу в России вместо подписки приходит что-то другое'
+
+
+# ───────── пользователь для проверки ─────────
+USER = 'bobr_checker'
+NOTE = 'Bobr Nodes: проверка нод из России — не удалять'
+
+
+def make_user(panel: engine.Panel) -> tuple[dict, bool]:
+    """Отдельный пользователь панели для чекеров: бессрочный, без лимитов, во всех сквадах. (пользователь, создан ли сейчас).
+    Уже заводили — берём его и чиним, а чужого с таким именем не трогаем."""
+    import datetime as dt
+
+    from .autowatch import PROBE
+    from .xbridge import _merge, _squad_ids, _unwrap, find_user, user_ref
+    squads = [s['uuid'] for s in panel.call('GET', '/api/internal-squads')['internalSquads']
+              if s.get('inbounds') and not str(s.get('name') or '').startswith(PROBE)]
+    if not squads:
+        raise StepError('в панели нет ни одного сквада со входами нод — сначала добавьте сквад')
+    far = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=3650)).strftime('%Y-%m-%dT%H:%M:%S.000Z')
+    good = {'expireAt': far, 'trafficLimitBytes': 0, 'trafficLimitStrategy': 'NO_RESET', 'hwidDeviceLimit': 0}
+    for name in (USER, f'{USER}_2', f'{USER}_3'):
+        u = find_user(panel, name)
+        if u and str(u.get('description') or '') != NOTE:
+            continue
+        if u:
+            return _merge(u, panel.call('PATCH', '/api/users', {**user_ref(u), **good, 'status': 'ACTIVE',
+                                                                'activeInternalSquads': sorted({x for x in _squad_ids(u) if x} | set(squads))})), False
+        try:
+            u = _unwrap(panel.call('POST', '/api/users', {'username': name, **good, 'activeInternalSquads': squads, 'description': NOTE}))
+        except StepError as e:
+            if 'already exists' in str(e):
+                continue
+            raise
+        return u or {}, True
+    raise StepError(f'в панели уже есть другие пользователи с именем {USER} — вставьте ссылку подписки сами')

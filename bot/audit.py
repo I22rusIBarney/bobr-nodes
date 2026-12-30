@@ -72,6 +72,7 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/checkers/(?P<cid>\d+)/install', 'checker.install', 'Установил чекер'),
     ('DELETE', r'/api/checkers/(?P<cid>\d+)', 'checker.delete', 'Удалил чекер'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/monitor', 'monitor', 'Изменил мониторинг'),
+    ('POST', r'/api/profiles/(?P<pid>\d+)/monitor/make-sub', 'monitor', 'Подключил проверку из России'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/monitor/notify', 'monitor', 'Изменил уведомления мониторинга'),
     ('POST', r'/api/monitor/action', 'monitor.action', 'Действие с нодой из мониторинга'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/nodes/(?P<uuid>[^/]+)/fix-dns', 'node.dns', 'Поправил DNS ноды'),
