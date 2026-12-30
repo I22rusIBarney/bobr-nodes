@@ -189,6 +189,8 @@ def job_kb(job: dict, link=None, inside: bool = False) -> InlineKeyboardMarkup:
     m = ':m' if inside else ''
     ref = job['data'].get('node_uuid') if job['status'] == 'done' else ''
     top = [cards.button('🗄️ Открыть ноду', url=link(f'node/{job["profile_id"]}~{ref}') if ref and link else None, style='primary')]
+    if not ref and link:   # идёт или упала (или ноды у задачи нет) — сразу на её экран: этапы, журнал, починка
+        top = [cards.button('📂 Открыть задачу', url=link(f'task/{job["id"]}'), style='primary')]
     row = [('📄 Журнал', f'j:{job["id"]}:log')]
     if job['status'] == 'failed':
         row.append(('🔁 Повторить', f'j:{job["id"]}:retry{m}'))

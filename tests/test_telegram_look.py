@@ -221,3 +221,13 @@ def test_installed_card_hides_password():
     rows = handlers.job_kb(job, lambda p: 'https://x/' + p).inline_keyboard
     assert rows[0][0].web_app.url.endswith('node/1~u') and len(rows) == 2
     assert len(handlers.job_kb(job).inline_keyboard) == 1
+
+
+def test_job_message_opens_task_until_node_is_ready():
+    from bot import handlers
+    link = lambda p: 'https://x/' + p  # noqa: E731
+    first = lambda st, **d: handlers.job_kb({'id': 172, 'status': st, 'profile_id': 1, 'data': d}, link).inline_keyboard[0][0]  # noqa: E731
+    for st in ('deploying', 'failed', 'queued'):
+        b = first(st, node_uuid='u1')
+        assert 'Открыть задачу' in b.text and 'task/172' in (b.web_app.url if b.web_app else b.url)
+    assert 'Открыть ноду' in first('done', node_uuid='u1').text and 'Открыть задачу' in first('done').text
