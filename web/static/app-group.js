@@ -209,13 +209,26 @@ function groupCleanup(g) {
 }
 
 // Чистка Cloudflare: дубли A-записей доменов нод (домен «то работает, то нет», по IP — всегда)
-const CFK = { fix: ['Направить на сервер ноды', 'warn'], dupe: ['Дубли', 'warn'], stale: ['Осиротевшая запись', ''], unclear: ['Решите сами', ''] };
+const CFK = { unused: ['В панели не используется', 'warn'], fix: ['Направить на сервер ноды', 'warn'], dupe: ['Дубли', 'warn'], stale: ['Осиротевшая запись', ''], unclear: ['Решите сами', ''] };
+function cfWatch(g) {
+  const key = 'cfw' + g.id, W = GD[key], set = b => api(`profiles/${g.id}/cf-watch`, 'POST', b).then(r => { GD[key] = r; render(true); return r; });
+  if (!W) { GD[key] = { loading: true }; api(`profiles/${g.id}/cf-watch`).then(r => { GD[key] = r; }).catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); }
+  if (!W || W.loading) return h('div', { class: 'sk', style: 'height:80px;max-width:760px' });
+  if (W.err) return h('div', { class: 'err' }, W.err);
+  return h('div', { style: 'max-width:760px' },
+    h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Убирать ненужные домены', 'Несколько раз в день бот ищет записи, которые создал сам и которых больше нет в панели. Убирает со второй проверки и пишет вам об этом', W.on,
+      v => set({ on: v }).catch(e => { toast('Не сохранилось', e.message, 'bad'); render(true); }))),
+    h('p', { class: 'muted', style: 'margin:0 0 16px;font-size:13px' }, !W.on ? 'Сейчас бот ничего не удаляет сам.' : W.note ? 'Последняя проверка не удалась: ' + W.note : W.at ? `Проверено ${ago(W.at * 1000)}` + (W.waiting ? ` · ждут второй проверки: ${W.waiting}` : ' · лишнего нет') : 'Первая проверка — в ближайшие часы.'),
+    W.log.length ? [h('h4', { style: 'margin:0 0 8px' }, 'Удалённые записи'), h('div', { class: 'list', style: 'margin-bottom:18px' }, W.log.slice(0, 10).map(x => h('div', { class: 'cfw-row' },
+      h('div', { class: 'grow' }, h('b', null, x.name), h('small', null, `${x.ip} · ${ago(x.at * 1000)}` + (x.by === 'bot' ? ' · убрал бот' : ''))),
+      x.back ? h('span', { class: 'faint', style: 'font-size:13px' }, 'возвращена') : btn('Вернуть', e => busyBtn(e, () => set({ restore: x.name }).then(() => toast('Запись возвращена', 'Бот её больше не тронет')).catch(z => toast('Не получилось', z.message, 'bad'))), 's'))))] : null);
+}
 function groupCfClean(g) {
   const key = 'cf' + g.id, st = GD[key];
   const scan = () => { GD[key] = { loading: true }; render(true);
     api(`profiles/${g.id}/cf-clean`).then(r => { GD[key] = { r, sel: new Set(r.items.filter(x => x.default).map(x => x.name)) }; })
       .catch(e => { GD[key] = { err: e.message }; }).then(() => render(true)); };
-  const intro = h('p', { class: 'muted', style: 'margin:0 0 10px;max-width:760px' }, 'Если у домена несколько A-записей, DNS отдаёт их по очереди — нода по домену то работает, то нет, хотя по IP работает всегда. Бот сверит записи в зонах доменов нод с IP серверов и покажет, что лишнее. Ничего не удаляется без вашего подтверждения.');
+  const intro = h('p', { class: 'muted', style: 'margin:0 0 10px;max-width:760px' }, 'Бот сверит записи в Cloudflare с панелью и серверами: найдёт домены, которыми никто не пользуется, дубли и записи не на тот IP. Ничего не удаляется без вашего подтверждения.');
   if (!st) return [intro, btn('Проверить Cloudflare', scan, '', 'search')];
   if (st.loading) return [intro, h('div', { class: 'sk', style: 'height:120px;max-width:760px' })];
   if (st.err) return [intro, h('div', { class: 'notice', style: 'max-width:760px' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не получилось'), st.err)), btn('Повторить', scan, 's')];
@@ -223,14 +236,14 @@ function groupCfClean(g) {
   const zones = 'Зоны: ' + (R.zones || []).join(', ');
   const D_ = GD[key + 'd'], done = D_ ? h('div', { style: 'margin-top:12px;max-width:760px' }, h('div', { class: 'notice ok' }, h('span', { class: 'i' }, ic('check')), h('div', null, h('b', null, 'Готово'), D_.message)),
     D_.log.length ? h('div', { class: 'log' }, D_.log.join('\n')) : null) : null;
-  if (!R.items.length) return [intro, empty('check', 'Дублей нет', `У каждого домена — одна A-запись, и смотрит она куда надо. ${zones}.`, btn('Проверить ещё раз', scan, 's')), done];
+  if (!R.items.length) return [intro, empty('check', 'Лишнего нет', `Все домены нужны панели, у каждого — одна A-запись, и смотрит она куда надо. ${zones}.`, btn('Проверить ещё раз', scan, 's')), done];
   const go = () => {
     const names = act.filter(x => st.sel.has(x.name)).map(x => x.name);
     if (!names.length) return toast('Отметьте, что чистить', null, 'info');
     const del = act.filter(x => st.sel.has(x.name)).reduce((s, x) => s + x.drop.length, 0);
     confirmAct({ title: 'Почистить Cloudflare?', cls: 'danger solid', icon: ['trash', 'bad'], ok: 'Почистить',
       text: `Доменов: ${names.length}, A-записей на удаление или замену: ${del}. Бот ещё раз всё проверит перед удалением.`,
-      fn: async () => { const r = await api(`profiles/${g.id}/cf-clean`, 'POST', { names }); toast('Готово', r.message); haptic('ok'); GD[key + 'd'] = r; scan(); refreshSoon(); } });
+      fn: async () => { const r = await api(`profiles/${g.id}/cf-clean`, 'POST', { names }); toast('Готово', r.message); haptic('ok'); GD[key + 'd'] = r; delete GD['cfw' + g.id]; scan(); refreshSoon(); } });
   };
   return h('div', { style: 'max-width:760px' }, intro, h('p', { class: 'muted', style: 'margin:0 0 10px' }, zones),
     h('div', { class: 'list', style: 'margin-bottom:12px' }, R.items.map(x => {

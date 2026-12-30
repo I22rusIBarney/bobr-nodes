@@ -159,7 +159,7 @@ function wizScriptField(w) {
       : cur.xenc ? 'На сервере — только Docker и нода. ' + (ownSite(w) ? 'Напрямую: XHTTP через REALITY под свой сайт на домене ноды. ' : 'Напрямую: XHTTP через REALITY под сайт соседа по подсети (без ключа видно его настоящий сайт). ')
       + 'Через Cloudflare CDN: второй хост, IP ноды скрыт. Оба — с VLESS Encryption: нужны свежие приложения (Happ, v2rayN, v2rayNG на Xray от 25.9). Дополнения не ставятся.'
       : cur.id ? (ownSite(w) ? '⚠️ Какой сайт покажет нода, решает сам скрипт — проверьте, что он не подставляет чужой. ' : '') + 'Свой скрипт: запасной XHTTP, шифрование XHTTP и Hysteria2 недоступны — их ставит только встроенный установщик.'
-      : 'Встроенный: VLESS REALITY, страница-приманка, по желанию — запасной XHTTP с шифрованием и Hysteria2 (в «Дополнительно»).');
+      : 'Встроенный: VLESS REALITY, страница-приманка, по желанию — запасной XHTTP с шифрованием и Hysteria2 (в «Дополнениях»).');
 }
 function wizLoad() {
   const w = UI.wiz, pid = w.pid;
@@ -204,7 +204,8 @@ function wizLoadOwn() {
 }
 function wizBack() {  // кнопка «Назад» Telegram в мастере: шаг назад, с первого шага — закрыть
   const w = UI.wiz;
-  if (w && !w.ids && w.step > 0) { w.step--; w.err = ''; render(); } else closeWizard();
+  if (w && !w.ids && w.edit) { if (!wizEditBad(w, wizItems(w))) { const names = w.edit === 'names'; w.edit = null; w.err = ''; if (names && w.step) w.step = Math.min(w.step, w.src === 'buy' ? 2 : 1); } render(); }   // имена надо проверить: возвращаем на их шаг
+  else if (w && !w.ids && w.step > 0) { w.step--; w.err = ''; render(); } else closeWizard();
 }
 function closeWizard() {
   const w = UI.wiz, leave = () => { UI.wiz = null; closeOverlay(); };
@@ -257,7 +258,7 @@ function wizard() {
   const ok = {
     where: w.src === 'ssh' ? sshReady(w) : own ? w.sel.size > 0 : w.locs.length > 0,
     tariff: w.locs.every(l => w.offer[l] != null && (w.offer[l] !== 'custom' || !!wizOffer(w, l))),
-    names: items.every(({ loc, n }) => (w.domains[loc] || []).filter(Boolean).length === n) && !w.namesBusy && w.squads && w.squads.size > 0 && !wizHostsBad(w, items),
+    names: wizNamesFull(w, items) && w.squads && w.squads.size > 0 && !wizHostsBad(w, items),
     review: own || bal == null || bal >= cost,
   }[kind];
   const why = { where: luxCur(w) ? w.ssh.lux ? 'Выберите страну' : 'Купите или выберите сервер' : w.src === 'ssh' ? !sshOwnOk(w) && /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) ? 'Ответьте, можно ли чужой сайт' : 'Укажите IP, страну и пароль или ключ' : own ? 'Выберите серверы' : 'Выберите хотя бы одну страну', tariff: 'Выберите тариф для каждой страны', names: wizHostsBad(w, items) || (w.squads && w.squads.size ? 'Нужно имя для каждой ноды' : 'Выберите хотя бы один сквад'), review: 'Не хватает денег на балансе' }[kind];
@@ -268,10 +269,7 @@ function wizard() {
     } else if (kind === 'names') {
       await busyBtn(e, async () => {
         try {
-          const all = items.flatMap(({ loc }) => w.domains[loc]);
-          const r = await api('domains/check', 'POST', { pid: w.pid, domains: all, count: all.length, targets: w.existing || {}, ...(w.rebuild ? { rebuild: w.rebuild.uuid } : {}) });
-          let k = 0; items.forEach(({ loc, n }) => { w.domains[loc] = r.domains.slice(k, k + n); k += n; });
-          w.dnsWarn = r.warnings || [];
+          await wizNamesCheck(w, items);
           w.step++;
         } catch (x) { w.err = x.message; }
       });
@@ -281,7 +279,14 @@ function wizard() {
   const body = w.ids ? wizProgress(w) : w.src !== 'ssh' && !w.cat && !w.catErr ? h('div', { class: 'sk', style: 'height:240px' })
     : w.src !== 'ssh' && w.catErr ? empty('alert', 'Bobr Cloud не ответил', w.catErr, h('div', { class: 'chips' }, btn('Повторить', () => { wizLoad(); render(); }, 'primary', 'retry'),
       btn('Поставить на свой сервер', () => { w.src = 'ssh'; render(); }, '', 'server')))
+    : w.edit ? h('div', { class: 'wz-edit wz-' + w.edit }, h('h3', null, WEDIT[w.edit][0]), h('p', null, WEDIT[w.edit][1]), WEDIT[w.edit][2](w, items))
     : { where: wizWhere, tariff: wizTariff, names: wizNamesStep, review: wizReview }[kind](w, items, cost);
+  const ebad = w.edit ? wizEditBad(w, items) : '';
+  const back = e => busyBtn(e, async () => {
+    w.err = '';
+    try { if (w.edit === 'names') await wizNamesCheck(w, items); w.edit = null; } catch (x) { w.err = x.message; }
+    render();
+  });
   return h('div', { class: 'wizard', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Добавить ноды' },
     h('div', { class: 'wiz-top' },
       h('h2', null, w.ids ? 'Установка' : w.rebuild ? `${w.rebuild.from} заново` : 'Добавить ноды'),
@@ -289,16 +294,17 @@ function wizard() {
         h('span', { class: 'stp' + (i === w.step ? ' on' : i < w.step ? ' done' : '') }, h('i', null, i < w.step ? '✓' : i + 1), h('span', null, s))])),
       h('span', { style: 'flex:1' }),
       h('button', { type: 'button', class: 'icon-btn x-close', onclick: closeWizard, 'aria-label': 'Закрыть' }, ic('x'))),
-    h('div', { class: 'wiz-body', 'data-keep': 'wiz' + w.step }, h('div', { class: 'wiz-in' },
-      w.rebuild && !w.ids ? h('div', { class: 'notice', style: 'margin:0 0 14px' }, h('span', { class: 'i' }, ic('refresh')),
+    h('div', { class: 'wiz-body', 'data-keep': 'wiz' + w.step + (w.edit || '') }, h('div', { class: 'wiz-in' },
+      w.rebuild && !w.ids && !w.edit ? h('div', { class: 'notice', style: 'margin:0 0 14px' }, h('span', { class: 'i' }, ic('refresh')),
         h('div', null, h('b', null, `Нода ${w.rebuild.from} — заново на своём сервере`),
           (w.rebuild.own ? (w.rebuild.lux ? (w.rebuild.luxName || 'LuxHost') + ' сотрёт всё на сервере и поставит чистую систему, потом бот поставит ноду' : w.rebuild.fresh ? 'Систему вы переустановили у хостера — бот поставит ноду на чистый сервер' : 'Бот уберёт прежнюю ноду с сервера по SSH (не выйдет — подскажет переустановить систему у хостера)')
             : w.rebuild.reinstall ? 'Bobr Cloud переустановит систему' : 'Бот уберёт прежнюю ноду с сервера (не выйдет — переустановит систему)')
           + ', прежняя нода уйдёт из панели, новая встанет с доменом.')) : null,
-      w.like && !w.ids && w.step < 2 && (!w.step || (w.like.hot || []).length) ? wizLikeNote(w) : null,
+      w.like && !w.ids && !w.edit && w.step < 2 && (!w.step || (w.like.hot || []).length) ? wizLikeNote(w) : null,
       body,
       w.err ? h('div', { class: 'notice', role: 'alert', style: 'margin-top:16px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не получилось'), w.err)) : null)),
-    w.ids || (!w.cat && w.src !== 'ssh') ? null : h('div', { class: 'wiz-foot' },
+    w.ids || (!w.cat && w.src !== 'ssh') ? null : w.edit ? h('div', { class: 'wiz-foot' }, h('div', { class: 'sum' }, ebad ? h('span', { class: 'faint' }, ebad) : null), h('span', { class: 'sp' }),
+      btn('Готово', back, 'primary', 'check', { disabled: !!ebad })) : h('div', { class: 'wiz-foot' },
       h('div', { class: 'sum' }, signalOn() ? sgWizSum(cost, total, bal, why) : cost ? ['Итого ', h('b', null, rubK(cost)), ' · ', pl(total, 'нода', 'ноды', 'нод')] : total ? pl(total, 'нода', 'ноды', 'нод') : h('span', { class: 'faint' }, why)),
       h('span', { class: 'sp' }),
       w.step ? btn('Назад', () => { w.step--; w.err = ''; render(); }) : null,
@@ -420,10 +426,11 @@ function wizTariff(w) {
     per.length > 1 ? h('div', { class: 'block', style: 'margin-top:20px' }, h('h4', null, 'Срок аренды'),
       seg(per.map(p => ({ v: p.code, l: `${p.months} мес${p.pct ? ' · −' + p.pct + '%' : ''}` })), w.period, v => { w.period = v; render(); }, 'Срок')) : null];
 }
-function wizNamesStep(w, items) {
-  const p = G(w.pid), z = w.zones || { zones: [] };
+/* части шага «Имена» — из них же собираются страницы правки с последнего экрана */
+function wizNameFields(w, items) {
+  const z = w.zones || { zones: [] };
   const regen = async e => busyBtn(e, async () => { w.domains = {}; w.existing = {}; w.err = ''; try { await wizNames(w); } catch (x) { w.err = x.message; } render(); });
-  return [h('h3', null, 'Имена'), h('p', null, 'Каждая нода получит свой адрес. Бот подобрал свободные по шаблону группы — можно поправить.'),
+  return [
     z.zones.length > 1 ? h('div', { class: 'block' }, fld('Домен', h('select', { class: 'sel', value: w.zone, style: 'max-width:320px', onchange: e => { w.zone = e.target.value; w.domains = {}; regen({ currentTarget: e.target }); } },
       z.zones.map(x => h('option', { value: x }, x))), z.error || null)) : z.error ? h('div', { class: 'hint', style: 'margin-bottom:12px' }, z.error) : null,
     h('div', { class: 'sheet', style: 'padding:6px 0;margin-bottom:12px' }, items.flatMap(({ loc, n }) => Array.from({ length: n }, (_, i) =>
@@ -433,15 +440,21 @@ function wizNamesStep(w, items) {
         (w.existing || {})[(w.domains[loc] || [])[i]] ? h('span', { class: 'faint', style: 'font-size:12px;flex:none' }, 'уже ведёт на этот сервер') : null)))),
     Object.keys(w.existing || {}).length ? h('p', { class: 'muted', style: 'margin:-4px 0 12px;font-size:13px' },
       'У сервера уже есть имя в Cloudflare — бот поставит ноду на него, нового поддомена не будет.') : null,
-    h('div', { class: 'chips', style: 'margin-bottom:22px' }, btn('Подобрать заново', regen, 's', 'refresh')),
-    h('div', { class: 'block' }, h('h4', null, 'Сквады'), !w.meta ? sk(60) : w.meta.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Панель не ответила'), w.meta.error), btn('Повторить', () => { wizLoad(); render(); }, 's'))
+    h('div', { class: 'chips', style: 'margin-bottom:22px' }, btn('Подобрать заново', regen, 's', 'refresh'))];
+}
+function wizSquads(w) {
+  return h('div', { class: 'block', 'data-part': 'squads' }, h('h4', null, 'Сквады'), !w.meta ? sk(60) : w.meta.error ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Панель не ответила'), w.meta.error), btn('Повторить', () => { wizLoad(); render(); }, 's'))
       : !w.meta.squads.length ? h('div', { class: 'err' }, 'В панели нет сквадов — создайте сквад в Remnawave, иначе пользователи не увидят новые ноды.')
       : [h('div', { class: 'chips' }, w.meta.squads.map(s => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.squads.has(s.uuid)), onclick: () => { w.squads.has(s.uuid) ? w.squads.delete(s.uuid) : w.squads.add(s.uuid); render(); } }, s.name))),
-        h('div', { class: 'hint', style: 'margin-top:8px' }, w.squads.size ? 'Пользователи этих сквадов увидят новые ноды.' : 'Выберите хотя бы один сквад — без него ноды не будут готовы.')]),
-    wizHosts(w, items),
-    wizScript(w).xenc ? null : h('details', { class: 'more-opts', open: UI.advOpen || null, ontoggle: e => { UI.advOpen = e.target.open; } },
-      h('summary', null, 'Дополнительно', h('span', { class: 'faint', style: 'font-weight:400' }, ' — дополнения и порт, у большинства не меняются')),
-      h('div', { class: 'list', style: 'margin:12px 0' },
+        h('div', { class: 'hint', style: 'margin-top:8px' }, w.squads.size ? 'Пользователи этих сквадов увидят новые ноды.' : 'Выберите хотя бы один сквад — без него ноды не будут готовы.')]);
+}
+function wizExtras(w) {
+  const S = wizScript(w);
+  if (S.xenc) return h('div', { class: 'block' }, h('h4', null, 'Дополнения'), h('div', { class: 'sheet wz-note' },
+    h('div', { class: 'grow', style: 'min-width:0;flex:1 1 200px' }, h('b', null, 'Этот установщик ставит только сам протокол'), h('div', { class: 'muted' }, 'Psiphon, WARP, запасной XHTTP и Hysteria2 есть у встроенного установщика.')),
+    w.edit === 'script' ? null : btn('Сменить установщик', () => wizEditOpen(w, 'script'), 's')));
+  return h('div', { class: 'block' }, h('h4', null, 'Дополнения'),
+    h('div', { class: 'list' },
         switchRow('Psiphon', 'Запасной выход, когда сайты блокируют IP хостера', w.extras.psi, v => { w.extras.psi = v; render(); }),
         switchRow('WARP', 'Выход через Cloudflare для сервисов, которые не любят IP дата-центров', w.extras.warp, v => { w.extras.warp = v; render(); }),
         wizScript(w).id ? null : switchRow('Запасной XHTTP', 'Второй вход: напрямую на порт 2083 и/или через Cloudflare CDN, если основной режут', w.extras.xh, v => { w.extras.xh = v; render(); }),
@@ -449,11 +462,41 @@ function wizNamesStep(w, items) {
           seg(XH_MODES, w.extras.xhMode, v => { w.extras.xhMode = v; render(); }, 'Режим XHTTP'), xhNote(w.extras.xhMode))) : null,
         !wizScript(w).id && w.extras.xh ? switchRow('Шифрование XHTTP', 'Эксперимент. Запасной XHTTP — с VLESS Encryption и Vision: внутри соединения не видно ни TLS сайта, ни размеров пакетов. Нужны свежие приложения на Xray от 25.9 (Happ, v2rayN, v2rayNG) — старые к этому хосту не подключатся', w.extras.xhEnc, v => { w.extras.xhEnc = v; render(); }) : null,
         wizScript(w).id ? null : switchRow('Hysteria2', 'Второй протокол на UDP 443 с обфускацией Salamander. Делит IP с VLESS: если его распознают и забанят IP, отвалятся оба', w.extras.hy, v => { w.extras.hy = v; render(); }),
-        !wizScript(w).id && w.extras.hy ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = v; render(); }) : null,
-        switchRow('Уникальные настройки', 'У каждой ноды свой порт, TLS-отпечаток, маска и параметры XHTTP — без общего шаблона', w.stealth, v => { w.stealth = v; render(); })),
-      extrasFields({ psi: w.extras.psi, warp: w.extras.warp }),
-      w.stealth ? null : fld('Порт для клиентов', h('input', { class: 'inp mono', 'data-k': 'wport', style: 'max-width:160px', inputmode: 'numeric', placeholder: '443', value: w.port, oninput: e => { w.port = e.target.value.trim(); } }),
-        'Пусто — 443, как у обычного HTTPS.'))];
+        !wizScript(w).id && w.extras.hy ? hyHopRow(w.extras.hyHop, v => { w.extras.hyHop = v; render(); }) : null),
+    w.extras.psi || w.extras.warp ? h('div', { style: 'margin-top:12px' }, extrasFields({ psi: w.extras.psi, warp: w.extras.warp })) : null);
+}
+function wizPort(w) {
+  if (wizScript(w).xenc) return null;
+  return [h('div', { class: 'list', style: 'margin:12px 0' }, switchRow('Уникальные настройки', 'У каждой ноды свой порт, TLS-отпечаток, маска и параметры XHTTP — без общего шаблона', w.stealth, v => { w.stealth = v; render(); })),
+    w.stealth ? null : fld('Порт для клиентов', h('input', { class: 'inp mono', 'data-k': 'wport', style: 'max-width:160px', inputmode: 'numeric', placeholder: '443', value: w.port, oninput: e => { w.port = e.target.value.trim(); } }),
+        'Пусто — 443, как у обычного HTTPS.')];
+}
+function wizNamesStep(w, items) {
+  return [h('h3', null, 'Имена'), h('p', null, 'Каждая нода получит свой адрес. Бот подобрал свободные по шаблону группы — можно поправить.'),
+    wizNameFields(w, items), wizSquads(w), wizHosts(w, items), wizExtras(w),
+    wizScript(w).xenc ? null : h('details', { class: 'more-opts', open: UI.advOpen || null, ontoggle: e => { UI.advOpen = e.target.open; } },
+      h('summary', null, 'Порт и маскировка', h('span', { class: 'faint', style: 'font-weight:400' }, ' — у большинства не меняются')), wizPort(w))];
+}
+/* правка одного пункта с последнего экрана: открывается только он, «Готово» возвращает к проверке */
+const WEDIT = {
+  script: ['Установщик', 'Чем бот поставит ноду и что добавит к ней.', w => [h('div', { class: 'block' }, wizScriptField(w)), wizExtras(w)]],
+  names: ['Адреса', 'Домен каждой ноды. Можно вписать свой или подобрать заново.', wizNameFields],
+  squads: ['Сквады', 'Кто увидит новую ноду.', w => wizSquads(w)],
+  hosts: ['Хосты', 'Как нода появится в подписке клиентов.', wizHosts],
+  extras: ['Дополнения', 'Их можно поставить и позже — на странице ноды.', w => wizExtras(w)],
+  port: ['Порт', 'Куда подключаются клиенты.', w => wizPort(w)],
+};
+function wizEditOpen(w, id) { w.edit = id; w.err = ''; render(); const b = document.querySelector('.wiz-body'); if (b) b.scrollTop = 0; }
+const wizNamesFull = (w, items) => items.every(({ loc, n }) => (w.domains[loc] || []).filter(Boolean).length === n) && !w.namesBusy;
+function wizEditBad(w, items) {   // что мешает вернуться к проверке
+  return w.edit === 'names' && !wizNamesFull(w, items) ? 'Нужно имя для каждой ноды' : w.edit === 'squads' && !(w.squads && w.squads.size) ? 'Выберите хотя бы один сквад'
+    : w.edit === 'hosts' ? wizHostsBad(w, items) : '';
+}
+async function wizNamesCheck(w, items) {   // имена свободны и пишутся правильно — спрашиваем у бота
+  const all = items.flatMap(({ loc }) => w.domains[loc]);
+  const r = await api('domains/check', 'POST', { pid: w.pid, domains: all, count: all.length, targets: w.existing || {}, ...(w.rebuild ? { rebuild: w.rebuild.uuid } : {}) });
+  let k = 0; items.forEach(({ loc, n }) => { w.domains[loc] = r.domains.slice(k, k + n); k += n; });
+  w.dnsWarn = r.warnings || [];
 }
 /* хосты в панели: обычные, общий балансировщик по тегу (NORMAL) или балансировщик страны (скрытые хосты с тегом
    страны и, по желанию, NORMAL; шаблон Balancer_<тег> и видимый хост бот создаст, если их ещё нет). Выбор — на группу. */
@@ -565,23 +608,29 @@ function wizReview(w, items, cost) {
   const own = w.src !== 'buy', cat = w.cat || { periods: [] }, per = (cat.periods.find(p => p.code === w.period) || { months: 1, pct: 0 }), bal = cat.balance_kop;
   const row = (l, v, cls) => h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, l), h('span', { class: 'num ' + (cls || '') }, v));
   const ex = [w.extras.psi && 'Psiphon', w.extras.warp && 'WARP', w.extras.xh && (`XHTTP ${XH_LABEL[w.extras.xhMode] || ''}`.trim() + (w.extras.xhEnc ? ' с шифрованием' : '')), w.extras.hy && (w.extras.hyHop ? 'Hysteria2 со сменой портов' : 'Hysteria2')].filter(Boolean);
+  const S = wizScript(w), H = wizHostsState(w), E = wizEntries(w), names = items.flatMap(({ loc }) => w.domains[loc]);
+  const li = (l, v, to) => { const kids = [h('span', { class: 'grow' }, h('span', { class: 's' }, l), h('span', { class: 't' }, v)), to ? h('span', { class: 'chev' }, ic('chevR')) : null];
+    return to ? h('button', { type: 'button', class: 'li wz-li', 'aria-label': `${l}: изменить`, onclick: to }, kids) : h('div', { class: 'li wz-li' }, kids); };
+  const ed = id => () => wizEditOpen(w, id), step = n => () => { w.step = n; w.err = ''; render(); };
+  const sq = (w.meta && w.meta.squads || []).filter(x => w.squads.has(x.uuid)).map(x => x.name);
   return [h('h3', null, 'Проверьте и запустите'), h('p', null, w.src === 'ssh' ? `Покупки нет: бот зайдёт на ${w.ssh.ip.trim()} по SSH и поставит ноду поверх системы сервера.`
-      : own ? 'Покупки нет: нода ставится поверх системы сервера.' : `Деньги спишутся с баланса: ${w.cat.buyer}. Если что-то пойдёт не так, повтор не купит сервер второй раз.`),
+      : own ? 'Покупки нет: нода ставится поверх системы сервера.' : `Деньги спишутся с баланса: ${w.cat.buyer}. Если что-то пойдёт не так, повтор не купит сервер второй раз.`, ' Нажмите на строку, чтобы поменять.'),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
-      row(h('span', null, 'Группа ', h('b', null, G(w.pid).name)), ''),
-      h('div', { class: 'li' }, h('div', { class: 'grow', style: 'min-width:0' }, 'Установщик', h('div', { class: 'faint', style: 'font-size:13px;white-space:normal' }, wizScript(w).title))),
+      li('Группа', G(w.pid).name, groups().length > 1 && !w.rebuild ? step(0) : null),
       items.map(({ loc, n }) => { const o = !own && wizOffer(w, loc);
-        return row(h('span', null, L(loc).flag ? h('span', { class: 'flag' }, L(loc).flag) : null, ` ${L(loc).name} × ${n}` + (o ? ` · ${o.cpu} vCPU, ${o.ram} ГБ · ${per.months} мес` : '')),
-          o ? rubK(periodPrice(o.price_kop, per.months, per.pct) * n) : 'свой сервер', o ? '' : 'faint'); }),
+        return li(own ? 'Сервер' : 'Сервер и тариф', [L(loc).flag ? h('span', { class: 'flag' }, L(loc).flag) : null, ` ${L(loc).name} × ${n}`
+          + (o ? ` · ${o.cpu} vCPU, ${o.ram} ГБ · ${per.months} мес · ${rubK(periodPrice(o.price_kop, per.months, per.pct) * n)}` : w.src === 'ssh' ? ` · ${w.ssh.ip.trim()}` : ' · уже куплен')], w.rebuild ? null : step(own ? 0 : 1)); }),
       own ? null : row(h('b', null, 'Итого'), h('b', null, rubK(cost)))),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
-      row('Адреса', items.flatMap(({ loc }) => w.domains[loc]).join(', '), 'mono'),
-      wizEntries(w).on ? row('Входы', 'на всех IPv4 сервера' + (wizEntries(w).sni ? ', у каждого свой домен' : '') + (w.src === 'ssh' && ipList(wizEntries(w).ips).length ? ', ещё ' + ipList(wizEntries(w).ips).join(', ') : ''), 'faint') : null,
-      row('Сквады', (w.meta && w.meta.squads || []).filter(s => w.squads.has(s.uuid)).map(s => s.name).join(', ') || '—'),
-      row('Хосты', (H => H.mode === 'normal' ? 'теги ' + tagList(H.tags).join(', ') : H.mode === 'balancer'
-        ? 'скрытые, теги ' + [...new Set([...items.map(i => ctagOf(H, i.loc)), ...tagList(H.extra)])].join(', ') : 'обычные')(wizHostsState(w))),
-      w.src === 'ssh' && !wizScript(w).hy2 ? row('Прячется за', wizScript(w).id ? 'как решит скрипт' : ownSite(w) ? 'свой сайт на домене ноды' : 'сайт по соседству') : null,
-      row('Дополнения', ex.join(', ') || 'нет'), row('Порт', w.stealth ? 'свой у каждой ноды' : w.port || '443')),
+      li('Установщик', S.title[0].toUpperCase() + S.title.slice(1), ed('script')),
+      li('Дополнения', S.xenc ? 'Этот установщик их не ставит' : ex.join(', ') || 'Не выбраны', ed(S.xenc ? 'script' : 'extras')),
+      li(names.length > 1 ? 'Адреса' : 'Адрес', names.join(', '), ed('names')),
+      li('Сквады', sq.join(', ') || '—', ed('squads')),
+      li('Хосты', H.mode === 'normal' ? 'Видимые, теги ' + tagList(H.tags).join(', ') : H.mode === 'balancer'
+        ? 'Скрытые, теги ' + [...new Set([...items.map(i => ctagOf(H, i.loc)), ...tagList(H.extra)])].join(', ') : 'Обычные', ed('hosts')),
+      E.on ? li('Входы', 'На всех IPv4 сервера' + (E.sni ? ', у каждого свой домен' : '') + (w.src === 'ssh' && ipList(E.ips).length ? ', ещё ' + ipList(E.ips).join(', ') : ''), ed('hosts')) : null,
+      w.src === 'ssh' && !S.hy2 ? li('Прячется за', S.id ? 'Как решит скрипт' : ownSite(w) ? 'Свой сайт на домене ноды' : 'Сайт по соседству', S.id || (w.ownq && w.ownq.must) ? null : step(0)) : null,
+      li('Порт', w.stealth ? 'Свой у каждой ноды' : w.port || '443', S.xenc ? null : ed('port'))),
     (w.dnsWarn || []).length ? h('div', { class: 'notice', style: 'background:var(--warn-soft);margin-bottom:16px' }, h('span', { class: 'i', style: 'color:var(--warn)' }, ic('alert')),
       h('div', { class: 'grow' }, h('b', null, 'Проверьте имена'), w.dnsWarn.map(x => h('div', null, x)))) : null,
     !own && bal != null ? (bal < cost ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('wallet')), h('div', { class: 'grow' }, h('b', null, `Не хватает ${rubK(cost - bal)}`),

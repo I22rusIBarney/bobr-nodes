@@ -137,13 +137,13 @@ function groupSet(g, page) {
       page === 'new' ? h('div', { class: 'list' }, switchRow('Traffic Control', 'Фильтрация сканеров на новых нодах группы', st.tc !== undefined ? st.tc : p.traffic_control !== false, v => { st.tc = v; render(); })) : null,
       page === 'new' ? null : [said, h('div', { class: 'chips' }, btn('Сохранить', save, 'primary'), page === 'conn' ? btn('Проверить подключение', check, '', 'refresh') : null)]),
     page === 'new' ? [groupScript(g, st), said ? h('div', { style: 'margin-bottom:14px' }, said) : null, btn('Сохранить', save, 'primary')] : null,
-    page === 'cf' ? section('Дубли в Cloudflare', groupCfClean(g)) : null);
+    page === 'cf' ? [section('Порядок в Cloudflare', cfWatch(g)), section('Проверить сейчас', groupCfClean(g))] : null);
   const to = x => () => go(`group/${g.id}/settings/${x}`), ck = 'c' + g.id; if (!GD[ck]) groupCleanup(g);
   const C = GD[ck] || {}, junk = C.c ? C.c.servers.length + C.c.dead.length : 0, more = String(p.more_domains || '').split(/[\s,]+/).filter(Boolean).length, PR = (D.prel || {})[g.id] || {};
   const scr = p.script_id && Array.isArray(D.scrList) ? (D.scrList.find(x => x.id === p.script_id) || {}).title : '';
   return h('div', { style: 'max-width:760px' }, groupBg(g),
     hubGroup('Подключение', [['layers', 'Панель Remnawave', (p.panel_url || '').replace(/^https?:\/\//, '') + (PR.current ? ` · ${PR.current}` : ''), to('conn'), { bad: !!D.nerr[g.id] }],
-      ['shield', 'Cloudflare', (p.hints || {}).cf_token ? 'Свой токен группы, дубли в DNS' : 'Токен из «Подключений», дубли в DNS', to('cf')]]),
+      ['shield', 'Cloudflare', (p.hints || {}).cf_token ? 'Свой токен группы, порядок в DNS' : 'Токен из «Подключений», порядок в DNS', to('cf')]]),
     hubGroup('Новые ноды', [['globe', 'Домены и имена', p.base_domain ? p.base_domain + (more ? ` и ещё ${more}` : '') : 'Домены вписываете сами', to('names')],
       ['server', 'Установка новых нод', scr || 'Сквады, порт, Traffic Control', to('new')]]),
     hubGroup('Порядок', [['trash', 'Уборка', C.err ? 'Не удалось проверить' : !C.c ? 'Смотрю…' : C.c.servers.length ? `${rubK(C.c.waste_kop)} в месяц впустую` : junk ? pl(junk, 'нода без связи', 'ноды без связи', 'нод без связи') : 'Лишнего нет', to('clean'), { bad: junk }],

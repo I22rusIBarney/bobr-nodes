@@ -139,6 +139,8 @@ async def main():
     from bot.tbhook import TorrentHooks
     tbhooks = TorrentHooks(store, autopilot.notify, admins)
     tb_task = asyncio.create_task(tbhooks.run())  # срабатывания Torrent Blocker → вебхук бота пользователя
+    from bot.cfclean import Watch as DnsWatch
+    dns_task = asyncio.create_task(DnsWatch(store, autopilot.notify, admins, dict(os.environ)).run())  # ненужные A-записи в Cloudflare
     host_task = asyncio.create_task(hostload.run())  # автообновление, нагрузка, аренда, утренняя сводка  # доступность нод из России: чекеры, сообщения, починка
     mover = migrate.Migration(store, runner, data_dir)
     from bot.weblogin import WebLogin
@@ -167,7 +169,7 @@ async def main():
         await autopilot.notify.emit('system.update', back)
 
     async def stop_for_move():  # переезд: перестать принимать сообщения и проверять ноды, пока копируется база
-        for t in (watch_task, sync_task, mon_task, pilot_task, host_task, ups_task, tb_task):
+        for t in (watch_task, sync_task, mon_task, pilot_task, host_task, ups_task, tb_task, dns_task):
             t.cancel()
         await dp.stop_polling()
     migrate.HOOKS.update(stop=stop_for_move, exit=os._exit, allow=autopilot.sshlock.allow_move)
@@ -185,6 +187,7 @@ async def main():
         host_task.cancel()
         ups_task.cancel()
         tb_task.cancel()
+        dns_task.cancel()
 
 
 if __name__ == '__main__':

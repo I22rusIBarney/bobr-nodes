@@ -745,9 +745,15 @@ class Runner:
             return self.store.patch_job_data(jid, rebuild={**rb, 'done': True})
         pconf = {**prof, 'cf_token': cf_token_of(self.store, prof)}
         try:
-            await asyncio.to_thread(engine.remove_node, pconf, rb.get('ip') or '', '', lambda t: None, rb['uuid'],
-                                    bridge_entries(self.store, prof['id']), self.store.entry_ips(prof['id'], rb['uuid']))
-            await say('прежняя нода без домена убрана из панели — на её место встанет новая')
+            lines: list[str] = []
+            new = d.get('domain') or ''
+            res = await asyncio.to_thread(engine.remove_node, pconf, rb.get('ip') or '', '', lines.append, rb['uuid'],
+                                          bridge_entries(self.store, prof['id']), self.store.entry_ips(prof['id'], rb['uuid']),
+                                          (new, engine.CDN_PREFIX + new) if new else (), (d.get('ip') or '',))
+            with open(self.log_path(jid), 'a', encoding='utf-8') as lf:
+                lf.write(''.join(f'### {x}\n' for x in lines))
+            await say('прежняя нода и её хосты убраны из панели' + (', старые домены — из Cloudflare' if res.get('dns') else '')
+                      + ' — на её место встанет новая')
         except engine.StepError as e:
             await say(f'прежнюю ноду из панели убрать не вышло ({e}) — уберите её вручную после установки')
         for k in ('node_ssh', 'node_srv', 'decoy', 'decoyinfo'):

@@ -821,3 +821,15 @@ body { overflow-wrap: break-word; }
 .mn-bar i.w { background: #E8A33A; } .signal[data-theme="dark"] .mn-bar i.w { background: #FFC466; }
 .xr-i { padding: 16px; margin-bottom: 12px; overflow-wrap: anywhere; } .xr-i > * + * { margin: 12px 0 0; } .xr-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; } .xr-h b { font-size: 17px; line-height: 1.3; } .xr-h .st { flex: none; } .xr-i p { color: var(--ink-2); line-height: 1.45; } .xr-i p b { color: var(--ink); } .xr-i .btn { display: inline-flex; } .xr-w { display: block; font-size: 13.5px; color: var(--ink-3); }
 .xr-d { border-radius: 14px; background: var(--sheet-2); padding: 2px 14px; } .xr-d > div { padding: 11px 0; } .xr-d > div + div { border-top: 1px solid var(--rule); } .xr-d small { display: block; font-size: 13px; color: var(--ink-2); } .xr-d code { font-size: 15.5px; background: none; padding: 0; } .xr-d mark { background: none; color: var(--lt); font-weight: 700; }
+
+/* строки последнего экрана мастера: подпись сверху, значение снизу, нажатие — правка */
+.wz-li .grow { display: grid; gap: 2px; }
+.wz-li .t { font-weight: 500; }
+.wz-li .chev { flex: none; }
+/* удалённые записи Cloudflare */
+.cfw-row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
+.cfw-row:last-child { border-bottom: 0; }
+.cfw-row .grow { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.cfw-row small { display: block; color: var(--ink-2); font-size: 13px; }
+.wz-edit:not(.wz-script) > .block > h4 { display: none; }   /* то же слово уже в заголовке страницы */
+.wz-note { padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
