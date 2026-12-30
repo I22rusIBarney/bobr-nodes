@@ -662,7 +662,7 @@ function groupHosts(g) {
     { watch: hostsWatch, upstreams: setUpstreams, balancer: p => [balTest(p), setBalancer(p)], routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
 }
 function vGroup(arg) {
-  const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0 === 'guard' ? 'protect' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'guard' ? 'guard' : (s0 === 'auto' && ASET[p0]) || (s0 === 'protect' && PSET[p0]) || (s0 === 'mon' && MSET[p0]) || (s0 === 'settings' && CSET[p0]) || (s0 === 'hosts' && RSET[p0]) ? p0 : s0 === 'hosts' && p0 ? 'host' : '', g = groups().find(p => p.id === pid);
+  const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0 === 'guard' ? 'protect' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'guard' ? 'guard' : (s0 === 'auto' && ASET[p0]) || (s0 === 'protect' && (PSET[p0] || /^xr-/.test(p0 || ''))) || (s0 === 'mon' && MSET[p0]) || (s0 === 'settings' && CSET[p0]) || (s0 === 'hosts' && RSET[p0]) ? p0 : s0 === 'hosts' && p0 ? 'host' : '', g = groups().find(p => p.id === pid);
   if (!g) return [pageH('Группа не найдена'), empty('layers', 'Такой группы нет', 'Возможно, её удалили или у вас нет к ней доступа.', btn('К группам', () => go('groups'), 'primary'))];
   const ns = allNodes().filter(n => n.pid === pid), mobile = innerWidth < 720, secs = GSEC(g, ns);
   const sec = secs.some(x => x.id === (GSEC_OLD[sec0] || sec0)) ? (GSEC_OLD[sec0] || sec0) : (mobile ? '' : 'nodes');
@@ -682,7 +682,8 @@ function vGroup(arg) {
     protect: () => groupProtect(g, page), map: () => groupMap(g),
     auto: () => groupAuto(g, page),
     settings: () => groupSet(g, page) }[sec]();
-  const pageT = page && page !== 'host' ? ({ auto: ASET, protect: PSET, mon: MSET, settings: CSET }[sec] || RSET)[page][0] : '', ofOs = /^os-/.test(page || ''), up = `group/${pid}/${sec}` + (ofOs ? '/os' : ''), upL = ofOs ? ASET.os[0] : RSET[page] ? 'Роутинг' : S_.l;
+  const xrP = /^xr-/.test(page || '') ? ((CFG[pid] || {}).d || { profiles: [] }).profiles.find(x => x.uuid === page.slice(3)) || {} : null, set = { auto: ASET, protect: PSET, mon: MSET, settings: CSET }[sec] || RSET, over = subUp(page);
+  const pageT = page && page !== 'host' ? xrP ? xrP.name || 'Профиль' : set[page][0] : '', up = `group/${pid}/${sec}` + (over ? '/' + over : ''), upL = over ? set[over][0] : RSET[page] ? 'Роутинг' : S_.l;
   if (page === 'host') { const b = h('button', { type: 'button', class: 'back', onclick: () => go(`group/${pid}/hosts`) }, ic('chevL'), 'Хосты'); return mobile ? [b, content] : [b, h('div', { style: 'max-width:820px' }, content)]; }
   if (page && mobile) return [h('button', { type: 'button', class: 'back', onclick: () => go(up) }, ic('chevL'), upL), pageH(pageT), content];
   const inner = page ? [h('button', { type: 'button', class: 'back', onclick: () => go(up) }, ic('chevL'), upL), h('h2', { class: 'set-h' }, pageT)] : h('h2', { class: 'set-h' }, S_.l);

@@ -226,3 +226,23 @@ def test_only_admin(store, tmp_path):
         finally:
             await c.close()
     assert asyncio.run(go()) == [403] * 4
+
+
+def test_lint_config_finds_lost_tags():
+    c = {'inbounds': [{'tag': 'Vision-TLSDEE'}, {'tag': 'XHTTP'}], 'outbounds': [{'tag': 'DIRECT'}, {'tag': 'BLOCK'}],
+         'routing': {'balancers': [{'tag': 'AUTO', 'selector': ['x']}], 'rules': [
+             {'inboundTag': ['Vision-TLS'], 'network': 'udp', 'port': '443', 'outboundTag': 'BLOCK'}, {'inboundTag': ['XHTTP', 'НЕТ'], 'outboundTag': 'DIRECT'},
+             {'inboundTag': ['api'], 'outboundTag': 'api'}, {'domain': ['geosite:x'], 'outboundTag': 'WARP'}, {'balancerTag': 'AUTO'}, {'snippet': 'мой'}, {'inboundTag': 'XHTTP', 'outboundTag': 'direct'}]}}
+    got = aihelp.lint_config(c)
+    assert [(x['level'], x['now'], x['want']) for x in got] == [('warn', 'Vision-TLS', 'Vision-TLSDEE'), ('warn', 'НЕТ', ''), ('bad', 'WARP', ''), ('bad', 'direct', 'DIRECT')]
+    assert got[0]['title'] == 'Правило не срабатывает' and 'UDP' in got[0]['where'] and '443' in got[0]['where'] and 'не для всех' in got[1]['title'] and got[2]['fix']
+    assert aihelp.lint_config({**c, 'inbounds': [{'snippet': 'x'}], 'outbounds': [{'snippet': 'y'}]}) == []
+    for bad in (None, {}, {'routing': []}, {'routing': {'rules': 'x'}}, {'inbounds': None, 'routing': {'rules': [None, {}]}}):
+        assert aihelp.lint_config(bad) == []
+
+
+def test_config_check_now_want_only_from_config(store, say):
+    p, cp = group(store), {'uuid': 'c1', 'name': 'Основной', 'config': CFG, 'nodes': [1]}
+    say({'summary': '', 'items': [{'level': 'bad', 'title': 'a', 'now': 'debug', 'want': 'warning'}, {'level': 'warn', 'title': 'b', 'now': 'придумал', 'want': 'x'}, {'level': 'info', 'title': 'c', 'now': '[секрет]', 'want': 'y'}]})
+    r = asyncio.run(aihelp.check_config(store, p, cp))
+    assert r['items'][0]['now'] == 'debug' and r['items'][0]['want'] == 'warning' and 'now' not in r['items'][1] and 'now' not in r['items'][2]

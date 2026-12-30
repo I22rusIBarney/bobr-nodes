@@ -178,19 +178,36 @@ def unblock(panel: engine.Panel, ip: str) -> None:
                {'command': {'command': 'unblockIps', 'ips': [ip]}, 'targetNodes': {'target': 'allNodes'}})
 
 
-def stats(panel: engine.Panel) -> dict:
-    """Срабатывания Torrent Blocker: итоги и последние записи."""
+def _when(v) -> float | None:
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(v).replace('Z', '+00:00')).timestamp()
+    except ValueError:
+        return None
+
+
+def stats(panel: engine.Panel, duration: int = 3600, freed: dict | None = None) -> dict:
+    """Срабатывания Torrent Blocker: итоги панели и последние записи (до 500). till — когда кончится бан;
+    freed — {ip: когда сняли раньше срока}: панель об этом не помнит. cf — адрес Cloudflare: за ним может сидеть много клиентов."""
+    from .diagnose import cloudflare
     s = panel.call('GET', '/api/node-plugins/torrent-blocker/stats') or {}
     try:
-        r = panel.call('GET', '/api/node-plugins/torrent-blocker?start=0&size=10') or {}
+        r = panel.call('GET', '/api/node-plugins/torrent-blocker?start=0&size=500') or {}
     except engine.StepError:
         r = {}
-    st = s.get('stats') or {}
-    return {'total': st.get('totalReports', 0), 'day': st.get('reportsLast24Hours', 0), 'users': st.get('distinctUsers', 0),
-            'top_users': [{'name': x.get('username'), 'n': x.get('total')} for x in (s.get('topUsers') or [])[:5]],
-            'recent': [{'at': x.get('createdAt'), 'user': (x.get('user') or {}).get('username'),
-                        'ip': ((x.get('report') or {}).get('actionReport') or {}).get('ip'), 'node': (x.get('node') or {}).get('name')}
-                       for x in (r.get('records') or [])[:10]]}
+    st, events = s.get('stats') or {}, []
+    for x in r.get('records') or []:
+        act, u = (x.get('report') or {}).get('actionReport') or {}, x.get('user') or {}
+        at, ip = _when(act.get('processedAt') or x.get('createdAt')), str(act.get('ip') or '')
+        if at is None:
+            continue
+        till = at + int(act.get('blockDuration') or duration)
+        if ip and (freed or {}).get(ip, 0) >= at:
+            till = 0
+        events.append({'at': int(at), 'till': int(till), 'ip': ip, 'cf': bool(ip) and cloudflare(ip), 'user': u.get('username') or '',
+                       'ids': [str(v) for v in (u.get('uuid'), u.get('id')) if v], 'node': (x.get('node') or {}).get('name') or ''})
+    events.sort(key=lambda e: -e['at'])
+    return {'total': max(st.get('totalReports') or 0, len(events)), 'day': st.get('reportsLast24Hours', 0), 'users': st.get('distinctUsers', 0), 'events': events}
 
 
 # ───────────────────────────── списки и пресеты ─────────────────────────────
@@ -215,6 +232,54 @@ def clean_ips(raw, v6: bool = False) -> list[str]:
                 continue
         raise ValueError(f'«{x[:40]}» — не IP-адрес и не подсеть (пример: 203.0.113.0/24)')
     return sorted(set(out), key=out.index)
+
+
+def plain_ips(raw) -> list[str]:
+    """Только отдельные адреса, IPv4 и IPv6: исключения Torrent Blocker подсетей не понимают (docs.rw, Node Plugins)."""
+    out = []
+    for x in (str(i).strip().strip(',;') for i in (raw.split() if isinstance(raw, str) else list(raw or []))):
+        if not x:
+            continue
+        if '/' in x:
+            raise ValueError(f'«{x[:40]}» — подсеть, а блокировка торрентов понимает только отдельные адреса')
+        try:
+            out.append(str(ipaddress.ip_address(x)))
+        except ValueError:
+            raise ValueError(f'«{x[:40]}» — не IP-адрес (пример: 203.0.113.10)') from None
+    return sorted(set(out), key=out.index)
+
+
+def look_ips(raw: str, have: dict[str, list[str]], v6: bool = False, nets: bool = True, own=()) -> list[dict]:
+    """Что будет с введёнными адресами до сохранения: [{ip, what, by}] — what: new, have (уже закрыт записью by[0] из by[1]),
+    own (внутри — свой сервер by), bad. have — {название списка: записи}."""
+    idx: dict[tuple, dict] = {}
+    for name, items in have.items():
+        for x in items:
+            try:
+                n = ipaddress.ip_network(x, strict=False)
+            except ValueError:
+                continue
+            idx.setdefault((n.version, n.prefixlen), {}).setdefault(int(n.network_address), (x, name))
+    mine = [ipaddress.ip_address(a) for a in own if engine.is_ip(a)]
+    out, seen = [], set()
+    for x in (i.strip().strip(',;') for i in raw.split()[:500]):
+        if not x or x in seen:
+            continue
+        seen.add(x)
+        try:
+            (clean_ips([x], v6=v6) if nets else plain_ips([x]))
+        except ValueError:
+            out.append({'ip': x[:60], 'what': 'bad', 'by': 'подсеть здесь не подойдёт' if not nets and '/' in x else 'не адрес'})
+            continue
+        n = ipaddress.ip_network(x, strict=False)
+        full = 32 if n.version == 4 else 128
+        hit = next((h for p in range(n.prefixlen, -1, -1)
+                    if (h := idx.get((n.version, p), {}).get(int(n.network_address) >> (full - p) << (full - p)))), None)
+        srv = next((str(a) for a in mine if a in n), None)
+        out.append({'ip': x, 'what': 'have', 'by': list(hit)} if hit else {'ip': x, 'what': 'own', 'by': srv} if srv else {'ip': x, 'what': 'new', 'by': ''})
+        if not hit and not srv:
+            idx.setdefault((n.version, n.prefixlen), {})[int(n.network_address)] = (x, '')
+    return out
 
 
 def clean_ports(raw) -> list[int]:

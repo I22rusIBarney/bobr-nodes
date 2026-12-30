@@ -322,8 +322,9 @@ CONFIG = """Проверь серверный конфиг Xray VPN-ноды (п
 dokodemo-door) без авторизации; allowInsecure; flow xtls-rprx-vision отсутствует у VLESS с TCP и REALITY или TLS; TLS ниже 1.2; нет запрета доступа к частным сетям (geoip:private)
 в правилах; правила, до которых очередь не дойдёт или которые ведут в несуществующий выход; одинаковые порты; sniffing выключен при правилах по доменам; отладочный журнал.
 Пиши только о том, что видно в конфиге. Не уверен — не пиши. Советы «на всякий случай» и вкусовые правки не нужны. Всё хорошо — пустой список.
+Можешь назвать точное значение, которое стоит сейчас, и то, на которое менять, — запиши их в now и want дословно, коротко, без пояснений. Иначе оставь пустыми.
 level: bad — ломает или опасно; warn — повышает риск блокировки; info — можно улучшить.""" + COMMON + \
-    '{"summary": "1–2 фразы", "items": [{"level": "bad|warn|info", "where": "тег или путь в конфиге", "title": "до 80 знаков", "why": "до 250 знаков", "fix": "до 200 знаков"}]}'
+    '{"summary": "1–2 фразы", "items": [{"level": "bad|warn|info", "where": "тег или путь в конфиге", "title": "до 80 знаков", "why": "до 250 знаков", "fix": "до 200 знаков", "now": "", "want": ""}]}'
 HIDE = re.compile(r'private|password|passwd|^pass$|secret|token|shortid|^id$|^uuid$|^seed$|publickey|mldsa|decryption|encryption|^key$|certificate|^auth$|^user$|^path$|email', re.I)
 
 
@@ -349,6 +350,11 @@ async def check_config(store, prof: dict, cp: dict) -> dict:
         raise ai.AIError(f'{who} ответил непонятно — попробуйте ещё раз')
     items = [{'level': x.get('level') if x.get('level') in ('bad', 'warn') else 'info', 'where': s(x.get('where'), 80), 'title': s(x.get('title'), 120), 'why': s(x.get('why'), 300),
               'fix': s(x.get('fix'), 260)} for x in raw['items'] if isinstance(x, dict) and x.get('title')][:12]
+    text = json.dumps(strip_config(cp.get('config') or {}), ensure_ascii=False)
+    for it, x in zip(items, [x for x in raw['items'] if isinstance(x, dict) and x.get('title')]):
+        now, want = s(x.get('now'), 80), s(x.get('want'), 80)
+        if now and want and now != want and now in text and 'секрет' not in now + want:   # «сейчас» — только то, что правда есть в конфиге
+            it.update(now=now, want=want)
     items.sort(key=lambda x: ('bad', 'warn', 'info').index(x['level']))
     out = {'summary': s(raw.get('summary'), 400), 'items': items, 'who': who, 'at': int(time.time()), 'sig': config_sig(cp)}
     store.set(f'cfgcheck:{prof["id"]}:{cp["uuid"]}', json.dumps(out, ensure_ascii=False))
@@ -360,6 +366,52 @@ def config_sig(cp: dict) -> str:
     return hashlib.sha1(json.dumps(cp.get('config') or {}, sort_keys=True).encode()).hexdigest()[:12]
 
 
+SERVICE = re.compile(r'^(api|remnawave.*|rw_.*)$', re.I)   # теги, которые добавляет сама панель
+
+
+def lint_config(c: dict) -> list[dict]:
+    """Без нейросети: правила, которые ссылаются на теги, которых в профиле нет. Не уверены (сниппеты панели) — молчим."""
+    import difflib
+    if not isinstance(c, dict):
+        return []
+    lists = {k: [x for x in c.get(k) or [] if isinstance(x, dict)] for k in ('inbounds', 'outbounds')}
+    routing = c.get('routing') if isinstance(c.get('routing'), dict) else {}
+    rules = [r for r in routing.get('rules') or [] if isinstance(r, dict)]
+    bals = [b for b in routing.get('balancers') or [] if isinstance(b, dict)]
+    tags = {k: {str(x.get('tag')) for x in v if x.get('tag')} for k, v in lists.items()}
+    known = {'inbounds': tags['inbounds'], 'outbounds': tags['outbounds'], 'balancers': {str(b.get('tag')) for b in bals if b.get('tag')}}
+    vague = {k: any('snippet' in x for x in lists[k]) for k in lists}
+    out = []
+
+    def near(tag, where):
+        pool = sorted(known[where])
+        pre = [t for t in pool if t.lower().startswith(tag.lower()) or tag.lower().startswith(t.lower())]
+        got = pre if len(pre) == 1 else difflib.get_close_matches(tag, pool, 1, .75)
+        return got[0] if got else ''
+
+    def what(r):
+        bits = [str(r.get('network') or '').upper(), f'порт {r["port"]}' if r.get('port') else '', ', '.join(map(str, (r.get('protocol') or [])[:2])) if isinstance(r.get('protocol'), list) else '',
+                ', '.join(map(str, (r.get('domain') or [])[:2])) if isinstance(r.get('domain'), list) else '', ', '.join(map(str, (r.get('ip') or [])[:2])) if isinstance(r.get('ip'), list) else '']
+        return s(', '.join(x for x in bits if x), 70)
+    for n, r in enumerate(rules, 1):
+        if 'snippet' in r:
+            continue
+        place = f'правило {n}' + (f' ({what(r)})' if what(r) else '')
+        ins = r.get('inboundTag') or []
+        ins = [str(x) for x in (ins if isinstance(ins, list) else [ins])]
+        lost = [] if vague['inbounds'] else [t for t in ins if t not in known['inbounds'] and not SERVICE.match(t)]
+        for t in lost[:3]:
+            alone = len(lost) == len(ins)
+            out.append({'level': 'warn', 'where': place, 'title': 'Правило не срабатывает' if alone else 'Правило работает не для всех входов',
+                        'why': f'Оно ждёт вход «{t}», а в профиле такого нет.', 'now': t, 'want': near(t, 'inbounds'), 'fix': '' if near(t, 'inbounds') else 'Впишите тег существующего входа или удалите правило.'})
+        for k, where, word in (('outboundTag', 'outbounds', 'выход'), ('balancerTag', 'balancers', 'балансировщик')):
+            t = str(r.get(k) or '')
+            if t and t not in known[where] and not SERVICE.match(t) and not (where == 'outbounds' and vague['outbounds']):
+                out.append({'level': 'bad', 'where': place, 'title': 'Правило ведёт в никуда', 'why': f'В профиле нет такого: {word} «{t}». Трафик пойдёт не туда, куда вы хотели.',
+                            'now': t, 'want': near(t, where), 'fix': '' if near(t, where) else f'Впишите существующий {word} или удалите правило.'})
+    return out[:12]
+
+
 def config_view(store, prof: dict, cps: list[dict]) -> list[dict]:
     out = []
     for cp in cps:
@@ -369,5 +421,8 @@ def config_view(store, prof: dict, cps: list[dict]) -> list[dict]:
             r = None
         if r:
             r['old'] = r.pop('sig', '') != config_sig(cp)
-        out.append({'uuid': cp['uuid'], 'name': cp.get('name') or '', 'nodes': len(cp.get('nodes') or []), 'res': r})
+        lint = lint_config(cp.get('config'))
+        if r:      # про то же самое уже сказал сам бот — второй раз не показываем
+            r['items'] = [x for x in r['items'] if not any(t['now'] in f'{x["title"]} {x["why"]} {x["where"]} {x.get("now", "")}' for t in lint)]
+        out.append({'uuid': cp['uuid'], 'name': cp.get('name') or '', 'nodes': len(cp.get('nodes') or []), 'res': r, 'lint': lint})
     return out

@@ -197,3 +197,37 @@ def test_autopilot_refreshes_changed_presets(tmp_path, monkeypatch):
     n = len(pl.calls)
     asyncio.run(pilot.refresh_presets())  # список не менялся — в панель не пишем
     assert not any(c[0] == 'PATCH' for c in pl.calls[n:])
+
+
+def test_stats_bans_and_cloudflare():
+    rec = lambda i, at, ip, user, dur=1800: {'id': i, 'createdAt': at, 'user': {'username': user, 'uuid': 'u-' + user}, 'node': {'name': 'barn'},  # noqa: E731
+                                             'report': {'actionReport': {'ip': ip, 'blockDuration': dur, 'processedAt': at}}}
+
+    class P:
+        def call(self, m, path, body=None):
+            if path.endswith('/stats'):
+                return {'stats': {'totalReports': 57, 'reportsLast24Hours': 1, 'distinctUsers': 12}}
+            return {'records': [rec(1, '2026-12-28T05:00:00Z', '31.186.159.218', 'a'), rec(2, '2026-12-28T05:30:00.000Z', '162.158.193.85', 'b', None), {'createdAt': 'ерунда'}, {}]}
+    d = plugins.stats(P(), 600, {'31.186.159.218': 1798434001})
+    a, b = d['events'][1], d['events'][0]
+    assert d['total'] == 57 and d['users'] == 12 and len(d['events']) == 2
+    assert b['cf'] and b['till'] - b['at'] == 600 and b['ids'] == ['u-b'] and not a['cf'] and a['till'] == 0      # бан сняли раньше срока
+    assert plugins.stats(P(), 600, {'31.186.159.218': 1798434000 - 60})['events'][1]['till'] == a['at'] + 1800   # сняли до нового срабатывания
+
+
+def test_plain_ips_refuses_subnets():
+    assert plugins.plain_ips('1.2.3.4\n2001:db8::1, 1.2.3.4') == ['1.2.3.4', '2001:db8::1']
+    for bad in ('10.0.0.0/8', 'abc'):
+        with pytest.raises(ValueError):
+            plugins.plain_ips(bad)
+
+
+def test_look_ips_before_saving():
+    have = {'': ['192.0.2.0/24'], 'Госсети РФ': ['95.173.128.0/19', '7.7.7.7']}
+    got = plugins.look_ips('192.0.2.15 198.51.100.0/24 198.51.100.7 95.173.130.1 7.7.7.7 8.8.0.0/16 999.1.1.1 203.0.113.9 203.0.113.9', have, own=['8.8.4.4', '2001:db8::1'])
+    assert [(x['ip'], x['what'], x['by']) for x in got] == [
+        ('192.0.2.15', 'have', ['192.0.2.0/24', '']), ('198.51.100.0/24', 'new', ''), ('198.51.100.7', 'have', ['198.51.100.0/24', '']),
+        ('95.173.130.1', 'have', ['95.173.128.0/19', 'Госсети РФ']), ('7.7.7.7', 'have', ['7.7.7.7', 'Госсети РФ']), ('8.8.0.0/16', 'own', '8.8.4.4'),
+        ('999.1.1.1', 'bad', 'не адрес'), ('203.0.113.9', 'new', '')]
+    assert [x['what'] for x in plugins.look_ips('2001:db8::5 2001:db8::/32', {'': ['2001:db8::/32']}, v6=True)] == ['have', 'have']
+    assert plugins.look_ips('2001:db8::5', {})[0]['what'] == 'bad' and plugins.look_ips('10.0.0.0/8', {}, True, False)[0]['by'].startswith('подсеть')
