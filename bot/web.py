@@ -5578,6 +5578,60 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         v['scripts'] = [{'id': x['id'], 'title': x.get('title') or x.get('path')} for x in store.scripts() if x.get('status') == 'approved']
         return J(v)
 
+    def sub_why(p: dict) -> dict:
+        """Почему у группы нет проверок: {text, by: [[чекер, причина]]}; {} — помех не видно."""
+        from . import billing
+        if not p.get('mon_sub') or monitor is None:
+            return {}
+        if p['id'] in billing.paused_profiles(store):
+            return {'text': 'У владельца группы закончилась подписка на бота, поэтому бот её не проверяет.', 'by': []}
+        mine = [c for c in store.checkers() if any(pid == p['id'] for pid, _ in monitor.subs(c))]
+        run = [c for c in mine if c.get('status') == 'running']
+        if not run:
+            return {'text': 'Нет ни одного работающего чекера для этой группы.', 'by': []}
+        if e := store.get(f'mon_err:{p["id"]}'):
+            return {'text': f'Панель группы не отвечает: {e}', 'by': []}
+        by = monitor.why_of(p['id']).get('by') or {}
+        rows = [[c.get('name') or 'Чекер', 'чекер не отвечает' if c.get('poll_error') else (by.get(str(c['id'])) or {}).get('text') or ''] for c in run]
+        return {'text': '', 'by': [x for x in rows if x[1]]}
+
+    @r.get('/api/profiles/{pid}/hosts/{uuid}/why')
+    async def host_why(request):
+        """Почему хост ещё ни разу не проверен: берём подписку чекеров и смотрим, есть ли он в ней."""
+        from . import autowatch, subfeed
+        p = profile_or_404(request.match_info['pid'], request)
+        (hosts,), _ = await cached(p, 'hosts')
+        x = next((h for h in hosts if h['uuid'] == request.match_info['uuid']), None)
+        if not x:
+            raise ApiError('Хост не найден', 404)
+        if not p.get('mon_sub'):
+            return J({'text': 'У группы не указана подписка для проверки.'})
+        w = sub_why(p)
+        if w.get('text'):
+            return J({'text': w['text']})
+        try:
+            cfgs = await asyncio.to_thread(subfeed.load, p['mon_sub'], svc.tenant_group(store, p, admins))
+        except engine.StepError as e:
+            return J({'text': f'Чекерам нечего проверять: {e}.'})
+        if not subfeed.has(cfgs, x):
+            panel = engine.Panel(p['panel_url'], p['panel_token'], p.get('panel_cookie', ''))
+            try:
+                got = await asyncio.to_thread(autowatch.cover, store, p, panel, hosts, {x['uuid']}, True)
+                squads = (await asyncio.to_thread(panel.call, 'GET', '/api/internal-squads'))['internalSquads']
+            except engine.StepError as e:
+                return J({'text': f'В подписке чекеров этого хоста нет, а панель не ответила: {e}'})
+            if got.get('added'):
+                mon().resync_now()
+                return J({'text': f'Пользователь чекеров не видел этот хост. Добавил ему сквад «{got["added"][0]}», результат будет через несколько минут.'})
+            ib = autowatch._ib(x)
+            if ib and not any(ib in {i['uuid'] if isinstance(i, dict) else i for i in s.get('inbounds') or []} for s in squads):
+                return J({'text': 'Вход этого хоста не отмечен ни в одном скваде. Его не получают ни чекеры, ни клиенты. Отметьте его в скваде в панели.'})
+            err = json.loads(store.get(f'mon_cover:{p["id"]}') or '{}').get('err') or ''
+            return J({'text': 'В подписке пользователя чекеров этого хоста нет' + (f', а проверить его сквады не вышло: {err}.' if err else
+                      '. Сквады у него подходящие — проверьте в панели, не ограничен ли хост и активен ли пользователь.')})
+        by = [f'{a}: {b}' for a, b in w.get('by') or []]
+        return J({'text': 'В подписке чекеров хост есть. ' + ('; '.join(by) + '.' if by else 'Первый результат обычно приходит за 5–10 минут.')})
+
     @r.get('/api/profiles/{pid}/hosts/watch')
     async def hosts_watch(request):
         """Хосты группы для раздела «Хосты»: какие проверяются отдельно и как они проходят из России."""
@@ -5609,7 +5663,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                         'node': owners.get(h['uuid'], ''), 'hist': hosthist.view(hist.get(h['uuid']), now, (st or {}).get('by') or {}),
                         'mon': {k: st.get(k) for k in keep} if st else None})
         cov = json.loads(store.get(f'mon_cover:{p["id"]}') or '{}') if on_auto and p.get('mon_sub') else {}
-        return J({'hosts': out, 'auto': on_auto, 'cover_err': cov.get('err') or '', 'enabled': bool(p.get('mon_sub')), 'known': bool(kinds), 'checkers': {str(c['id']): c.get('name') or 'Чекер' for c in store.checkers()}})
+        return J({'hosts': out, 'auto': on_auto, 'why': sub_why(p), 'cover_err': cov.get('err') or '', 'enabled': bool(p.get('mon_sub')), 'known': bool(kinds), 'checkers': {str(c['id']): c.get('name') or 'Чекер' for c in store.checkers()}})
 
     @r.post('/api/profiles/{pid}/hosts/watch')
     async def hosts_watch_set(request):

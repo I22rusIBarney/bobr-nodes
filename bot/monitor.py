@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import hashlib
 import html
 import logging
 import secrets
@@ -23,7 +24,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from . import autowatch, checker as ck, hosthist
 from . import engine
 from . import services as svc
-from . import sshaccess
+from . import sshaccess, subfeed
 from .bcloud import BcloudError
 from .diagnose import REGION_NAMES
 from .notify import Notifier
@@ -191,6 +192,8 @@ class Monitor:
         self.notify = Notifier(store, bot, access, admins)
         self.every = every
         self.covered = False
+        self._empty: dict[tuple, int] = {}
+        self._tried: dict[tuple, float] = {}
         self.results: dict[int, list[dict] | None] = {}  # последний опрос каждого чекера
         self.polled_at = 0.0
         self._lock = asyncio.Lock()
@@ -211,7 +214,122 @@ class Monitor:
             ps = [p for p in ps if self.access.owns(p, owner)]
         elif owner:
             ps = [p for p in ps if str(p.get('created_by') or '') == str(owner)]
-        return [(p['id'], p['mon_sub']) for p in ps]
+        fed = (ch or {}).get('fed') or {}      # группы, чью подписку этот чекер сам не открывает: берёт файл от бота
+        return [(p['id'], ck.feed_url(p['id']) if str(p['id']) in fed else p['mon_sub']) for p in ps]
+
+    # ───────── подписка не доходит до чекера ─────────
+    FEED_EVERY = 600        # подписку, которую передаём сами, обновляем не чаще
+    FEED_RETRY = 3600       # не разобрались — смотрим ещё раз
+    FEED_BACK = 86400       # раз в сутки проверяем, не открылась ли ссылка с чекера
+
+    def why_of(self, pid: int) -> dict:
+        try:
+            return json.loads(self.store.get(f'mon_why:{pid}') or '{}')
+        except ValueError:
+            return {}
+
+    async def heal_subs(self, results: dict, now_: bool = False) -> bool:
+        """Чекер работает, а у группы на нём нет ни одного сервера: выяснить причину; не открывается ссылка — передать подписку
+        файлом. True — набор на чекерах поменялся, нужно применить."""
+        changed, t = False, time.time()
+        for ch in self.store.checkers():
+            if ch.get('status') != 'running' or not ch.get('api_password'):
+                continue
+            res = results.get(ch['id'])
+            for pid, url in self.subs(ch):
+                key = (ch['id'], pid)
+                if any(p.get('subName') == ck.sub_name(pid) for p in res or []):
+                    self._empty.pop(key, None)
+                    continue
+                n = self._empty[key] = self._empty.get(key, 0) + 1
+                if (n < 2 or t - self._tried.get(key, 0) < self.FEED_RETRY) and not (now_ and t - self._tried.get(key, 0) > 120):
+                    continue        # чекер только что запустился — первый раз не считаем
+                self._tried[key] = t
+                path, _, kh = self.keyfiles()
+                prof = self.store.profile(pid)
+                if not prof:
+                    continue
+                try:
+                    changed |= await asyncio.to_thread(self._heal_one, ch, prof, path, kh)
+                except Exception:  # noqa: BLE001
+                    log.exception('heal sub %s on checker %s', pid, ch['id'])
+        return changed
+
+    def _tenant(self, prof: dict) -> bool:
+        return svc.tenant_group(self.store, prof, self.admins)
+
+    def _why(self, pid: int, ch: dict, text: str, ok: bool = False) -> None:
+        w = self.why_of(pid)
+        by = {k: v for k, v in (w.get('by') or {}).items() if self.store.checker(int(k))}
+        by[str(ch['id'])] = {'name': ch.get('name') or 'Чекер', 'text': text, 'ok': ok}
+        self.store.set(f'mon_why:{pid}', json.dumps({'at': int(time.time()), 'by': by}, ensure_ascii=False))
+
+    def _heal_one(self, ch: dict, prof: dict, path: str, kh: str) -> bool:
+        pid = prof['id']
+        if str(pid) in (ch.get('fed') or {}):
+            self._why(pid, ch, 'подписку передал сам, но чекер не взял из неё ни одного сервера')
+            fed = {**ch['fed'], str(pid): {**ch['fed'][str(pid)], 'put': 0, 'mark': ''}}     # файла может не быть — положить заново
+            self.store.patch_checker(ch['id'], fed=fed)
+            return False
+        try:
+            subfeed.load(prof['mon_sub'], self._tenant(prof))
+        except engine.StepError as e:      # не открылась и у бота — дело в самой ссылке или пользователе
+            self._why(pid, ch, str(e))
+            return False
+        try:
+            bad = subfeed.probe(ck.remote(ch, path, kh), prof['mon_sub'])
+        except engine.StepError as e:
+            self._why(pid, ch, f'не вышло зайти на чекер: {e}')
+            return False
+        if not bad:
+            self._why(pid, ch, 'подписка с чекера открывается, но он ещё не перечитал её — перезапускаю его')
+            self.store.patch_checker(ch['id'], subs_mark='')
+            return True
+        self._why(pid, ch, bad + ' — передаю её чекеру сам', ok=True)
+        fresh = self.store.checker(ch['id']) or ch
+        self.store.patch_checker(ch['id'], fed={**(fresh.get('fed') or {}), str(pid): {'at': int(time.time())}})
+        return True
+
+    def feed_files(self, ch: dict) -> dict[int, str]:
+        """Подписки, которые передаём этому чекеру файлом. Не скачалась — остаётся прежний файл."""
+        out = {}
+        for pid, url in self.subs(ch):
+            prof = self.store.profile(pid)
+            if not url.startswith('file://') or not prof:
+                continue
+            try:
+                out[pid] = subfeed.text(subfeed.load(prof['mon_sub'], self._tenant(prof)), ck.sub_name(pid))
+            except engine.StepError as e:
+                self._why(pid, ch, str(e))
+        return out
+
+    def _refresh_feeds(self, ch: dict, path: str, kh: str) -> bool:
+        """Обновить файлы на чекере (он сам перечитает их за 5 минут); ссылка снова открывается с чекера — вернуть её."""
+        t, fed, back = time.time(), dict(ch.get('fed') or {}), False
+        live = {str(pid) for pid, _ in self.subs(ch)}
+        todo = [k for k, v in fed.items() if k in live and t - float(v.get('put') or 0) >= self.FEED_EVERY]
+        r = ck.remote(ch, path, kh) if todo else None
+        for k in todo:
+            prof = self.store.profile(int(k))
+            if t - float(fed[k].get('at') or 0) >= self.FEED_BACK:
+                fed[k]['at'] = int(t)
+                if not subfeed.probe(r, prof['mon_sub']):
+                    fed.pop(k)
+                    back = True
+                    self._why(int(k), ch, '', ok=True)
+                    continue
+            try:
+                body = subfeed.text(subfeed.load(prof['mon_sub'], self._tenant(prof)), ck.sub_name(int(k)))
+            except engine.StepError as e:
+                self._why(int(k), ch, str(e))
+                continue
+            mark = hashlib.sha256(body.encode()).hexdigest()[:16]
+            if mark != fed[k].get('mark'):
+                ck.put_file(r, int(k), body)
+            fed[k].update(put=int(t), mark=mark)
+        if todo or set(fed) - live:
+            self.store.patch_checker(ch['id'], fed={k: v for k, v in fed.items() if k in live})
+        return back
 
     def keyfiles(self) -> tuple[str, str, str]:
         path, pub = self.runner.bot_key()
@@ -237,7 +355,7 @@ class Monitor:
             lines.append(t)
             self.store.patch_checker(cid, log=lines[-30:])
 
-        self.store.patch_checker(cid, status='installing', error='', log=[])
+        ch = self.store.patch_checker(cid, status='installing', error='', log=[], fed={}) and self.store.checker(cid)   # на новой системе файлов подписок нет
         path, pub, kh = self.keyfiles()
         subs = self.subs(ch)
         try:
@@ -250,6 +368,10 @@ class Monitor:
             return
         await self._resync()  # подписки поменяли, пока ставился чекер, — дописать сразу
         self.soon()
+
+    def resync_now(self) -> None:
+        """Пусть чекеры перечитают подписки сейчас."""
+        self._bg_task(self._resync(force=True))
 
     def resync(self) -> asyncio.Task:
         """Подписки групп изменились — записать их на все установленные чекеры."""
@@ -267,7 +389,8 @@ class Monitor:
             if not force and ch.get('subs_mark') == mark:
                 continue
             try:
-                st = await asyncio.to_thread(ck.apply_subs, ch, subs, path, kh, lambda t: None)
+                files = await asyncio.to_thread(self.feed_files, ch) if ch.get('fed') else {}
+                st = await asyncio.to_thread(lambda: ck.apply_subs(ch, subs, path, kh, lambda t: None, files=files))
                 self.store.patch_checker(ch['id'], status=st, error='', subs_mark=mark)
                 done = True
             except (engine.StepError, OSError) as e:
@@ -382,13 +505,25 @@ class Monitor:
         async with self._lock:
             await self._resync()  # чекер, на котором не тот набор подписок, — поправить до опроса
             results = await self.poll_all()
+            for ch in self.store.checkers():
+                if ch.get('fed') and ch.get('status') == 'running':
+                    path, _, kh = self.keyfiles()
+                    try:
+                        await asyncio.to_thread(self._refresh_feeds, ch, path, kh)
+                    except (engine.StepError, OSError) as e:
+                        log.info('feed checker %s: %s', ch['id'], e)
+            if await self.heal_subs(results, now_=not count):
+                self._bg_task(self._resync())
             from . import billing
             stop = billing.paused_profiles(self.store)  # подписка владельца на паузе — группу не проверяем и не чиним
             for prof in self.store.profiles():
                 if prof.get('mon_sub') and prof['id'] not in stop:
                     try:
                         await self.check_group(prof, results, count=count)
+                        if self.store.get(f'mon_err:{prof["id"]}'):
+                            self.store.set(f'mon_err:{prof["id"]}', '')
                     except engine.StepError as e:  # панель группы недоступна — в следующий раз
+                        self.store.set(f'mon_err:{prof["id"]}', str(e)[:200])
                         log.info('monitor group %s: %s', prof['id'], e)
                     except Exception:  # noqa: BLE001 — странный ответ одной панели не оставляет без проверки остальные группы
                         log.exception('monitor group %s', prof['id'])
