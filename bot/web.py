@@ -15,6 +15,7 @@ import secrets
 import shlex
 import socket
 import time
+import urllib.parse
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote
 
@@ -5591,9 +5592,31 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return {'text': 'Нет ни одного работающего чекера для этой группы.', 'by': []}
         if e := store.get(f'mon_err:{p["id"]}'):
             return {'text': f'Панель группы не отвечает: {e}', 'by': []}
-        by = monitor.why_of(p['id']).get('by') or {}
-        rows = [[c.get('name') or 'Чекер', 'чекер не отвечает' if c.get('poll_error') else (by.get(str(c['id'])) or {}).get('text') or ''] for c in run]
-        return {'text': '', 'by': [x for x in rows if x[1]]}
+        return {'text': '', 'by': []}
+
+    @r.get('/api/profiles/{pid}/hosts/why')
+    async def group_why(request):
+        """Почему у группы нет ни одной проверки — сразу, не дожидаясь опроса: ссылка, пользователь, чекеры."""
+        from . import subfeed
+        p = profile_or_404(request.match_info['pid'], request)
+        if not p.get('mon_sub'):
+            return J({'text': 'У группы не указана подписка для проверки.', 'by': []})
+        w = sub_why(p)
+        if w.get('text'):
+            return J(w)
+        (hosts,), _ = await cached(p, 'hosts')
+        host = urllib.parse.urlsplit(p['mon_sub']).hostname or ''
+        try:
+            cfgs = await asyncio.to_thread(subfeed.load, p['mon_sub'], svc.tenant_group(store, p, admins))
+        except engine.StepError as e:
+            return J({'text': f'Ссылка подписки ({host}) не годится: {e}.', 'by': [], 'renew': True})
+        live = [h for h in hosts if h.get('address') and not h.get('isDisabled')]
+        fit = sum(1 for h in live if subfeed.has(cfgs, h))
+        by = [list(x) for x in mon().report(p, live)]
+        if live and not fit:
+            return J({'text': f'В подписке ({host}) серверов: {len(cfgs)}, но ни одного хоста этой группы среди них нет. Похоже, указана подписка от другой панели '
+                              'или у её пользователя нет нужных сквадов.', 'by': by, 'renew': True})
+        return J({'text': f'Подписка ({host}) в порядке: в ней {fit} из {len(live)} включённых хостов.', 'by': by})
 
     @r.get('/api/profiles/{pid}/hosts/{uuid}/why')
     async def host_why(request):
@@ -5629,7 +5652,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             err = json.loads(store.get(f'mon_cover:{p["id"]}') or '{}').get('err') or ''
             return J({'text': 'В подписке пользователя чекеров этого хоста нет' + (f', а проверить его сквады не вышло: {err}.' if err else
                       '. Сквады у него подходящие — проверьте в панели, не ограничен ли хост и активен ли пользователь.')})
-        by = [f'{a}: {b}' for a, b in w.get('by') or []]
+        by = [f'{a}: {b}' for a, b in mon().report(p, hosts)]
         return J({'text': 'В подписке чекеров хост есть. ' + ('; '.join(by) + '.' if by else 'Первый результат обычно приходит за 5–10 минут.')})
 
     @r.get('/api/profiles/{pid}/hosts/watch')
@@ -5790,7 +5813,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Завести в панели группы пользователя для проверки из России и подключить его подписку к чекерам."""
         from . import checker as ck, subfeed
         p = profile_or_404(request.match_info['pid'], request)
-        if p.get('mon_sub'):
+        b = await body(request) if request.can_read_body else {}
+        if p.get('mon_sub') and not b.get('renew'):
             raise ApiError('Подписка для проверки уже указана')
         panel = engine.Panel(p['panel_url'], p['panel_token'], p.get('panel_cookie', ''))
         try:

@@ -77,7 +77,7 @@ function hostsWatch(pid) {
   return h('div', { class: 'hs' }, sum,
     X.enabled || sel ? null : hostNoSub(pid),
     sel || !X.enabled ? null : h('div', { class: 'list go-list', style: 'margin-bottom:14px' }, switchRow('Добавлять хосты самому', 'Новые попадут в проверку сразу. Выключенные вручную бот не трогает', X.auto !== false, setAuto)),
-    (y => X.enabled && !sel && on.length && on.every(r => r.s.k === 'wait') && y && (y.text || (y.by || []).length) ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Почему ещё нет проверок'), y.text || y.by.map(b => h('div', null, `${b[0]}: ${b[1]}`)))) : null)(X.why),
+    X.enabled && !sel && on.length && on.every(r => r.s.k === 'wait') ? groupWhy(pid) : null,
     X.cover_err && !sel ? h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не проверил сквады пользователя чекеров'), X.cover_err + '. Если новые хосты долго ждут первую проверку, добавьте ему их сквад в панели.')) : null,
     h('div', { class: 'hs-find' }, h('label', { class: 'field-s hw-q', style: 'margin:0' }, ic('search'), h('span', { class: 'sr' }, 'Поиск'),
       h('input', { 'data-k': 'hq', type: 'search', placeholder: 'Название, адрес или тег', value: UI.hq || '', oninput: e => { UI.hq = e.target.value; render(); } })),
@@ -100,6 +100,16 @@ function hostFilter(all) {
   close = modal({ title: 'Показать хосты', low: true, body: h('div', { class: 'form' },
     fld('Тип', h('div', { class: 'chips' }, chip('', 'Любой'), ['node', 'loose', 'balancer', 'disabled'].filter(k => count(x => x.kind === k)).map(k => chip(k, `${HKIND[k]} ${count(x => x.kind === k)}`)), lost ? chip('lost', `Не в подписке ${lost}`) : null)),
     tags.length ? fld('Тег', h('div', { class: 'chips' }, tags.slice(0, 40).map(g => chip('#' + g, `${g} ${count(x => (x.tags || []).includes(g))}`)))) : null) });
+}
+/* ни один хост не проверен — причину спрашиваем сразу, по каждому чекеру */
+function groupWhy(pid) {
+  const W = D.gwhy || (D.gwhy = {}), x = W[pid];
+  if (!x || (!x.loading && Date.now() - x.at > 60e3)) { W[pid] = { ...(x || {}), loading: true, at: Date.now() };
+    api(`profiles/${pid}/hosts/why`).then(r => ({ r }), e => ({ r: { text: 'Не вышло выяснить: ' + e.message, by: [] } })).then(v => { W[pid] = { ...v, at: Date.now() }; render(true); }); }
+  const r = W[pid].r;
+  return h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('radar')), h('div', { class: 'grow', style: 'overflow-wrap:anywhere' }, h('b', null, 'Почему ещё нет проверок'),
+    !r ? 'Смотрю подписку и чекеры, до полминуты…' : [r.text, (r.by || []).map(b => h('div', { style: 'margin-top:6px' }, h('b', { style: 'display:inline' }, b[0] + ': '), b[1])),
+      r.renew ? h('div', { class: 'chips', style: 'margin-top:10px' }, makeSub(pid, 's primary', true), btn('Указать другую', () => go(`group/${pid}/mon/sub`), 's')) : null]));
 }
 const hostNoSub = pid => h('div', { class: 'notice', style: 'margin-bottom:14px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Проверка из России не подключена'), 'Чекерам нужна подписка этой группы, без неё хосты не проверяются.',
   h('div', { class: 'chips', style: 'margin-top:10px' }, makeSub(pid, 's primary'), btn('Указать свою', () => go(`group/${pid}/mon/sub`), 's'))));

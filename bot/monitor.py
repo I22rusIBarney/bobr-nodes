@@ -255,6 +255,35 @@ class Monitor:
                     log.exception('heal sub %s on checker %s', pid, ch['id'])
         return changed
 
+    def report(self, prof: dict, hosts: list[dict]) -> list[tuple[str, str]]:
+        """По каждому чекеру группы — что он сейчас знает о её хостах: [(чекер, словами)]. Без новых запросов."""
+        out, why = [], self.why_of(prof['id']).get('by') or {}
+        for ch in self.store.checkers():
+            if ch.get('status') != 'running' or not any(pid == prof['id'] for pid, _ in self.subs(ch)):
+                continue
+            name, res = ch.get('name') or 'Чекер', self.results.get(ch['id'])
+            if ch['id'] not in self.results:
+                out.append((name, 'бот ещё не опрашивал его после запуска'))
+                continue
+            if res is None:
+                out.append((name, 'не отвечает: ' + (ch.get('poll_error') or 'нет связи')))
+                continue
+            mine = [p for p in res if p.get('subName') == ck.sub_name(prof['id'])]
+            if not mine:
+                out.append((name, (why.get(str(ch['id'])) or {}).get('text') or 'не получил из подписки ни одного сервера, выясняю почему'))
+                continue
+            done = [p for p in mine if p.get('lastCheck')]
+            if not done:
+                out.append((name, f'получил серверов: {len(mine)}, первый замер ещё идёт'))
+            elif not self.healthy(res):
+                out.append((name, f'не открывает вообще ничего, ни в одной группе ({len(res)} серверов). Похоже, у самого чекера нет выхода в интернет, поэтому его замеры не учитываю'))
+            else:
+                keys = {(p.get('server'), int(p.get('port') or 0)) for p in mine}
+                fit = sum(1 for h in hosts if (h.get('address'), int(h.get('port') or 0)) in keys)
+                out.append((name, f'получил серверов: {len(mine)}, проверил: {len(done)}, открываются: {sum(1 for p in done if p.get("online"))}'
+                            + ('' if fit else '. Но их адреса не совпадают с хостами группы: похоже, подписка от другой панели')))
+        return out
+
     def _tenant(self, prof: dict) -> bool:
         return svc.tenant_group(self.store, prof, self.admins)
 

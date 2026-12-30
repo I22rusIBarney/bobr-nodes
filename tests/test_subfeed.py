@@ -173,3 +173,47 @@ def test_button_connects_group(tmp_path, monkeypatch):
         finally:
             await c.close()
     asyncio.run(go())
+
+
+def test_reason_is_shown_at_once(tmp_path, monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from bot.access import Access
+    from bot.pcache import CACHE
+    from bot.runner import Runner
+    from bot.web import build_web
+    from tests.test_tenant_guard import init_data
+    st = Store(tmp_path / 'db')
+    pid = st.save_profile({'name': 'gisem', 'panel_url': 'https://p-why', 'panel_token': 't', 'mon_sub': 'https://sub.ex.com/A'})
+    runner = Runner(st, None, tmp_path / 'logs')
+    mon = M.Monitor(st, runner, None, {1})
+    cid = st.save_checker({'name': 'Москва', 'ip': '203.0.113.1', 'status': 'running', 'api_password': 'x'})
+    hosts = [{'uuid': 'h1', 'remark': 'USA', 'address': 'n04.ex.com', 'port': 8443}, {'uuid': 'h2', 'remark': 'Нет в подписке', 'address': 'zz', 'port': 1}]
+
+    async def go():
+        c = TestClient(TestServer(build_web(st, runner, '42:TEST', {1}, access=Access(st, {1}), data_dir=tmp_path, monitor=mon)))
+        await c.start_server()
+
+        async def why():
+            CACHE.put(st.profile(pid), 'hosts', hosts)
+            r = await c.get(f'/api/profiles/{pid}/hosts/why', headers={'X-Init-Data': init_data(1)})
+            assert r.status == 200, await r.text()
+            return await r.json()
+        try:
+            answer(monkeypatch, CFGS)
+            d = await why()
+            assert '1 из 2' in d['text'] and d['by'] == [['Москва', 'бот ещё не опрашивал его после запуска']]
+            row = {'subName': ck.sub_name(pid), 'server': 'n04.ex.com', 'port': 8443, 'lastCheck': 1, 'online': True}
+            for res, say in ((None, 'не отвечает'), ([], 'ни одного сервера'), ([{**row, 'lastCheck': 0}], 'первый замер'), ([{**row, 'online': False}] * 3, 'нет выхода в интернет'),
+                             ([row], 'открываются: 1'), ([{**row, 'server': 'чужой'}], 'от другой панели')):
+                mon.results = {cid: res}
+                assert say in (await why())['by'][0][1], say
+            answer(monkeypatch, [cfg('Другая', 'other.ex.com')])
+            d = await why()
+            assert d['renew'] and 'другой панели' in d['text']
+            answer(monkeypatch, b'', 404)
+            d = await why()
+            assert d['renew'] and 'не годится' in d['text'] and '/A' not in d['text']      # саму ссылку не показываем
+        finally:
+            await c.close()
+    asyncio.run(go())
