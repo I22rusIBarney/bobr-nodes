@@ -26,7 +26,7 @@ from .pcache import CACHE as PC
 from .pcache import HOT as PC_HOT
 from .access import INVITE_PREFIX, Access, uname
 from .bcloud import BcloudError, BcloudUnavailable
-from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
+from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, buys_again, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
@@ -5469,7 +5469,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             msg = 'Повторяю с места остановки — сервер не трогаю'
         store.update_job(j['id'], status='queued', error='')
         runner.start(j['id'])
-        return J({'ok': True, 'rebuy': not j['data'].get('server_id') and j['data'].get('kind') not in SERVICE_KINDS, 'message': msg})
+        return J({'ok': True, 'rebuy': buys_again(d), 'message': msg})
 
     @r.post('/api/jobs/{jid}/access')
     async def job_access(request):

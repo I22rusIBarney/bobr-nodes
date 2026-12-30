@@ -160,11 +160,8 @@ def install_cmd(domain: str, secret: str, node_port: int, panel_ips: list[str], 
         'echo XE_MOVED; fi; '
         f'for p in {" ".join(map(str, ports))}; do if ss -Hltnp "sport = :$p" | grep -vE \'"(rw-core|xray|docker-proxy)"\' | grep -q .; then '
         'echo "XE_BUSY $p"; ss -Hltnp "sport = :$p" | head -2; exit 0; fi; done; '
-        '(apt-get update -qq; apt-get install -y -qq curl ca-certificates openssl >/dev/null) >/dev/null 2>&1; '
-        'if ! command -v docker >/dev/null; then curl -fsSL https://get.docker.com | sh >/dev/null 2>&1 || '
-        'apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1; fi; '
-        'command -v docker >/dev/null || { echo XE_NODOCKER; exit 0; }; systemctl enable --now docker >/dev/null 2>&1; '
-        'docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin docker-compose-v2 >/dev/null 2>&1; '
+        + engine.APT_PREP + '(apt-get update -qq; apt-get install -y -qq curl ca-certificates openssl >/dev/null) >/dev/null 2>&1; '
+        + engine.docker_cmd('XE_NODOCKER')
         + engine.NET_TUNE + le +
         f'mkdir -p {CERT_DIR} /var/log/remnanode; '
         + (f'[ -s {CERT_DIR}/cert.pem ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 '
@@ -195,7 +192,7 @@ def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ip
             hy2: bool = False, email: str = '') -> None:
     log(('ставлю ноду Hysteria2: Docker, сертификат Let\'s Encrypt' if hy2 else 'ставлю ноду XHTTP + VLESS Encryption: Docker')
         + ' и remnawave/node' + (', сертификат для CDN' if cdn and not hy2 else '') + ' (до 5 минут)')
-    rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn and not hy2, hy2=hy2, email=email), 1200)
+    rc, out = r.run(install_cmd(domain, secret, node_port, panel_ips, cdn and not hy2, hy2=hy2, email=email), 3000)
     out = engine.strip_ansi(out)
     if 'NET_BBR' in out:
         log('сеть сервера настроена: BBR + fq, буферы TCP/UDP по памяти, TCP Fast Open')
@@ -205,7 +202,7 @@ def install(r: engine.Remote, domain: str, secret: str, node_port: int, panel_ip
         raise engine.StepError('порт ' + out.split('XE_BUSY', 1)[1].strip()[:200] + ' на сервере занят другой программой — '
                                'поставьте ноду заново с переустановкой системы')
     if 'XE_NODOCKER' in out:
-        raise engine.StepError('не удалось поставить Docker')
+        raise engine.StepError(engine.docker_fail(out, 'XE_NODOCKER'))
     if 'XE_LEFAIL' in out:
         raise engine.StepError("Let's Encrypt не выдал сертификат (нужен открытый порт 80 и A-запись домена на этот сервер): "
                                + out.split('XE_LEFAIL', 1)[1].strip()[-300:])

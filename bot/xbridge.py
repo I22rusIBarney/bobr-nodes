@@ -441,10 +441,7 @@ def install_cmd(secret: str, node_port: int, listen: int, panel_ips: list[str], 
         f'if ss -Hltnp "sport = :{int(listen)}" | grep -vE \'"(rw-core|xray|remnanode)"\' | grep -q . '
         '&& ! docker ps --format "{{.Names}}" 2>/dev/null | grep -qx remnanode; then echo "XB_BUSY"; '
         f'ss -Hltnp "sport = :{int(listen)}" | head -3; exit 0; fi; '
-        'if ! command -v docker >/dev/null; then (apt-get update -qq && apt-get install -y -qq docker.io docker-compose-v2) >/dev/null 2>&1 '
-        '|| curl -fsSL https://get.docker.com | sh >/dev/null 2>&1; fi; '
-        'command -v docker >/dev/null || { echo XB_NODOCKER; exit 0; }; systemctl enable --now docker >/dev/null 2>&1; '
-        'docker compose version >/dev/null 2>&1 || { apt-get install -y -qq docker-compose-plugin docker-compose-v2 >/dev/null 2>&1; }; '
+        + engine.APT_PREP + engine.docker_cmd('XB_NODOCKER') +
         f'mkdir -p {NODE_DIR} && echo {comp} | base64 -d > {NODE_DIR}/docker-compose.yml && chmod 600 {NODE_DIR}/docker-compose.yml; '
         f'cd {NODE_DIR} && timeout 600 docker compose pull -q >/dev/null 2>&1; docker compose up -d >/dev/null 2>&1 || {{ echo XB_UPFAIL; '
         'docker compose up -d 2>&1 | tail -5; exit 0; }; '
@@ -458,12 +455,12 @@ def install_cmd(secret: str, node_port: int, listen: int, panel_ips: list[str], 
 
 def install(r: engine.Remote, secret: str, node_port: int, listen: int, panel_ips: list[str], log, image: str = IMAGE) -> None:
     log('ставлю ноду на вход: Docker и контейнер remnawave/node (первый раз — до пары минут)')
-    rc, out = r.run(install_cmd(secret, node_port, listen, panel_ips, image), 900)
+    rc, out = r.run(install_cmd(secret, node_port, listen, panel_ips, image), 3000)
     out = engine.strip_ansi(out)
     if 'XB_BUSY' in out:
         raise engine.StepError(f'порт {listen} на сервере входа занят другой программой: ' + out.split('XB_BUSY', 1)[1].strip()[:200])
     if 'XB_NODOCKER' in out:
-        raise engine.StepError('не удалось поставить Docker на сервер входа')
+        raise engine.StepError('сервер входа: ' + engine.docker_fail(out, 'XB_NODOCKER'))
     if 'XB_UPFAIL' in out or 'XB_DOWN' in out:
         raise engine.StepError('контейнер ноды на входе не запустился: ' + out.strip()[-300:])
     if 'XB_OK' not in out:
