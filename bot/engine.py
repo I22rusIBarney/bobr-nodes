@@ -1880,9 +1880,16 @@ APT_BUSY = (
     'n=$(stat -c %i "$f" 2>/dev/null) && grep -q ":$n " /proc/locks 2>/dev/null && return 0; done; '
     '[ -n "$(uu)" ] || pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev/null; }; '
 )
+# Пауза автообновлений на время установки: таймеры останавливаем, и systemd сам вернёт их через час — даже если бот
+# пропадёт посреди установки. Перезагрузка тоже их возвращает (они остаются включёнными). Выключенные не трогаем.
+PAUSE_APT = (
+    'T=""; for t in apt-daily.timer apt-daily-upgrade.timer; do systemctl is-active -q $t 2>/dev/null && T="$T $t"; done; '
+    'if [ -n "$T" ] && systemd-run -q --collect --unit=bnodes-apt-back --on-active=3600 systemctl start $T >/dev/null 2>&1; then '
+    'systemctl stop $T >/dev/null 2>&1; echo APT_PAUSED; fi; '
+)
 # первый заход: занято ли; автообновление просим остановиться
 FREE_APT = (
-    APT_BUSY + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
+    APT_BUSY + PAUSE_APT + 'busy || { echo APT_FREE; exit 0; }; [ -n "$(uu)" ] && echo APT_UU; '
     'systemctl stop apt-daily-upgrade.service apt-daily.service >/dev/null 2>&1; '
     'for p in $(uu); do kill -TERM $p 2>/dev/null; done; sleep 2; busy && echo APT_BUSY || echo APT_FREE'
 )
@@ -1921,6 +1928,8 @@ def free_apt(r, log) -> None:
     start = time.time()
     try:
         _, out = r.run(FREE_APT, 120)
+        if 'APT_PAUSED' in out:
+            log('автообновления системы на паузе на время установки, через час включатся сами')
         if 'APT_FREE' in out:
             if 'APT_UU' in out:
                 log('на сервере шли автообновления системы — остановил их')
