@@ -29,7 +29,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-hosts.js': 'application/javascript', 'app-protect.js': 'application/javascript', 'app-hubs.js': 'application/javascript', 'app-emoji.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-hosts.js': 'application/javascript', 'app-protect.js': 'application/javascript', 'app-hubs.js': 'application/javascript', 'app-osup.js': 'application/javascript', 'app-emoji.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -5817,13 +5817,30 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         await asyncio.sleep(0)
         return J({'ok': True})
 
+    @r.get('/api/profiles/{pid}/os')
+    async def os_get(request):
+        """Ход обновления серверов — страница спрашивает раз в несколько секунд; ?log=1 — и прошлые обновления."""
+        p = profile_or_404(request.match_info['pid'], request)
+        ou = pilot().osup
+        return J({**ou.state(p['id']), **({'runs': ou.runs(p['id'])} if request.query.get('log') else {})})
+
     @r.post('/api/profiles/{pid}/os')
     async def os_now(request):
-        """Обновить систему на серверах группы сейчас: в фоне, по одному."""
-        p = profile_or_404(request.match_info['pid'], request)
-        if not pilot().osup.start(p):
+        """Серверы группы: {} — обновить все, {pick: [uuid]} — только эти, {reboot: [uuid]} — перезагрузить, {stop: true} — остановиться после текущего."""
+        p, b, ou = profile_or_404(request.match_info['pid'], request), await body(request), pilot().osup
+        if b.get('stop'):
+            if not ou.stop(p['id']):
+                raise ApiError('Обновление уже закончилось')
+            return J(ou.state(p['id']))
+        lists = {}
+        for k in ('pick', 'reboot'):
+            if k in b:
+                if not isinstance(b[k], list) or not b[k] or not all(isinstance(u, str) for u in b[k]):
+                    raise ApiError('Не выбран ни один сервер')
+                lists[k] = b[k][:200]
+        if not ou.start(p, only=lists.get('reboot'), pick=lists.get('pick')):
             raise ApiError('Обновление уже идёт')
-        return J({'ok': True})
+        return J(ou.state(p['id']))
 
     @r.post('/api/profiles/{pid}/background')
     async def group_background(request):

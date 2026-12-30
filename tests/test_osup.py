@@ -199,3 +199,77 @@ def test_broken_package_is_named(tmp_path):
     res, calls = script(tmp_path, SIM, fail=f'x"; printf "%s\\n" "{out}'.replace('\n', '" "') + '"; echo "E: Sub-process /usr/bin/dpkg returned an error code (1)')
     assert res == {'error': 'не встал пакет grub-pc: grub-install: error: cannot find a device for /boot/grub.'}
     assert '-f install' in calls and calls.count('--only-upgrade') == 2      # донастроили и попробовали ещё раз
+
+
+def test_progress_and_steps():
+    assert osup.progress('OS_WAIT\nOS_SET 0') == ('check', 0) and osup.progress('OS_WAIT\nOS_PKGS 0\nOS_SET 0') == ('check', 0)
+    assert osup.progress('OS_WAIT\nOS_PKGS 10\nOS_SET 5') == ('install', 25) and osup.progress('OS_WAIT\nOS_PKGS 2\nOS_SET 40') == ('install', 99)
+    seen, s = [], Server()
+    osup.update(s.run, lambda: True, True, s.sleep, lambda: s.t, tell=lambda k, pct=0: seen.append(k))
+    assert [k for i, k in enumerate(seen) if not i or seen[i - 1] != k] == ['check', 'reboot', 'link']
+
+
+def test_poll_sees_packages(tmp_path):
+    """Команду опроса выполняем по-настоящему: на середине установки и в конце."""
+    cmd = osup.POLL.replace(osup.DIR, str(tmp_path))
+    run = lambda: subprocess.run(['bash', '-c', cmd], capture_output=True, text=True).stdout  # noqa: E731
+    assert osup.progress(run()) == ('check', 0)
+    (tmp_path / 'part').write_text('OS_PKGS 4\n')
+    (tmp_path / 'err').write_text('Unpacking a (2) over (1) ...\nUnpacking b (2) ...\nSetting up a (2) ...\nProcessing triggers\n')
+    out = run()
+    assert 'OS_WAIT' in out and 'OS_END' not in out and osup.progress(out) == ('install', 37)
+    (tmp_path / 'out').write_text('OS_PKGS 4\nOS_DONE 4 1\n')
+    assert 'OS_END' in run() and osup.parse(run()) == {'n': 4, 'sec': 1}
+
+
+def drive(pilot, prof, during=None, **kw):
+    async def go():
+        assert pilot.osup.start(prof, **kw)
+        while pilot.osup.running:
+            if during:
+                during()
+            await asyncio.sleep(.005)
+        await asyncio.sleep(.03)
+    asyncio.run(go())
+    return pilot.osup.state(prof['id'])
+
+
+def test_stop_continue_retry_and_history(env, monkeypatch):  # noqa: F811
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node(x) for x in 'abcd']
+    ou, seen, bad = pilot.osup, [], {'a'}
+    monkeypatch.setattr(ou, 'targets', lambda p, ns: ([{'uuid': u, 'name': u} for u in 'abcd'], []))
+
+    def one(p, t, reboot):
+        seen.append(t['uuid'])
+        if t['uuid'] == 'b' and len(seen) == 2:
+            live = ou.state(prof['id'])
+            assert live['now'] == 'b' and [x['uuid'] for x in live['rest']] == ['b', 'c', 'd'] and len(live['done']) == 1 and not live['cut']
+            assert ou.stop(prof['id']) and ou.state(prof['id'])['halting']
+        return {'error': 'apt: x'} if t['uuid'] in bad else {'n': 1, 'sec': 0, 'need': False, 'self': False}
+    monkeypatch.setattr(ou, 'one', one)
+    st = drive(pilot, prof)
+    assert seen == ['a', 'b'] and st['halted'] == 2 and [x['uuid'] for x in st['rest']] == ['c', 'd'] and not st['running'] and not st['cut']
+    assert 'Остановлено по вашей просьбе' in bot.sent[-1][1] and not ou.stop(prof['id'])
+    st = drive(pilot, prof, pick=['c', 'd'])                    # продолжить: прежние итоги остаются
+    assert seen[2:] == ['c', 'd'] and st['rest'] == [] and {x['uuid'] for x in st['done']} == set('abcd')
+    bad.clear()
+    st = drive(pilot, prof, pick=['a'])                         # повторить неудачный
+    assert seen[4:] == ['a'] and not [x for x in st['done'] if x.get('error')] and st['avg'] >= 1
+    runs = ou.runs(prof['id'])
+    assert [[x['uuid'] for x in r['done']] for r in runs] == [['a'], ['c', 'd'], ['a', 'b']] and runs[2]['left'] == 2
+
+
+def test_retry_of_unreachable_says_why(env, monkeypatch):  # noqa: F811
+    store, prof, pilot, pl, bot = env
+    pl.nodes = [node('a', connected=False)]
+    monkeypatch.setattr(pilot.osup, 'targets', lambda p, ns: ([], []))
+    st = drive(pilot, prof, pick=['a', 'gone'])
+    assert [(x['uuid'], x['error']) for x in st['done']] == [('a', 'нода не на связи с панелью')]
+
+
+def test_cut_by_restart(env):  # noqa: F811
+    store, prof, pilot, pl, bot = env
+    pilot.put(f'ap:os:{prof["id"]}', {'on': True, 'now': 'b', 'done': [], 'rest': [{'uuid': 'b', 'name': 'b'}]})
+    st = pilot.osup.state(prof['id'])
+    assert st['cut'] and not st['running'] and pilot.osup.runs(prof['id']) == []

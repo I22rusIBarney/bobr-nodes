@@ -14,16 +14,6 @@ const section = (title, ...kids) => [h('div', { class: 'section-h' }, h('h2', nu
 
 /* ═════════ Автоматизация ═════════ */
 const osWhy = e => /Connection refused|timed out|No route to host/i.test(e) ? `Порт ${(/port (\d+)/.exec(e) || [0, 22])[1]} не отвечает боту` : e.replace(/^(SSH|apt): /, '');
-function osLast(s) {   // чем кончилось последнее обновление серверов
-  if (s.running) return h('div', null, h('b', null, 'Идёт обновление'), h('div', { class: 'muted' }, [s.now ? `сейчас ${s.now}` : 'готовлюсь', `готово ${(s.done || []).length}`, s.left ? `осталось ${s.left}` : ''].filter(Boolean).join(' · ')));
-  if (!(s.done || []).length) return h('div', { class: 'muted' }, 'Ещё не запускали.');
-  const bad = s.done.filter(x => x.error), need = s.done.filter(x => x.need), ok = s.done.filter(x => !x.error && !x.skip);
-  return h('div', null, h('b', null, `Последний раз ${ago(s.at * 1000)}: ${pl(ok.length, 'сервер', 'сервера', 'серверов')}, пакетов ${ok.reduce((n, x) => n + (x.n || 0), 0)}`),
-    need.length ? h('div', { style: 'color:var(--warn);margin-top:4px' }, 'Ждут перезагрузки: ' + need.map(x => x.name).join(', ')) : null,
-    bad.length ? h('div', { style: 'margin-top:12px' }, h('b', null, `Не обновились: ${bad.length}`), bad.map(x => h('div', { style: 'margin-top:8px;overflow-wrap:anywhere' }, x.name,
-      h('div', { class: 'muted' }, osWhy(x.error))))) : null,
-    (s.noway || []).length ? h('div', { class: 'muted', style: 'margin-top:4px' }, 'Нет входа по SSH: ' + s.noway.join(', ')) : null);
-}
 /* SSH на нодах — только для бота */
 function sshSection(g, a, save) {
   const s = a.ssh || {}, rows = s.rows || [], closed = rows.filter(x => x.state === 'closed'), hour = rows.filter(x => x.state === 'hour'), bad = rows.filter(x => x.state === 'err' || (x.err && x.state !== 'skip')), skip = rows.filter(x => x.state === 'skip');
@@ -51,7 +41,7 @@ function sshSection(g, a, save) {
 }
 const sheet2 = (...kids) => h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:22px' }, ...kids);
 /* короткий список: что сейчас включено — видно сразу, сами настройки на отдельных страницах (адрес group/<группа>/auto/<страница>) */
-const ASET = { nodes: ['Обновление нод', 'up'], os: ['Обновление серверов', 'server'], ssh: ['Вход по SSH', 'key'], load: ['Нагрузка и онлайн', 'chart'], fix: ['Автоматический перезапуск', 'refresh'],
+const ASET = { nodes: ['Обновление нод', 'up'], os: ['Обновление серверов', 'server'], 'os-queue': ['Очередь обновления', 'server'], 'os-log': ['Прошлые обновления', 'clock'], ssh: ['Вход по SSH', 'key'], load: ['Нагрузка и онлайн', 'chart'], fix: ['Автоматический перезапуск', 'refresh'],
   rent: ['Аренда серверов', 'wallet'], scale: ['Докупка нод', 'plus'] };
 const WDAYS = ['по понедельникам', 'по вторникам', 'по средам', 'по четвергам', 'по пятницам', 'по субботам', 'по воскресеньям'];
 const whenText = (day, hour) => { const t = `${day == null ? 'каждый день' : WDAYS[day]} в ${hour}:00`; return t[0].toUpperCase() + t.slice(1); };
@@ -74,7 +64,7 @@ function autoHub(g, a, st) {
   // [что сейчас, требует внимания]
   const now = {
     nodes: [a.update ? whenText(a.weekday, a.hour) : 'Выключено', a.update && ((a.last || {}).failed || []).length],
-    os: os.running ? ['Идёт сейчас'] : osBad ? [`Не обновились: ${srv(osBad)}`, 1] : need ? [`Ждут перезагрузки: ${srv(need)}`, 1] : [a.os ? whenText(a.os_day, a.os_hour) : 'Выключено'],
+    os: os.running ? [osNow(os).total ? `Идёт: ${osNow(os).done.length} из ${osNow(os).total}` : 'Идёт сейчас'] : os.cut ? ['Прервалось, можно продолжить', 1] : osBad ? [`Не обновились: ${srv(osBad)}`, 1] : need ? [`Ждут перезагрузки: ${srv(need)}`, 1] : [a.os ? whenText(a.os_day, a.os_hour) : 'Выключено'],
     ssh: ssh.busy ? ['Обхожу серверы…'] : a.ssh_lock && sshBad ? [`Не закрылся: ${srv(sshBad)}`, 1] : hour ? [`Открыт на время: ${srv(hour)}`] : [a.ssh_lock ? 'Только для бота' + (closed ? ` · ${srv(closed)}` : '') : 'Открыт для всех'],
     load: full ? [`Заполнены: ${pl(full, 'нода', 'ноды', 'нод')}`, 1] : [[a.load ? 'Бот следит' : 'Не следит', a.online_max ? `до ${a.online_max} онлайн на ноду` : ''].filter(Boolean).join(' · ')],
     fix: [luxOn() && a.lux_restart ? (a.mem_restart ? 'Xray и зависший сервер' : 'Зависший сервер') : a.mem_restart ? 'Xray, когда кончается память' : 'Выключен'],
@@ -100,16 +90,7 @@ const AUTO_PAGE = {
         last.date ? h('div', null, h('b', null, `Последний раз ${dayText(last.date)}`), h('div', { class: 'muted' }, last.tag ? `Версия ${last.tag}, обновлено нод: ${(last.done || []).length}` : 'Обновлять было нечего'),
           bad.map(x => h('div', { style: 'color:var(--warn);margin-top:4px;overflow-wrap:anywhere' }, `${x.name}: ${x.result || 'не обновилась'}`))) : null) : null];
   },
-  os(g, a, save) {
-    const run = () => confirmAct({ title: 'Обновить систему на серверах?', icon: ['up', 'run'], ok: 'Обновить', text: ['Все ноды группы на связи, по одному серверу. Займёт от нескольких минут до часа и больше, итог придёт в Telegram.',
-      a.os_reboot ? 'Если серверу нужна перезагрузка, бот её сделает: нода пропадёт на минуту-две.' : 'Перезагружать серверы бот не будет.'],
-      fn: async () => { await api(`profiles/${g.id}/os`, 'POST', {}); a.os_last = { ...(a.os_last || {}), running: true, now: '', done: [] }; render(); toast('Обновление началось'); } });
-    return [h('div', { class: 'list', style: 'margin-bottom:10px' },
-      switchRow('Обновлять систему', 'Раз в неделю свежие пакеты Ubuntu и Debian, по одному серверу. Docker и настройки бот не трогает', a.os, v => save({ os: v })),
-      switchRow('Перезагружать, если нужно', 'Для нового ядра. Нода пропадает на минуту-две, следующая — когда эта вернулась. Сервер с ботом или панелью бот не перезагружает', a.os_reboot, v => save({ os_reboot: v }))),
-    sheet2(a.os ? fld('Когда', h('div', { class: 'chips' }, daySel(a, a.os_day, x => save({ os_day: x })), hourSel(a.os_hour, x => save({ os_hour: x }))), 'По часам этого устройства.') : null, osLast(a.os_last || {}),
-      h('div', null, (a.os_last || {}).running ? btn('Обновить состояние', () => { delete GD['a' + g.id]; render(); }, 's', 'refresh') : btn('Обновить сейчас', run, 's', 'up')))];
-  },
+  os: osPage, 'os-queue': (g, a, save, st) => osQueue(g, a, st), 'os-log': (g, a, save, st) => osLog(g, a, st),
   ssh: (g, a, save) => sshSection(g, a, save),
   load(g, a, save, st) {
     const on = a.online || [];
