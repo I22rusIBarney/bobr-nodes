@@ -13,7 +13,7 @@ from . import xbridge as xb
 
 FLAGGED_FP = ('chrome', 'safari', 'ios')   # uTLS-отпечатки на подозрении у ТСПУ (Chrome 133 — подтверждено)
 XRAY_MIN = 'v26.10.21'                     # с этой версии — XHTTP с ограничением соединений и свежие отпечатки
-ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge', 'join', 'provider')
+ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge', 'join', 'fallback', 'provider')
 
 
 def semver(v: str) -> tuple[int, int, int] | None:
@@ -175,7 +175,7 @@ def xray_rec(nodes: list[dict], target: str) -> dict | None:
 
 
 def sort_recs(recs: list[dict]) -> list[dict]:
-    return sorted((r for r in recs if r), key=lambda r: ORDER.index(r['kind']))
+    return sorted((r for r in recs if r), key=lambda r: ORDER.index(r['kind']) if r['kind'] in ORDER else len(ORDER))   # новый вид без места в списке — в конец, а не ошибка на всю группу
 
 
 def _pl(n: int, one: str, few: str, many: str) -> str:
