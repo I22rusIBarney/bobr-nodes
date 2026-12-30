@@ -206,6 +206,7 @@ class Runner:
         self.deploy_xenc = deploy_xenc  # нода «только XHTTP + VLESS Encryption» без установщика Nuvrion
         from . import xenc as _xenc
         self.deploy_hy2 = _xenc.deploy_hy2  # нода «только Hysteria2 + Salamander»
+        self.resume_apt = engine.resume_apt
         self.update_node = update_node
         self.upgrade_node = upgrade_node
         self.reip = reip
@@ -1118,6 +1119,8 @@ class Runner:
                         await asyncio.to_thread(self.place_node, pconf, node, on_log)
                     if d.get('installer') and any(d.get(k) for k in ('psiphon', 'warp', 'xhttp', 'hy2')):
                         await self._own_extras(jid, d, node, pconf, lf, on_log, on_stage)
+                    if node.get('apt_paused'):
+                        await asyncio.to_thread(self.resume_apt, node, on_log)   # на неудаче не возвращаем: повтор снова упёрся бы в них
             if node.get('panel_uuid'):  # своя запись: какая нода в панели — эта задача (удаление и починка — по UUID, не по адресу)
                 self.store.patch_job_data(jid, node_uuid=node['panel_uuid'])
                 if node.get('entry_ips'):  # дополнительные входы ноды: по ним бот найдёт и уберёт их хосты

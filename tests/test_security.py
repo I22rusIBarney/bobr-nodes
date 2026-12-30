@@ -108,16 +108,16 @@ def test_install_waits_for_unattended_upgrades(monkeypatch):
     r = R('APT_FREE\n')
     engine.free_apt(r, logs.append)
     assert logs == [] and len(r.cmds) == 1
-    # пауза снимается сама: сначала заказан возврат таймеров, и только потом они остановлены; включённость не меняем
+    # пауза снимается сама: сначала заказан возврат, и только потом обновления замаскированы
     cmd = r.cmds[0]
-    assert cmd.index('systemd-run') < cmd.index('systemctl stop $T') and '--on-active=3600 systemctl start $T' in cmd and 'disable' not in cmd and 'mask' not in cmd
+    assert cmd.index('enable -q --now bnodes-updates-back.timer') < cmd.index('systemctl mask $M') and 'OnActiveSec=1h' in cmd and 'systemctl unmask$M' in cmd
     engine.free_apt(R('APT_PAUSED\nAPT_FREE\n'), logs.append)
     assert len(logs) == 1 and 'на паузе' in logs.pop()
     engine.free_apt(R('APT_UU\nAPT_FREE\n'), logs.append)
     assert logs == ['на сервере шли автообновления системы — остановил их']
     logs.clear()
     engine.free_apt(R('APT_UU\nAPT_BUSY\n', 'APT_BUSY\nAPT_PKG linux-firmware:all\n', 'APT_FREE\n'), logs.append)
-    assert 'обновления системы' in logs[0] and 'linux-firmware' in logs[1] and ':all' not in logs[1] and 'закончились' in logs[2]
+    assert 'обновления, начатые до нас' in logs[0] and 'linux-firmware' in logs[1] and ':all' not in logs[1] and 'закончились' in logs[2]
     logs.clear()
     r = R('APT_BUSY\n')
     engine.free_apt(r, logs.append)
