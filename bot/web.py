@@ -29,7 +29,7 @@ from .runner import SERVICE_KINDS, Runner, bcloud_from, buyer_of, stages_for
 from .store import ACTIVE, Store
 
 HERE = Path(__file__).resolve().parent.parent / 'web'
-STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-hosts.js': 'application/javascript', 'app-protect.js': 'application/javascript', 'app-hubs.js': 'application/javascript', 'app-osup.js': 'application/javascript', 'app-emoji.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
+STATIC = {'app.css': 'text/css', 'app-signal.css': 'text/css', 'app-signal.js': 'application/javascript', 'app-core.js': 'application/javascript', 'app-more.js': 'application/javascript', 'app-extra.js': 'application/javascript', 'app-group.js': 'application/javascript', 'app-admin.js': 'application/javascript', 'app-relay.js': 'application/javascript', 'app-load.js': 'application/javascript', 'app-online.js': 'application/javascript', 'app-hosts.js': 'application/javascript', 'app-protect.js': 'application/javascript', 'app-hubs.js': 'application/javascript', 'app-osup.js': 'application/javascript', 'app-filters.js': 'application/javascript', 'app-emoji.js': 'application/javascript', 'app-tools.js': 'application/javascript', 'app-buy.js': 'application/javascript', 'app-map.js': 'application/javascript', 'app-diag.js': 'application/javascript', 'app-stats.js': 'application/javascript', 'app-agent.js': 'application/javascript', 'app-guard.js': 'application/javascript', 'app-clients.js': 'application/javascript', 'app-decide.js': 'application/javascript', 'app-users.js': 'application/javascript', 'app-routing.js': 'application/javascript', 'app-look.js': 'application/javascript', 'app-lux.js': 'application/javascript', 'app-web.js': 'application/javascript', 'app-find.js': 'application/javascript', 'app.js': 'application/javascript',  # новый интерфейс
           'geist.woff2': 'font/woff2', 'geist-mono.woff2': 'font/woff2',  # Geist (SIL OFL 1.1, web/static/geist-OFL.txt)
           'golos.woff2': 'font/woff2', 'unbounded.woff2': 'font/woff2',  # вид «Сигнал» (SIL OFL 1.1, golos-OFL.txt и unbounded-OFL.txt)
           'fx.js': 'application/javascript',
@@ -6272,7 +6272,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             m = json.loads(store.get(f'plug:{pid}') or '{}')
         except ValueError:
             m = {}
-        return {'ingress': m.get('ingress') or {}, 'egress': m.get('egress') or {}}
+        return {'ingress': m.get('ingress') or {}, 'egress': m.get('egress') or {}, 'at': m.get('at') or {}}
 
     def plug_view(p: dict, st: dict) -> dict:
         mem = plug_mem(p['id'])
@@ -6288,7 +6288,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                 'ingress': {'on': plugins.is_on(ig), 'count': len(ig.get('blockedIps') or []),
                             'manual': [x for x in ig.get('blockedIps') or [] if x not in preset_ips],
                             'presets': [{'id': k, 'title': v['title'], 'sub': v['sub'], 'on': k in mem['ingress'],
-                                         'count': len(mem['ingress'].get(k) or [])} for k, v in plugins.INGRESS_PRESETS.items()]},
+                                         'count': len(mem['ingress'].get(k) or []), 'at': mem['at'].get(k)} for k, v in plugins.INGRESS_PRESETS.items()]},
                 'egress': {'on': plugins.is_on(eg),
                            'manual_ips': [x for x in eg.get('blockedIps') or [] if x not in eg_preset_ips],
                            'manual_ports': [x for x in eg.get('blockedPorts') or [] if x not in eg_preset_ports],
@@ -6331,11 +6331,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     raise ValueError('Время бана: от 1 минуты до 30 дней')
                 tb['blockDuration'] = d
             if 'ignore_ips' in t:
-                tb['ignoreLists']['ip'] = plugins.clean_ips(t['ignore_ips'], v6=True)
+                raw, was = t['ignore_ips'], tb['ignoreLists']['ip'] or []
+                got = raw.split() if isinstance(raw, str) else [str(x) for x in raw or []]
+                kept = [x for x in was if x in got]            # старые подсети оставляем как есть: убрать можно по одной
+                tb['ignoreLists']['ip'] = kept + [x for x in plugins.plain_ips([x for x in got if x not in kept]) if x not in kept]
             if 'on' in i:
                 ig['enabled'] = bool(i['on'])
             if 'manual' in i:  # ручные записи заменяем, пресетные оставляем как есть
                 pre = {x for v in mem['ingress'].values() for x in v}
+                for x in plugins.look_ips(' '.join(set(plugins.clean_ips(i['manual'])) - set(ig['blockedIps'])), {}, own=svc.own_ips(store)):
+                    if x['what'] == 'own':   # чекер, вход моста или панель: закроем — перестанем видеть ноды
+                        raise ValueError(f'«{x["ip"]}» закрывать нельзя: внутри ваш сервер {x["by"]}, без него бот не проверит ноды')
                 ig['blockedIps'] = [x for x in ig['blockedIps'] if x in pre] + \
                     [x for x in plugins.clean_ips(i['manual']) if x not in pre]
             if 'on' in e:
@@ -6371,6 +6377,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
         def run(pl):
             st = plugins.apply_preset(pl, mem, kind, pid_, on, fresh)
+            if kind == 'ingress' and on:
+                mem['at'][pid_] = int(time.time())
             store.set(f'plug:{p["id"]}', json.dumps(mem))
             return st
         try:
@@ -6489,7 +6497,43 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/api/profiles/{pid}/plugins/stats')
     async def plug_stats(request):
         p = profile_or_404(request.match_info['pid'], request)
-        return J(await plug_run(p, plugins.stats))
+        try:
+            freed = json.loads(store.get(f'tbfree:{p["id"]}') or '{}')
+        except ValueError:
+            freed = {}
+
+        def run(pl):
+            cfg = plugins.state(pl)['config']['torrentBlocker']
+            return plugins.stats(pl, int(cfg.get('blockDuration') or 3600), freed)
+        d = await plug_run(p, run)
+        keys = await asyncio.to_thread(guard_keys, p)      # у кого есть карточка в «Страже»
+        for e in d['events']:
+            e['key'] = next((keys[k] for k in (*e.pop('ids'), 'name:' + e['user']) if k in keys), '')
+        return J({**d, 'time': int(time.time())})
+
+    def guard_keys(p: dict) -> dict:
+        from . import guard
+        try:
+            snap = guard_of().get(f'guard:snap:{p["id"]}', {})
+            users = guard.unsnap(snap)['users'] if snap else []
+        except Exception:  # noqa: BLE001 — Страж выключен или ещё не проверял: просто без ссылок
+            return {}
+        return {i: u['key'] for u in users for i in (*u['ids'], 'name:' + u['name'])}
+
+    @r.post('/api/profiles/{pid}/plugins/look')
+    async def plug_look(request):
+        """Проверить введённые адреса до сохранения: {kind: ingress|egress|torrent, text, manual}. Панель не спрашиваем."""
+        p = profile_or_404(request.match_info['pid'], request)
+        b = await body(request)
+        kind, manual = b.get('kind'), [str(x) for x in (b.get('manual') or [])[:5000]] if isinstance(b.get('manual'), list) else []
+        if kind not in ('ingress', 'egress', 'torrent'):
+            raise ApiError('Неизвестный список')
+        have = {'': manual}
+        if kind != 'torrent':
+            pre = plugins.INGRESS_PRESETS if kind == 'ingress' else plugins.EGRESS_PRESETS
+            have.update({pre[k]['title']: v for k, v in plug_mem(p['id'])[kind].items() if k in pre and k != 'mail'})
+        return J({'rows': await asyncio.to_thread(plugins.look_ips, str(b.get('text') or '')[:20000], have, kind != 'ingress', kind != 'torrent',
+                                                  svc.own_ips(store) if kind == 'ingress' else ())})
 
     @r.post('/api/profiles/{pid}/plugins/unblock')
     async def plug_unblock(request):
@@ -6500,6 +6544,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except ValueError:
             raise ApiError('Нужен IP-адрес, например 203.0.113.10') from None
         await plug_run(p, lambda pl: plugins.unblock(pl, ip))
+        now = time.time()
+        try:
+            freed = {k: v for k, v in json.loads(store.get(f'tbfree:{p["id"]}') or '{}').items() if now - v < 31 * 86400}
+        except ValueError:
+            freed = {}
+        store.set(f'tbfree:{p["id"]}', json.dumps({**freed, ip: int(now)}))
         return J({'ok': True, 'message': f'{ip} разблокирован на всех нодах'})
 
     # ── уборка: оплаченные серверы без нод и давно мёртвые ноды ──

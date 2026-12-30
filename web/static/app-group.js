@@ -181,16 +181,6 @@ function tbHook(g) {
           btn('Убрать вебхук', () => confirmAct({ title: 'Убрать вебхук?', icon: ['trash', 'warn'], ok: 'Убрать', text: 'Бот перестанет отправлять срабатывания Torrent Blocker в ваш VPN-бот.',
           fn: async () => { GD[key] = { w: await api(`profiles/${g.id}/torrent-hook`, 'POST', { off: true }) }; render(); toast('Вебхук убран'); } }), 's danger'))]);
 }
-async function torrentStats(g) {
-  let S; try { S = await api(`profiles/${g.id}/plugins/stats`); } catch (x) { return toast('Не загрузилось', x.message, 'bad'); }
-  const close = modal({ title: 'Срабатывания торрент-блока', icon: ['activity', 'run'], body: h('div', null,
-    h('p', { style: 'margin:0 0 12px' }, `За сутки ${S.day}, всего ${S.total}, пользователей ${S.users}. Нажмите на запись, чтобы снять бан раньше срока.`),
-    S.recent.length ? h('div', { class: 'list', style: 'background:var(--sheet-2)' }, S.recent.slice(0, 30).map(x => h('button', { type: 'button', class: 'li', disabled: !x.ip,
-      onclick: () => confirmAct({ title: 'Разблокировать?', icon: ['shield', 'run'], ok: 'Разблокировать', text: `${x.ip} снова сможет подключаться ко всем нодам.`,
-        fn: async () => { await api(`profiles/${g.id}/plugins/unblock`, 'POST', { ip: x.ip }); toast('Разблокирован', x.ip); close(); } }) },
-      h('div', { class: 'grow' }, h('div', { class: 't mono' }, x.user || '—'), h('div', { class: 's' }, [x.ip, x.node, x.at ? new Date(x.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''].filter(Boolean).join(' · '))))))
-      : h('div', { class: 'muted' }, 'Срабатываний пока не было.')) });
-}
 
 /* ═════════ Уборка ═════════ */
 function groupCleanup(g) {

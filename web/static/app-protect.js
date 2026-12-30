@@ -1,7 +1,9 @@
 'use strict';
 /* «Защита» и «Роутинг» группы: на первом экране — что включено и где нужно внимание, сами настройки — на страницах.
    Адреса: group/<группа>/protect/<страница>, group/<группа>/hosts/rt-<страница>. */
-const PSET = { torrent: ['Торренты', 'shieldX'], hook: ['Вебхук в ваш бот', 'zap'], in: ['Входящий фильтр', 'shield'], out: ['Исходящий фильтр', 'globe'], guard: ['Страж подписок', 'users'], xray: ['Проверка Xray', 'code'] };
+const PSET = { torrent: ['Торренты', 'shieldX'], hook: ['Вебхук в ваш бот', 'zap'], in: ['Входящий фильтр', 'shield'], out: ['Исходящий фильтр', 'globe'], guard: ['Страж подписок', 'users'], xray: ['Проверка Xray', 'code'], 'tor-log': ['Срабатывания', 'activity'], 'tor-own': ['Не банить эти IP', 'shield'], 'in-own': ['Свои адреса', 'plus'], 'out-own': ['Свои адреса', 'plus'] };
+/* страница второго уровня → её родитель */
+const subUp = p => /^os-/.test(p || '') ? 'os' : /^tor-/.test(p || '') ? 'torrent' : /^xr-/.test(p || '') ? 'xray' : { 'in-own': 'in', 'out-own': 'out' }[p] || '';
 const RSET = { 'rt-tpls': ['Шаблоны', 'layers'], 'rt-sites': ['Свои сайты', 'globe'], 'rt-shield': ['Защита нод', 'shield'], 'rt-where': ['Куда пойдёт сайт', 'route'], 'rt-import': ['Загрузить конфиги', 'box'] };
 /* строка списка: [значок, название, что сейчас, куда, {bad, side}] */
 const hubRow = ([icon, title, text, fn, o = {}]) => h('button', { type: 'button', class: 'li', 'data-hub': title, onclick: fn }, h('div', { class: 'ic-tile' + (o.bad ? ' ns-bad' : '') }, ic(icon)),
@@ -23,9 +25,8 @@ function ptGuard(g) {
   return GD[key];
 }
 const ptWait = (S, retry) => S.err ? empty('alert', 'Не загрузилось', S.err, btn('Повторить', retry, 'primary')) : h('div', { class: 'sk', style: 'height:260px' });
-const xrRisk = p => (p.res ? p.res.items : []).filter(x => x.level === 'bad' || x.level === 'warn').length;
 function groupProtect(g, page) {
-  return h('div', { style: 'max-width:760px' }, page ? { torrent: ptTorrent, hook: tbHook, in: ptIn, out: ptOut, guard: ptGuardSet, xray: () => ptXray(g.id) }[page](g) : protectHub(g));
+  return h('div', { style: 'max-width:760px' }, /^xr-/.test(page || '') ? xrPage(g.id, page.slice(3)) : IPK[page] ? ptIps(g, page) : page ? { torrent: ptTorrent, 'tor-log': ptTorLog, hook: tbHook, in: ptIn, out: ptOut, guard: ptGuardSet, xray: () => ptXray(g.id) }[page](g) : protectHub(g));
 }
 function protectHub(g) {
   const { S: PS, save } = ptPlugins(g), GS = ptGuard(g), P = PS.p, A = GS.a, last = (A && A.last) || {}, to = p => () => go(`group/${g.id}/protect/${p}`);
@@ -50,33 +51,7 @@ function protectHub(g) {
       ['shield', 'Входящий фильтр', PS.err ? fail : !P ? wait : I.on ? (I.count ? pl(I.count, 'подсеть закрыта', 'подсети закрыты', 'подсетей закрыто').replace(/^\d+/, n => (+n).toLocaleString('ru-RU')) : 'Включён, но список пуст') : off, to('in'), { bad: P && I.on && !I.count }],
       ['globe', 'Исходящий фильтр', PS.err ? fail : !P ? wait : E.on ? 'Включён' : off, to('out')]]),
     hubGroup('Подписчики', [['users', 'Страж подписок', GS.err ? fail : !A ? wait : !A.on ? off : last.at ? `Следит за ${pl(last.users ?? 0, 'подпиской', 'подписками', 'подписками')}` : 'Первая проверка — в течение часа', to('guard')]]),
-    X ? hubGroup('Конфиги', [['code', 'Проверка Xray', X.err ? fail : !X.d ? wait : !X.d.ready ? 'Нужен ключ нейросети' : fresh ? `Не проверены: ${fresh} из ${xp.length}` : 'Все профили проверены', to('xray')]]) : null];
-}
-function ptTorrent(g) {
-  const { S, load, save } = ptPlugins(g); if (!S.p) return ptWait(S, load);
-  const T = S.p.torrent, F = S.f1 || (S.f1 = { ignore: (T.ignore_ips || []).join('\n') });
-  return [h('div', { class: 'list', style: 'margin-bottom:10px' }, switchRow('Блокировать торренты', 'После первого торрент-пакета нода перестаёт пускать этот IP', T.on, v => save({ torrent: { on: v } }, v ? 'Включено' : 'Выключено'))),
-    T.on ? [sheet2(fld('Срок бана', banDuration(T.duration, x => save({ torrent: { duration: x } }, 'Срок бана: ' + durText(x))))),
-      sheet2(fld('Не банить эти IP', area(F.ignore, 3, x => { F.ignore = x; }), 'По одному в строке.'), h('div', { class: 'chips' }, btn('Сохранить', () => save({ torrent: { ignore_ips: F.ignore } }, 'Сохранено'), 's'))),
-      btn('Кого банило', () => torrentStats(g), '', 'activity')] : null];
-}
-function ptIn(g) {
-  const { S, load, save, preset } = ptPlugins(g); if (!S.p) return ptWait(S, load);
-  const I = S.p.ingress, F = S.f2 || (S.f2 = { ig: I.manual.join('\n') });
-  return [h('div', { class: 'list', style: 'margin-bottom:18px' }, switchRow('Не отвечать сканерам', I.count ? `Закрыто подсетей: ${I.count.toLocaleString('ru-RU')}` : 'Список пуст — включите готовый ниже', I.on, v => save({ ingress: { on: v } }, v ? 'Включено' : 'Выключено'))),
-    h('div', { class: 'ns-g' }, 'Готовые списки'), h('div', { class: 'list', style: 'margin-bottom:10px' }, I.presets.map(x => switchRow(x.title, x.on ? `${x.sub} · ${x.count.toLocaleString('ru-RU')}` : x.sub, x.on, v => preset('ingress', x.id, v)))),
-    I.presets.some(x => x.on) ? h('div', { style: 'margin-bottom:18px' }, btn('Обновить списки', e => busyBtn(e, async () => { for (const x of I.presets.filter(y => y.on)) await preset('ingress', x.id, true); }), 's', 'refresh')) : null,
-    sheet2(fld('Свои адреса и подсети IPv4', area(F.ig, 3, x => { F.ig = x; }), 'По одному в строке.'), h('div', { class: 'chips' }, btn('Сохранить', () => save({ ingress: { manual: F.ig } }, 'Сохранено'), 's')))];
-}
-function ptOut(g) {
-  const { S, load, save, preset } = ptPlugins(g); if (!S.p) return ptWait(S, load);
-  const E = S.p.egress, F = S.f3 || (S.f3 = { ips: E.manual_ips.join('\n'), ports: E.manual_ports.join('\n') });
-  return [h('div', { class: 'list', style: 'margin-bottom:18px' }, switchRow('Закрыть лишние направления', 'Взломанный аккаунт не попадёт в частные сети и не начнёт рассылать спам', E.on, v => save({ egress: { on: v } }, v ? 'Включено' : 'Выключено'))),
-    h('div', { class: 'ns-g' }, 'Готовые списки'), h('div', { class: 'list', style: 'margin-bottom:18px' }, E.presets.map(x => switchRow(x.title, x.sub, x.on, v => (v && x.id === 'private')
-      ? (render(), confirmAct({ title: 'Закрыть частные сети?', icon: ['shield', 'warn'], ok: 'Закрыть', text: 'Если у серверов нод внутренняя сеть провайдера или DNS в этих диапазонах, ноды потеряют связь. На обычных VPS это безопасно.', fn: async () => preset('egress', x.id, true) }))
-      : preset('egress', x.id, v)))),
-    sheet2(fld('Свои адреса и подсети', area(F.ips, 2, x => { F.ips = x; }), 'IPv4 и IPv6, по одному в строке.'), fld('Свои порты', area(F.ports, 1, x => { F.ports = x; })),
-      h('div', { class: 'chips' }, btn('Сохранить', () => save({ egress: { manual_ips: F.ips, manual_ports: F.ports } }, 'Сохранено'), 's')))];
+    X ? hubGroup('Конфиги', [['code', 'Проверка Xray', X.err ? fail : !X.d ? wait : !X.d.ready && !risky.length ? 'Нужен ключ нейросети' : fresh ? `Не проверены: ${fresh} из ${xp.length}` : 'Все профили проверены', to('xray')]]) : null];
 }
 /* настройки Стража: главное сразу, пороги и исключения — под заголовками; кого нашёл — в разделе «Страж» */
 function ptGuardSet(g) {
@@ -104,27 +79,4 @@ function ptGuardSet(g) {
       a.admin ? fold('ai', 'Нейросеть', !a.ai_ready ? 'Нужен ключ в «Подключениях»' : [a.ai ? 'проверяет до сообщения' : '', a.night ? 'итог дня' : ''].filter(Boolean).join(' · ') || 'Выключена',
         switchRow('Писать, только если согласна нейросеть', 'О критичном бот пишет всегда. Имён, TG ID и полных IP нейросеть не видит', a.ai, v => save({ ai: v })),
         switchRow('Итог дня от нейросети', 'В полночь одно сообщение: с кем действовать, а где ложная тревога', a.night, v => save({ night: v }))) : null] : null];
-}
-/* конфиги Xray: с замечаниями — сверху, непроверенные — списком с кнопкой, профили без нод — свёрнуты */
-function ptXray(pid) {
-  if (!isAdmin()) return empty('code', 'Только для администратора', '');
-  const S = CFG[pid] || (CFG[pid] = {}), url = `profiles/${pid}/config-check`;
-  if (!S.d) return lkWait(S, url);
-  const d = S.d, LV = { bad: ['bad', 'исправить'], warn: ['warn', 'риск'], info: ['', 'можно лучше'] };
-  if (!d.profiles.length) return empty('code', 'Профилей нет', 'В панели пока нет профилей Xray.');
-  if (!d.ready) return empty('key', 'Нужен ключ нейросети', 'Она ищет в профиле опасные, нерабочие и заметные для блокировок настройки. Ключи, пароли и пользователи ей не уходят.', btn('Подключить', () => go('settings/connections/ai'), 'primary'));
-  const check = p => e => { e.stopPropagation(); return busyBtn(e, async () => { S.busy = p.uuid; render(); try { S.d = await api(url, 'POST', { uuid: p.uuid }); } catch (x) { toast('Не получилось', x.message, 'bad'); } S.busy = ''; render(); }); };
-  const again = p => btn(S.busy === p.uuid ? 'Проверяю…' : p.res ? 'Проверить снова' : 'Проверить', check(p), 's', p.res ? 'refresh' : null, { disabled: !!S.busy || null });
-  const done = p => { const r = xrRisk(p), bad = p.res.items.some(x => x.level === 'bad');
-    return h('details', { class: 'sheet hub-fold', open: (S.open || {})[p.uuid] ?? (r ? true : null), ontoggle: e => { (S.open = S.open || {})[p.uuid] = e.target.open; } },
-      h('summary', null, h('span', { class: 'grow' }, h('b', null, p.name || 'Профиль'), h('small', null, [pl(p.nodes, 'нода', 'ноды', 'нод'), ago(p.res.at * 1000), p.res.old ? 'конфиг с тех пор изменился' : ''].filter(Boolean).join(' · '))),
-        h('span', { class: 'st ' + (bad ? 'bad' : r ? 'warn' : 'ok') }, r ? pl(r, 'риск', 'риска', 'рисков') : 'чисто'), ic('chevD')),
-      h('div', { class: 'form' }, p.res.items.length ? p.res.items.map(x => h('div', { class: 'xr' }, h('div', { style: 'display:flex;gap:10px;justify-content:space-between;align-items:flex-start' }, h('b', null, x.title), h('span', { class: 'st ' + LV[x.level][0], style: 'flex:none' }, LV[x.level][1])),
-        h('div', { class: 'muted' }, x.why), x.fix || x.where ? h('details', { class: 'more-opts' }, h('summary', null, 'Как исправить'), h('div', { style: 'display:grid;gap:6px;padding-top:6px' }, x.fix ? h('div', null, x.fix) : null, x.where ? h('div', { class: 'faint mono', style: 'font-size:13px;overflow-wrap:anywhere' }, x.where) : null)) : null))
-        : h('div', { class: 'muted' }, p.res.summary || 'Замечаний нет.'), h('div', { class: 'faint', style: 'font-size:13px' }, 'Проверила ' + p.res.who), h('div', null, again(p)))); };
-  const todo = p => h('div', { class: 'li' }, h('div', { class: 'grow' }, h('div', { class: 't' }, p.name || 'Профиль'), h('div', { class: 's' }, p.nodes ? pl(p.nodes, 'нода', 'ноды', 'нод') : 'без нод')), again(p));
-  const use = d.profiles.filter(p => p.nodes), idle = d.profiles.filter(p => !p.nodes), ready = use.filter(p => p.res).sort((a, b) => xrRisk(b) - xrRisk(a)), fresh = use.filter(p => !p.res);
-  return [ready.map(done), fresh.length ? [h('div', { class: 'ns-g', style: 'margin-top:18px' }, 'Не проверены'), h('div', { class: 'list', style: 'margin-bottom:18px' }, fresh.map(todo))] : null,
-    idle.length ? h('details', { class: 'more-opts', style: 'margin-bottom:14px' }, h('summary', null, `Профили без нод: ${idle.length}`), h('div', { style: 'margin-top:10px' }, idle.filter(p => p.res).map(done), idle.some(p => !p.res) ? h('div', { class: 'list' }, idle.filter(p => !p.res).map(todo)) : null)) : null,
-    h('p', { class: 'faint', style: 'font-size:13px' }, 'Нейросеть только советует, сама ничего не меняет. Ключи, пароли и пользователи ей не уходят.')];
 }
