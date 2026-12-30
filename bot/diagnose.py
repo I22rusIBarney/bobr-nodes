@@ -155,6 +155,9 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
     paid = [{'id': 'reip', 'label': 'Сменить IP', 'paid': True, 'why': 'новый адрес у того же сервера — блокировка по IP останется позади'},
             {'id': 'replace', 'label': 'Новая нода', 'paid': True, 'why': 'новый сервер в той же локации; старый уберётся после проверки'}]
 
+    if f.get('busy'):
+        return {'code': 'busy', 'severity': 'warn', 'title': 'С нодой идёт задача',
+                'text': f'Сейчас: {f["busy"]}. Адрес, DNS и связь в это время меняются — проверю, когда задача закончится.', 'fixes': []}
     bc = f.get('bcloud')
     if bc and bc != 'active':
         return {'code': 'server_off', 'severity': 'bad', 'title': f'Сервер в Bobr Cloud: {bc}',
@@ -163,6 +166,10 @@ def verdict(f: dict, now: float | None = None, every: int = 300) -> dict:
     proxied = bool(f.get('dns')) and all(cloudflare(x) for x in f['dns'])
     if f.get('dns') is not None and f.get('domain') and f.get('ip') and f['ip'] not in f['dns'] and not proxied:
         where = ', '.join(f['dns']) or 'никуда (записи нет)'
+        if f.get('dns_set'):
+            return {'code': 'dns_wait', 'severity': 'warn', 'title': 'DNS ещё обновляется',
+                    'text': f'В Cloudflare у {f["domain"]} уже верный адрес {f["ip"]}, но часть DNS-серверов пока отвечает {where}. '
+                            'Обычно это проходит за пару минут, делать ничего не нужно.', 'fixes': []}
         if f.get('own') and len(f['dns']) == 1:
             # свой сервер у другого хостера: чаще всего IP сменили там и поправили домен — бот ходит по SSH на старый адрес
             return {'code': 'ip_moved', 'severity': 'bad', 'title': 'IP сервера сменился?',

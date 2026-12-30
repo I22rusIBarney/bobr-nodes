@@ -1141,7 +1141,7 @@ class Monitor:
         return {'blocked': not names[True], 'ports': abroad[ip], 'checkers': len(names[True]) + len(names[False]),
                 'good': names[True], 'bad': names[False]}
 
-    async def cut_check(self, node: dict) -> dict | None:
+    async def cut_check(self, node: dict, why: list | None = None) -> dict | None:
         """Замораживают ли соединение с сервером после первых 16 КБ (см. cut16). node — ip и вход по SSH; None — не проверить."""
         from . import banlab, cut16
         cks = [c for c in self.store.checkers() if c.get('status') == 'running'][:3]
@@ -1151,20 +1151,25 @@ class Monitor:
         out = lambda r: (lambda cmd, t: engine.strip_ansi(r.run(cmd, t)[1]).replace('\r', ''))  # noqa: E731
         try:
             return await asyncio.to_thread(cut16.check, out(engine.Remote(node, None)), node['ip'],
-                                           [(c.get('name') or c['ip'], out(ck.remote(c, path, kh))) for c in cks], cut16.fetch)
+                                           [(c.get('name') or c['ip'], out(ck.remote(c, path, kh))) for c in cks], cut16.fetch, why=why)
         except (engine.StepError, OSError) as e:
             log.info('cut16 %s: %s', node.get('ip'), e)
+            if why is not None:
+                why.append(f'на сервер не войти: {e}')
             return None
 
-    async def cut_node(self, prof: dict, uuid: str, addr: str, ip: str = '') -> dict | None:
+    async def cut_node(self, prof: dict, uuid: str, addr: str, ip: str = '', why: list | None = None) -> dict | None:
         """То же для ноды панели; итог запоминается для её карточки."""
         from . import sshaccess
         ip = ip or (svc.bot_jobs_by_ip(self.store, prof['id']).get(addr) or {}).get('ip') or (
             addr if engine.is_ip(addr) else next(iter(sorted((await asyncio.to_thread(engine.resolve_many, [addr])).get(addr) or ())), ''))
         ssh = svc.node_ssh(self.store, self.runner, prof['id'], uuid, addr) if ip else None
         if not ssh:
+            if why is not None:
+                why.append('нет доступа по SSH — задайте его на странице ноды')
             return None
-        r = await self.cut_check({'ip': ip, **sshaccess.to_node(ssh, self.runner.bot_key()[0]), 'known_hosts': self.runner.known_hosts()})
+        kw = {} if why is None else {'why': why}
+        r = await self.cut_check({'ip': ip, **sshaccess.to_node(ssh, self.runner.bot_key()[0]), 'known_hosts': self.runner.known_hosts()}, **kw)
         if r:
             self.store.set(f'cut:{prof["id"]}:{uuid}', json.dumps({**r, 'ip': ip}, ensure_ascii=False))
         return r

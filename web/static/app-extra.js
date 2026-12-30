@@ -446,6 +446,9 @@ function addChecker() {
 function topUp() {
   const W = D.wallet;
   if (!W) return toast('Bobr Cloud не ответил', 'Попробуйте позже', 'bad');
+  if (W.astra) return modal({ title: 'Баланс Astra', icon: ['wallet', 'run'], body: h('div', null, `Сейчас ${rubK(W.balance_kop)}. Ваши серверы, продление и смена IP оплачиваются прямо с этого счёта. Пополнить его можно в боте Astra.`),
+    actions: [{ l: 'Закрыть' }, { l: 'Открыть бота Astra', cls: 'primary', fn: c => { c(); try { tg && tg.openTelegramLink ? tg.openTelegramLink(W.url) : window.open(W.url, '_blank', 'noopener'); } catch (_) { location.href = W.url; }
+      setTimeout(() => api('wallet').then(x => { D.wallet = x; render(true); }).catch(() => {}), 60000); } }] });
   const v = { amount: Math.max(W.min_rub || 100, 500), provider: (W.providers[0] || {}).code }, err = h('div', { class: 'err', role: 'alert' });
   const sums = [500, 1000, 3000, 5000].filter(x => x >= (W.min_rub || 0) && x <= (W.max_rub || 1e9));
   const body = h('div', { class: 'form' });

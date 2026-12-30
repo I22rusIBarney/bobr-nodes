@@ -2120,6 +2120,17 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         facts = await dg.collect(n, bd, mon_st, cks, port, int(ssh.get('port') or 22), bc_status() if bd.get('server_id') else None,
                                 public_only=svc.tenant_group(store, p, admins), udp=udp)  # адреса нод в группе пользователя задаёт он — во внутреннюю сеть не стучимся
         facts['xhttp'] = engine.xhttp_mode_now(pr, hosts, facts.get('domain') or '')  # есть ли уже вход через Cloudflare CDN
+        busy = next((j for j in store.active_jobs() if j['profile_id'] == p['id'] and j['data'].get('node_uuid') == uuid), None)
+        facts['busy'] = (busy['data'].get('spec') or 'задача') if busy else ''
+        dom = facts.get('domain')
+        if dom and facts.get('ip') and facts.get('dns') is not None and facts['ip'] not in facts['dns'] and not busy:
+            def recorded():   # в Cloudflare уже верный адрес — значит, просто ещё не разошлось
+                try:
+                    recs = [r for r in svc.cf_for(store, p).records(dom) if r['type'] == 'A']
+                    return bool(recs) and all(r['content'] == facts['ip'] for r in recs)
+                except engine.StepError:
+                    return False
+            facts['dns_set'] = await asyncio.to_thread(recorded)
         every = int(monitor.every) if monitor is not None else 300
         return {'facts': facts, 'verdict': dg.verdict(facts, every=every), 'at': int(time.time()), 'bot_bought': bool(bd.get('server_id'))}
 
@@ -2140,11 +2151,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Уже проверяю — подождите минуту')
         cut_busy.add(uuid)
         try:
-            res = await monitor.cut_node(p, uuid, n['address'])
+            why: list[str] = []
+            res = await monitor.cut_node(p, uuid, n['address'], why=why)
         finally:
             cut_busy.discard(uuid)
         if not res:
-            raise ApiError('Проверить не вышло: нет входа по SSH, чекеры не ответили или хостер закрывает лишние порты')
+            raise ApiError('Проверить не вышло: ' + (why[-1] if why else 'чекеры не ответили — попробуйте ещё раз'))
         return J({**res, 'text': cut16.words(res)})
 
     @r.post('/api/profiles/{pid}/nodes/{uuid}/fix-dns')
@@ -6988,7 +7000,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             o = await bc_ui(store, wallet_tg(request)).topup_options()
         except BcloudError as e:
             raise ApiError(str(e)) from None
-        return J({**o, 'account': 'аккаунт из настроек' if is_admin(request) else 'ваш аккаунт'})
+        if o.get('astra') and not str(o.get('url') or '').startswith('https://t.me/'):
+            o['url'] = 'https://t.me/astravpsbot'
+        return J({**o, 'account': 'счёт у Astra' if o.get('astra') else 'аккаунт из настроек' if is_admin(request) else 'ваш аккаунт'})
 
     @r.post('/api/wallet/topup')
     async def wallet_topup(request):

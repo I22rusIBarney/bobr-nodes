@@ -2888,7 +2888,7 @@ def reip(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: Cal
         domains.insert(0, pnode['address'])
 
     stage('dns')
-    changed = []
+    changed, clouds = [], []
     if domains:
         cf = Cloudflare(prof['cf_token']) if prof.get('cf_token') else None
         public = resolve_many(domains)  # домен не в Cloudflare бота: его поправили сами — смотрим публичный DNS
@@ -2904,17 +2904,22 @@ def reip(node: dict, prof: dict, logfile, log: Callable[[str], None], stage: Cal
                 else:
                     log(f'{d}: пропускаю — {e}; поправьте запись домена на {new} сами')
                 continue
-            if recs and all(r['content'] == new for r in recs):
+            cdn = d.startswith(CDN_PREFIX) or bool(recs) and all(r.get('proxied') for r in recs)   # вход через CDN: облако обязано остаться
+            if recs and all(r['content'] == new and (not cdn or r.get('proxied')) for r in recs):
                 log(f'{d}: уже {new}')
-                changed.append(d)
+                (clouds if cdn else changed).append(d)
                 continue
             if recs and not any(r['content'] == old for r in recs) and d not in (node.get('domains') or []):
                 log(f'{d}: указывает на {", ".join(r["content"] for r in recs)}, не на {old} — не трогаю')
                 continue
-            cf.upsert_a(d, new, log)
-            changed.append(d)
+            cf.upsert_a(d, new, log, proxied=cdn)
+            (clouds if cdn else changed).append(d)   # имя за облаком отвечает адресами Cloudflare — ждать там нечего
+        with _DNS_LOCK:
+            for d in domains:
+                _DNS.pop(d, None)   # старый адрес в кэше — уже неправда
         for d in changed:
             wait_dns(d, new, log, timeout=dns_timeout, cf=cf)
+    changed += [d for d in clouds if not d.startswith(CDN_PREFIX)]
     if not changed:
         log('доменов этой ноды в Cloudflare не нашёл — адрес ноды в панели будет новым IP')
 

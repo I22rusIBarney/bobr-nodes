@@ -142,7 +142,7 @@ def job_text(job: dict, profile_name: str = '', last: str = '', panel: bool = Fa
             mark = '▫️'
         extra = ''
         if code == 'ip' and d.get('ip') and (i < cur_i or job['status'] == 'done'):
-            extra = f' · <code>{d["ip"]}</code>'
+            extra = f' · <code>{d.get("new_ip") or d["ip"]}</code>'
         lines.append(f'{mark} {label}{extra}')
     ru = RU_CHECK.get(d.get('ru_check') or '')
     if job['status'] == 'done' and ru:

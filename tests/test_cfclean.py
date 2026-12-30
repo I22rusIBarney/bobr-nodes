@@ -215,3 +215,10 @@ def test_collect_reads_panel_and_marks_unused(tmp_path, monkeypatch):
     monkeypatch.setattr(cfclean, 'probe', probe)
     c, items = asyncio.run(cfclean.look(st, st.profile(pid), {}, False))
     assert {x['name'] for x in items} == {'ee1.ex.com', 'cdn-ee1.ex.com'} and all(x['auto'] for x in items)
+
+
+def test_cdn_without_cloud_is_fixed():
+    p = plan2([rec('a', 'cdn-nl1.ex.com', '2.2.2.2', proxied=False)], USED)
+    it = p['cdn-nl1.ex.com']
+    assert it['kind'] == 'fix' and it['set'] == '2.2.2.2' and it['proxied'] and it['cloud']
+    assert not plan2([rec('a', 'cdn-nl1.ex.com', '2.2.2.2', proxied=True)], USED)
