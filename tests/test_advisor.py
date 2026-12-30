@@ -68,3 +68,13 @@ def test_country_of_cached(tmp_path):
 def test_ru_entry_detected_from_country():
     assert xb.is_ru({'country': 'ru '}) and not xb.is_ru({'country': ''}) and not xb.is_ru({})
     assert engine.FP == 'firefox'
+
+
+def test_every_kind_has_place():
+    """Совет, которого нет в ORDER, раньше ронял все советы группы."""
+    import inspect
+    import re
+    kinds = set(re.findall(r"'kind': '(\w+)'", inspect.getsource(advisor)))
+    assert kinds == set(advisor.ORDER)
+    fb = advisor.fallback_rec([{'uuid': 't', 'name': 'Авто'}])
+    assert [r['kind'] for r in advisor.sort_recs([{'kind': 'provider'}, None, {'kind': 'new'}, fb, {'kind': 'join'}])] == ['join', 'fallback', 'provider', 'new']
