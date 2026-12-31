@@ -33,7 +33,7 @@ from aiogram import Bot, Dispatcher  # noqa: E402
 from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
 from aiogram.types import CallbackQuery, Chat, Message, Update, User  # noqa: E402
 
-from bot import bcloud as bcmod, engine, handlers  # noqa: E402
+from bot import balfix, bcloud as bcmod, engine, handlers  # noqa: E402
 from bot.runner import Runner  # noqa: E402
 from bot.store import Store  # noqa: E402
 from tests import fakes  # noqa: E402
@@ -622,7 +622,8 @@ async def main():
     ok(detpl and detpl['templateJson']['remnawave']['injectHosts'][0]['selector']['pattern'] == '^DE$'
        and detpl['templateJson']['routing']['balancers'][0]['selector'] == ['de']
        and detpl['templateJson']['burstObservatory']['subjectSelector'] == ['de']
-       and detpl['templateJson']['routing']['rules'] == base_tpl['routing']['rules'], 'шаблон Balancer_de — копия базового с тегом DE')
+       and detpl['templateJson']['routing']['rules'][-1].get('balancerTag') == base_tpl['routing']['balancers'][0]['tag'], 'шаблон Balancer_de — копия базового с тегом DE')
+    ok(not balfix.route_problems(detpl['templateJson']), f'маршруты образца в копии исправлены: {balfix.route_problems(detpl["templateJson"])}')
     ok(base_tpl == world.templates[0]['templateJson'], 'исходный шаблон не изменён')
     ok(len(bal_hosts) == 1 and bal_hosts[0]['xrayJsonTemplateUuid'] == detpl['uuid'] and not bal_hosts[0]['isHidden']
        and bal_hosts[0]['remark'] == '🇩🇪 Германия', f'один видимый хост-балансировщик: {[(h["remark"]) for h in bal_hosts]}')
