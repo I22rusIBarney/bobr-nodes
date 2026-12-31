@@ -18,7 +18,8 @@ def setup(tmp_path):
     return store, store.profile(pid), M.Monitor(store, None, None, {1})
 
 
-def test_closed_ip_skips_masking(tmp_path):
+def test_closed_ip_skips_masking(tmp_path, monkeypatch):
+    monkeypatch.setattr(M.svc, 'bot_jobs_by_ip', lambda s, p: {'a.example.com': {'server_id': 7}})   # сервер из Bobr Cloud
     store, prof, mon = setup(tmp_path)
     st = {'addr': 'a.example.com', 'uuid': 'u', 'name': 'A', 'since': 1000, 'status': 'down', 'steps_done': [], 'tok': 't1'}
     store.block_open(prof['id'], 'a.example.com', start=1000, cause='ru_block')

@@ -95,7 +95,7 @@ async function replaceNode(n, confirmStep) {
 /* платная смена IP, на которой починка остановилась */
 async function confirmReip(n) {
   let price = null;
-  try { const d = await api(`profiles/${n.pid}/nodes/${n.uuid}`); price = d.bcloud && d.bcloud.price_kop; } catch (x) { /* цена — не главное */ }
+  try { const d = await api(`profiles/${n.pid}/nodes/${n.uuid}`); if (!(d.bcloud && d.bcloud.server_id)) return manualIp(n, d); price = d.bcloud && d.bcloud.price_kop; } catch (x) { /* цена — не главное */ }
   confirmAct({ title: `Сменить IP у ${n.name}?`, icon: ['globe', 'warn'], ok: price != null ? `Сменить за ${rubK(price)}` : 'Сменить IP',
     text: 'Бесплатные шаги починки не помогли. Bobr Cloud выдаст серверу новый адрес, бот обновит DNS и панель и проверит ноду из России.' + (price != null ? ` Спишется ${rubK(price)}.` : ''),
     fn: async () => { const r = await api('monitor/action', 'POST', { ...monRef(n), action: 'confirm' }); toast(`${n.name} · ${n.group}`, r.message); refreshSoon(); } });

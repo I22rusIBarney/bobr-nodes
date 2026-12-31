@@ -657,9 +657,11 @@ class Monitor:
 
     def votes(self, prof: dict, results: dict, nodes: list[dict], hosts: list[dict] | None = None,
               dns: dict[str, set[str]] | None = None, injectors: set[str] | None = None,
-              chains: set[str] | None = None, auto: set[str] | None = None) -> dict[str, dict]:
-        """Ключ → состояние по чекерам. Нода: голосуют её прямые входы, а если их нет в подписке — входы через CDN;
-        нода «не проходит» у чекера, если не прошёл ни один. Хост без ноды (свой xray.json): его проверки —
+              chains: set[str] | None = None, auto: set[str] | None = None,
+              reach: dict | None = None) -> dict[str, dict]:
+        """Ключ → состояние по чекерам. Нода: голосуют её видимые прямые входы, нет их — видимые через CDN, нет и таких —
+        все скрытые, которые клиентам подставляет балансировщик (reach — host_reach): он сам берёт живой, поэтому
+        хватит одного. Нода «не проходит» у чекера, если не прошёл ни один. Хост без ноды (свой xray.json): его проверки —
         по названию хоста (группа или имя в подписке) или адресу; «не проходит», если не прошла ни одна.
         Группы общего балансировщика (настройка «не проверять») пропускаются."""
         sub = ck.sub_name(prof['id'])
@@ -715,14 +717,17 @@ class Monitor:
                     ps = [p for p in ps if self._norm(p.get('groupName')) not in via and self._norm(p.get('name')) not in via]
                 # скрытый хост администратор убрал сам (обычно IP в бане, клиенты ходят через CDN) — по нему ноду
                 # не судим, пока у неё есть видимые входы
+                inside = [h for h in [*direct, *indirect] if h.get('isHidden') and (reach or {}).get(h.get('uuid'))]
                 for hs_ in ([h for h in direct if not h.get('isHidden')], [h for h in indirect if not h.get('isHidden')],
-                            direct, indirect):
+                            inside, direct, indirect):
                     got = by_addr(hs_, ps)
                     if got:
                         return got
                 return []
             cdn = tally(lambda ps, hs_=indirect: by_addr(hs_, ps)) if indirect else {'data': 0, 'fail': 0}
-            out[n['address']] = {'kind': 'node', **tally(pick), 'cdn_ok': cdn['fail'] * 2 <= cdn['data'] if cdn['data'] else None, 'uuid': n['uuid'], 'name': n.get('name') or n['address'],
+            dir_ = tally(lambda ps, hs_=direct: by_addr(hs_, ps)) if direct else {'data': 0, 'fail': 0}
+            out[n['address']] = {'kind': 'node', **tally(pick), 'cdn_ok': cdn['fail'] * 2 <= cdn['data'] if cdn['data'] else None,
+                                 'direct_ok': dir_['fail'] * 2 <= dir_['data'] if dir_['data'] else None, 'uuid': n['uuid'], 'name': n.get('name') or n['address'],
                                  'connected': bool(n.get('isConnected')), 'disabled': bool(n.get('isDisabled')), 'country': n.get('countryCode') or '', 'pos': pos,
                                  'online_users': n.get('usersOnline'),
                                  'hosts': [h.get('address') for h in direct if h.get('address') != n['address']],
@@ -761,7 +766,7 @@ class Monitor:
         auto -= {h['uuid'] for n in nodes if n.get('isDisabled') for h, _ in owned.get(n['address']) or []}   # ноду выключили сами
         if json.loads(self.store.get(f'host_auto:{prof["id"]}') or '[]') != sorted(auto):
             self.store.set(f'host_auto:{prof["id"]}', json.dumps(sorted(auto)))
-        votes = self.votes(prof, results, nodes, hosts, dns, injectors, chains, auto)
+        votes = self.votes(prof, results, nodes, hosts, dns, injectors, chains, auto, engine.host_reach(hosts, tpls))
         if cfg['mon_auto'] and await self.cover(prof, panel, hosts, {v['uuid'] for v in votes.values() if v['kind'] == 'host'}):
             self.covered = True
         # в базе, а не в кэше панели: кэш сбрасывается при любой правке в панели, и раздел «Хосты» терял разбор
@@ -791,7 +796,7 @@ class Monitor:
             seen.add(key)
             st = self.store.mon(key) or {'status': 'ok', 'fails': 0}
             st.update(uuid=v['uuid'], name=v['name'], addr=v.get('address') or addr, data=v['data'], fail=v['fail'], pos=v['pos'],
-                      hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], cdn_ok=v.get('cdn_ok'), kind=v['kind'], up=v['up'], total=v['total'],
+                      hosts=v['hosts'], cdn_hosts=v['cdn_hosts'], cdn_ok=v.get('cdn_ok'), direct_ok=v.get('direct_ok'), kind=v['kind'], up=v['up'], total=v['total'],
                       online_users=v.get('online_users'), connected=v['connected'], country=v['country'], checked_at=int(now),
                       by=v.get('by') or {}, ports=v.get('ports') or {}, nodeless=v.get('nodeless', False), hidden=v.get('hidden', False), auto=v.get('auto', False))
             if v.get('disabled') and st.get('status') != 'repairing' and not st.get('job'):
@@ -829,7 +834,7 @@ class Monitor:
                         self.store.set_mon(key, st)
                         continue
                     await self.recovered(prof, st)
-                for k in ('ok_at', 'dead', 'alive', 'parent', 'tried'):
+                for k in ('ok_at', 'dead', 'alive', 'parent', 'tried', 'reip_self'):
                     st.pop(k, None)
                 st['once'] = True
                 st.update(status='ok', fails=0, oks=0, step=None, job=None, job_done=False, steps_done=[])
@@ -893,6 +898,10 @@ class Monitor:
                 if cfg['mon_mode'] == 'auto' and st.get('kind', 'node') == 'node' and not (self.store.mon(key) or {}).get('dead'):
                     st = self.store.mon(key)
                     await self.start_repair(prof, st)
+                continue
+            if st.get('status') == 'confirm' and st.get('step') == 'reip' \
+                    and not (svc.bot_jobs_by_ip(self.store, prof['id']).get(addr) or {}).get('server_id'):
+                await self.next_step(prof, st)   # прежняя версия спросила о смене IP у чужого хостера — такого шага нет
                 continue
             if st.get('status') == 'repairing':
                 await self.drive(prof, st)
@@ -1364,6 +1373,15 @@ class Monitor:
         st['lat'] = hist
         st['part'] = int(st.get('part') or 0) + 1 if st.get('fail') else 0
         why = ''
+        # прямой вход закрыт, но балансировщик ведёт клиентов через CDN: не авария, говорим один раз
+        only_cdn = st.get('direct_ok') is False and bool(st.get('cdn_ok'))
+        st['only_cdn'] = int(st.get('only_cdn') or 0) + 1 if only_cdn else 0
+        if not only_cdn:
+            st.pop('cdn_said', None)
+        elif st['only_cdn'] >= DEGRADE_RUN and not st.get('cdn_said') and cfg['mon_mode'] != 'watch':
+            st['cdn_said'] = True
+            await self.say(prof, f'☁️ {self.head(prof, st)}\nпрямой вход из России не открывается, клиенты идут через Cloudflare. Нода работает, срочно делать ничего не нужно. '
+                                 'Новый IP вернёт прямой вход, он обычно быстрее.', st=st, type_='node.degraded')
         if len(hist) >= 15 + DEGRADE_RUN:
             base, last = statistics.median(hist[:-DEGRADE_RUN]), hist[-DEGRADE_RUN:]
             if min(last) > max(base * 2, base + 300):
@@ -1575,6 +1593,15 @@ class Monitor:
                 await self.say(prof, f'🧭 {self.head(prof, st)}\nиз России закрыт весь IP, а не порт. Пропускаю: '
                                      f'{", ".join(STEP_LABEL[x] for x in cut)}.', st=st)
         for step in plan:
+            if step == 'reip' and not (svc.bot_jobs_by_ip(self.store, prof['id']).get(st['addr']) or {}).get('server_id'):
+                # сервер не из Bobr Cloud: сменить ему IP бот не может, спрашивать согласие не на что
+                done.append(step)
+                st.update(steps_done=done, reip_self=True)
+                st.pop('ok_step', None)
+                who = self.store.get(f'hoster:{prof["id"]}:{st["addr"]}') or ''
+                await self.say(prof, f'🌐 {self.head(prof, st)}\nсмену IP пропускаю: сервер не из Bobr Cloud' + (f', его хостер — {html.escape(who)}' if who else '') +
+                                     '. Сменить адрес можно у хостера, потом укажите его на странице ноды, DNS и панель обновлю сам.', st=st)
+                continue
             if step in PAID and st.get('ok_step') != step:
                 st.update(status='confirm', step=step, job=None, job_done=False, steps_done=done)
                 st.pop('choice', None)
