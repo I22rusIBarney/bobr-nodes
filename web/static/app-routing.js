@@ -32,7 +32,7 @@ function routingSet(pid, page) {
     try { S.ans = await api(`profiles/${pid}/routing/where`, 'POST', { site, direct: f.direct, proxy: f.proxy, block: f.block, apple: f.apple }); } catch (e) { S.ans = { err: e.message }; } render(); };
   const A = S.ans, T = A && RS_TO[A.to];
   const area = k => fld(RS_L[k][0], h('textarea', { class: 'inp mono', 'data-k': 'rs' + k, rows: 3, spellcheck: 'false', autocapitalize: 'none', placeholder: 'example.com', oninput: e => { f[k] = e.target.value; S.ans = null; }, onchange: () => render() }, f[k]), RS_L[k][1]);
-  const to = p => () => go(`group/${pid}/hosts/${p}`), P = d.profiles.filter(p => p.nodes.length && !p.why), nodes = P.reduce((n, p) => n + p.nodes.length, 0), stale = d.shield && P.some(p => !p.now);
+  const to = p => () => go(`group/${pid}/hosts/${p}`), P = d.profiles.filter(p => p.nodes.length && !p.why), nodes = P.reduce((n, p) => n + p.nodes.length, 0), stale = d.shield && P.some(p => !p.now || p.leaks);
   const bar = changed ? h('div', { class: 'bulk', role: 'toolbar', 'aria-label': 'Изменения не применены' }, h('b', { style: 'flex:1' }, 'Не применено'), btn('Сбросить', () => { S.f = rsForm(d); S.ans = null; render(); }, 's'), btn('Применить', save, 's primary')) : null;
   if (page === 'rt-tpls') return [h('p', { class: 'muted', style: 'margin:0 0 14px' }, 'Отметьте шаблоны, в которых российские сайты пойдут мимо VPN.'),
     fit.length ? [h('div', { class: 'hs-flt' }, h('b', null, `Отмечено ${f.tpls.size} из ${fit.length}`), h('button', { type: 'button', class: 'pick', onclick: () => { f.tpls.size === fit.length ? f.tpls.clear() : fit.forEach(t => f.tpls.add(t.uuid)); render(); } }, f.tpls.size === fit.length ? 'Снять все' : 'Отметить все')),
@@ -66,10 +66,10 @@ function rsShield(pid, S) {
         : v === 'warp' ? 'Российские сайты увидят адрес Cloudflare, а не ноды; часть из них такие адреса не пускает. Где WARP не стоит, сайты не откроются. ' : '')
         + `Xray перезапустится на ${pl(nodes, 'ноде', 'нодах', 'нодах')}: соединения прервутся на несколько секунд.`,
       fn: async () => { const r = await api(`profiles/${pid}/shield`, 'POST', { mode: v }); S.d = null; render(); toast(v ? 'Защита включена' : 'Защита снята', r.profiles.length ? 'Профили: ' + r.profiles.join(', ') : 'Профили уже такие'); } }); };
-  const stale = d.shield && can.filter(p => !p.now);
+  const stale = d.shield && can.filter(p => !p.now || p.leaks);
   return [h('div', { class: 'sheet form', style: 'padding:16px' },
-    fld('Российские сайты через ноду', seg(M.map(([v, l]) => ({ v, l })), d.shield, set, 'Российские сайты на нодах'), 'Для тех, у кого роутинг в приложении выключен. Проверки IP и сайты из списка «Через VPN» нода пустит в любом случае.'),
+    fld('Российские сайты через ноду', seg(M.map(([v, l]) => ({ v, l })), d.shield, set, 'Российские сайты на нодах'), 'Для тех, у кого роутинг в приложении выключен. Сервисы проверки IP и сайты из списка «Через VPN» нода пустит в любом случае: через них чекеры узнают, что она жива.'),
     can.length ? h('div', { class: 's', style: 'overflow-wrap:anywhere' }, `Профили: ${can.map(p => p.name).join(', ')} · ${pl(nodes, 'нода', 'ноды', 'нод')}`) : h('div', { class: 'muted' }, 'Подходящих профилей нет.'),
-    stale && stale.length ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Не на всех профилях'), `Без правила: ${stale.map(p => p.name).join(', ')}. Бот добавит его сам в течение часа.`)) : null,
-    skip.length ? h('details', null, h('summary', { class: 'muted' }, 'Не трогаю: ' + skip.length), h('div', { class: 'hint' }, skip.map(p => h('div', null, `${p.name} — ${p.why}`)))) : null)];
+    stale && stale.length ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', null, h('b', null, 'Работает не везде'), `Часть российских сайтов проходит: ${stale.map(p => p.name).join(', ')}. Бот исправит это сам в течение часа, Xray на этих нодах перезапустится.`)) : null,
+    skip.length ? h('details', null, h('summary', { class: 'muted' }, 'Без защиты: ' + skip.length), h('div', { class: 'hint' }, skip.map(p => h('div', null, `${p.name} — ${p.why}`)))) : null)];
 }

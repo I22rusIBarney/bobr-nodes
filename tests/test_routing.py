@@ -148,7 +148,7 @@ def test_shield():
     was = copy.deepcopy(pl.p)
     assert S.apply(pl, 'warp', ['domain:bank.ru'], print) == ['A', 'W']                   # мосты, Россия, своё правило и пустые — нет
     r = pl.p['A']['config']['routing']['rules']
-    assert r[0]['inboundTag'] == ['API'] and [x.get('ruleTag') for x in r[1:4]] == list(S.TAGS) and r[2]['outboundTag'] == 'BLOCK'
+    assert r[0]['inboundTag'] == ['API'] and [x.get('ruleTag') for x in r[1:4]] == [*S.TAGS[:2], S.KEEP] and r[2]['outboundTag'] == 'BLOCK'
     assert 'domain:bank.ru' in r[1]['domain'] and r[1]['outboundTag'] == 'DIRECT'
     assert not any('ipify' in d for d in r[2]['domain'])                                  # иначе чекеры решат, что нода лежит
     assert pl.p['W']['config']['routing']['rules'][2]['outboundTag'] == 'warp-out'
@@ -158,6 +158,25 @@ def test_shield():
     assert S.apply(pl, 'warp', ['domain:bank.ru'], print, only_missing=True) == []
     S.apply(pl, '', [], print)
     assert pl.p == was
+
+
+def test_shield_does_not_leak():
+    everything = {'network': 'tcp,udp', 'outboundTag': 'DIRECT'}
+    api, entry = {'inboundTag': ['API'], 'outboundTag': 'API'}, {'inboundTag': ['VN'], 'outboundTag': 'DIRECT'}
+
+    def cfg_(how, *rules):
+        return {'inbounds': [{'tag': 'VN'}], 'outbounds': prof()['config']['outbounds'], 'routing': {**({'domainStrategy': how} if how else {}), 'rules': [api, *rules]}}
+    for c, how in ((cfg_(None), 'IPOnDemand'), (cfg_('AsIs'), 'IPOnDemand'), (cfg_('IPIfNonMatch'), 'IPIfNonMatch'), (cfg_('IPIfNonMatch', everything), 'IPOnDemand'),
+                   (cfg_('IPIfNonMatch', entry), 'IPOnDemand'), (cfg_('IPOnDemand', entry), 'IPOnDemand')):
+        n = S.put(c, 'block')
+        r = n['routing']['rules']
+        assert n['routing']['domainStrategy'] == how and r[0] == api and r[2]['ruleTag'] == S.TAGS[1] and r[3]['ip'] == ['geoip:ru'], c
+        assert S.has(n) == 'block' and not S.leaks(n) and S.put(n, 'block') == n and S.strip(n) == c      # снимаем — всё как было
+    old = {**prof('A'), 'config': cfg_(None)}                                             # так защита стояла раньше: IP сайта не проверялся
+    old['config']['routing']['rules'] += [{'ruleTag': t, 'domain': ['domain:ru'], 'outboundTag': 'BLOCK'} for t in S.TAGS]
+    pl = P(old)
+    assert S.scan(pl)[0]['leaks'] and S.apply(pl, 'block', [], print, only_missing=True) == ['A']
+    assert not S.scan(pl)[0]['leaks'] and S.apply(pl, 'block', [], print, only_missing=True) == []
 
 
 def test_web(tmp_path, monkeypatch):
