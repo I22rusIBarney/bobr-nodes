@@ -103,7 +103,8 @@ def test_auto_cap(store):
     assert not aihelp.auto_left(store)
 
 
-def test_repair_order(store, say):
+def test_repair_order(store, say, monkeypatch):
+    monkeypatch.setattr(M.svc, 'bot_jobs_by_ip', lambda s, p: {'nl1.example.com': {'server_id': 7}})   # сервер из Bobr Cloud
     p = group(store, mon_mode='auto', mon_steps=['mask', 'reip', 'xhttp', 'replace'])
     store.block_open(p['id'], 'old', time.time() - 9e5, cause='ru_block', how='ip', hoster='H')
     store.block_close(p['id'], 'old', 'xhttp')
