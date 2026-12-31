@@ -1189,8 +1189,9 @@ class Panel:
             base = next((t for t in xray if t['uuid'] == base_uuid), None) if base_uuid else None
             base = base or balancer_base([t for t in xray if t['uuid'] != tpl['uuid']])
             if base:
+                from .balfix import heal
                 tpl = self.call('PATCH', '/api/subscription-templates', {'uuid': tpl['uuid'],
-                                                                          'templateJson': make_balancer_template(base['templateJson'], tag)})
+                                                                          'templateJson': heal(make_balancer_template(base['templateJson'], tag))})
                 log(f'панель: шаблон «{tpl.get("name", tag)}» пересобран из «{base["name"]}» — была ошибка duplicate outbound tag')
         elif tpl:
             log(f'панель: шаблон балансировщика для {tag} уже есть — «{tpl["name"]}»')
@@ -1199,7 +1200,8 @@ class Panel:
             base = base or balancer_base(xray)
             if not base:
                 raise StepError('в панели нет Xray-шаблона с балансировщиком (remnawave.injectHosts), чтобы скопировать его')
-            body = make_balancer_template(base['templateJson'], tag)
+            from .balfix import heal
+            body = heal(make_balancer_template(base['templateJson'], tag))
             name = f'Balancer_{tag.lower()}'
             tpl = self.call('POST', '/api/subscription-templates', {'name': name, 'templateType': 'XRAY_JSON'})
             tpl = self.call('PATCH', '/api/subscription-templates', {'uuid': tpl['uuid'], 'templateJson': body})
