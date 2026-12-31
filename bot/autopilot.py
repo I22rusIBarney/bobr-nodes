@@ -326,13 +326,46 @@ def forecast(servers: list[dict], balance_kop: int, horizon: int = 120) -> dict:
         d = max(0.0, float(x['days_left']))
         while d <= horizon:
             events.append((d, int(x['price_kop']), x.get('domain') or x.get('name') or ''))
-            d += 30
+            d += max(1, x.get('every') or 30)
     bal = int(balance_kop)
     for d, price, name in sorted(events):
         if bal < price:
             return {'days': int(d), 'need_kop': price - bal, 'server': name, 'monthly_kop': monthly, 'balance_kop': int(balance_kop)}
         bal -= price
     return {'days': None, 'need_kop': 0, 'server': '', 'monthly_kop': monthly, 'balance_kop': int(balance_kop)}
+
+
+PERIOD = {'day': 1, 'week': 7, 'month': 30, 'year': 365}
+
+
+def account_forecast(servers: list[dict], bal: dict) -> dict:
+    """Прогноз по аккаунту хостера целиком — вместе с серверами без нод: деньги у них общие. servers — luxhost.view.
+    topup — сколько положить, чтобы хватило на продления ближайших 30 дней. Серверы в другой валюте или с почасовой
+    оплатой посчитать нельзя: их число — в skipped. Давно просроченные (больше недели) уже не продлятся."""
+    from .luxhost import money
+    mine, skipped, manual = [], 0, 0
+    for x in servers:
+        n, _, unit = str(x.get('period') or '1 month').partition(' ')
+        if x['days_left'] is None or x['days_left'] < -7:
+            continue
+        if not x['auto_renew']:
+            manual += 1
+        elif not x['price'] or unit not in PERIOD or not n.isdigit() or bal['currency'] and x['currency'] and x['currency'] != bal['currency']:
+            skipped += 1
+        else:
+            mine.append({'price_kop': x['price'], 'days_left': x['days_left'], 'auto_renew': True, 'every': max(1, int(n)) * PERIOD[unit],
+                         'name': x.get('name') or x.get('ip') or '', 'id': x['id']})
+    f = forecast(mine, bal['minor'])
+    month = 0
+    for x in mine:
+        d = max(0.0, x['days_left'])
+        while d <= 30:
+            month += x['price_kop']
+            d += x['every']
+    cur, topup = bal['currency'] or next((x['currency'] for x in servers if x['currency']), ''), max(0, month - bal['minor'])
+    return {'days': f['days'], 'server': f['server'], 'ids': [x['id'] for x in mine if x['name'] == f['server']] if f['server'] else [],
+            'short_text': money(f['need_kop'], cur) if f['need_kop'] else '', 'month': month, 'month_text': money(month, cur),
+            'topup': topup, 'topup_text': money(topup, cur) if topup else '', 'renewing': len(mine), 'manual': manual, 'skipped': skipped}
 
 
 MONTHS = ('января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря')
@@ -453,6 +486,10 @@ class Autopilot:
             return None
         return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
             text='⚙️ Панель управления', web_app=WebAppInfo(url=self.public_url.rstrip('/') + '/app'))]])
+
+    def pay_button(self, name: str, url: str):
+        panel = self.button()
+        return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f'💳 Пополнить {name}', url=url)], *(panel.inline_keyboard if panel else [])])
 
     async def say(self, prof: dict, text: str, markup=None, type_: str = 'node.load', **kw) -> None:
         """Событие группы — в ленту и в Telegram по настройкам получателей (см. notify)."""
@@ -1376,6 +1413,35 @@ class Autopilot:
         out.sort(key=lambda x: (x['days_left'] is None, x['days_left'] or 0))
         return {'servers': out, 'balance_kop': bal, 'buyer': prof.get('owner_label') or 'ваш аккаунт', 'forecast': forecast(out, bal)}
 
+    async def lux_account(self, who: str, h) -> tuple[float, list[dict], dict | None]:
+        """(когда, серверы, баланс) аккаунта хостера; минуту — из памяти. Баланс не ответил — None, серверы — LuxError."""
+        from . import hosters
+        now, key = time.time(), (h.PRE, hosters.key(self.store, who, h))
+        hit = self._lux.get(key)
+        if not hit or now - hit[0] > 60:
+            c = h(key[1])
+            srv, bal = await asyncio.gather(c.servers(), c.balance(), return_exceptions=True)
+            if isinstance(srv, BaseException):
+                raise srv
+            self._lux = {k: v for k, v in self._lux.items() if now - v[0] < 60}
+            hit = self._lux[key] = (now, srv, None if isinstance(bal, BaseException) else bal)
+        return hit
+
+    async def lux_money(self, who: str) -> list[dict]:
+        """Баланс и прогноз по каждому подключённому хостеру: [{h, name, cabinet, balance, forecast} | {…, error}]."""
+        from . import hosters, luxhost as lx
+
+        async def one(h):
+            out = {'h': h.PRE.rstrip('-'), 'name': h.NAME, 'cabinet': h.CABINET, 'balance': '', 'forecast': None, 'error': ''}
+            try:
+                _, srv, bal = await self.lux_account(who, h)
+            except lx.LuxError as e:
+                return {**out, 'error': str(e)}
+            if not bal:
+                return {**out, 'error': f'{h.NAME} не сообщил баланс'}
+            return {**out, 'balance': bal['text'], 'forecast': account_forecast([lx.view(s) for s in srv], bal)}
+        return list(await asyncio.gather(*(one(h) for h in hosters.mine(self.store, who))))
+
     async def lux_rent(self, prof: dict) -> dict:
         """Серверы LuxHost и TurtleGuard, на которых стоят ноды группы: {servers, error}. Ключ — того, кто ведёт группу:
         в группах пользователей — их собственный."""
@@ -1387,17 +1453,8 @@ class Autopilot:
             return {'servers': [], 'error': ''}
         now = time.time()
 
-        async def load(h):
-            key = (h.PRE, hosters.key(self.store, who, h))
-            hit = self._lux.get(key)
-            if not hit or now - hit[0] > 60:
-                c = h(key[1])
-                srv, bal = await asyncio.gather(c.servers(), c.balance(), return_exceptions=True)
-                if isinstance(srv, BaseException):
-                    raise srv
-                self._lux = {k: v for k, v in self._lux.items() if now - v[0] < 60}
-                hit = self._lux[key] = (now, srv, None if isinstance(bal, BaseException) else bal)
-            return hit
+        def load(h):
+            return self.lux_account(who, h)
         try:
             nodes, _ = await CACHE.get(prof, 'nodes')
         except engine.StepError as e:
@@ -1493,7 +1550,7 @@ class Autopilot:
             when = f'осталось {engine.days_ru(max(0, int(left)))}: ' if left is not None and left > 0 else ''
             await self.say(prof, f'💳 <b>{"Скоро конец аренды" if when else "Сервер отключают"}</b> · {x["hoster"]} · {html.escape(prof["name"])}\n'
                                  f'{html.escape(x["node"] or x["name"])} · <code>{x["ip"]}</code> — {when}{html.escape(x["risk"])}.\n\n'
-                                 f'Продлить можно в «Аренде» группы, пополнить баланс — в кабинете {x["hoster"]}.', self.button(), type_='money.rent')
+                                 f'Продлить можно в «Аренде» группы, пополнить баланс — в кабинете {x["hoster"]}.', self.pay_button(x['hoster'], x['cabinet']), type_='money.rent')
 
     @staticmethod
     def rent_risks(r: dict) -> list[dict]:
@@ -1846,6 +1903,39 @@ class Autopilot:
                                      'Продлите в «Аренде» группы или пополните баланс Bobr Cloud.', self.button(), type_='money.rent')
         for buyer, items in by_buyer.items():
             await self.balance_warn(buyer, items, now)
+        try:
+            await self.lux_money_warn(now)
+        except Exception:  # noqa: BLE001 — хостер не должен мешать остальным проверкам
+            log.exception('hoster balance')
+
+    async def lux_money_warn(self, now: float | None = None) -> None:
+        """Денег на счёте LuxHost или TurtleGuard хватит меньше чем на bal_days — одно сообщение в день тому, чей это ключ.
+        О серверах с нодами в последние дни уже пишет check_lux, второй раз не повторяем."""
+        by: dict[str, list[dict]] = {}
+        for prof in self.profiles():
+            by.setdefault(self.lux_who(prof), []).append(prof)
+        for who, profs in by.items():
+            limit = max(auto_cfg(p)['bal_days'] for p in profs)
+            if not limit:
+                continue
+            rows = await self.lux_money(who)
+            low = [x for x in rows if x['forecast'] and x['forecast']['days'] is not None and x['forecast']['days'] <= limit]
+            if not low:
+                continue
+            told = {x['id'] for p in profs for x in (await self.lux_rent(p))['servers'] if x['risk']}
+            today = local_now(auto_cfg(profs[0])['tz'], now).strftime('%Y-%m-%d')
+            for x in low:
+                f, key = x['forecast'], f'ap:balwarn:{x["h"]}:{who}'
+                if self.store.get(key) == today or f['days'] <= RENT_DAYS and set(f['ids']) & told:
+                    continue
+                self.store.set(key, today)
+                # чужих денег не показываем: счёт администратора — только администраторам
+                to = [int(who)] if who else [u for u in dict.fromkeys(u for p in profs for u in self.notify.recipients(p, 'money.balance')) if u in self.notify.admins]
+                await self.notify.emit('money.balance',
+                                       f'🔭 <b>Денег на {x["name"]} ' + (f'хватит на ~{engine.days_ru(f["days"])}' if f['days'] else 'не хватает на продление уже сейчас') + '</b>\n'
+                                       f'На балансе {x["balance"]}. Первым не продлится {html.escape(f["server"])}: не хватит {f["short_text"]}.'
+                                       + (f'\n\nПоложите {f["topup_text"]}, и хватит на продления ближайших 30 дней.' if f['topup_text'] else ''),
+                                       profs[0], self.pay_button(x['name'], x['cabinet']), to=to)
 
     async def balance_warn(self, buyer: int, items: list[tuple[dict, dict]], now: float | None = None) -> None:
         """Прогноз по аккаунту Bobr Cloud целиком (все его группы): денег хватит меньше чем на bal_days —

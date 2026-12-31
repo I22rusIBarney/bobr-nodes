@@ -445,8 +445,9 @@ function addChecker() {
 /* ═════════ Пополнение баланса Bobr Cloud ═════════ */
 function topUp() {
   const W = D.wallet;
+  if (!W && luxOn()) return modal({ title: 'Баланс', icon: ['wallet', 'run'], body: h('div', null, luxMoney()), actions: [{ l: 'Закрыть' }] });
   if (!W) return toast('Bobr Cloud не ответил', 'Попробуйте позже', 'bad');
-  if (W.astra) return modal({ title: 'Баланс Astra', icon: ['wallet', 'run'], body: h('div', null, `Сейчас ${rubK(W.balance_kop)}. Ваши серверы, продление и смена IP оплачиваются прямо с этого счёта. Пополнить его можно в боте Astra.`),
+  if (W.astra) return modal({ title: 'Баланс Astra', icon: ['wallet', 'run'], body: h('div', null, `Сейчас ${rubK(W.balance_kop)}. Ваши серверы, продление и смена IP оплачиваются прямо с этого счёта. Пополнить его можно в боте Astra.`, luxOn() ? h('div', { style: 'margin-top:18px' }, luxMoney('Другие хостеры')) : null),
     actions: [{ l: 'Закрыть' }, { l: 'Открыть бота Astra', cls: 'primary', fn: c => { c(); try { tg && tg.openTelegramLink ? tg.openTelegramLink(W.url) : window.open(W.url, '_blank', 'noopener'); } catch (_) { location.href = W.url; }
       setTimeout(() => api('wallet').then(x => { D.wallet = x; render(true); }).catch(() => {}), 60000); } }] });
   const v = { amount: Math.max(W.min_rub || 100, 500), provider: (W.providers[0] || {}).code }, err = h('div', { class: 'err', role: 'alert' });
@@ -455,7 +456,7 @@ function topUp() {
   const draw = () => body.replaceChildren(h('div', null, `На балансе ${rubK(W.balance_kop)} (${W.account}). С него оплачиваются серверы, продление и смена IP.`),
     h('div', { class: 'chips' }, sums.map(x => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(v.amount === x), onclick: () => { v.amount = x; draw(); } }, rub(x)))),
     fld('Своя сумма, ₽', h('input', { class: 'inp mono', inputmode: 'numeric', value: String(v.amount), style: 'max-width:180px', oninput: e => { v.amount = parseInt(e.target.value, 10) || 0; } }), `От ${W.min_rub} до ${W.max_rub} ₽`),
-    W.providers.length > 1 ? fld('Способ', seg(W.providers.map(p => ({ v: p.code, l: p.label })), v.provider, x => { v.provider = x; draw(); }, 'Способ оплаты')) : '', err);
+    W.providers.length > 1 ? fld('Способ', seg(W.providers.map(p => ({ v: p.code, l: p.label })), v.provider, x => { v.provider = x; draw(); }, 'Способ оплаты')) : '', err, luxOn() ? h('div', null, luxMoney('Другие хостеры')) : '');
   draw();
   modal({ title: 'Пополнить баланс', icon: ['wallet', 'run'], body, actions: [{ l: 'Отмена' }, { l: 'Перейти к оплате', cls: 'primary', fn: async (c, b) => {
     b.classList.add('busy'); err.textContent = '';
