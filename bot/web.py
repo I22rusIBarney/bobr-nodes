@@ -7284,6 +7284,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             x['busy'] = next((used[ip] for ip in x['ips'] if ip in used), '')
         return J({'products': prods, 'servers': rows, 'balance': bal})
 
+    @r.get('/api/lux/money')
+    async def lux_money(request):
+        """Баланс и прогноз по своим хостерам (LuxHost, TurtleGuard); fresh=1 — спросить у них заново, после пополнения."""
+        if request.query.get('fresh'):
+            pilot().lux_forget()
+        return J({'rows': await pilot().lux_money(lux_me(request))})
+
     @r.post('/api/lux/buy')
     async def lux_buy(request):
         """{h, id, term, unit, price, currency, auto} — купить один сервер. Цена — та, что видел человек: изменилась — не покупаем.

@@ -815,7 +815,7 @@ function groupRent(g) {
   if (rs == null) return h('div', { class: 'sk', style: 'height:200px' });
   const lerr = (D.rentErr || {})[g.id], warn = lerr ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Хостер не ответил'), lerr)) : null;
   if (!rs.length) return warn || empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud, и ноды на серверах LuxHost и TurtleGuard, если вы их подключили.');
-  return [warn, h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
+  return [warn, rs.some(s => s.src === 'lux' && s.mine !== false) ? luxMoney('Баланс у хостеров') : null, h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
     const n = allNodes().find(x => x.pid === g.id && x.rent && x.rent.id === s.id) || { pid: g.id, name: s.name, rent: s };
     const soon = s.risk || (s.days_left <= 3 && !s.auto_renew);
     return h('div', { class: 'li', style: 'flex-wrap:wrap' }, h('span', { class: 'flag' }, s.flag || ''),

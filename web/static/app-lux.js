@@ -21,6 +21,32 @@ function luxLoad(H, force) {
   LX.loading = true; LX.err = '';
   api('lux?h=' + H.h).then(d => { LX.d = d; }).catch(e => { LX.err = e.message; }).then(() => { LX.loading = false; render(true); });
 }
+/* деньги у хостеров: баланс, на сколько хватит, кнопка в кабинет — пополнить через API у них нельзя */
+const LXM = { rows: null, at: 0, loading: false };
+function luxMoneyLoad(fresh) {
+  if (LXM.loading || !luxOn() || (!fresh && LXM.rows && Date.now() - LXM.at < 300e3)) return Promise.resolve();
+  LXM.loading = true;
+  return api('lux/money' + (fresh ? '?fresh=1' : '')).then(r => { LXM.rows = r.rows; }, () => { LXM.rows = LXM.rows || []; }).then(() => { LXM.loading = false; LXM.at = Date.now(); document.querySelectorAll('[data-lxm]').forEach(el => el.replaceChildren(...luxMoneyRows())); });
+}
+/* вернулись из кабинета — баланс мог измениться */
+const luxPay = url => { openExternal(url); const back = () => { if (document.visibilityState !== 'visible') return; document.removeEventListener('visibilitychange', back); HOSTERS.forEach(H => { if (lxOf(H).d) luxLoad(H, true); }); luxMoneyLoad(true); }; document.addEventListener('visibilitychange', back); };
+const luxDays = f => f.days == null ? (f.renewing ? 'Хватит больше чем на 4 месяца' : 'Автопродление выключено, списаний не будет') : f.days ? `Хватит на ${pl(f.days, 'день', 'дня', 'дней')}` : 'Не хватает уже сейчас';
+function luxMoney(title) {
+  if (!luxOn()) return null;
+  luxMoneyLoad();
+  return [title ? h('h4', null, title) : null, h('div', { class: 'list', style: 'margin-bottom:16px', 'data-lxm': '1' }, luxMoneyRows())];
+}
+/* список обновляет себя сам: он бывает и на странице, и в открытом окне */
+function luxMoneyRows() {
+  if (!LXM.rows) return [h('div', { class: 'sk', style: 'height:76px' })];
+  if (!LXM.rows.length) return [luxRow('Хостеры не ответили', 'Попробуйте ещё раз чуть позже.', btn('Повторить', () => luxMoneyLoad(true), 's'))];
+  return LXM.rows.map(x => { const f = x.forecast, low = f && f.days != null && f.days <= 7;
+    return luxRow(x.error ? x.name : [`${x.name}: `, h('b', null, x.balance)], x.error ? x.error : [h('span', { class: low ? 'st warn' : '' }, luxDays(f)),
+      f.topup_text ? h('div', null, `На 30 дней нужно ${f.month_text}, положите ${f.topup_text}`) : f.month ? h('div', null, `Продления за 30 дней: ${f.month_text}`) : null,
+      f.manual ? h('div', null, `Без автопродления: ${pl(f.manual, 'сервер', 'сервера', 'серверов')}, в расчёт не входит`) : null,
+      f.skipped ? h('div', null, `Не посчитал: ${pl(f.skipped, 'сервер', 'сервера', 'серверов')}, цена в другой валюте или почасовая`) : null],
+      btn('Пополнить', () => luxPay(x.cabinet), low || (f && f.topup_text) ? 's primary' : 's', 'wallet')); });
+}
 function luxPick(w, s) {
   const known = ((w.cat && w.cat.locations) || []).some(l => l.code === s.country);
   Object.assign(w.ssh, { lux: s, ip: s.ip, hoster: s.hoster || 'LuxHost', cc: s.country ? (known ? s.country : 'other') : '', other: known ? '' : s.country });
@@ -84,7 +110,7 @@ function luxShop(w, H) {
   const lands = [...by].map(([k, ps]) => ({ k, ps, name: luxLand(ps[0]) })).sort((a, b) => a.name.localeCompare(b.name, 'ru')), at = lands.find(l => l.k === LX.place);
   const cities = at && new Set(at.ps.map(p => p.place)).size > 1;
   const pick = k => { LX.place = LX.place === k ? '' : k; render(); if (LX.place) setTimeout(() => { const el = document.getElementById('lx-plans'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60); };
-  return [h('div', { class: 'chips', style: 'align-items:center;margin-bottom:16px' }, h('span', { class: 'muted' }, 'На балансе ', h('b', null, bal.text)), btn('Обновить', () => luxLoad(H, true), 's ghost', 'refresh')),
+  return [h('div', { class: 'chips', style: 'align-items:center;margin-bottom:16px' }, h('span', { class: 'muted' }, 'На балансе ', h('b', null, bal.text)), btn('Пополнить', () => luxPay(H.cab), 's', 'wallet'), btn('Обновить', () => luxLoad(H, true), 's ghost', 'refresh')),
     free.length ? [h('h4', null, 'Свободные серверы'), h('div', { class: 'list', style: 'margin-bottom:20px' }, free.map(s => luxRow(s.name || s.ip, [s.place, s.ip].filter(Boolean).join(' · '), btn('Выбрать', () => luxPick(w, s), 's'))))] : null,
     h('h4', null, 'Страны'), !lands.length ? h('div', { class: 'muted' }, `В ${H.n} сейчас нет подходящих тарифов.`)
       : h('div', { class: 'chips' + (signalOn() ? ' sg-locs' : '') }, lands.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(l === at), onclick: () => pick(l.k) },
@@ -144,7 +170,7 @@ function luxAccessNote(n, d) {
 /* свой хостер пользователя: ключ, проверка, отключение */
 function setLux(H) {
   const k = 'key_' + H.h, st = GD[k] || (GD[k] = { val: '', res: null }), L = D.st[H.st] || {}, LX = lxOf(H);
-  const fresh = r => { D.st.lux = r.lux; D.st.turtle = r.turtle; LX.d = null; LX.err = ''; D.rent = {}; D.detail = {}; loadAll(); };
+  const fresh = r => { D.st.lux = r.lux; D.st.turtle = r.turtle; LX.d = null; LX.err = ''; LXM.rows = null; D.rent = {}; D.detail = {}; loadAll(); };
   const go_ = e => busyBtn(e, async () => {
     try {
       if (st.val) { fresh(await api('lux/key', 'POST', { h: H.h, key: st.val })); st.val = ''; toast('Ключ сохранён'); }
@@ -156,6 +182,7 @@ function setLux(H) {
     fn: async () => { fresh(await api('lux/key', 'POST', { h: H.h, key: '' })); st.res = null; toast(H.n + ' отключён'); render(); } });
   return h('div', { style: 'max-width:680px' },
     h('p', { class: 'muted', style: 'margin:0 0 14px' }, `Подключите свой аккаунт ${H.n}: бот покажет срок аренды ваших нод, предупредит об оплате, продлит, перезапустит или купит сервер. Деньги списываются только с вашего баланса.`),
+    L.set ? luxMoney() : null,
     h('div', { class: 'sheet form', style: 'padding:16px' },
       fld(`Ключ API ${H.n}`, h('input', { class: 'inp mono', type: 'password', 'data-k': H.h + '-key', autocomplete: 'off', value: st.val, placeholder: L.set ? `сохранён ${L.hint} · введите новый, чтобы заменить` : H.h === 'tg' ? 'crp_…' : 'lux_…', oninput: e => { st.val = e.target.value.trim(); } }),
         H.h === 'tg' ? 'Кабинет TurtleGuard → Настройки → API-токены, право «Управление VPS». Токен хранится на сервере бота, с ним можно тратить ваш баланс.' : 'Создаётся в кабинете LuxHost. Если там включён список разрешённых IP, добавьте адрес сервера бота — его подскажет администратор. Ключ хранится на сервере бота, с ним можно тратить ваш баланс.'),
