@@ -1177,6 +1177,23 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             f': скрыто хостов {res["hidden"]} из {res["hosts"]}'
         return J({'ok': True, 'message': msg, 'log': lines, **res})
 
+    @r.get('/api/profiles/{pid}/balancer/check')
+    async def balancer_check(request):
+        """Проверка балансировщиков по живой панели: что починит бот (советы) и что нужно сделать руками."""
+        from . import advisor
+        p = profile_or_404(request.match_info['pid'], request)
+
+        def run():
+            pl = panel_of(p)
+            pl.call('GET', '/api/hosts')          # панель недоступна — сказать об этом, а не «всё в порядке»
+            todo, notes = balancer_todo(p, pl)
+            recs = [advisor.balancer_rec(todo, bool(sh.mode_of(p))), advisor.join_rec(join_todo(p, pl)[0]), advisor.fallback_rec(fallback_todo(p, pl))]
+            return {'recs': advisor.sort_recs(recs), 'notes': notes[:20]}
+        try:
+            return J(await asyncio.to_thread(run))
+        except engine.StepError as e:
+            raise ApiError(f'Панель: {e}') from None
+
     @r.get('/api/profiles/{pid}/baltest')
     async def baltest_get(request):
         """Проба запасного пути: страны с балансировщиком и проба, которая идёт."""
@@ -7620,6 +7637,28 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             logging.getLogger(__name__).info('fallback %s: %s', p['id'], e)
             return []
 
+    def balancer_todo(p: dict, pl) -> tuple[list[dict], list[str]]:
+        """Балансировщики, у которых сломаны маршруты или связь с хостами по тегу, и что бот сам не починит."""
+        from . import balfix
+        try:
+            return balfix.look(pl.templates(), pl.call('GET', '/api/hosts'), rt_seller_tpls(p['id']))
+        except Exception as e:  # noqa: BLE001 — остальные советы важнее
+            logging.getLogger(__name__).info('balancer %s: %s', p['id'], e)
+            return [], []
+
+    def balancer_fix(pid: int, pl, say) -> None:
+        """Починить балансировщики группы; под PANEL_LOCK. Настройка роутинга группы меняется вместе с шаблонами."""
+        from . import balfix
+        p = store.profile(pid)
+        was, orig = rt.cfg(p), rt_orig(pid)
+        try:
+            c = balfix.apply(pl, was, orig, say, rt_seller_tpls(pid))
+        finally:        # часть могла записаться — исходные правила не теряем
+            store.set(f'routing:orig:{pid}', json.dumps(orig))
+        store.save_profile({**store.profile(pid), 'routing': c})
+        if (mode := sh.mode_of(p)) and c['proxy'] != was['proxy']:
+            sh.apply(pl, mode, c['proxy'], say)
+
     def provider_todo(p: dict, pl, nodes: list[dict]) -> dict:
         from . import provider
         if all('providerUuid' not in n or n['providerUuid'] for n in nodes):
@@ -7715,6 +7754,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         recs.append(advisor.provider_rec(todo, {n['uuid']: n['name'] for n in nodes}))
         jt, _ = await asyncio.to_thread(join_todo, p, pl)
         recs.append(advisor.join_rec(jt))
+        recs.append(advisor.balancer_rec((await asyncio.to_thread(balancer_todo, p, pl))[0], bool(sh.mode_of(p))))
         recs.append(advisor.fallback_rec(await asyncio.to_thread(fallback_todo, p, pl)))
         old = [n for n in mine if n['uuid'] in ssh_ok and advisor.xray_old(up.xray_version(n))]
         target = ''
@@ -7765,6 +7805,23 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                     except engine.StepError as e:
                         bad += 1
                         say(f'панель: {e}')
+                    PC.drop(p['id'])
+                elif r['kind'] == 'balancer':
+                    def balancers_all():
+                        with engine.PANEL_LOCK:
+                            balancer_fix(p['id'], pl, say)
+                    if p['id'] in rt_busy:
+                        bad += 1
+                        say('роутинг уже применяется — повторите через минуту')
+                    else:
+                        rt_busy.add(p['id'])
+                        try:
+                            await asyncio.to_thread(balancers_all)
+                        except engine.StepError as e:
+                            bad += 1
+                            say(f'панель: {e}')
+                        finally:
+                            rt_busy.discard(p['id'])
                     PC.drop(p['id'])
                 elif r['kind'] == 'fallback':
                     def fallback_all():

@@ -13,7 +13,7 @@ from . import xbridge as xb
 
 FLAGGED_FP = ('chrome', 'safari', 'ios')   # uTLS-отпечатки на подозрении у ТСПУ (Chrome 133 — подтверждено)
 XRAY_MIN = 'v26.10.21'                     # с этой версии — XHTTP с ограничением соединений и свежие отпечатки
-ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge', 'join', 'fallback', 'provider')
+ORDER = ('foreign', 'fp', 'decoy', 'xray', 'bridge', 'balancer', 'join', 'fallback', 'provider')
 
 
 def semver(v: str) -> tuple[int, int, int] | None:
@@ -135,6 +135,20 @@ def join_rec(todo: list[dict]) -> dict | None:
             'why': 'У страны уже есть общий пункт, а эти ноды стоят в подписке отдельно, и люди сидят на них. Бот скроет их хосты, поставит теги балансировщика и '
                    'пронумерует. Клиенты увидят один пункт страны, приложение само выберет свободную ноду. Изменится после обновления подписки.',
             'names': ([f'{", ".join(t["nodes"])} → {t["label"]}' for t in todo] + left)[:20], 'blocked': ''}
+
+
+def balancer_rec(todo: list[dict], shield: bool = False) -> dict | None:
+    """Балансировщики с ошибкой в маршрутах или в связи с хостами (balfix.look)."""
+    if not todo:
+        return None
+    n = len(todo)
+    return {'id': 'balancer', 'kind': 'balancer', 'nodes': [],
+            'title': f'Починить {n} {_pl(n, "балансировщик", "балансировщика", "балансировщиков")}',
+            'why': 'Бот поправит шаблоны этих балансировщиков набором «Россия напрямую»: российские сайты и сервисы проверки IP пойдут мимо VPN и не увидят адрес ноды. '
+                   'Хосты и их теги останутся как есть, а ваши правила из шаблонов переедут в «Роутинг» → «Свои сайты» и будут действовать на всю группу. '
+                   + ('Если среди них есть сайты «через VPN», Xray на нодах перезапустится: включена защита нод. ' if shield else '')
+                   + 'Вернуть прежние правила можно там же: снимите отметку с шаблона. Дойдёт до клиентов, когда обновится подписка.',
+            'names': [f'{t["name"]}: {", ".join(t["why"])}' for t in todo][:20], 'blocked': ''}
 
 
 def fallback_rec(templates: list[dict]) -> dict | None:

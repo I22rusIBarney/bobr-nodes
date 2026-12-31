@@ -693,6 +693,28 @@ function manualIp(n, d, preset) {
     } }] });
 }
 
+/* проверка балансировщиков, которые уже стоят в панели */
+const BC = {};
+function balCheck(pid) {
+  const S = BC[pid] || (BC[pid] = {});
+  const load = () => { S.loading = true; S.err = ''; return api(`profiles/${pid}/balancer/check`).then(d => { S.d = d; S.at = Date.now(); }, e => { S.err = e.message; }).then(() => { S.loading = false; render(true); }); };
+  if (!S.loading && !S.err && (!S.d || Date.now() - S.at > 60e3)) load();
+  const fix = ids => e => busyBtn(e, async () => {
+    try { const r = await api(`profiles/${pid}/advice/apply`, 'POST', { ids }); D.advice = D.advice || {}; D.advice[pid] = { ...D.advice[pid], run: r.run, at: 0 }; S.d = null; go('advice'); }
+    catch (x) { toast('Не получилось', x.message, 'bad'); }
+  });
+  const wrap = (...x) => h('section', { class: 'section', style: 'max-width:820px' }, h('div', { class: 'section-h' }, h('h2', null, 'Проверка балансировщиков')), x);
+  if (S.err) return wrap(h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не проверил'), S.err), btn('Повторить', load, 's')));
+  if (!S.d) return wrap(sk(90));
+  const R = S.d.recs, ready = R.filter(r => !r.blocked), N = S.d.notes;
+  if (!R.length && !N.length) return wrap(h('div', { class: 'sheet hub-ok' }, ic('check'), h('span', null, h('b', null, 'Всё в порядке'), h('small', null, 'Маршруты и теги балансировщиков проверены'))));
+  return wrap(h('div', { class: 'sheet', style: 'padding:14px 16px;display:grid;gap:12px;overflow-wrap:anywhere' },
+    R.map(r => h('details', { class: 'adv' }, h('summary', { style: 'cursor:pointer' }, r.title), h('div', { class: 'muted', style: 'margin-top:6px;font-size:13px' }, r.why),
+      h('div', { style: 'margin-top:6px;font-size:13px' }, r.names.map(n => h('div', null, n))))),
+    N.length ? h('div', null, h('b', null, 'Нужно решить вам'), N.map(n => h('div', { class: 'muted', style: 'font-size:13px' }, n))) : null,
+    h('div', { class: 'chips' }, ready.length ? btn('Починить', fix(ready.map(r => r.id)), 's primary', 'zap') : null, btn('Проверить заново', e => busyBtn(e, load), 's', 'refresh'))));
+}
+
 /* проба запасного пути: копия балансировщика страны, которую видит один клиент */
 const BT = {};
 function balTest(pid) {

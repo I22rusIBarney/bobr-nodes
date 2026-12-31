@@ -713,7 +713,7 @@ const hostTool = () => h('select', { class: 'sel', 'aria-label': 'Раздел �
 function groupHosts(g) {
   const t = UI.ghost || 'watch';
   return [innerWidth < 720 ? null : h('div', { class: 'hs-top' }, hostTool()),
-    { watch: hostsWatch, upstreams: setUpstreams, balancer: p => [balTest(p), setBalancer(p)], routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
+    { watch: hostsWatch, upstreams: setUpstreams, balancer: p => [balCheck(p), balTest(p), setBalancer(p)], routing: setRouting, transfer: setTransfer, mihomo: groupMihomo }[t](g.id)];
 }
 function vGroup(arg) {
   const [pidS, s0, p0] = String(arg).split('/'), pid = +pidS, sec0 = s0 === 'rent' ? 'auto' : s0 === 'guard' ? 'protect' : s0, page = s0 === 'rent' ? 'rent' : s0 === 'guard' ? 'guard' : (s0 === 'auto' && ASET[p0]) || (s0 === 'protect' && (PSET[p0] || /^xr-/.test(p0 || ''))) || (s0 === 'mon' && MSET[p0]) || (s0 === 'settings' && CSET[p0]) || (s0 === 'hosts' && RSET[p0]) ? p0 : s0 === 'hosts' && p0 ? 'host' : '', g = groups().find(p => p.id === pid);
