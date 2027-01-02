@@ -2,13 +2,20 @@
    Весь рисунок — здесь, на сетке 176×164. Раз в день или когда показать ещё нечего; нажатие пропускает. */
 (function (scope) {
   'use strict';
-  const W=176, H=164, BG='#0d0f0a', LIME='#b8f04a', RED='#ff6a4d';
+  const W=176, H=164, BG='#0d0f0a';
   const {min,max,round,floor,abs,sqrt,cos}=Math;
   const sat=v=>min(1,max(0,v));
   const ease=x=>{x=sat(x);return x*x*(3-2*x)};
   const pulse=(v,d,w)=>1-ease(abs(v-d)/w);
-  function paint(c, t, readyAt=Infinity, bad=false) {
-    const done=t-readyAt, sad=bad&&done>=86, hue=(lime,red)=>sad?red:lime;
+  const colors={
+    normal:['#b8f04a','#32471d','#68992a','#a6dd3d','#a1cf40','#67872b','#384d1e','#222e14','#dcff9c','#303f20','#6a8b31','#668631','#455136'],
+    pending:['#c9c7d1','#333039','#504a58','#726d7b','#aaa2b5','#726582','#42384c','#242131','#e4dfea','#34323a','#807d82','#7a737e','#4c4851'],
+    alert:['#ff9149','#5a2a19','#bd5126','#ff793e','#ff7840','#aa4729','#6e331c','#392014','#ffe1a3','#562614','#bd522c','#a44628','#663426']
+  };
+  function paint(c, t, readyAt=Infinity, mode='normal') {
+    const alert=mode==='alert';
+    const [accent,low,mid,high,w1,w2,w3,w4,spark,track,lead,trail,dim]=colors[mode];
+    const done=t-readyAt;
     const dx=24;
     const ink='#0b0910', black='#110d18', cloth='#2d2737',edge='#54465d',shine='#73617c';
     const brown='#612515', ginger='#b44d1d',rust='#da6927',orange='#f4913d',muzzle='#ffb65f',ivory='#fff0c8';
@@ -47,25 +54,25 @@
     const r=round(46+10*enter+2*flash);
     if(done>=65 && done<420) {
       const wave=round(54+11*(1-(1-sat((done-65)/355))**2));
-      const cl=done<148?hue('#a1cf40','#e25b41'):done<230?hue('#67872b','#93402f'):done<315?hue('#384d1e','#532a1f'):hue('#222e14','#301b15');
+      const cl=done<148?w1:done<230?w2:done<315?w3:w4;
       circle(64,66,wave,cl);
       c.globalCompositeOperation='destination-out';circle(64,66,wave-1,BG);c.globalCompositeOperation='source-over'
     }
-    const fill=powered?hue(LIME,RED): t<70?'#32471d':t<145?'#68992a':'#a6dd3d';
+    const fill=powered?accent: t<70?low:t<145?mid:high;
     circle(64,66,r,fill,true);
     // Stepped digital traces outside the silhouette.
     both((d)=>{
       const x=round((t/13+(d===1?10:4))%26);
-      const lit=powered?hue('#dcff9c','#ffc2b0'):LIME;
+      const lit=powered?spark:accent;
       for(const [a,y,k] of [[-11,48,1],[-19,65,0],[-13,82,2]]){
         let s=a+(k===0?0:1);
         const j=(x+7*k)%26;
         if(!powered){
-          rect(s,y,11,2,'#303f20');
-          if(j<13)rect(s+j-1,y,min(4,14-j),2,j<6?'#6a8b31':lit)
+          rect(s,y,11,2,track);
+          if(j<13)rect(s+j-1,y,min(4,14-j),2,j<6?lead:lit)
         }else if(done<283){
           const xx=s+10-round(12*sat((done-90)/190));
-          rect(xx,y,max(1,6-floor((done-80)/37)),2,done<190?lit:hue('#668631','#93402f'))
+          rect(xx,y,max(1,6-floor((done-80)/37)),2,done<190?lit:trail)
         }
       }
     });
@@ -87,9 +94,10 @@
       });
     });
     const blink=max(pulse(t,168,60),t>1100?pulse((t-1100)%1750,280,79):0);
-    const h=pop+bob+(t>910 && done<0?round(cos(t/230)):0);
+    const startle=alert?pulse(done,140,126):0;
+    const h=pop+bob-round(4*startle)+(t>910 && done<0?round(cos(t/230)):0);
     const gaze=done>98?0:1;
-    shift(0,h,()=>{
+    shift(alert?round(2*pulse(done,83,60)-2*pulse(done,188,68)):0,h,()=>{
       both((d)=>{
         poly(ink,[64,15,58,15,51,19,44,25,41,25,40,23,33,23,27,29,27,35,30,40,24,48,18,59,18,68,21,72,31,80,48,86,59,89,64,90]);
         // Ear with a stepped rim.
@@ -113,13 +121,30 @@
         rect(38,67,3,1,ink);rect(40,66,6,1,ink);rect(44,67,3,1,ink);
         rect(41,71,3,1,ink);rect(43,70,4,1,ink);
         // Eyebrows and eyelids.
-        const y=round(sad?-2*ease((done-86)/60):(d<0?-2:1)*pulse(done,185,158)+blink);
+        if(alert){
+          // Worried brow, two quick glances, then a startled stare.
+          const lift=round(2*startle);
+          shift(0,-lift,()=>{
+            rect(45,46,5,2,ink);rect(49,45,5,2,ink);rect(53,44,4,2,ink);rect(55,43,2,1,ink)
+          });
+          if(blink>.5 && done<0){
+            rect(44,55,13,2,ink);rect(46,54,9,1,ink)
+          }else{
+            const rad=powered?8:7;
+            circle(51,56,rad,ink);circle(51,56,rad-1,ivory);
+            const glance=done<0?round(-2*pulse(t%885,278,132)+2*pulse(t%885,494,144)):0;
+            const x=51-d*glance+1,y=done<0?57:55+round(2*ease((done-180)/120));
+            rect(x-2,y-2,4,5,ink);rect(x-3,y-1,6,3,ink);
+            rect(x-1,y-1,2,2,'#fffdf5');
+          }
+        }else{
+        const y=round((d<0?-2:1)*pulse(done,185,158)+blink);
         shift(-2,0,()=>{
         shift(0,y,()=>{
           rect(47,46,8,1,ink);rect(45,47,3,1,ink);rect(54,47,3,1,ink);
           rect(56,48,2,1,ink);
         });
-        if(!sad && (blink>.5 || (d===1 && done>=90 && done<=218))){
+        if(blink>.5 || (d===1 && done>=90 && done<=218)){
           rect(44,55,10,2,ink);rect(42,56,3,2,ink);rect(53,56,3,2,ink)
         }else{
           const high=done>=112?1:0;
@@ -128,16 +153,27 @@
           rect(52,55-high+gaze,2,2,ivory);
         }
         });
-        // Smile and incisors.
+        }
+        // Mouth and incisors.
         rect(63,65,1,6,ink);rect(58,70,6,2,ink);
-        if(sad){rect(56,71,3,1,ink);rect(54,72,3,1,ink);rect(54,73,2,1,ink)}
-        else{rect(56,69,3,1,ink);rect(54,68,3,1,ink);rect(54,67,2,1,ink)}
+        if(alert){
+          rect(55,72,4,1,ink);rect(53,73,3,1,ink);
+        }else{
+          rect(56,69,3,1,ink);rect(54,68,3,1,ink);rect(54,67,2,1,ink)
+        }
         rect(58,71,6,9,ink);rect(60,79,4,2,ink);
         rect(59,72,4,6,ivory);rect(60,78,3,1,ivory);rect(59,72,4,1,'#e9b880');
       });
       poly(ink,[56,59,59,56,69,56,72,59,72,63,66,67,62,67,56,63]);
       poly('#46251f',[57,59,60,57,68,57,71,59,70,62,66,65,62,65,58,62]);
-      rect(59,58,9,2,'#8e5c4c');rect(60,58,4,1,'#edc3a6')
+      rect(59,58,9,2,'#8e5c4c');rect(60,58,4,1,'#edc3a6');
+      if(alert && done>48){
+        const y=46+round(11*ease((done-50)/424));
+        shift(86,y,()=>{
+          poly(ink,[0,-2,4,5,4,7,2,9,-2,9,-3,7,-3,5]);
+          rect(0,1,1,2,ivory);rect(-1,3,3,5,ivory);rect(-2,5,5,2,'#ffdea4');rect(-1,4,1,2,'#ffffff')
+        });
+      }
     });
     // Chassis.
     rect(16,115,96,4,ink);rect(23,119,82,1,cloth);
@@ -147,17 +183,28 @@
     rect(36,114,56,2,edge);rect(56,114,16,1,cloth);rect(37,114,10,1,shine);
     if(done<0){
       const step=floor(t/124)%5;
-      for(let j=0;j<5;j++)rect(52+5*j,99,4,4,step===j?ivory:j<step?LIME:'#455136')
-    }else if(bad){
-      const up=round(3*pulse(done,120,90));
-      if(done>=40)rect(62,93-up,4,10,RED);
-      if(done>=90)rect(62,106-up,4,4,flash>.86?'#ffc2b0':RED)
+      for(let j=0;j<5;j++)rect(52+5*j,99,4,4,step===j?ivory:j<step?accent:dim)
     }else{
+      if(alert){
+        const led=flash>.88?'#ffcd79':'#ff6234';
+        const height=round(12*ease(done/113));
+        if(height>0){
+          rect(61,92,6,min(7,height),led);
+          if(height>7)rect(62,99,4,height-7,led);
+          if(height===12)rect(63,104,2,1,led)
+        }
+        if(done>=120)rect(62,107,4,4,led);
+        both(()=>{
+          if(done>=93)rect(54,99,3,3,led);
+          if(done>=143)rect(49,99,3,3,led)
+        })
+      }else{
       const k=floor(sat(done/139)*16)
       for(let i=0;i<=k;i++){
         const x=56+i,y=i<=5?100+i:105-(i-5);
-        rect(x-1,y-1,3,3,flash>.86?'#e1ff9d':LIME)
+        rect(x-1,y-1,3,3,flash>.86?'#e1ff9d':accent)
       }
+    }
     }
     // Pixel lettering.
     const font={
@@ -166,7 +213,7 @@
     }
     let x=19;
     for(const [j,l] of [...'BobrNet'].entries()){
-      const color=j<4?'#f4f6ed':hue(LIME,RED);
+      const color=j<4?'#f4f6ed':accent;
       for(let y=0;y<7;y++)for(let i=0;i<5;i++){
         if(font[l][y]&(16>>i))rect(x+i*2,131+y*2,3,2,color)
       }
@@ -190,9 +237,9 @@
     const layer=document.createElement('div');
     layer.id='intro'; layer.setAttribute('role','status'); layer.setAttribute('aria-label','Открываем BobrNet');
     layer.style.cssText='position:fixed;inset:0;z-index:2147483646;display:grid;place-items:center;overflow:hidden;background:'+BG;
-    layer.append(canvas); paint(ctx,0); document.body.append(layer);
+    layer.append(canvas); paint(ctx,0,Infinity,'pending'); document.body.append(layer);
     const start=performance.now();
-    let at=Infinity, end={}, buzzed=false, tint=false, id=0, last=0;
+    let at=Infinity, mode='pending', hold=0, end={}, buzzed=false, tint=false, id=0, last=0;
     const timer=setTimeout(close,limit);
     function close(){
       if(live!==me)return;
@@ -201,14 +248,21 @@
     function frame(now){
       if(live!==me)return;
       const t=max(0,now-start), since=t-at;
-      if(since>=560)return close();
-      if(t-last>=30||(since>=138&&!buzzed)){paint(ctx,t,at,!!end.bad);last=t}
+      if(since>=560+hold)return close();
+      if(t-last>=30||(since>=138&&!buzzed)){paint(ctx,t,at,mode);last=t}
       if(!buzzed&&since>=138){buzzed=true; if(since<300&&!document.hidden)end.buzz?.()}      // вибрация — в тот же миг, что и галочка
-      if(!tint&&since>=300){tint=true; canvas.style.transition='opacity .16s ease-out'; canvas.style.opacity='0'; layer.style.transition='background-color .22s ease-in'; layer.style.backgroundColor=getComputedStyle(document.body).backgroundColor}      // светлая тема: перетекаем, а не вспыхиваем
-      if(since>=420){layer.style.pointerEvents='none'; layer.style.opacity=String(1-ease((since-420)/140))}
+      if(!tint&&since>=300+hold){tint=true; canvas.style.transition='opacity .16s ease-out'; canvas.style.opacity='0'; layer.style.transition='background-color .22s ease-in'; layer.style.backgroundColor=getComputedStyle(document.body).backgroundColor}      // светлая тема: перетекаем, а не вспыхиваем
+      if(since>=420+hold){layer.style.pointerEvents='none'; layer.style.opacity=String(1-ease((since-420-hold)/140))}
       id=requestAnimationFrame(frame);
     }
-    const me=live={close, ready(o){if(at===Infinity){end=o||{}; at=max(performance.now()-start,minimum)}}};
+    const me=live={close,
+      hint(bad){if(at===Infinity)mode=bad?'alert':'normal'},
+      ready(o){
+        if(at!==Infinity)return;
+        end=o||{}; mode=end.bad?'alert':'normal'; hold=end.bad?320:0;      // при аварии даём разглядеть «!»
+        if(end.bad)layer.setAttribute('aria-label','BobrNet. Есть авария');
+        at=max(performance.now()-start,minimum);
+      }};
     layer.addEventListener('click',close); scope.addEventListener('pagehide',close,{once:true});
     id=requestAnimationFrame(frame);
   }
@@ -222,7 +276,8 @@
       if(store(DAY)===day()&&store('bn:cache'))return;
       store(DAY,day()); open();
     },
-    ready(o){live?.ready(o)}, cancel(){live?.close()},
+    /* данные с прошлого раза уже говорят, всё ли хорошо: красим бобра, итог — по свежим */
+    hint(bad){live?.hint(bad)}, ready(o){live?.ready(o)}, cancel(){live?.close()},
   });
   if(document.body)api.start();
 })(globalThis);

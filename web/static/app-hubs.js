@@ -230,7 +230,7 @@ function setLook(page) {
       'Только для вас, на всех ваших устройствах.'),
       canVibro() ? switchRow('Виброотклик', 'Короткая вибрация на нажатия и итог действия. Только на этом устройстве', vibroOn(), v => { setVibro(v); render(); }) : null,
       BobrIntro.can() && !WEB ? [switchRow('Заставка при открытии', 'Бобр за ноутбуком, раз в день. Только на этом устройстве', BobrIntro.on(), v => { BobrIntro.set(v); render(); }),
-        h('div', null, btn('Посмотреть', () => { BobrIntro.open(); introDone(); }, 's'))] : null),
+        h('div', { class: 'chips' }, [['Посмотреть', false], ['Как при аварии', true]].map(([l, bad]) => btn(l, () => { BobrIntro.open(); BobrIntro.hint(bad); BobrIntro.ready({ bad, buzz: () => haptic(bad ? 'warn' : 'tap') }); }, 's')))] : null),
     isAdmin() ? hubGroup('Для администратора', [
       ['grid', 'Эмодзи и стикеры', !P.length ? 'Наборы для Telegram' : full === P.length ? 'Все наборы загружены' : `Загружено ${full} из ${pl(P.length, 'набора', 'наборов', 'наборов')}`, () => go('settings/look/emoji')],
       ['contrast', 'Живая аватарка', A && A.on ? 'Показывает состояние' : 'Выключена', () => go('settings/look/avatar')],

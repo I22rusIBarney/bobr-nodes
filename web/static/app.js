@@ -1143,4 +1143,4 @@ const VIEWS = { overview: vOverview, advice: vAdvice, nodes: vNodes, stats: vSta
   if (to && /^((guard|node|task|group|clients|settings)(\/[^\s/?#]+){1,2}|decisions|overview)$/.test(to)) history.replaceState(null, '', location.pathname + '#/' + to); }
 render();
 loadAll();
-if (D.cachedAt) setTimeout(introDone, 1200);      // данные с прошлого раза уже есть — медленный ответ не ждём
+if (D.cachedAt) { BobrIntro.hint(document.documentElement.classList.contains('sg-bad')); setTimeout(introDone, 1200); }      // данные с прошлого раза уже есть — медленный ответ не ждём
