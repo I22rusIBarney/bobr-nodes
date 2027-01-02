@@ -296,31 +296,48 @@ function shell(base, changed) {
 }
 /* Ведём пальцем по нижней строке — разделы переключаются на ходу. Пока палец на экране, строка остаётся той же самой:
    перерисовка страницы заменила бы её, и движение оборвалось бы. */
-let scrub = null;
+let scrub = null, tabAt = null;      // tabAt — где заливка стояла в прошлый раз: оттуда она и поедет
+const tabSpots = nav => [...nav.querySelectorAll('[data-tab]')].map(b => { const r = b.getBoundingClientRect(); return { b, id: b.dataset.tab, x: r.left + r.width / 2, w: r.width }; });
+/* заливка: верхний слой с теми же словами другого цвета, видно только окошко — поэтому слово перекрашивается ровно по краю */
+function tabFill(nav, x, w) {
+  const W = nav.clientWidth, half = w / 2 + 11; tabAt = { x, w };
+  nav.querySelector('.tab-ink').style.clipPath = `inset(0 ${W - x - half}px 0 ${x - half}px round 19px)`;
+}
+function tabRest(nav, slide) {
+  const cur = nav.querySelector('[data-tab][aria-current="page"]'), ink = nav.querySelector('.tab-ink');
+  if (!ink || !nav.clientWidth) return;
+  ink.style.visibility = cur ? '' : 'hidden'; if (!cur) { tabAt = null; return; }
+  const s = tabSpots(nav).find(t => t.b === cur), was = tabAt;
+  if (slide && was && Math.abs(was.x - s.x) > 1) { tabFill(nav, was.x, was.w); ink.getBoundingClientRect(); nav.classList.add('settle'); setTimeout(() => nav.classList.remove('settle'), 280); }
+  tabFill(nav, s.x, s.w);
+}
+['resize', 'orientationchange'].forEach(ev => addEventListener(ev, () => { const n = $('.tabbar'); if (n && !(scrub && scrub.on)) tabRest(n); }));
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { const n = $('.tabbar'); if (n && !(scrub && scrub.on)) tabRest(n); });
 function tabScrub(nav) {
   if (!nav) return;
   if (scrub && scrub.on) {
     nav.querySelectorAll('[data-tab]').forEach(b => { const old = scrub.nav.querySelector(`[data-tab="${b.dataset.tab}"]`), cur = b.getAttribute('aria-current'); if (old) cur ? old.setAttribute('aria-current', cur) : old.removeAttribute('aria-current'); });
     nav.replaceWith(scrub.nav); return;
   }
+  nav.append(h('div', { class: 'tab-ink', 'aria-hidden': 'true' }, [...nav.children].map(b => { const c = b.cloneNode(true); c.tabIndex = -1; c.removeAttribute('data-tab'); c.removeAttribute('aria-current'); c.removeAttribute('aria-label'); return c; })));
+  tabRest(nav, true);
   const finger = e => [...e.touches, ...e.changedTouches].find(t => t.identifier === scrub.id);
   const pick = id => { clearTimeout(scrub.t); if (id && id !== scrub.at) { scrub.at = id; navGo(id); } };
   const move = x => {
-    const s = scrub, near = s.tabs.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a), px = Math.max(s.tabs[0].x, Math.min(s.tabs[s.tabs.length - 1].x, x));
-    s.pill.style.width = near.w + 26 + 'px'; s.pill.style.transform = `translateX(${px - (near.w + 26) / 2}px)`;
+    const s = scrub, T = s.tabs, near = T.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a);
+    const px = Math.max(T[0].x, Math.min(T[T.length - 1].x, x)), i = Math.max(1, T.findIndex(t => t.x >= px)), f = (px - T[i - 1].x) / (T[i].x - T[i - 1].x);
+    tabFill(s.nav, px, T[i - 1].w + (T[i].w - T[i - 1].w) * f);      // ширина перетекает из слова в слово вместе с пальцем
     if (near === s.hot) return;
-    if (s.hot) { s.hot.b.classList.remove('hot'); haptic(); }
-    s.hot = near; near.b.classList.add('hot');
+    if (s.hot) haptic();
+    s.hot = near;
     clearTimeout(s.t); s.t = setTimeout(() => scrub === s && pick(near.id), 90);   // быстро проводим мимо — лишние страницы не открываем
   };
   const end = ok => {
     const s = scrub; if (!s) return;
     if (!s.on) { scrub = null; return; }
     clearTimeout(s.t); if (ok) pick(s.hot.id);
-    s.nav.classList.add('settle'); s.nav.classList.remove('scrub'); s.hot.b.classList.remove('hot');
-    s.pill.style.transform = `translateX(${s.hot.x - (s.hot.w + 26) / 2}px)`;
-    setTimeout(() => { s.pill.remove(); s.nav.classList.remove('settle'); }, 220);
-    scrub = null; release();
+    clearTimeout(s.c); s.nav.classList.remove('catch');
+    scrub = null; tabRest(s.nav, true); release();
   };
   nav.addEventListener('touchstart', e => {
     if (e.touches.length > 1) return end(false);
@@ -334,10 +351,8 @@ function tabScrub(nav) {
       if (dx < 10 && dy < 10) return;
       if (dy > dx) { scrub = null; return; }
       const cur = nav.querySelector('[data-tab][aria-current="page"]');
-      const tabs = [...nav.querySelectorAll('[data-tab]')].map(b => { const r = b.getBoundingClientRect(); return { b, id: b.dataset.tab, x: r.left + r.width / 2, w: r.width }; });
-      nav.querySelectorAll('.tab-pill').forEach(p => p.remove());
-      const pill = h('i', { class: 'tab-pill', 'aria-hidden': 'true' }); nav.prepend(pill); nav.classList.remove('settle'); nav.classList.add('scrub');
-      Object.assign(scrub, { on: true, tabs, pill, at: cur ? cur.dataset.tab : '', hot: null });
+      nav.classList.remove('settle'); nav.classList.add('catch'); scrub.c = setTimeout(() => nav.classList.remove('catch'), 120);   // заливка догоняет палец, дальше идёт точно под ним
+      Object.assign(scrub, { on: true, tabs: tabSpots(nav), at: cur ? cur.dataset.tab : '', hot: null });
     }
     e.preventDefault(); move(t.clientX);
   }, { passive: false });

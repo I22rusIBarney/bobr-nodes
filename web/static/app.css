@@ -452,12 +452,11 @@ textarea.inp { height: auto; padding: 10px 12px; resize: vertical; min-height: 8
   .tabbar .add { align-self: center; justify-self: center; width: 48px; height: 48px; border-radius: 14px; background: var(--btn); color: #fff; display: grid; place-items: center; }
   .tabbar .add svg { width: 22px; height: 22px; }
   .tabbar { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  .tab-pill { position: absolute; z-index: 0; left: 0; top: 7px; height: 50px; border-radius: 25px; background: color-mix(in srgb, var(--ink) 11%, transparent); pointer-events: none; }
-  .tabbar.settle .tab-pill { opacity: 0; transition: transform .2s ease-out, opacity .2s ease-in; }
-  .tabbar [data-tab] { position: relative; z-index: 1; }
-  .tabbar [data-tab] > * { transition: transform .14s ease-out; }
-  .tabbar .hot > :not(.cnt) { transform: scale(1.1); }
-  @media (prefers-reduced-motion: reduce) { .tabbar.settle .tab-pill, .tabbar [data-tab] > * { transition: none; } .tabbar .hot > :not(.cnt) { transform: none; } }
+  .tabbar button { -webkit-tap-highlight-color: transparent; }
+  .tab-ink { position: absolute; left: 0; right: 0; pointer-events: none; }
+  .tabbar.settle .tab-ink { transition: clip-path .26s cubic-bezier(.2, .9, .3, 1); }
+  .tabbar.catch .tab-ink { transition: clip-path .09s linear; }
+  @media (prefers-reduced-motion: reduce) { .tabbar .tab-ink { transition: none !important; } }
   .drawer { width: 100%; }
   .bulk { bottom: calc(76px + var(--sa-bottom)); }
   .toasts { left: 12px; right: 12px; width: auto; top: calc(10px + var(--sa-top)); bottom: auto; }
