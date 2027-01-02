@@ -185,6 +185,7 @@ function render(soft) {
   UI.lastKey = key;
   sgApplyMood();
   $('#app').replaceChildren(shell(UI.base, changed));
+  tabScrub($('.tabbar'));
   renderOverlay(r);
   detailsRestore(opened);
   if (fk) { const e = document.querySelector(`[data-k="${fk}"]`); if (e) { e.focus({ preventScroll: true }); if (sel && e.setSelectionRange) try { e.setSelectionRange(...sel); } catch (_) { /* не текст */ } } }
@@ -293,9 +294,59 @@ function shell(base, changed) {
       tabBtn(NAV[2], cur),
       tabBtn({ id: 'more', l: 'Ещё', i: 'grid', cnt: NAV.find(x => x.id === 'activity').cnt }, ['decisions', 'activity', 'settings', 'stats', 'clients', 'guard', 'agent'].includes(cur) ? 'more' : cur)));
 }
+/* Ведём пальцем по нижней строке — разделы переключаются на ходу. Пока палец на экране, строка остаётся той же самой:
+   перерисовка страницы заменила бы её, и движение оборвалось бы. */
+let scrub = null;
+function tabScrub(nav) {
+  if (!nav) return;
+  if (scrub && scrub.on) {
+    nav.querySelectorAll('[data-tab]').forEach(b => { const old = scrub.nav.querySelector(`[data-tab="${b.dataset.tab}"]`), cur = b.getAttribute('aria-current'); if (old) cur ? old.setAttribute('aria-current', cur) : old.removeAttribute('aria-current'); });
+    nav.replaceWith(scrub.nav); return;
+  }
+  const finger = e => [...e.touches, ...e.changedTouches].find(t => t.identifier === scrub.id);
+  const pick = id => { clearTimeout(scrub.t); if (id && id !== scrub.at) { scrub.at = id; navGo(id); } };
+  const move = x => {
+    const s = scrub, near = s.tabs.reduce((a, b) => Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a), px = Math.max(s.tabs[0].x, Math.min(s.tabs[s.tabs.length - 1].x, x));
+    s.pill.style.width = near.w + 26 + 'px'; s.pill.style.transform = `translateX(${px - (near.w + 26) / 2}px)`;
+    if (near === s.hot) return;
+    if (s.hot) { s.hot.b.classList.remove('hot'); haptic(); }
+    s.hot = near; near.b.classList.add('hot');
+    clearTimeout(s.t); s.t = setTimeout(() => scrub === s && pick(near.id), 90);   // быстро проводим мимо — лишние страницы не открываем
+  };
+  const end = ok => {
+    const s = scrub; if (!s) return;
+    if (!s.on) { scrub = null; return; }
+    clearTimeout(s.t); if (ok) pick(s.hot.id);
+    s.nav.classList.add('settle'); s.nav.classList.remove('scrub'); s.hot.b.classList.remove('hot');
+    s.pill.style.transform = `translateX(${s.hot.x - (s.hot.w + 26) / 2}px)`;
+    setTimeout(() => { s.pill.remove(); s.nav.classList.remove('settle'); }, 220);
+    scrub = null; release();
+  };
+  nav.addEventListener('touchstart', e => {
+    if (e.touches.length > 1) return end(false);
+    const t = e.touches[0], b = e.target.closest('[data-tab]'); if (b) scrub = { nav, id: t.identifier, x0: t.clientX, y0: t.clientY, on: false };
+  }, { passive: true });
+  nav.addEventListener('touchmove', e => {
+    if (!scrub || scrub.nav !== nav) return;
+    const t = finger(e); if (!t) return;
+    if (!scrub.on) {
+      const dx = Math.abs(t.clientX - scrub.x0), dy = Math.abs(t.clientY - scrub.y0);
+      if (dx < 10 && dy < 10) return;
+      if (dy > dx) { scrub = null; return; }
+      const cur = nav.querySelector('[data-tab][aria-current="page"]');
+      const tabs = [...nav.querySelectorAll('[data-tab]')].map(b => { const r = b.getBoundingClientRect(); return { b, id: b.dataset.tab, x: r.left + r.width / 2, w: r.width }; });
+      nav.querySelectorAll('.tab-pill').forEach(p => p.remove());
+      const pill = h('i', { class: 'tab-pill', 'aria-hidden': 'true' }); nav.prepend(pill); nav.classList.remove('settle'); nav.classList.add('scrub');
+      Object.assign(scrub, { on: true, tabs, pill, at: cur ? cur.dataset.tab : '', hot: null });
+    }
+    e.preventDefault(); move(t.clientX);
+  }, { passive: false });
+  nav.addEventListener('touchend', e => { if (scrub && scrub.on && scrub.nav === nav) e.preventDefault(); if (scrub && scrub.nav === nav) end(true); }, { passive: false });
+  nav.addEventListener('touchcancel', () => { if (scrub && scrub.nav === nav) end(false); });
+}
 function tabBtn(x, cur) {
   const c = x.cnt && x.cnt();
-  return h('button', { type: 'button', 'aria-current': cur === x.id ? 'page' : null, onclick: () => navGo(x.id) }, ic(x.i), x.l, c ? h('span', { class: 'cnt' }, c) : null);
+  return h('button', { type: 'button', 'data-tab': x.id, 'aria-current': cur === x.id ? 'page' : null, onclick: () => navGo(x.id) }, ic(x.i), x.l, c ? h('span', { class: 'cnt' }, c) : null);
 }
 function skeleton() {
   const bar = (w, ht = 14, mb = 10) => h('div', { class: 'sk', style: `width:${w};height:${ht}px;margin-bottom:${mb}px` });
