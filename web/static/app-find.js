@@ -113,6 +113,7 @@ const PLACES = [
   ['settings/notifications', 'Закреплённый статус', 'светофор сообщение вверху чата', { i: 'bell' }],
   ['settings/notifications/nodes', 'Уведомления о нодах', 'что присылать telegram колокольчик упала блокировка', { i: 'bell', at: '' }],
   ['settings/notifications/money', 'Уведомления о деньгах', 'аренда баланс что присылать', { i: 'wallet', at: '' }],
+  ['settings/look', 'Заставка при открытии', 'бобр анимация интро запуск отключить', { i: 'contrast', none: 'Работает только в Telegram, и если на телефоне не отключены анимации' }],
   ['settings/look', 'Виброотклик', 'вибрация вибро отключить haptic тактильный', { i: 'contrast', none: 'Работает только в Telegram на телефоне' }],
   ['settings/look/emoji', 'Фирменные эмодзи', 'значки телеграм показывать в сообщениях бота бобр набор premium', { i: 'contrast', admin: 1, at: '' }],
   ['settings/look/emoji', 'Каталог эмодзи BobrNet и BobrGO', 'custom emoji id скопировать скачать png webp новости рассылки скидки', { i: 'contrast', admin: 1, at: '' }],

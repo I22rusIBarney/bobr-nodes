@@ -228,7 +228,9 @@ function setLook(page) {
   const P = (E && E.packs) || [], full = P.filter(p => p.ready === p.total && !p.lost).length;
   return h('div', { style: 'max-width:640px' }, h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
       'Только для вас, на всех ваших устройствах.'),
-      canVibro() ? switchRow('Виброотклик', 'Короткая вибрация на нажатия и итог действия. Только на этом устройстве', vibroOn(), v => { setVibro(v); render(); }) : null),
+      canVibro() ? switchRow('Виброотклик', 'Короткая вибрация на нажатия и итог действия. Только на этом устройстве', vibroOn(), v => { setVibro(v); render(); }) : null,
+      BobrIntro.can() && !WEB ? [switchRow('Заставка при открытии', 'Бобр за ноутбуком, раз в день. Только на этом устройстве', BobrIntro.on(), v => { BobrIntro.set(v); render(); }),
+        h('div', null, btn('Посмотреть', () => { BobrIntro.open(); introDone(); }, 's'))] : null),
     isAdmin() ? hubGroup('Для администратора', [
       ['grid', 'Эмодзи и стикеры', !P.length ? 'Наборы для Telegram' : full === P.length ? 'Все наборы загружены' : `Загружено ${full} из ${pl(P.length, 'набора', 'наборов', 'наборов')}`, () => go('settings/look/emoji')],
       ['contrast', 'Живая аватарка', A && A.on ? 'Показывает состояние' : 'Выключена', () => go('settings/look/avatar')],
