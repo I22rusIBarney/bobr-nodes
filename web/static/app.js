@@ -56,17 +56,19 @@ function newBuild() {
   if (!UI.newBuildSaid) { UI.newBuildSaid = true; toast('Бот обновился', 'Обновите страницу, чтобы увидеть новую версию', 'info', { l: 'Обновить', fn: () => location.reload() }); }
   return false;
 }
+const introDone = () => BobrIntro.ready({ bad: document.documentElement.classList.contains('sg-bad'), buzz: () => haptic(document.documentElement.classList.contains('sg-bad') ? 'warn' : 'tap') });
 async function loadAll(force) {
   clearTimeout(pollTimer);
   if (document.hidden && !force) return;  // вернётся к окну — обновим сразу (visibilitychange)
   try { const st = await api('state'); if (D.st && st.me_id !== D.st.me_id) { D.nodes = {}; D.rent = {}; D.mon = null; D.jobs = []; } D.st = st; D.err = null; }
   catch (e) {
+    if (!D.cachedAt) BobrIntro.cancel();      // ошибку показываем сразу
     if (WEB && e.status === 401) { webGate(); return; }
     if ((UI.updating || D.cachedAt) && !D.loading && D.st) { pollTimer = setTimeout(loadAll, 5000); return; }  // бот перезапускается или из кэша — ждём молча
     D.err = e; D.loading = false; render(true); pollTimer = setTimeout(loadAll, 30000); return;
   }
   if (newBuild()) return;
-  if (D.st.role === 'paused') { D.loading = false; render(true); return; }  // подписка на паузе — только экран оплаты
+  if (D.st.role === 'paused') { BobrIntro.cancel(); D.loading = false; render(true); return; }  // подписка на паузе — только экран оплаты
   if (D.st.theme) { syncTheme(D.st.theme.mode); applyLook(D.st.theme); }
   const first = D.loading, mark = k => { AT[k] = Date.now(); };
   // экран — сразу по /api/state; панели, мониторинг и Bobr Cloud догружаются следом: медленная панель не держит всё
@@ -79,7 +81,7 @@ async function loadAll(force) {
     due('scale', force || first) ? (mark('scale'), api('scale/pending').then(r => { D.scale = r.pending || []; }).catch(() => { D.scale = []; })) : null,
     due('dec', force || first) ? (mark('dec'), api('decisions').then(r => { D.dec = r.items || []; }).catch(() => {})) : null,
   ]);
-  D.loading = false; D.cachedAt = 0; render(true); cacheSave();
+  D.loading = false; D.cachedAt = 0; render(true); introDone(); cacheSave();
   // аренда — из Bobr Cloud (по 2 запроса на группу): после первой отрисовки, раз в 10 минут или если её сбросили (продление)
   const rentFor = groups().filter(p => due('rent', first) || D.rent[p.id] == null);
   if (rentFor.length) { if (due('rent', first)) mark('rent'); Promise.all(rentFor.map(p => api(`profiles/${p.id}/rent`).then(r => { D.rent[p.id] = r.servers || []; (D.rentErr = D.rentErr || {})[p.id] = r.lux_error || ''; }).catch(() => {}))).then(() => { render(true); cacheSave(); }); }
@@ -1141,3 +1143,4 @@ const VIEWS = { overview: vOverview, advice: vAdvice, nodes: vNodes, stats: vSta
   if (to && /^((guard|node|task|group|clients|settings)(\/[^\s/?#]+){1,2}|decisions|overview)$/.test(to)) history.replaceState(null, '', location.pathname + '#/' + to); }
 render();
 loadAll();
+if (D.cachedAt) { BobrIntro.hint(document.documentElement.classList.contains('sg-bad')); setTimeout(introDone, 1200); }      // данные с прошлого раза уже есть — медленный ответ не ждём
