@@ -169,7 +169,7 @@ function wizScriptField(w) {
 function wizLoad() {
   const w = UI.wiz, pid = w.pid;
   if (w.like && w.like.pid !== pid) w.like = null;      // выбрали другую группу — образец уже не подходит
-  Object.assign(w, { script: undefined, cat: null, catErr: '', zones: null, zone: '', own: null, ownErr: '', locs: [], offer: {}, spec: {}, cq: {}, count: {}, sel: new Set(), domains: {} });
+  Object.assign(w, { script: undefined, cat: null, catErr: '', zones: null, zone: '', own: null, ownErr: '', ru: null, ruDone: null, locs: [], offer: {}, spec: {}, cq: {}, count: {}, sel: new Set(), domains: {} });
   api('catalog?pid=' + pid).then(r => { if (w.pid === pid) { w.cat = r; w.period = (r.periods[0] || {}).code || '1m'; wizLikeApply(w); } }).catch(e => { w.catErr = e.message; }).then(() => render(true));
   api(`profiles/${pid}/zones`).then(r => { if (w.pid === pid) { w.zones = r; w.zone = r.default || ''; } }).catch(e => { w.zones = { zones: [], error: e.message }; }).then(() => render(true));
   // сквады панели: обязательны — без них пользователи не увидят новые ноды; по умолчанию — сквады группы
@@ -185,7 +185,7 @@ function openLike(P, tok) {
 function wizLikeApply(w) {
   const P = w.like, X = P && P.like; if (!P || w.src !== 'buy') return;
   if (w.cat.locations.some(l => l.code === P.loc && l.offers.length)) {
-    w.locs = [P.loc]; w.count = { [P.loc]: 1 };
+    w.locs = [P.loc]; w.count = { [P.loc]: 1 }; w.ru = { mode: 'node', exit: '' };      // «ещё одна такая же» — нода, а не вход
     if (P.custom && w.cat.configurator) { w.offer = { [P.loc]: 'custom' }; w.spec = { [P.loc]: { ...P.custom } }; } else if (P.same != null) w.offer = { [P.loc]: P.same };
   }
   if (!X.known) return;       // ставили не ботом — как она настроена, не знаем
@@ -214,17 +214,38 @@ function wizBack() {  // кнопка «Назад» Telegram в мастере:
 }
 function closeWizard() {
   const w = UI.wiz, leave = () => { UI.wiz = null; closeOverlay(); };
-  if (w && !w.ids && (w.locs.length || w.sel.size || w.step > 0)) confirmAct({ title: 'Закрыть мастер?', text: 'Выбор не сохранится. Ничего не куплено.', ok: 'Закрыть', cls: 'danger solid', fn: async () => leave() });
+  if (w && !w.ids && (w.locs.length || w.sel.size || w.step > 0)) confirmAct({ title: 'Закрыть мастер?', text: w.ruDone ? 'Вход в России уже куплен и ставится. Остальной выбор не сохранится.' : 'Выбор не сохранится. Ничего не куплено.', ok: 'Закрыть', cls: 'danger solid', fn: async () => leave() });
   else leave();
 }
 const L = code => ((UI.wiz.cat && UI.wiz.cat.locations) || []).find(l => l.code === code) || { code, name: code, flag: '', offers: [] };
 const sshCC = w => (w.ssh.cc === 'other' ? w.ssh.other : w.ssh.cc).trim().toLowerCase();
 const sshOwnOk = w => typeof w.ssh.own === 'boolean' || !!(w.ownq && w.ownq.must);
 const sshReady = w => sshOwnOk(w) && /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) && /^[a-z]{2}$/.test(sshCC(w)) && (!!w.ssh.lux || w.ssh.auth === 'saved' || !!(w.ssh.auth === 'key' ? w.ssh.key_text.trim() : w.ssh.password));
+/* Россия в мастере: купленный сервер — вход для зарубежной ноды (каскад) или обычная нода. Вход ставит тот же механизм, что на странице ноды */
+const isRuLoc = l => l.flag === '🇷🇺' || /^ru/i.test(l.code);
+const wizRu = w => w.src === 'buy' && !w.rebuild && w.cat ? w.locs.find(c => isRuLoc(L(c))) || null : null;      // код локации или null
+const wizEntry = w => { const c = wizRu(w); return c && w.ru && w.ru.mode === 'entry' ? c : null; };      // Россия покупается под вход
+const ruExits = w => allNodes().filter(n => n.pid === w.pid && n.connected && !n.disabled && !n.bridge_exit && !n.busy_job && !/^ru$/i.test(n.country || '')).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ru', { numeric: true }));
+const ruExit = w => ruExits(w).find(n => w.ru && n.id === w.ru.exit) || null;
+function wizRuBlock(w) {
+  if (!wizRu(w)) return null;
+  const R = w.ru || (w.ru = { mode: '', exit: '' }), ns = ruExits(w), can = ns.length > 0;
+  if (!can && R.mode === 'entry') R.mode = '';
+  if (R.mode === 'entry' && !ruExit(w)) R.exit = ns.length === 1 ? ns[0].id : '';
+  const x = ruExit(w), has = x ? (x.bridge_entries || []).length : 0;
+  return h('div', { class: 'block', style: 'margin-top:28px' }, h('h4', null, 'Чем будет сервер в России'), h('div', { class: 'choice' },
+      can ? opt(R.mode === 'entry', 'Вход для зарубежной ноды', 'Рекомендуем. Клиенты подключаются к серверу в России, а в интернет выходят с вашей зарубежной ноды. Российские сайты открываются напрямую', () => { R.mode = 'entry'; w.count[wizRu(w)] = 1; render(); }) : null,
+      opt(R.mode === 'node', 'Обычная нода', 'Клиенты выходят в интернет с российским IP. Сайты, закрытые в России, через неё не откроются', () => { R.mode = 'node'; render(); })),
+    can ? null : h('p', { class: 'muted', style: 'margin:10px 0 0' }, 'Из сервера в России можно сделать вход для зарубежной ноды. Для этого в группе нужна хотя бы одна такая нода на связи.'),
+    R.mode === 'entry' ? h('div', { class: 'form', style: 'margin-top:14px' }, fld('Куда вести клиентов', h('select', { class: 'sel', style: 'width:100%', 'aria-label': 'Зарубежная нода', onchange: e => { R.exit = e.target.value; render(); } },
+      h('option', { value: '', selected: !x || null }, 'Выберите ноду'),
+      ns.map(n => h('option', { value: n.id, selected: n.id === R.exit || null }, `${flag(n.country)} ${n.name}` + (n.online != null ? ` · ${n.online} онлайн` : '') + ((n.bridge_entries || []).length ? ' · вход уже есть' : '')))),
+      has ? 'У этой ноды уже есть вход через Россию. Новый станет ещё одним.' : 'Сама нода продолжит работать и напрямую.')) : null);
+}
 function wizItems(w) {  // [{loc, n}] — сколько нод в какой локации
   if (w.src === 'ssh') return sshCC(w) ? [{ loc: sshCC(w), n: 1 }] : [];
   if (w.src === 'own') { const by = {}; (w.own || []).filter(s => w.sel.has(s.id)).forEach(s => { by[s.location] = (by[s.location] || 0) + 1; }); return Object.entries(by).map(([loc, n]) => ({ loc, n })); }
-  return w.locs.map(loc => ({ loc, n: w.count[loc] || 1 }));
+  const ru = wizEntry(w); return w.locs.filter(loc => loc !== ru).map(loc => ({ loc, n: w.count[loc] || 1 }));
 }
 // тариф страны: готовый или своя конфигурация (цена — из Bobr Cloud, когда посчитана)
 const wizOffer = (w, loc) => w.offer[loc] === 'custom' ? ((w.cq || {})[loc] || {}).o || null : L(loc).offers.find(x => x.idx === w.offer[loc]);
@@ -239,7 +260,8 @@ function wizQuote(w, loc) {  // пересчитать цену своей ко�
 function wizCost(w) {
   if (w.src !== 'buy' || !w.cat) return 0;
   const per = w.cat.periods.find(p => p.code === w.period) || { months: 1, pct: 0 };
-  return w.locs.reduce((s, loc) => { const o = wizOffer(w, loc); return s + (o ? periodPrice(o.price_kop, per.months, per.pct) * (w.count[loc] || 1) : 0); }, 0);
+  const ru = wizEntry(w);      // вход всегда покупается на месяц
+  return w.locs.reduce((s, loc) => { const o = wizOffer(w, loc); return s + (!o ? 0 : loc === ru ? (w.ruDone ? 0 : o.price_kop) : periodPrice(o.price_kop, per.months, per.pct) * (w.count[loc] || 1)); }, 0);
 }
 async function wizNames(w) {  // автоимена для каждой локации, кроме уже введённых
   const items = wizItems(w), taken = [];
@@ -256,17 +278,18 @@ async function wizNames(w) {  // автоимена для каждой лока
 }
 function wizard() {
   const w = UI.wiz, own = w.src !== 'buy';  // уже купленный или свой сервер: без тарифа и оплаты
-  const STEPS = own ? ['Куда', 'Имена', 'Проверка'] : ['Куда', 'Тариф', 'Имена', 'Проверка'];
-  const kind = own ? ['where', 'names', 'review'][w.step] : ['where', 'tariff', 'names', 'review'][w.step];
-  const items = wizItems(w), total = items.reduce((s, x) => s + x.n, 0), cost = wizCost(w);
+  const items = wizItems(w), ru = wizEntry(w), only = !!ru && !items.length;      // only — покупаем только вход: имён и хостов нет
+  const STEPS = own ? ['Куда', 'Имена', 'Проверка'] : only ? ['Куда', 'Тариф', 'Проверка'] : ['Куда', 'Тариф', 'Имена', 'Проверка'];
+  const kind = (own ? ['where', 'names', 'review'] : only ? ['where', 'tariff', 'review'] : ['where', 'tariff', 'names', 'review'])[w.step];
+  const total = items.reduce((s, x) => s + x.n, 0), cost = wizCost(w), what = [ru ? total ? 'Вход' : 'Вход в России' : '', total ? pl(total, 'нода', 'ноды', 'нод') : ''].filter(Boolean).join(' и ');
   const bal = w.cat && w.cat.balance_kop;
   const ok = {
-    where: w.src === 'ssh' ? sshReady(w) : own ? w.sel.size > 0 : w.locs.length > 0,
+    where: w.src === 'ssh' ? sshReady(w) : own ? w.sel.size > 0 : w.locs.length > 0 && (!wizRu(w) || (!!w.ru && (w.ru.mode === 'node' || (w.ru.mode === 'entry' && !!ruExit(w))))),
     tariff: w.locs.every(l => w.offer[l] != null && (w.offer[l] !== 'custom' || !!wizOffer(w, l))),
     names: wizNamesFull(w, items) && w.squads && w.squads.size > 0 && !wizHostsBad(w, items),
     review: own || bal == null || bal >= cost,
   }[kind];
-  const why = { where: luxCur(w) ? w.ssh.lux ? 'Выберите страну' : 'Купите или выберите сервер' : w.src === 'ssh' ? !sshOwnOk(w) && /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) ? 'Ответьте, можно ли чужой сайт' : 'Укажите IP, страну и пароль или ключ' : own ? 'Выберите серверы' : 'Выберите хотя бы одну страну', tariff: 'Выберите тариф для каждой страны', names: wizHostsBad(w, items) || (w.squads && w.squads.size ? 'Нужно имя для каждой ноды' : 'Выберите хотя бы один сквад'), review: 'Не хватает денег на балансе' }[kind];
+  const why = { where: luxCur(w) ? w.ssh.lux ? 'Выберите страну' : 'Купите или выберите сервер' : w.src === 'ssh' ? !sshOwnOk(w) && /^\d{1,3}(\.\d{1,3}){3}$/.test(w.ssh.ip.trim()) ? 'Ответьте, можно ли чужой сайт' : 'Укажите IP, страну и пароль или ключ' : own ? 'Выберите серверы' : !w.locs.length ? 'Выберите хотя бы одну страну' : ru ? 'Выберите зарубежную ноду' : 'Выберите, чем будет сервер в России', tariff: 'Выберите тариф для каждой страны', names: wizHostsBad(w, items) || (w.squads && w.squads.size ? 'Нужно имя для каждой ноды' : 'Выберите хотя бы один сквад'), review: 'Не хватает денег на балансе' }[kind];
   const next = async e => {
     w.err = '';
     if (kind === 'tariff' || (kind === 'where' && own)) {  // дальше — имена: подбираем автоматически
@@ -310,7 +333,7 @@ function wizard() {
       w.err ? h('div', { class: 'notice', role: 'alert', style: 'margin-top:16px' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Не получилось'), w.err)) : null)),
     w.ids || (!w.cat && w.src !== 'ssh') ? null : w.edit ? h('div', { class: 'wiz-foot' }, h('div', { class: 'sum' }, ebad ? h('span', { class: 'faint' }, ebad) : null), h('span', { class: 'sp' }),
       btn('Готово', back, 'primary', 'check', { disabled: !!ebad })) : h('div', { class: 'wiz-foot' },
-      h('div', { class: 'sum' }, signalOn() ? sgWizSum(cost, total, bal, why) : cost ? ['Итого ', h('b', null, rubK(cost)), ' · ', pl(total, 'нода', 'ноды', 'нод')] : total ? pl(total, 'нода', 'ноды', 'нод') : h('span', { class: 'faint' }, why)),
+      h('div', { class: 'sum' }, signalOn() ? sgWizSum(cost, what, bal, ok ? '' : why) : cost ? ['Итого ', h('b', null, rubK(cost)), ' · ', what] : total ? what : h('span', { class: 'faint' }, why)),
       h('span', { class: 'sp' }),
       w.step ? btn('Назад', () => { w.step--; w.err = ''; render(); }) : null,
       kind !== 'review' ? btn('Далее', next, 'primary', null, { disabled: !ok, title: ok ? null : why })
@@ -340,6 +363,7 @@ function wizWhere(w) {
       : h('div', { class: 'chips' + (signalOn() ? ' sg-locs' : '') }, w.cat.locations.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.locs.includes(l.code)),
         onclick: () => { w.locs = w.locs.includes(l.code) ? w.locs.filter(x => x !== l.code) : [...w.locs, l.code]; render(); } },
         l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name, l.offers.length ? h('span', { class: 's' }, 'от ' + rubK(minPrice(l))) : null))),
+      wizRuBlock(w),
       isAdmin() && w.cat.locations.length ? h('div', { style: 'margin-top:12px' }, aiWhere(wizAsk(w), w.pid, '', o => { if (!w.locs.includes(o.loc)) w.locs = [...w.locs, o.loc]; w.offer[o.loc] = o.idx; toast('Выбрано', `${o.name}, ${o.label}`); render(); })) : null) : null,
     h('div', { class: 'block' }, wizIpHint(w), wizScriptField(w))];
 }
@@ -418,17 +442,18 @@ function wizTariff(w) {
     w.locs.map(code => { const l = L(code);
       return h('div', { class: 'loc-card' },
         h('div', { class: 'h' }, l.flag ? h('span', { class: 'flag' }, l.flag) : null, l.name,
-          h('span', { style: 'margin-left:auto;display:flex;align-items:center;gap:10px;font-weight:500' }, h('span', { class: 'muted hide-m' }, 'Количество'),
+          code === wizEntry(w) ? h('span', { class: 'muted', style: 'margin-left:auto;font-weight:500' }, 'вход') : h('span', { style: 'margin-left:auto;display:flex;align-items:center;gap:10px;font-weight:500' }, h('span', { class: 'muted hide-m' }, 'Количество'),
             h('span', { class: 'stepper' }, h('button', { type: 'button', 'aria-label': 'Меньше', onclick: () => { w.count[code] = Math.max(1, (w.count[code] || 1) - 1); w.domains = {}; render(); } }, '−'),
               h('span', { class: 'num', 'aria-live': 'polite' }, w.count[code] || 1),
               h('button', { type: 'button', 'aria-label': 'Больше', onclick: () => { w.count[code] = Math.min(20, (w.count[code] || 1) + 1); w.domains = {}; render(); } }, '+')))),
+        code === wizEntry(w) ? h('p', { class: 'muted', style: 'margin:0 0 10px' }, 'Входу хватит самого маленького тарифа: он только пересылает трафик. Оплата помесячно.') : null,
         h('div', { class: 'choice' }, l.offers.map(o => opt(w.offer[code] === o.idx, `${o.cpu} vCPU · ${o.ram} ГБ`, `диск ${o.disk} ГБ` + (o.speed ? ` · ${o.speed}` : ''),
           () => { w.offer[code] = o.idx; render(); }, h('span', { class: 'price' }, rubK(o.price_kop), h('span', { class: 'faint', style: 'font:400 13px var(--font)' }, ' / мес'))))
           .concat(conf ? [wizCustomOpt(w, code, conf)] : [])),
         conf && w.offer[code] === 'custom' ? wizCustomForm(w, code, conf) : null,
         locAdvice(code) ? h('div', { style: 'margin-top:12px' }, adviceNote(locAdvice(code))) : null);
     }),
-    per.length > 1 ? h('div', { class: 'block', style: 'margin-top:20px' }, h('h4', null, 'Срок аренды'),
+    per.length > 1 && wizItems(w).length ? h('div', { class: 'block', style: 'margin-top:20px' }, h('h4', null, wizEntry(w) ? 'Срок аренды нод' : 'Срок аренды'),
       seg(per.map(p => ({ v: p.code, l: `${p.months} мес${p.pct ? ' · −' + p.pct + '%' : ''}` })), w.period, v => { w.period = v; render(); }, 'Срок')) : null];
 }
 /* части шага «Имена» — из них же собираются страницы правки с последнего экрана */
@@ -618,6 +643,7 @@ function wizReview(w, items, cost) {
     return to ? h('button', { type: 'button', class: 'li wz-li', 'aria-label': `${l}: изменить`, onclick: to }, kids) : h('div', { class: 'li wz-li' }, kids); };
   const ed = id => () => wizEditOpen(w, id), step = n => () => { w.step = n; w.err = ''; render(); };
   const sq = (w.meta && w.meta.squads || []).filter(x => w.squads.has(x.uuid)).map(x => x.name);
+  const ru = wizEntry(w), rx = ru && ruExit(w), ro = ru && wizOffer(w, ru), only = !!ru && !items.length;
   return [h('h3', null, 'Проверьте и запустите'), h('p', null, w.src === 'ssh' ? `Покупки нет: бот зайдёт на ${w.ssh.ip.trim()} по SSH и поставит ноду поверх системы сервера.`
       : own ? 'Покупки нет: нода ставится поверх системы сервера.' : `Деньги спишутся с баланса: ${w.cat.buyer}. Если что-то пойдёт не так, повтор не купит сервер второй раз.`, ' Нажмите на строку, чтобы поменять.'),
     h('div', { class: 'list', style: 'margin-bottom:16px' },
@@ -625,8 +651,11 @@ function wizReview(w, items, cost) {
       items.map(({ loc, n }) => { const o = !own && wizOffer(w, loc);
         return li(own ? 'Сервер' : 'Сервер и тариф', [L(loc).flag ? h('span', { class: 'flag' }, L(loc).flag) : null, ` ${L(loc).name} × ${n}`
           + (o ? ` · ${o.cpu} vCPU, ${o.ram} ГБ · ${per.months} мес · ${rubK(periodPrice(o.price_kop, per.months, per.pct) * n)}` : w.src === 'ssh' ? ` · ${w.ssh.ip.trim()}` : ' · уже куплен')], w.rebuild ? null : step(own ? 0 : 1)); }),
+      ru && ro ? li('Вход в России', `${L(ru).name} · ${ro.cpu} vCPU, ${ro.ram} ГБ · ` + (w.ruDone ? 'уже куплен' : `1 мес · ${rubK(ro.price_kop)}`), w.ruDone ? null : step(1)) : null,
+      ru && rx ? li('Ведёт на', `${flag(rx.country)} ${rx.name}`, w.ruDone ? null : step(0)) : null,
       own ? null : row(h('b', null, 'Итого'), h('b', null, rubK(cost)))),
-    h('div', { class: 'list', style: 'margin-bottom:16px' },
+    ru ? h('p', { class: 'muted', style: 'margin:0 0 16px' }, 'Бот поставит на сервер в России ноду со своим доменом и сертификатом, а в панель добавит новый хост. Его увидят те же сквады, что и зарубежную ноду.') : null,
+    only ? null : h('div', { class: 'list', style: 'margin-bottom:16px' },
       li('Установщик', S.title[0].toUpperCase() + S.title.slice(1), ed('script')),
       li('Дополнения', ex.join(', ') || 'Не выбраны', ed('extras')),
       li(names.length > 1 ? 'Адреса' : 'Адрес', names.join(', '), ed('names')),
@@ -642,9 +671,20 @@ function wizReview(w, items, cost) {
       `На балансе ${rubK(bal)}.`), btn('Пополнить', topUp, 's primary', 'wallet'))
       : h('div', { class: 'muted' }, `На балансе ${rubK(bal)}, после покупки останется ${rubK(bal - cost)}.`)) : null];
 }
+const ruOpen = w => { UI.wiz = null; UI.tabs.node = 'bridge'; UI.relay = { node: w.ruDone.node, id: w.ruDone.id }; go('node/' + w.ruDone.node); refreshSoon(); };
 async function wizSubmit(w, items) {
   if (w.src === 'ssh') return wizSubmitSsh(w, items);
-  const own = w.src === 'own';
+  const own = w.src === 'own', ru = wizEntry(w);
+  if (ru && !w.ruDone) {      // сначала вход: не вышло — ноды ещё не куплены; вышло, а ноды нет — повтор его второй раз не купит
+    const x = ruExit(w);
+    if (!x) { w.err = 'Зарубежная нода сейчас не на связи. Выберите другую на первом шаге.'; return render(); }
+    try {
+      const r = await api(`profiles/${x.pid}/nodes/${x.uuid}/relays`, 'POST', { mode: 'egames', final_mask: true, final_mask_json: MASK_DEF, listen: '443', source: 'buy', background: true, location: ru,
+        ...(w.offer[ru] === 'custom' ? { idx: null, custom: { ...w.spec[ru] } } : { idx: w.offer[ru] }) });
+      w.ruDone = { node: x.id, id: r.id, name: x.name }; w.err = ''; D.detail[x.id] = null;
+    } catch (e) { w.err = e.message; return render(); }
+  }
+  if (ru && !items.length) { toast('Сервер в России куплен', 'Ставлю вход, обычно 3–8 минут'); return ruOpen(w); }
   const payload = { pid: w.pid, period: w.period, port: w.port || null, squads: [...w.squads],
     items: items.map(({ loc }) => ({ location: loc, domains: w.domains[loc],
       ...(own ? { servers: (w.own || []).filter(s => w.sel.has(s.id) && s.location === loc).map(s => s.id) } : w.offer[loc] === 'custom' ? { idx: null, spec: { ...w.spec[loc] } } : { idx: w.offer[loc] }) })),
@@ -652,7 +692,7 @@ async function wizSubmit(w, items) {
     xhttp: w.extras.xh ? { enabled: true, mode: w.extras.xhMode || 'direct', enc: !!w.extras.xhEnc } : undefined, hy2: w.extras.hy ? { enabled: true, hop: !!w.extras.hyHop } : undefined, stealth: !!w.stealth,
     ...wizHostsPayload(w, items), ...wizScriptOut(w), ...(w.like ? { scale_tok: w.like.tok } : {}), ...(w.rebuild ? { rebuild: { uuid: w.rebuild.uuid, reinstall: !!w.rebuild.reinstall } } : {}) };
   try { const r = await api('deploy', 'POST', payload); w.ids = r.ids; w.err = ''; if (w.like) D.scale = null; toast(`Запущено: ${pl(r.ids.length, 'установка', 'установки', 'установок')}`); refreshSoon(); }
-  catch (e) { w.err = e.message; }
+  catch (e) { w.err = (w.ruDone ? 'Вход в России куплен и ставится, а ноды — нет: ' : '') + e.message; }
   render();
 }
 async function wizSubmitSsh(w, items) {
@@ -675,6 +715,8 @@ function wizProgress(w) {
   return [h('h3', null, finished ? (fail ? `Готово ${done} из ${js.length}` : `Все ${pl(js.length, 'нода', 'ноды', 'нод')} установлены`) : `Ставим ${pl(js.length, 'ноду', 'ноды', 'нод')}`),
     h('p', null, finished ? (fail ? 'Часть установок остановилась — откройте задачу, там причина и «Повторить».' : 'Ноды добавлены в панель. Проверка из России — через пару минут.')
       : 'Можно закрыть окно — установка продолжится, ход виден в «Задачах», итог придёт в Telegram.'),
+    w.ruDone ? h('div', { class: 'list', style: 'margin-bottom:14px' }, h('button', { type: 'button', class: 'li', onclick: () => ruOpen(w) }, h('div', { class: 'ic-tile' }, ic('route')),
+      h('div', { class: 'grow' }, h('div', { class: 't' }, 'Вход через Россию'), h('div', { class: 's' }, `Ставится для ${w.ruDone.name}, открыть ход`)), h('span', { class: 'chev' }, ic('chevR')))) : null,
     h('div', { class: 'list', style: 'margin-bottom:20px' }, js.map(taskRow)),
     h('div', { class: 'chips' }, btn(finished ? 'К нодам' : 'Свернуть', () => { UI.wiz = null; UI.nf = { ...UI.nf, status: 'all', group: String(w.pid), q: '', cc: null }; go('nodes'); }, finished ? 'primary' : ''),
       finished ? btn('Добавить ещё', () => openDeploy(w.pid)) : null)];

@@ -138,7 +138,7 @@ const sgThemeCard = () => h('div', { class: 'sg-dark' }, h('h2', null, 'Тема
   h('p', null, 'Ночью фон чёрный, цветом светятся только цифры и клеточки. «Авто» — как в Telegram.'));
 
 /* итог в мастере: крупная сумма и сразу — хватает ли баланса */
-function sgWizSum(cost, total, bal, why) {
-  if (!cost) return total ? pl(total, 'нода', 'ноды', 'нод') : h('span', { class: 'faint' }, why);
-  return [h('b', { class: 'sg-total' }, rubK(cost)), h('span', null, pl(total, 'нода', 'ноды', 'нод') + (bal == null ? '' : bal < cost ? ` · не хватает ${rubK(cost - bal)}` : ` · на балансе ${rubK(bal)}`))];
+function sgWizSum(cost, what, bal, why) {
+  if (!cost) return !why ? what : h('span', { class: 'faint' }, why);
+  return [h('b', { class: 'sg-total' }, rubK(cost)), h('span', null, what + (bal == null ? '' : bal < cost ? ` · не хватает ${rubK(cost - bal)}` : ` · на балансе ${rubK(bal)}`))];
 }
