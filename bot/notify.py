@@ -59,6 +59,7 @@ TYPES: dict[str, tuple[str, str, str, bool, bool]] = {
     'money.rent':       ('money', 'Скоро конец аренды', TG, True, False),
     'money.cleanup':    ('money', 'Можно убрать лишнее', TG, False, False),
     'money.balance':    ('money', 'Прогноз: деньги скоро кончатся', TG, False, False),
+    'money.shared':     ('money', 'Доступ к счёту хостера: кто открыл, что купил администратор', TG, False, False),
     'money.scale':      ('money', 'Автомасштабирование: докупка нод', TG, False, False),
     'billing.notice':   ('money', 'Подписка BobrNet: напоминания и оплата', TG, True, False),
     'security.login':   ('security', 'Вход по SSH на сервер бота', TG, True, True),
@@ -105,8 +106,8 @@ def chunks(text: str, limit: int = 4096) -> list[str]:
 
 
 # о своих деньгах, отчётах и ответах пишем, даже если сообщение привязано к фоновой группе
-# приходит всегда: без этого сообщения человек не войдёт, поэтому выключить его нельзя
-MUST = {'security.web'}
+# приходит всегда: без первого человек не войдёт, второе — о тратах с его счёта другим человеком
+MUST = {'security.web', 'money.shared'}
 PERSONAL = {'money.balance', 'survey.ask', 'report.reply', 'report.new'}
 
 
