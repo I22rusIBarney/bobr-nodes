@@ -227,7 +227,8 @@ function setLook(page) {
   const E = D.emo, A = D.av; if (isAdmin()) { if (!E) emojiPack(); if (!A) avatarLive(); }
   const P = (E && E.packs) || [], full = P.filter(p => p.ready === p.total && !p.lost).length;
   return h('div', { style: 'max-width:640px' }, h('div', { class: 'sheet form', style: 'padding:16px;margin-bottom:18px' }, fld('Тема', seg([{ v: 'auto', l: 'Как в Telegram' }, { v: 'light', l: 'Светлая' }, { v: 'dark', l: 'Тёмная' }], themePref, v => { setTheme(v); render(); }, 'Тема'),
-      'Только для вас, на всех ваших устройствах.')),
+      'Только для вас, на всех ваших устройствах.'),
+      canVibro() ? switchRow('Виброотклик', 'Короткая вибрация на нажатия и итог действия. Только на этом устройстве', vibroOn(), v => { setVibro(v); render(); }) : null),
     isAdmin() ? hubGroup('Для администратора', [
       ['grid', 'Эмодзи и стикеры', !P.length ? 'Наборы для Telegram' : full === P.length ? 'Все наборы загружены' : `Загружено ${full} из ${pl(P.length, 'набора', 'наборов', 'наборов')}`, () => go('settings/look/emoji')],
       ['contrast', 'Живая аватарка', A && A.on ? 'Показывает состояние' : 'Выключена', () => go('settings/look/avatar')],

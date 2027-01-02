@@ -145,7 +145,28 @@ async function apiHot(path, put) {
   const r = await api(path); put(r, false);
   if (r && r.stale) api(path + '?fresh=1').then(f => put(f, true)).catch(() => { /* остаются прежние */ });
 }
-const haptic = k => { try { tg && tg.HapticFeedback && (k === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : k === 'bad' ? tg.HapticFeedback.notificationOccurred('error') : tg.HapticFeedback.selectionChanged()); } catch (e) { /* нет вибро */ } };
+/* виброотклик (только внутри Telegram на телефоне): ok | bad | warn — итог действия, tap — нажатие, без слова — выбор */
+const VIBRO_KEY = 'bn:vibro', canVibro = () => tgAt('6.1') && ['ios', 'android'].includes(tg.platform);
+const vibroOn = () => { try { return localStorage.getItem(VIBRO_KEY) !== '0'; } catch (e) { return true; } };
+const setVibro = on => { try { on ? localStorage.removeItem(VIBRO_KEY) : localStorage.setItem(VIBRO_KEY, '0'); } catch (e) { /* без хранилища */ } };
+let hapAt = 0, hapSoft = 0, hapLast = '';
+const haptic = k => {
+  const now = Date.now(), again = k && k !== 'tap' && k === hapLast && now - hapAt < 150;   // итог и сообщение о нём — одна вибрация
+  clearTimeout(hapSoft); hapAt = now; hapLast = k;
+  if (again) return;
+  if (!tg || !tg.HapticFeedback || !vibroOn()) return;
+  const H = tg.HapticFeedback, note = { ok: 'success', bad: 'error', warn: 'warning' }[k];
+  try { note ? H.notificationOccurred(note) : k === 'tap' ? H.impactOccurred('light') : H.selectionChanged(); } catch (e) { /* нет вибро */ }
+};
+/* нажатие ждёт мгновение: если действие сразу ответило своим откликом, двух подряд не будет */
+const hapticSoft = k => { clearTimeout(hapSoft); hapSoft = setTimeout(() => { if (Date.now() - hapAt > 80) haptic(k); }, 0); };
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('button, [role="button"]');
+  if (!b || b.disabled) return;
+  if (b.matches('nav button, .nav-a, [aria-pressed], [role="tab"], [role="radio"], [role="switch"]')) hapticSoft();
+  else if (b.matches('.btn, .icon-btn, .opt, .balance')) hapticSoft('tap');
+}, true);
+document.addEventListener('change', e => { if (e.target.matches && e.target.matches('input[type="checkbox"], input[type="radio"], select')) hapticSoft(); }, true);
 
 /* ── аватарки: фото из Telegram (через бота) или инициалы; каждое фото грузим один раз за сессию ── */
 const AVA = new Map();           // tg_id → objectURL | null (фото нет)
@@ -226,6 +247,7 @@ function modal({ title, body, actions = [], icon, low }) {   // low — на т�
 function confirmAct({ title, text, ok, cls = 'primary', fn, icon }) {
   if (Array.isArray(text) && text.every(x => !x || typeof x === 'string')) text = text.filter(Boolean).join(' ');
   const err = h('div', { class: 'err', role: 'alert', style: 'margin-top:10px' });
+  if (/danger/.test(cls)) haptic('warn');
   modal({ title, icon, body: h('div', null, text, err), actions: [{ l: 'Отмена' }, { l: ok, cls, fn: async (c, b) => {
     b.classList.add('busy'); b.disabled = true; err.textContent = '';
     try { await fn(); c(); } catch (e) { err.textContent = e.message; b.classList.remove('busy'); b.disabled = false; haptic('bad'); }

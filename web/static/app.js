@@ -488,13 +488,14 @@ function attnDismiss(a) {
     { l: 'Вернуть', fn: () => { delete attnHidden[a.key]; attnSave(); render(true); } });
 }
 function attnSwipe(el, a) {  // горизонтальный свайп; вертикальная прокрутка и нажатия на кнопки — как раньше
-  let x0 = 0, y0 = 0, dx = 0, dir = '';
-  el.addEventListener('touchstart', e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; dir = ''; el.style.transition = 'none'; }, { passive: true });
+  let x0 = 0, y0 = 0, dx = 0, dir = '', far = false;
+  el.addEventListener('touchstart', e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; dir = ''; far = false; el.style.transition = 'none'; }, { passive: true });
   el.addEventListener('touchmove', e => {
     const t = e.touches[0], mx = t.clientX - x0, my = t.clientY - y0;
     if (!dir && Math.abs(mx) + Math.abs(my) > 8) dir = Math.abs(mx) > Math.abs(my) * 1.3 ? 'x' : 'y';
     if (dir !== 'x') return;
     e.preventDefault(); dx = mx;
+    const over = Math.abs(dx) > el.offsetWidth * 0.35; if (over !== far) { far = over; haptic(); }   // отпустите — скроется
     el.style.transform = `translateX(${dx}px)`; el.style.opacity = String(Math.max(0.2, 1 - Math.abs(dx) / el.offsetWidth));
   }, { passive: false });
   const end = () => {
