@@ -10,46 +10,51 @@ const extA = (url, text) => h('a', { href: url, target: '_blank', rel: 'noopener
 /* куда идти за ключом: кабинет — всем, регистрация — пока ключа нет */
 const hostLinks = (H, set) => h('p', { class: 'muted', style: 'margin:0' }, extA(H.cab, 'Открыть кабинет ' + H.n), set ? null : h('span', { style: 'display:block;margin-top:6px' }, 'Нет аккаунта? ', extA(H.reg, 'Зарегистрироваться')));
 const LXA = {};
-const lxOf = H => LXA[H.h] || (LXA[H.h] = { d: null, err: '', loading: false, buy: null });
+const lxOf = H => LXA[H.h + (H.pid || '')] || (LXA[H.h + (H.pid || '')] = { d: null, err: '', loading: false, buy: null });
 /* у каждого свой ключ: у администратора — в «Подключениях», у пользователя — в «Настройки → имя хостера» */
 const hostOn = H => isAdmin() ? !!((D.st.settings || {})[H.key] || {}).set : !!(D.st[H.st] || {}).set;
+/* счёт владельца группы, если он открыл его администратору: тот же хостер, но деньги и серверы — его */
+const luxClient = g => { const c = g && g.lux_client; return c ? HOSTERS.filter(H => c.h.includes(H.h)).map(H => ({ ...H, pid: g.id, by: c.label, code: `${H.h}@${g.id}` })) : []; };
 const luxOn = () => HOSTERS.some(hostOn);
 const luxNames = () => HOSTERS.filter(hostOn).map(H => H.n).join(' и ');
 function luxLoad(H, force) {
   const LX = lxOf(H);
   if (LX.loading || (LX.d && !force)) return;
   LX.loading = true; LX.err = '';
-  api('lux?h=' + H.h).then(d => { LX.d = d; }).catch(e => { LX.err = e.message; }).then(() => { LX.loading = false; render(true); });
+  api('lux?h=' + H.h + (H.pid ? '&pid=' + H.pid : '')).then(d => { LX.d = d; }).catch(e => { LX.err = e.message; }).then(() => { LX.loading = false; render(true); });
 }
 /* деньги у хостеров: баланс, на сколько хватит, кнопка в кабинет — пополнить через API у них нельзя */
-const LXM = { rows: null, at: 0, loading: false };
-function luxMoneyLoad(fresh) {
-  if (LXM.loading || !luxOn() || (!fresh && LXM.rows && Date.now() - LXM.at < 300e3)) return Promise.resolve();
+const LXM = { rows: null, at: 0, loading: false }, LXMP = {};
+const lxmOf = pid => pid ? LXMP[pid] || (LXMP[pid] = { rows: null, at: 0, loading: false }) : LXM;
+function luxMoneyLoad(fresh, pid) {
+  const LXM = lxmOf(pid);
+  if (LXM.loading || (!pid && !luxOn()) || (!fresh && LXM.rows && Date.now() - LXM.at < 300e3)) return Promise.resolve();
   LXM.loading = true;
-  return api('lux/money' + (fresh ? '?fresh=1' : '')).then(r => { LXM.rows = r.rows; }, () => { LXM.rows = LXM.rows || []; }).then(() => { LXM.loading = false; LXM.at = Date.now(); document.querySelectorAll('[data-lxm]').forEach(el => el.replaceChildren(...luxMoneyRows())); });
+  return api('lux/money?' + (fresh ? 'fresh=1' : '') + (pid ? '&pid=' + pid : '')).then(r => { LXM.rows = r.rows; }, () => { LXM.rows = LXM.rows || []; }).then(() => { LXM.loading = false; LXM.at = Date.now(); document.querySelectorAll(`[data-lxm="${pid || 1}"]`).forEach(el => el.replaceChildren(...luxMoneyRows(pid))); });
 }
 /* вернулись из кабинета — баланс мог измениться */
 const luxPay = url => { openExternal(url); const back = () => { if (document.visibilityState !== 'visible') return; document.removeEventListener('visibilitychange', back); HOSTERS.forEach(H => { if (lxOf(H).d) luxLoad(H, true); }); luxMoneyLoad(true); }; document.addEventListener('visibilitychange', back); };
 const luxDays = f => f.days == null ? (f.renewing ? 'Хватит больше чем на 4 месяца' : 'Автопродление выключено, списаний не будет') : f.days ? `Хватит на ${pl(f.days, 'день', 'дня', 'дней')}` : 'Не хватает уже сейчас';
-function luxMoney(title) {
-  if (!luxOn()) return null;
-  luxMoneyLoad();
-  return [title ? h('h4', null, title) : null, h('div', { class: 'list', style: 'margin-bottom:16px', 'data-lxm': '1' }, luxMoneyRows())];
+function luxMoney(title, pid) {
+  if (!pid && !luxOn()) return null;
+  luxMoneyLoad(false, pid);
+  return [title ? h('h4', null, title) : null, h('div', { class: 'list', style: 'margin-bottom:16px', 'data-lxm': String(pid || 1) }, luxMoneyRows(pid))];
 }
 /* список обновляет себя сам: он бывает и на странице, и в открытом окне */
-function luxMoneyRows() {
+function luxMoneyRows(pid) {
+  const LXM = lxmOf(pid);
   if (!LXM.rows) return [h('div', { class: 'sk', style: 'height:76px' })];
-  if (!LXM.rows.length) return [luxRow('Хостеры не ответили', 'Попробуйте ещё раз чуть позже.', btn('Повторить', () => luxMoneyLoad(true), 's'))];
+  if (!LXM.rows.length) return [luxRow('Хостеры не ответили', 'Попробуйте ещё раз чуть позже.', btn('Повторить', () => luxMoneyLoad(true, pid), 's'))];
   return LXM.rows.map(x => { const f = x.forecast, low = f && f.days != null && f.days <= 7;
     return luxRow(x.error ? x.name : [`${x.name}: `, h('b', null, x.balance)], x.error ? x.error : [h('span', { class: low ? 'st warn' : '' }, luxDays(f)),
       f.topup_text ? h('div', null, `На 30 дней нужно ${f.month_text}, положите ${f.topup_text}`) : f.month ? h('div', null, `Продления за 30 дней: ${f.month_text}`) : null,
       f.manual ? h('div', null, `Без автопродления: ${pl(f.manual, 'сервер', 'сервера', 'серверов')}, в расчёт не входит`) : null,
       f.skipped ? h('div', null, `Не посчитал: ${pl(f.skipped, 'сервер', 'сервера', 'серверов')}, цена в другой валюте или почасовая`) : null],
-      btn('Пополнить', () => luxPay(x.cabinet), low || (f && f.topup_text) ? 's primary' : 's', 'wallet')); });
+      pid ? null : btn('Пополнить', () => luxPay(x.cabinet), low || (f && f.topup_text) ? 's primary' : 's', 'wallet')); });
 }
 function luxPick(w, s) {
   const known = ((w.cat && w.cat.locations) || []).some(l => l.code === s.country);
-  Object.assign(w.ssh, { lux: s, ip: s.ip, hoster: s.hoster || 'LuxHost', cc: s.country ? (known ? s.country : 'other') : '', other: known ? '' : s.country });
+  Object.assign(w.ssh, { lux: { ...s, client: (luxCur(w) || {}).pid }, ip: s.ip, hoster: s.hoster || 'LuxHost', cc: s.country ? (known ? s.country : 'other') : '', other: known ? '' : s.country });
   render();
 }
 /* покупка идёт на сервере бота: страницу можно закрыть, сервер появится в списке */
@@ -60,7 +65,7 @@ async function luxWatch(H, tok, title) {
     await new Promise(r => setTimeout(r, i ? 8000 : 3000));
     let r; try { r = await api('lux/buy/' + tok); } catch (x) { continue; }
     if (r.state === 'failed') { LX.buy = null; toast('Сервер не куплен', r.note, 'bad'); break; }
-    if (r.state === 'ready') { LX.buy = null; toast(`Сервер ${H.n} готов`, r.server.ip); luxLoad(H, true); if (UI.wiz && !UI.wiz.ids && luxCur(UI.wiz) === H && !UI.wiz.ssh.lux) luxPick(UI.wiz, r.server); break; }
+    if (r.state === 'ready') { LX.buy = null; toast(`Сервер ${H.n} готов`, r.server.ip); luxLoad(H, true); if (UI.wiz && !UI.wiz.ids && (luxCur(UI.wiz) || {}).n === H.n && (luxCur(UI.wiz) || {}).pid === H.pid && !UI.wiz.ssh.lux) luxPick(UI.wiz, r.server); break; }
     LX.buy.note = r.note || LX.buy.note; render(true);
   }
   render(true);
@@ -71,11 +76,11 @@ function luxBuy(H, p) {
   const err = h('div', { class: 'err', role: 'alert', style: 'margin-top:10px' });
   modal({ title: `Купить сервер в ${H.n}?`, icon: ['wallet', 'warn'],
     body: h('div', null, h('p', { style: 'margin:0 0 8px' }, h('b', null, `${p.name} · ${p.place}`)), p.specs ? h('p', { class: 'muted', style: 'margin:0 0 8px' }, p.specs) : null,
-      h('p', { style: 'margin:0 0 12px' }, `${p.price_text} спишется с баланса ${H.n} (сейчас ${LX.d.balance.text}). Система: ${p.os.name}. Удалить сервер и вернуть деньги через бота нельзя.`),
+      h('p', { style: 'margin:0 0 12px' }, `${p.price_text} спишется с ${H.by ? `баланса ${H.by} в` : 'баланса'} ${H.n} (сейчас ${LX.d.balance.text}). Система: ${p.os.name}. Удалить сервер и вернуть деньги через бота нельзя.${H.by ? ` Бот сразу напишет ${H.by} о покупке.` : ''}`),
       h('label', { style: 'display:flex;align-items:center;gap:10px' }, toggle(true, v => { auto = v; }, 'Автопродление'), 'Продлевать автоматически'), err),
     actions: [{ l: 'Отмена' }, { l: `Купить за ${p.price_text}`, cls: 'primary', fn: async (c, b) => {
       b.classList.add('busy'); b.disabled = true; err.textContent = '';
-      try { const r = await api('lux/buy', 'POST', { h: H.h, id: p.id, term: p.term, unit: p.unit, price: p.price, currency: p.currency, auto }); c(); luxWatch(H, r.tok, `${p.name} · ${p.place}`); }
+      try { const r = await api('lux/buy', 'POST', { h: H.h, id: p.id, term: p.term, unit: p.unit, price: p.price, currency: p.currency, auto, pid: H.pid }); c(); luxWatch(H, r.tok, `${p.name} · ${p.place}`); }
       catch (e) { err.textContent = e.message; b.classList.remove('busy'); b.disabled = false; }
     } }] });
 }
@@ -85,7 +90,7 @@ function luxSrc(w, code) {
   if ((w.hst || '') !== code) Object.assign(w.ssh, { lux: null, ip: '', hoster: '', cc: '', other: '' });
   w.src = 'ssh'; w.hst = code; render();
 }
-const luxCur = w => w.src === 'ssh' && !w.rebuild ? HOSTERS.find(H => H.h === w.hst) : null;
+const luxCur = w => w.src === 'ssh' && !w.rebuild ? HOSTERS.find(H => H.h === w.hst) || luxClient(G(w.pid)).find(H => H.code === w.hst) || null : null;
 function luxBlock(w) {
   if (w.rebuild) return null;
   const x = w.ssh, H = luxCur(w);
@@ -110,7 +115,7 @@ function luxShop(w, H) {
   const lands = [...by].map(([k, ps]) => ({ k, ps, name: luxLand(ps[0]) })).sort((a, b) => a.name.localeCompare(b.name, 'ru')), at = lands.find(l => l.k === LX.place);
   const cities = at && new Set(at.ps.map(p => p.place)).size > 1;
   const pick = k => { LX.place = LX.place === k ? '' : k; render(); if (LX.place) setTimeout(() => { const el = document.getElementById('lx-plans'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 60); };
-  return [h('div', { class: 'chips', style: 'align-items:center;margin-bottom:16px' }, h('span', { class: 'muted' }, 'На балансе ', h('b', null, bal.text)), btn('Пополнить', () => luxPay(H.cab), 's', 'wallet'), btn('Обновить', () => luxLoad(H, true), 's ghost', 'refresh')),
+  return [h('div', { class: 'chips', style: 'align-items:center;margin-bottom:16px' }, h('span', { class: 'muted' }, H.by ? `На балансе ${H.by} ` : 'На балансе ', h('b', null, bal.text)), H.by ? null : btn('Пополнить', () => luxPay(H.cab), 's', 'wallet'), btn('Обновить', () => luxLoad(H, true), 's ghost', 'refresh')),
     free.length ? [h('h4', null, 'Свободные серверы'), h('div', { class: 'list', style: 'margin-bottom:20px' }, free.map(s => luxRow(s.name || s.ip, [s.place, s.ip].filter(Boolean).join(' · '), btn('Выбрать', () => luxPick(w, s), 's'))))] : null,
     h('h4', null, 'Страны'), !lands.length ? h('div', { class: 'muted' }, `В ${H.n} сейчас нет подходящих тарифов.`)
       : h('div', { class: 'chips' + (signalOn() ? ' sg-locs' : '') }, lands.map(l => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(l === at), onclick: () => pick(l.k) },
@@ -130,7 +135,7 @@ function luxState(n, force) {
   return LXS[id];
 }
 const luxNode = n => n.rent && n.rent.src === 'lux' && n.rent.mine !== false;
-const luxJobMine = j => j.lux && (j.lux_by || '') === (isAdmin() ? '' : String(D.st.me_id));
+const luxJobMine = j => j.lux && !!j.lux_mine;
 function luxPower(n, what) {
   const T = { restart: ['Перезапустить сервер?', 'Перезапустить', 'Нода пропадёт на 1–2 минуты, клиенты переподключатся сами.'],
     stop: ['Выключить сервер?', 'Выключить', 'Нода перестанет работать, пока вы не включите сервер снова. Аренда при этом идёт дальше.'],
@@ -167,6 +172,16 @@ function luxAccessNote(n, d) {
     'Сервер отвечает, но не принимает сохранённый доступ. Нода работает, но обновлять и чинить её бот не сможет.'), btn('Восстановить доступ', e => busyBtn(e, () => luxAccess(n)), 's primary'));
 }
 
+/* пользователь сам решает, пускать ли администратора к своим деньгам; из браузера это не меняется */
+function luxShare(H, L, fresh) {
+  const save = async on => { try { fresh(await api('lux/share', 'POST', { h: H.h, on })); toast(on ? 'Доступ открыт' : 'Доступ закрыт', on ? 'О каждой трате бот вам напишет' : ''); } catch (x) { toast('Не получилось', x.message, 'bad'); } render(); };
+  return h('div', { class: 'sheet', style: 'padding:4px 0;margin-bottom:16px' }, switchRow('Доступ администратору к счёту', `Администратор бота сможет тратить ваш баланс ${H.n} на серверы для ваших групп.`, !!L.shared, v => {
+    if (!v) return save(false);
+    render();
+    confirmAct({ title: `Открыть счёт ${H.n}?`, ok: 'Открыть доступ', cls: 'primary', icon: ['wallet', 'warn'],
+      text: 'Администратор увидит баланс, сможет покупать и продлевать серверы для ваших групп за ваш счёт, менять автопродление, перезапускать и переустанавливать серверы с нодами. Сам ключ и остальные ваши серверы он не увидит. О тратах бот напишет сразу, закрыть доступ можно в любой момент.', fn: () => save(true) });
+  }));
+}
 /* свой хостер пользователя: ключ, проверка, отключение */
 function setLux(H) {
   const k = 'key_' + H.h, st = GD[k] || (GD[k] = { val: '', res: null }), L = D.st[H.st] || {}, LX = lxOf(H);
@@ -178,15 +193,29 @@ function setLux(H) {
     } catch (x) { st.res = { ok: false, message: x.message }; }
     render();
   });
-  const off = () => confirmAct({ title: `Отключить ${H.n}?`, ok: 'Отключить', cls: 'danger solid', icon: ['key', 'warn'], text: 'Бот забудет ваш ключ. Серверы и ноды останутся работать, но срок аренды, продление и перезапуск из бота пропадут.',
+  const off = () => confirmAct({ title: `Отключить ${H.n}?`, ok: 'Отключить', cls: 'danger solid', icon: ['key', 'warn'], text: 'Бот забудет ваш ключ и закроет доступ администратору, если вы его давали. Серверы и ноды останутся работать, но срок аренды, продление и перезапуск из бота пропадут.',
     fn: async () => { fresh(await api('lux/key', 'POST', { h: H.h, key: '' })); st.res = null; toast(H.n + ' отключён'); render(); } });
   return h('div', { style: 'max-width:680px' },
     h('p', { class: 'muted', style: 'margin:0 0 14px' }, `Подключите свой аккаунт ${H.n}: бот покажет срок аренды ваших нод, предупредит об оплате, продлит, перезапустит или купит сервер. Деньги списываются только с вашего баланса.`),
-    L.set ? luxMoney() : null,
+    L.set ? luxMoney() : null, L.set ? luxShare(H, L, fresh) : null,
     h('div', { class: 'sheet form', style: 'padding:16px' },
       fld(`Ключ API ${H.n}`, h('input', { class: 'inp mono', type: 'password', 'data-k': H.h + '-key', autocomplete: 'off', value: st.val, placeholder: L.set ? `сохранён ${L.hint} · введите новый, чтобы заменить` : H.h === 'tg' ? 'crp_…' : 'lux_…', oninput: e => { st.val = e.target.value.trim(); } }),
         H.h === 'tg' ? 'Кабинет TurtleGuard → Настройки → API-токены, право «Управление VPS». Токен хранится на сервере бота, с ним можно тратить ваш баланс.' : 'Создаётся в кабинете LuxHost. Если там включён список разрешённых IP, добавьте адрес сервера бота — его подскажет администратор. Ключ хранится на сервере бота, с ним можно тратить ваш баланс.'),
       hostLinks(H, L.set),
       h('div', { class: 'chips', style: 'margin:0;padding:0' }, btn('Сохранить и проверить', go_, 'primary', 'refresh'), L.set ? btn('Отключить', off, 'ghost') : null),
       st.res ? h('div', { class: st.res.ok ? 'ru ok' : 'ru bad', role: 'status', style: 'font-weight:500' }, ic(st.res.ok ? 'check' : 'alert'), h('span', null, st.res.message)) : null));
+}
+
+/* администратору: чьи счета открыты и у кого можно попросить доступ */
+const LXU = { rows: null, loading: false, err: '' };
+function luxUsers() {
+  if (!LXU.rows && !LXU.loading && !LXU.err) { LXU.loading = true; api('users/hosters').then(r => { LXU.rows = r.rows; }, e => { LXU.err = e.message; }).then(() => { LXU.loading = false; render(true); }); }
+  const again = () => { LXU.rows = null; LXU.err = ''; render(); };
+  if (LXU.err) return [h('div', { class: 'section-h' }, h('h2', null, 'Счета у хостеров')), h('div', { class: 'list', style: 'margin-bottom:18px' }, luxRow('Не загрузилось', LXU.err, btn('Повторить', again, 's')))];
+  if (!LXU.rows || !LXU.rows.length) return null;
+  const ask = x => confirmAct({ title: `Попросить доступ у ${x.label}?`, ok: 'Отправить просьбу', cls: 'primary', icon: ['wallet', 'run'], text: 'Бот напишет, что вы хотите ставить ноды с баланса пользователя, и даст кнопку в настройки. Разрешает и запрещает сам пользователь.',
+    fn: async () => { const r = await api(`users/${x.tg_id}/hosters/ask`, 'POST'); toast(r.sent ? 'Просьба отправлена' : 'Сообщение в Telegram не дошло', r.sent ? x.label : 'Просьба осталась в колокольчике пользователя', r.sent ? 'ok' : 'bad'); again(); } });
+  return [h('div', { class: 'section-h' }, h('h2', null, 'Счета у хостеров')), h('div', { class: 'list', style: 'margin-bottom:18px' }, LXU.rows.map(x => luxRow(`${x.label} · ${x.name}`,
+    !x.shared ? (x.asked ? 'Просьба отправлена, ждём ответа' : 'Доступ не открыт') : x.error || [h('b', null, x.balance), x.days != null ? ` · хватит на ${pl(x.days, 'день', 'дня', 'дней')}` : ''],
+    x.shared ? (x.pid ? btn('Поставить ноду', () => openDeploy(x.pid), 's primary', 'plus') : null) : x.asked ? null : btn('Попросить доступ', () => ask(x), 's'))))];
 }

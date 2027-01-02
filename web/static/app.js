@@ -433,7 +433,7 @@ function updateNodes(list, pick) {  // pick — выбрать версию са
 function renew(n) {
   const r = n.rent;
   if (r.src === 'lux') return confirmAct({ title: `Продлить ${n.name}?`, icon: ['clock', 'warn'], ok: `Продлить за ${r.price_text}`,
-    text: `Сервер в ${r.hoster || 'LuxHost'} продлится на срок тарифа, ${r.price_text} спишется с баланса ${r.hoster || 'LuxHost'}.`,
+    text: `Сервер в ${r.hoster || 'LuxHost'} продлится на срок тарифа, ${r.price_text} спишется с баланса ${r.by ? r.by + ' в ' : ''}${r.hoster || 'LuxHost'}.${r.by ? ' Бот сразу напишет об этом хозяину счёта.' : ''}`,
     fn: async () => { const x = await api(`profiles/${n.pid}/rent/${r.id}/renew`, 'POST'); toast(`${n.name}: аренда продлена`, x.message); D.rent[n.pid] = null; refreshSoon(); } });
   confirmAct({ title: `Продлить ${n.name}?`, icon: ['clock', 'warn'], ok: `Продлить за ${rubK(r.price_kop)}`,
     text: `Ещё 30 дней аренды. ${rubK(r.price_kop)} спишется с баланса Bobr Cloud` + (D.wallet && D.wallet.balance_kop != null ? `, сейчас там ${rubK(D.wallet.balance_kop)}.` : '.'),

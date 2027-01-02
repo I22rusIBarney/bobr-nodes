@@ -120,6 +120,8 @@ const PLACES = [
   ['settings/look/emoji', 'Эмодзи и стикеры', 'бобровые будни набор стикеров bobrgo бот продаж', { i: 'contrast', admin: 1, at: '' }],
   ['settings/look/avatar', 'Живая аватарка', 'показывать состояние ролик бобр светофор', { i: 'contrast', admin: 1, at: '' }],
   ['settings/look', 'Оформление для всех пользователей', 'тема общая', { i: 'contrast', admin: 1, at: 'Оформление для всех' }],
+  ['settings/luxhost', 'Доступ администратору к счёту', 'luxhost turtleguard баланс разрешить поделиться', { i: 'wallet', member: 1, at: '', none: 'Сначала подключите хостера ключом.' }],
+  ['settings/users', 'Счета у хостеров', 'баланс пользователей luxhost turtleguard доступ за счёт клиента', { i: 'wallet', admin: 1, none: 'Никто из пользователей не подключил LuxHost или TurtleGuard' }],
   ['settings/users', 'Приглашения', 'инвайт ссылка пригласить', { i: 'users', admin: 1, none: 'Действующих приглашений нет — кнопка «Пригласить» вверху.' }],
   ['settings/health', 'Сторож бота', 'бот упал следить', { i: 'shield', admin: 1, at: 'Сторож' }],
   ['settings/health', 'Входы по SSH на сервер бота', 'кто заходил', { i: 'key', admin: 1, at: 'Входы по SSH' }],
@@ -162,7 +164,7 @@ function goPlace(path, at, none) {
 function placeCmds() {
   const gs = groups(), ns = allNodes();
   const NW = { overview: 'Нода', more: 'Нода → Настройки', bridge: 'Нода', history: 'Нода' };
-  return PLACES.filter(([w, , , o]) => (!o.admin || isAdmin()) && (/^(g|h|guard):/.test(w) ? gs.length : w.startsWith('n:') ? ns.length : true)).map(([w, l, kw, o]) => {
+  return PLACES.filter(([w, , , o]) => (!o.admin || isAdmin()) && (!o.member || !isAdmin()) && (/^(g|h|guard):/.test(w) ? gs.length : w.startsWith('n:') ? ns.length : true)).map(([w, l, kw, o]) => {
     const [k, sub] = w.split(':'), at = o.at === undefined ? l : o.at, run = p => goPlace(p, at, o.none);
     const inGroup = pid => { if (k === 'h') UI.ghost = sub; run(k === 'guard' ? 'guard/' + pid : `group/${pid}/${k === 'h' ? 'hosts' : sub}`); };
     const askGroup = () => gs.length === 1 ? inGroup(gs[0].id) : openPalette({ ph: 'В какой группе?', cmds: gs.map(p => ({ g: 'Группы', once: 1, l: p.name, s: inBg(p.id) ? 'в фоне' : '', i: 'layers', fn: () => inGroup(p.id) })) });

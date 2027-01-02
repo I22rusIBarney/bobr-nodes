@@ -346,10 +346,11 @@ function wizWhere(w) {
   return [h('h3', null, 'Куда ставим'), h('p', null, luxCur(w) ? 'Выберите страну и тариф. Бот купит сервер, а когда тот будет готов, поставит на него ноду.' : w.src === 'ssh' ? 'Сервер у любого хостера: бот зайдёт по SSH, поставит ноду, пропишет DNS и добавит в панель.'
       : own ? 'Отметьте серверы — бот поставит на них ноды.' : 'Выберите группу и страны. Тариф для каждой страны — на следующем шаге.'),
     groups().length > 1 ? h('div', { class: 'block' }, h('h4', null, 'Группа'), h('div', { class: 'chips' }, groups().map(g => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(w.pid === g.id),
-      onclick: () => { if (w.pid !== g.id) { w.pid = g.id; wizLoad(); render(); } } }, g.name)))) : null,
+      onclick: () => { if (w.pid !== g.id) { if (String(w.hst || '').includes('@')) luxSrc(w, ''); w.pid = g.id; wizLoad(); render(); } } }, g.name)))) : null,
     h('div', { class: 'block' }, h('h4', null, 'Серверы'), h('div', { class: 'choice' },
       w.cat ? opt(w.src === 'buy', 'Купить в Bobr Cloud', `Бот купит серверы (${cat.buyer}), поставит ноды, пропишет DNS и добавит в панель`, () => { w.src = 'buy'; render(); }) : null,
       w.rebuild ? null : HOSTERS.filter(hostOn).map(H => opt(luxCur(w) === H, 'Купить в ' + H.n, 'Новый сервер с вашего баланса или уже купленный свободный', () => luxSrc(w, H.h))),
+      w.rebuild ? null : luxClient(p).map(H => opt((luxCur(w) || {}).code === H.code, `Купить в ${H.n} за счёт ${H.by}`, 'Владелец группы открыл вам свой счёт. О покупке бот ему напишет', () => luxSrc(w, H.code))),
       w.cat ? opt(own, 'Уже купленные', 'Свободные серверы в Bobr Cloud — без новой покупки', () => { w.src = 'own'; render(); }) : null,
       opt(w.src === 'ssh' && !luxCur(w), 'Свой сервер', 'Купили у другого хостера — укажите IP и доступ по SSH', () => luxSrc(w, '')))),
     w.src === 'ssh' ? wizSsh(w, cat) : null,
@@ -698,7 +699,7 @@ async function wizSubmit(w, items) {
 async function wizSubmitSsh(w, items) {
   const x = w.ssh, loc = items[0].loc;
   const payload = { pid: w.pid, ip: x.ip.trim(), country: loc, hoster: x.hoster.trim(), own_site: w.ownq && w.ownq.must ? undefined : x.own, user: x.user.trim() || 'root', port: x.port || 22,
-    ...(x.lux ? { lux_id: x.lux.id } : x.auth === 'saved' ? { use_saved: true } : x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
+    ...(x.lux ? { lux_id: x.lux.id, lux_client: !!x.lux.client } : x.auth === 'saved' ? { use_saved: true } : x.auth === 'key' ? { key: 'own', key_text: x.key_text } : { key: '', password: x.password }),
     ...(w.rebuild && w.rebuild.own ? { rebuild: { uuid: w.rebuild.uuid, mode: w.rebuild.lux ? 'lux' : w.rebuild.fresh ? 'fresh' : 'wipe' } } : {}),
     domain: (w.domains[loc] || [])[0], squads: [...w.squads], stealth: !!w.stealth, ...(w.stealth ? {} : { port_client: w.port || null }),
     ...extrasOut({ psi: w.extras.psi, warp: w.extras.warp }),
@@ -857,7 +858,7 @@ function groupRent(g) {
   if (rs == null) return h('div', { class: 'sk', style: 'height:200px' });
   const lerr = (D.rentErr || {})[g.id], warn = lerr ? h('div', { class: 'notice' }, h('span', { class: 'i' }, ic('alert')), h('div', { class: 'grow' }, h('b', null, 'Хостер не ответил'), lerr)) : null;
   if (!rs.length) return warn || empty('wallet', 'Арендованных серверов нет', 'Здесь будут серверы, которые бот купил в Bobr Cloud, и ноды на серверах LuxHost и TurtleGuard, если вы их подключили.');
-  return [warn, rs.some(s => s.src === 'lux' && s.mine !== false) ? luxMoney('Баланс у хостеров') : null, h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
+  return [warn, rs.some(s => s.by) ? luxMoney('Баланс ' + rs.find(s => s.by).by, g.id) : rs.some(s => s.src === 'lux' && s.mine !== false) ? luxMoney('Баланс у хостеров') : null, h('div', { class: 'list' }, [...rs].sort((a, b) => a.days_left - b.days_left).map(s => {
     const n = allNodes().find(x => x.pid === g.id && x.rent && x.rent.id === s.id) || { pid: g.id, name: s.name, rent: s };
     const soon = s.risk || (s.days_left <= 3 && !s.auto_renew);
     return h('div', { class: 'li', style: 'flex-wrap:wrap' }, h('span', { class: 'flag' }, s.flag || ''),
@@ -948,6 +949,7 @@ function setUsers() {
       btn('Скопировать', () => copy(i.link, 'Ссылка'), 's', 'copy'),
       btn('Отозвать', () => confirmAct({ title: 'Отозвать приглашение?', text: 'Ссылка перестанет работать. Кто уже вошёл по ней — останется.', ok: 'Отозвать', cls: 'danger solid', icon: ['users', 'warn'],
         fn: async () => { await api('invites/' + i.id, 'DELETE'); toast('Приглашение отозвано'); reload(); } }), 's ghost'))))] : null,
+    luxUsers(),
     h('div', { class: 'section-h' }, h('h2', null, 'Пользователи')),
     U.users.length ? h('div', { class: 'list' }, U.users.map(u => h('div', { class: 'li', style: 'flex-wrap:wrap' }, avatar(u, 40),
       h('div', { class: 'grow', style: 'flex:1 1 200px;min-width:0' }, h('div', { class: 't' }, u.label + (u.first_name && !u.label.includes(u.first_name) ? ` · ${u.first_name}` : '')),

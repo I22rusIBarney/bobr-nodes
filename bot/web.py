@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import html
 import ipaddress
 import json
 import logging
@@ -136,7 +137,7 @@ ADMIN_ONLY = [
 
 
 # то, что из браузера не меняют: сам вход и ключи хостеров, с которых списываются деньги, — только из Telegram
-TG_ONLY = re.compile(r'^(POST|PUT|DELETE) /api/(web|web/(codes|allow)|lux/key)$')
+TG_ONLY = re.compile(r'^(POST|PUT|DELETE) /api/(web|web/(codes|allow)|lux/(key|share))$')
 
 # подписка на паузе: только состояние, оплата, кошелёк, аватарка и оформление
 PAUSED_OK = re.compile(r'^(GET /api/state|GET /api/billing|POST /api/billing/(pay|autorenew)|GET /api/wallet|POST /api/wallet/topup'
@@ -771,8 +772,28 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Чьим хостером (LuxHost, TurtleGuard) пользуется тот, кто спрашивает: '' — администратора, иначе id пользователя. Ключи не смешиваются."""
         return '' if is_admin(request) else str(uid_of(request))
 
-    def lux_mine(request, p: dict) -> bool:
-        return svc.lux_who(store, p, admins) == lux_me(request)
+    def lux_shared(who: str, h) -> bool:
+        """Пользователь сам разрешил администратору работать со своим счётом у этого хостера. Без разрешения — никогда."""
+        return bool(who) and who.isdigit() and hosters.shared(store, who, h) and access.member(int(who)) is not None
+
+    def lux_mine(request, p: dict, sid='') -> bool:
+        """Можно ли управлять серверами хостера в этой группе: свой аккаунт или владелец дал администратору доступ."""
+        who = svc.lux_who(store, p, admins)
+        return who == lux_me(request) or is_admin(request) and any(lux_shared(who, h) for h in ([hosters.split(sid)[0]] if sid else hosters.ALL))
+
+    def lux_acct(request, pid, h) -> str:
+        """Чей счёт у хостера h: без pid — свой; с pid — того, кто ведёт группу, если он разрешил."""
+        if not pid:
+            return lux_me(request)
+        p = profile_or_404(pid, request)
+        if not lux_mine(request, p, h.PRE):
+            raise ApiError(f'Владелец группы не открывал вам доступ к своему счёту {h.NAME}', 403)
+        return svc.lux_who(store, p, admins)
+
+    async def lux_tell(request, who: str, text: str) -> None:
+        """Администратор потратил деньги пользователя или поменял списания — хозяин счёта узнаёт сразу."""
+        if who and who != lux_me(request) and autopilot is not None:
+            await autopilot.notify.emit('money.shared', text, to=[int(who)])
 
     def lux_client(who: str, sid='lux-'):
         """(клиент хостера, id сервера у него) по id сервера из интерфейса."""
@@ -780,7 +801,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     def lux_view(request, h: str = 'lux') -> dict:
         k = hosters.key(store, lux_me(request), hosters.by_code(h))
-        return {'set': bool(k), 'hint': hint(k) if k else '', 'who': lux_me(request)}
+        return {'set': bool(k), 'hint': hint(k) if k else '', 'who': lux_me(request), 'shared': hosters.shared(store, lux_me(request), hosters.by_code(h))}
 
     def profile_summary(p: dict, jobs: list[dict]) -> dict:
         mine = [j for j in jobs if j['profile_id'] == p['id']]
@@ -809,6 +830,12 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             return 'user' if p.get('created_by') else 'own'
         return 'mine' if str(p.get('created_by') or '') == str(uid_of(request)) else 'shared'
 
+    def lux_group(request, p: dict) -> dict:
+        """Хостеры владельца группы, которые он открыл администратору: {lux_client: {who, label, h: [lux, tg]}}."""
+        who = svc.lux_who(store, p, admins) if is_admin(request) else ''
+        on = [h.PRE.rstrip('-') for h in hosters.ALL if lux_shared(who, h)]
+        return {'lux_client': {'who': who, 'label': user_label(who), 'h': on}} if on else {}
+
     def user_label(tg_id) -> str:
         u = store.user(int(tg_id)) if str(tg_id or '').isdigit() else None
         if not u:
@@ -828,7 +855,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         jobs = [j for j in store.jobs(1000) if j['profile_id'] in ids]
         admin = is_admin(request)
         return J({'settings': settings_view() if admin else {}, 'role': request['role'], 'lux': lux_view(request), 'turtle': lux_view(request, 'tg'),
-                  'profiles': [{**profile_summary(p, jobs), 'kind': group_kind(request, p),
+                  'profiles': [{**profile_summary(p, jobs), 'kind': group_kind(request, p), **lux_group(request, p),
                                 'created_by_label': user_label(p['created_by']) if admin and p.get('created_by') else ''}
                                for p in ps],
                   'issues': issues(request), 'bot_username': bot_username,
@@ -924,9 +951,64 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             except lx.LuxError as e:
                 raise ApiError(f'Ключ не сохранён. {e}') from None
         store.set(f'{h.KEY}:{who}', key)
+        if not key:
+            store.set(hosters.share_key(h, who), '')
         if autopilot is not None:
             autopilot.lux_forget()
         return J({'ok': True, 'lux': lux_view(request), 'turtle': lux_view(request, 'tg')})
+
+    @r.post('/api/lux/share')
+    async def lux_share(request):
+        """{h, on} — пользователь открывает или закрывает администратору свой счёт у хостера."""
+        b, who = await body(request), lux_me(request)
+        h, on = hosters.by_code(b.get('h')), b.get('on') is True
+        if not who:
+            raise ApiError('Доступ открывает сам пользователь: у администратора счёт и так свой')
+        if on and not hosters.key(store, who, h):
+            raise ApiError(f'Сначала подключите {h.NAME}')
+        store.set(hosters.share_key(h, who), '1' if on else '')
+        if autopilot is not None:
+            name = html.escape(user_label(who))
+            await autopilot.notify.emit('money.shared', f'🤝 <b>{name}</b> ' + (f'открыл вам свой счёт {h.NAME}. Ноды в его группах можно ставить с его баланса: «Добавить ноды» → его группа.' if on
+                                        else f'закрыл доступ к своему счёту {h.NAME}. Ноды продолжают работать.'), to=sorted(admins))
+        return J({'ok': True, 'lux': lux_view(request), 'turtle': lux_view(request, 'tg')})
+
+    @r.get('/api/users/hosters')
+    async def users_hosters(_):
+        """Кто из пользователей подключил своих хостеров: {rows: [{tg_id, label, h, name, shared, asked, balance, days, error, pid}]}.
+        Баланс — только у тех, кто открыл доступ."""
+        async def one(u, h):
+            who = str(u['tg_id'])
+            pids = [p['id'] for p in store.profiles() if svc.lux_who(store, p, admins) == who]
+            out = {'tg_id': u['tg_id'], 'label': user_label(who), 'h': h.PRE.rstrip('-'), 'name': h.NAME, 'shared': lux_shared(who, h), 'pid': pids[0] if pids else None,
+                   'asked': time.time() - float(store.get(f'luxask:{who}') or 0) < 86400, 'balance': '', 'days': None, 'error': ''}
+            if out['shared'] and autopilot is not None:
+                x = next(iter(await autopilot.lux_money(who, [h])), None) or {}
+                out.update(balance=x.get('balance') or '', error=x.get('error') or '', days=(x.get('forecast') or {}).get('days'))
+            return out
+        us = [u for u in store.users() if not u.get('blocked')]
+        return J({'rows': list(await asyncio.gather(*(one(u, h) for u in us for h in hosters.mine(store, str(u['tg_id'])))))})
+
+    @r.post('/api/users/{tg}/hosters/ask')
+    async def users_hosters_ask(request):
+        """Попросить пользователя открыть счёт у хостеров. Не чаще раза в сутки."""
+        u = user_or_404(request.match_info['tg'])
+        who = str(u['tg_id'])
+        hs = [h for h in hosters.mine(store, who) if not hosters.shared(store, who, h)]
+        if not hs or autopilot is None:
+            raise ApiError('Просить не о чем: хостеры не подключены или доступ уже открыт')
+        if time.time() - float(store.get(f'luxask:{who}') or 0) < 86400:
+            raise ApiError('Сегодня уже просили — подождите ответа')
+        names = ' и '.join(h.NAME for h in hs)
+        path = 'settings/' + ('turtle' if hs[0].PRE == 'tg-' else 'luxhost')
+        link = autopilot.app_link(path)
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+        sent = await autopilot.notify.emit('money.shared', f'🤝 <b>Администратор просит доступ к вашему счёту {names}</b>\n'
+                                           'Если разрешите, он сможет покупать и продлевать серверы для ваших групп с вашего баланса и управлять ими. О каждой трате бот вам напишет.\n\n'
+                                           f'Решать вам. Включить и выключить доступ: «Настройки» → {names}.', to=[int(who)],
+                                           markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Открыть настройки', web_app=WebAppInfo(url=link))]]) if link else None)
+        store.set(f'luxask:{who}', str(int(time.time())))
+        return J({'ok': True, 'sent': bool(sent)})
 
     @r.post('/api/check/{h:luxhost|turtle}')
     async def check_lux(request):
@@ -938,7 +1020,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             text = f'Подключено. Баланс: {bal["text"]}, серверов: {len(srv)}'
             if srv and autopilot is not None:  # какие ноды узнали — чтобы несовпадение было видно сразу
                 autopilot.lux_forget()
-                res = await asyncio.gather(*(asyncio.wait_for(autopilot.lux_rent(p), 20) for p in my_profiles(request) if lux_mine(request, p)), return_exceptions=True)
+                res = await asyncio.gather(*(asyncio.wait_for(autopilot.lux_rent(p), 20) for p in my_profiles(request) if svc.lux_who(store, p, admins) == lux_me(request)), return_exceptions=True)
                 hit = {x['id']: x for r_ in res if not isinstance(r_, BaseException) for x in r_['servers'] if x['id'].startswith(pre)}
                 rest = [v['ip'] or v['name'] or 'без IP' for v in map(lx.view, srv) if v['id'] not in hit]
                 text += f'. С нодами: {len(hit)}'
@@ -1536,6 +1618,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         power = None
         try:
             row = await lux_row(p, ip) if lux_mine(request, p) else None
+            row = row if row and lux_mine(request, p, row['id']) else None
         except Exception:  # noqa: BLE001 — хостер не ответил: остаётся SSH
             row = None
         if row:
@@ -4586,6 +4669,16 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
                      gone=nd.get('domain') or nd.get('ip') or '')
         return servers
 
+    def lux_bot_made(s: dict) -> bool:
+        """Сервер куплен через бота: имя даёт он сам. Чужие машины пользователя администратору не показываем и не трогаем."""
+        return any(str(s.get(k) or '').startswith('bnodes-') for k in ('name', 'hostname'))
+
+    def lux_job_mine(request, j: dict) -> bool:
+        """Сервер задачи — в своём аккаунте хостера или в том, который владелец открыл администратору."""
+        d = j['data']
+        by, sid = d.get('lux_by') or '', (d.get('rebuild') or {}).get('lux') or d.get('lux')
+        return by == lux_me(request) or is_admin(request) and lux_shared(by, hosters.split(sid)[0])
+
     def lux_ref(sid: str) -> str:
         """Как сервер записан в задаче: у LuxHost — без приставки, как в старых задачах."""
         return sid.removeprefix('lux-')
@@ -4646,7 +4739,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Можно ли поставить ноду заново на её же сервере (например, с доменом вместо голого IP)."""
         p = profile_or_404(request.match_info['pid'], request)
         t = await rebuild_target(p, request.match_info['uuid'])
-        if t.get('own') and lux_mine(request, p) and (x := await lux_row(p, t['ip'])):
+        if t.get('own') and lux_mine(request, p) and (x := await lux_row(p, t['ip'])) and lux_mine(request, p, x['id']):
             t['lux'], t['lux_name'] = x['id'], x['hoster']
         return J(t)
 
@@ -4831,10 +4924,11 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         b = await body(request)
         p = profile_or_404(b.get('pid', 0), request)
         lux_sid, rb_in = '', b.get('rebuild') if isinstance(b.get('rebuild'), dict) else {}
+        acct = svc.lux_who(store, p, admins) if rb_in.get('uuid') else ''  # чей счёт у хостера
         if rb_in.get('uuid') and lux_mine(request, p):  # нода заново: её сервер в LuxHost находим сами
             t0 = await rebuild_target(p, str(rb_in['uuid']))
             x = await lux_row(p, t0.get('ip') or '') if t0.get('own') else None
-            lux_sid = x['id'] if x else ''
+            lux_sid = x['id'] if x and lux_mine(request, p, x['id']) else ''
         if rb_in.get('mode') == 'lux':
             if not lux_sid:
                 raise ApiError('Сервер этой ноды у хостера не нашёлся — выберите другой способ')
@@ -4845,10 +4939,15 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             from . import luxhost as lx
             if not hosters.known(b['lux_id']) or not re.fullmatch(r'[\w-]{1,64}', hosters.split(b['lux_id'])[1]):
                 raise ApiError('Непонятный сервер хостера')
+            if not rb_in.get('uuid'):
+                acct = lux_acct(request, p['id'] if b.get('lux_client') else 0, hosters.split(b['lux_id'])[0])
             try:
-                hc, lid = lux_client(lux_me(request), b['lux_id'])
+                hc, lid = lux_client(acct, b['lux_id'])
+                got = await hc.server(lid)
+                if acct != lux_me(request) and not rb_in.get('uuid') and not lux_bot_made(got):
+                    raise ApiError('Этот сервер пользователь купил сам, на нём могут быть его данные. Ставить ноду можно на серверы, купленные через бота')
                 b = {**{k: v for k, v in b.items() if k not in ('key', 'key_text', 'sudo_password', 'use_saved')},
-                     **lx.access(await hc.server(lid)), 'hoster': hc.NAME}
+                     **lx.access(got), 'hoster': hc.NAME}
                 lux_sid = hc.PRE + lid
                 if not rb_in.get('uuid') and (node := (await ips_used(request, jobs=False)).get(b['ip'])):
                     raise ApiError(f'На этом сервере уже стоит нода «{node}». Чтобы поставить её заново, откройте её страницу')
@@ -4951,7 +5050,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         ids = await svc.create_jobs(store, runner, int(request['user']['id']), p['id'], {**cat, 'locations': [loc]}, cc, None, '1m', doms,
                                     squads, str(b.get('remark') or '')[:100], host, 'en' if b.get('remark_lang') == 'en' else 'ru',
                                     places=places, extras=extras, own={'ip': ip, 'ssh': acc, 'loc': loc, 'hoster': hoster}, script_id=script,
-                                    note={**xenc_note, **({'rebuild': rebuild} if rebuild else {}), **({'lux': lux_ref(lux_sid), 'lux_by': lux_me(request)} if lux_sid else {})} or None)
+                                    note={**xenc_note, **({'rebuild': rebuild} if rebuild else {}), **({'lux': lux_ref(lux_sid), 'lux_by': acct} if lux_sid else {})} or None)
         return J({'ids': ids, 'domain': doms[0]})
 
     @r.post('/api/deploy')
@@ -5412,7 +5511,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
 
     @r.get('/api/jobs/{jid}')
     async def job(request):
-        return J(await asyncio.to_thread(job_view, job_or_404(request.match_info['jid'], request), True))   # внутри бывают DNS и сеть
+        j = job_or_404(request.match_info['jid'], request)
+        out = await asyncio.to_thread(job_view, j, True)
+        return J({**out, 'lux_mine': out['lux'] and lux_job_mine(request, j)})   # внутри бывают DNS и сеть
 
     @r.post('/api/jobs/{jid}/explain')
     async def job_explain(request):
@@ -5474,7 +5575,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         elif b.get('reinstall'):  # пользователь сам выбрал «переустановить систему и повторить»
             rb = d.get('rebuild') or {'uuid': '', 'ip': ''}
             lux = rb.get('lux') or d.get('lux')
-            if lux and (d.get('lux_by') or '') != lux_me(request):
+            if lux and not lux_job_mine(request, j):
                 raise ApiError('Сервер — в чужом аккаунте хостера: переустановить его может только тот, чей ключ', 403)
             if lux:
                 rb = {**rb, 'lux': lux, 'own': True}
@@ -7168,9 +7269,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
     @r.get('/api/profiles/{pid}/rent')
     async def rent_get(request):
         p = profile_or_404(request.match_info['pid'], request)
-        return J(await rent_load(p, lux_mine(request, p)))
+        own = svc.lux_who(store, p, admins) == lux_me(request)
+        return J(await rent_load(p, own or (lambda sid: lux_mine(request, p, sid))))
 
-    async def rent_load(p: dict, mine: bool = True) -> dict:
+    async def rent_load(p: dict, mine=True) -> dict:
         lux = await pilot().lux_rent(p)
         try:
             r = await pilot().rent(p)
@@ -7181,7 +7283,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         risky = {x['id']: x['why'] for x in pilot().rent_risks(r)}
         for x in r['servers']:
             x['risk'] = risky.get(x['id'], '')
-        r['servers'] += [{**x, 'mine': mine} for x in lux['servers']]
+        who = svc.lux_who(store, p, admins)
+        for x in lux['servers']:  # счёт пользователя открыт — серверами можно управлять, но видно, чей он
+            ok = mine is True or callable(mine) and mine(x['id'])
+            r['servers'].append({**x, 'mine': ok, **({'by': user_label(who)} if ok and callable(mine) and who else {})})
         r['lux_error'] = lux['error']
         return r
 
@@ -7201,7 +7306,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if not hosters.known(sid):
             return None
         p = profile_or_404(request.match_info['pid'], request)
-        if not lux_mine(request, p):
+        if not lux_mine(request, p, sid):
             raise ApiError('Этот сервер — в чужом аккаунте хостера: им управляет тот, чей ключ', 403)
         r = await pilot().lux_rent(p)
         if sid not in {x['id'] for x in r['servers']}:
@@ -7210,6 +7315,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Сервер не из этой группы', 404)
         return sid
 
+    def lux_pid(request) -> str:
+        """Чей счёт у группы из адреса запроса (доступ уже проверен)."""
+        return svc.lux_who(store, profile_or_404(request.match_info['pid'], request), admins)
+
     async def lux_do(request, sid: str, fn):
         """Платное и переключатели хостера, fn(клиент, id у хостера), — по одному на сервер: второе нажатие не должно списать деньги ещё раз."""
         from . import luxhost as lx
@@ -7217,7 +7326,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             raise ApiError('Уже выполняю — подождите')
         lux_busy.add(sid)
         try:
-            return await fn(*lux_client(lux_me(request), sid))
+            return await fn(*lux_client(lux_pid(request), sid))
         except lx.LuxError as e:
             raise ApiError(str(e), 502) from None
         finally:
@@ -7229,6 +7338,8 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if lid := await lux_server(request):
             s = await lux_do(request, lid, lambda c, i: c.renew(i))
             till = str(s.get('expiresAt') or '')[:10]
+            h = hosters.split(lid)[0]
+            await lux_tell(request, lux_pid(request), f'💳 <b>Администратор продлил сервер с вашего баланса {h.NAME}</b>\n{html.escape(str(s.get("name") or lid))}' + (f', оплачен до {till}' if till else ''))
             return J({'ok': True, 'message': 'Продлено' + (f' до {till}' if till else '')})
         p, sid = await rent_server(request)
         try:
@@ -7274,12 +7385,13 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """?h=lux|tg — тарифы и уже купленные серверы хостера (без доступов); busy — на сервере уже стоит нода."""
         from . import luxhost as lx
         try:
-            c, _ = lux_client(lux_me(request), f'{request.query.get("h") or "lux"}-')
+            who = lux_acct(request, request.query.get('pid'), hosters.by_code(request.query.get('h')))
+            c, _ = lux_client(who, hosters.by_code(request.query.get('h')).PRE)
             prods, srv, bal = await asyncio.gather(c.products(), c.servers(), c.balance())
         except lx.LuxError as e:
             raise ApiError(str(e), 502) from None
         used = await ips_used(request)
-        rows = [lx.view(s) for s in srv]
+        rows = [lx.view(s) for s in srv if who == lux_me(request) or lux_bot_made(s)]
         for x in rows:
             x['busy'] = next((used[ip] for ip in x['ips'] if ip in used), '')
         return J({'products': prods, 'servers': rows, 'balance': bal})
@@ -7289,6 +7401,10 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Баланс и прогноз по своим хостерам (LuxHost, TurtleGuard); fresh=1 — спросить у них заново, после пополнения."""
         if request.query.get('fresh'):
             pilot().lux_forget()
+        if pid := request.query.get('pid'):  # счёт владельца группы — только открытые им хостеры
+            who = svc.lux_who(store, profile_or_404(pid, request), admins)
+            on = [h for h in hosters.ALL if who == lux_me(request) or is_admin(request) and lux_shared(who, h)]
+            return J({'rows': await pilot().lux_money(who, on)})
         return J({'rows': await pilot().lux_money(lux_me(request))})
 
     @r.post('/api/lux/buy')
@@ -7296,13 +7412,14 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """{h, id, term, unit, price, currency, auto} — купить один сервер. Цена — та, что видел человек: изменилась — не покупаем.
         Покупка идёт в фоне: хостер отвечает до двух минут, а телефон за это время может заснуть."""
         from . import luxhost as lx
-        b, me = await body(request), lux_me(request)
+        b = await body(request)
+        me = lux_acct(request, b.get('pid'), hosters.by_code(b.get('h')))
         busy = 'buy:' + me
         if busy in lux_busy or any(v.get('by', '') == me and v.get('state') in ('sent', 'unsure') and time.time() - v.get('at', 0) < 15 * 60 for v in lux_buys().values()):
             raise ApiError('Предыдущая покупка ещё не завершилась — дождитесь её')
         lux_busy.add(busy)
         try:
-            c, _ = lux_client(me, f'{b.get("h") or "lux"}-')
+            c, _ = lux_client(me, hosters.by_code(b.get('h')).PRE)
             p = next((x for x in await c.products() if (x['id'], x['term'], x['unit']) == (str(b.get('id')), b.get('term'), b.get('unit'))), None)
             if not p:
                 raise ApiError(f'Такого тарифа в {c.NAME} больше нет — обновите список')
@@ -7319,7 +7436,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         except BaseException:
             lux_busy.discard(busy)
             raise
-        audit.log(store, uid_of(request), 'lux.buy', f'Купил сервер {c.NAME}: {p["name"]}, {p["place"]}, {p["price_text"]}', who=audit.who_of(request['user']))
+        audit.log(store, uid_of(request), 'lux.buy', f'Купил сервер {c.NAME}: {p["name"]}, {p["place"]}, {p["price_text"]}' + (f' — с баланса {user_label(me)}' if me != lux_me(request) else ''), who=audit.who_of(request['user']))
+        await lux_tell(request, me, f'💳 <b>Администратор купил сервер на ваш баланс {c.NAME}</b>\n{html.escape(p["name"])}, {html.escape(p["place"])} — {p["price_text"]}'
+                       + (', дальше продлевается сам' if b.get('auto') else '') + '.\n\nЗакрыть доступ к счёту можно в «Настройках» → ' + c.NAME + '.')
 
         async def go():
             try:
@@ -7346,9 +7465,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         """Как покупка: {state: wait | ready | failed, server, note}. Ответ хостера потерялся — ищем сервер по имени."""
         from . import luxhost as lx
         x = lux_buys().get(request.match_info['tok'])
-        if not x or x.get('by', '') != lux_me(request):
+        if not x or x.get('by', '') != lux_me(request) and not (is_admin(request) and lux_shared(x.get('by', ''), hosters.split(x.get('h') or 'lux-')[0])):
             raise ApiError('Покупка не найдена', 404)
-        c, _ = lux_client(lux_me(request), x.get('h') or 'lux-')
+        c, _ = lux_client(x.get('by', ''), x.get('h') or 'lux-')
         if x['state'] == 'failed':
             return J({'state': 'failed', 'note': x.get('error') or f'{c.NAME} отказал в покупке'})
         try:
@@ -7383,7 +7502,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         lid = await lux_server(request)
         if not lid:
             raise ApiError('Только для серверов LuxHost и TurtleGuard')
-        c, raw = lux_client(lux_me(request), lid)
+        c, raw = lux_client(lux_pid(request), lid)
         s, cpu = await asyncio.gather(c.server(raw), c.cpu(raw), return_exceptions=True)
         if isinstance(s, BaseException):
             raise ApiError(str(s) if isinstance(s, lx.LuxError) else f'{c.NAME} ответил непонятно', 502)
@@ -7440,7 +7559,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
             if not lx.BAD_LOGIN.search(res['message']):
                 return down(res['message'])
         try:
-            c, raw = lux_client(lux_me(request), lid)
+            c, raw = lux_client(lux_pid(request), lid)
             srv = await c.server(raw)   # TurtleGuard пароля может и не знать: тогда сразу к смене
             acc = {**lx.access(srv), 'key': ''} if c.PRE == 'lux-' or srv['credentials']['password'] else {}
             if acc and cur.get('port'):      # порт меняют на самом сервере, хостер о нём не знает
@@ -7473,6 +7592,9 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         if lid := await lux_server(request):
             v = bool((await body(request)).get('value'))
             await lux_do(request, lid, lambda c, i: c.set_autorenew(i, v))
+            h = hosters.split(lid)[0]
+            await lux_tell(request, lux_pid(request), f'💳 <b>Администратор {"включил" if v else "выключил"} автопродление сервера {h.NAME}</b>\n'
+                           + ('Продления будут списываться с вашего баланса сами.' if v else 'Сервер не продлится сам, продлите его до конца срока.'))
             return J({'ok': True, 'auto_renew': v})
         p, sid = await rent_server(request)
         v = bool((await body(request)).get('value'))
@@ -8186,6 +8308,7 @@ def build_web(store: Store, runner: Runner, bot_token: str, admins: set[int], pu
         u = user_or_404(request.match_info['tg'])
         store.delete_user(u['tg_id'])
         for h in hosters.ALL:
+            store.set(hosters.share_key(h, u['tg_id']), '')
             store.set(f'{h.KEY}:{u["tg_id"]}', '')  # чужой ключ без хозяина не храним
         WL.off(u['tg_id'])
         return J({'ok': True})

@@ -1427,7 +1427,7 @@ class Autopilot:
             hit = self._lux[key] = (now, srv, None if isinstance(bal, BaseException) else bal)
         return hit
 
-    async def lux_money(self, who: str) -> list[dict]:
+    async def lux_money(self, who: str, only=None) -> list[dict]:
         """Баланс и прогноз по каждому подключённому хостеру: [{h, name, cabinet, balance, forecast} | {…, error}]."""
         from . import hosters, luxhost as lx
 
@@ -1440,7 +1440,7 @@ class Autopilot:
             if not bal:
                 return {**out, 'error': f'{h.NAME} не сообщил баланс'}
             return {**out, 'balance': bal['text'], 'forecast': account_forecast([lx.view(s) for s in srv], bal)}
-        return list(await asyncio.gather(*(one(h) for h in hosters.mine(self.store, who))))
+        return list(await asyncio.gather(*(one(h) for h in hosters.mine(self.store, who) if only is None or h in only)))
 
     async def lux_rent(self, prof: dict) -> dict:
         """Серверы LuxHost и TurtleGuard, на которых стоят ноды группы: {servers, error}. Ключ — того, кто ведёт группу:

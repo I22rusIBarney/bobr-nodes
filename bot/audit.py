@@ -121,6 +121,8 @@ ROUTES: list[tuple[str, str, str, str]] = [
     ('POST', r'/api/web/codes', 'web.codes', 'Создал новые запасные коды для входа'),
     ('POST', r'/api/web/drop', 'web.drop', 'Закрыл браузеры, где был вход'),
     ('POST', r'/api/web/allow', 'web.allow', 'Включил или выключил вход через браузер для пользователей'),
+    ('POST', r'/api/lux/share', 'lux.share', 'Открыл или закрыл администратору свой счёт у хостера'),
+    ('POST', r'/api/users/(?P<tg>\d+)/hosters/ask', 'lux.ask', 'Попросил доступ к счёту пользователя у хостера'),
     ('POST', r'/api/lux/key', 'lux.key', 'Изменил свой ключ хостера'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/power', 'rent.power', 'Перезапустил, включил или выключил сервер у хостера'),
     ('POST', r'/api/profiles/(?P<pid>\d+)/rent/(?P<sid>[\w-]+)/password', 'rent.password', 'Восстановил доступ к серверу у хостера'),

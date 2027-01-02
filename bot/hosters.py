@@ -28,6 +28,15 @@ def key(store, who: str, h: type[Lux]) -> str:
     return svc.lux_key(store, who, h.KEY)
 
 
+def share_key(h: type[Lux], who) -> str:
+    return f'{h.KEY}_share:{who}'
+
+
+def shared(store, who: str, h: type[Lux]) -> bool:
+    """Хозяин ключа сам открыл свой счёт администратору бота."""
+    return bool(who) and store.get(share_key(h, who)) == '1' and bool(key(store, who, h))
+
+
 def mine(store, who: str) -> list[type[Lux]]:
     """Подключённые хостеры."""
     return [h for h in ALL if key(store, who, h)]
